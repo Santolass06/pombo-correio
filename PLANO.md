@@ -36,6 +36,10 @@ O alojamento é em servidores próprios e modestos, x86-64 ou ARM64.
 
 ## Workflow
 
+O guia operacional condensado — o que seguir a cada sessão — está em
+**CLAUDE.md** (carregado automaticamente). Esta secção guarda a versão completa,
+com a fundamentação e o histórico.
+
 1. Trabalho dividido em **sprints**. Cada sprint acaba em algo que corre e se
    testa — não em código a meio.
 2. **Commits por unidade coerente**, não só no fim do sprint. Um sprint são
