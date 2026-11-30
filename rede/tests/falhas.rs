@@ -219,6 +219,16 @@ fn falhou(e: &Evento) -> bool {
 // --- Controlos: têm de passar -----------------------------------------------
 
 #[tokio::test(flavor = "multi_thread")]
+async fn parcial_com_o_conteudo_de_outro_ficheiro_nao_contamina() {
+    let r = Recetor::novo("alheio").await;
+    let d = dados(2 * BLOCO + 100, 20);
+    // Maior do que o ficheiro, e sem um único bloco que sirva.
+    std::fs::write(r.parcial("f.bin", &d), dados(4 * BLOCO, 21)).unwrap();
+    r.enviar("f.bin", &d).await;
+    igual(&r.pasta().join("f.bin"), &d);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn multiplo_exato_do_bloco_chega_igual() {
     let r = Recetor::novo("multiplo").await;
     let d = dados(3 * BLOCO, 1);

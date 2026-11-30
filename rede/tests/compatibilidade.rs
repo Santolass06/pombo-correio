@@ -9,6 +9,8 @@
 //! - **`vetores/v<N>/`** vale para a versão `N` do formato de fio. Mudar o
 //!   formato obriga a subir [`VERSAO`] e a gerar a pasta nova com
 //!   `POMBO_GERAR_VETORES=1 cargo test -p pombo-correio-rede --test compatibilidade`.
+//!   A `v2` só fica **congelada na primeira instalação real** (depois do S7); até
+//!   lá, uma correção que mexa no formato apaga a pasta e gera-a de novo.
 //!
 //! As chaves são de teste, de bytes conhecidos: não protegem nada.
 
