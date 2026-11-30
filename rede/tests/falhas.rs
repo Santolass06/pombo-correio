@@ -269,7 +269,6 @@ async fn oferta_de_outra_versao_e_recusada_sem_criar_cartao() {
 // --- Defeitos confirmados ---------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "defeito: retoma corrompe o ficheiro sem erro"]
 async fn parcial_com_meio_bloco_a_mais_chega_igual() {
     // O que fica depois de disco cheio ou falta de energia a meio de um bloco.
     let r = Recetor::novo("meio").await;
@@ -280,7 +279,6 @@ async fn parcial_com_meio_bloco_a_mais_chega_igual() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "defeito: parcial completo com último bloco curto é corrompido"]
 async fn parcial_completo_por_renomear_chega_igual() {
     let r = Recetor::novo("completo").await;
     let d = dados(2 * BLOCO + 100, 4);
@@ -290,7 +288,6 @@ async fn parcial_completo_por_renomear_chega_igual() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "defeito: parcial completo de tamanho exato nunca é publicado"]
 async fn parcial_completo_de_tamanho_exato_e_publicado() {
     let r = Recetor::novo("completo-exato").await;
     let d = dados(2 * BLOCO, 5);
@@ -300,7 +297,6 @@ async fn parcial_completo_de_tamanho_exato_e_publicado() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "defeito: o parcial nunca é verificado na retoma"]
 async fn byte_alterado_no_parcial_nao_chega_ao_ficheiro() {
     let r = Recetor::novo("alterado").await;
     let d = dados(2 * BLOCO + 100, 6);
@@ -327,7 +323,6 @@ async fn mesmo_nome_com_outro_conteudo_nao_apaga_o_anterior() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "defeito: ficheiro vazio é dado por enviado e nunca é criado"]
 async fn ficheiro_vazio_chega() {
     let r = Recetor::novo("vazio").await;
     r.enviar("vazio.txt", &[]).await;

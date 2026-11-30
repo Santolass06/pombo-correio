@@ -42,6 +42,8 @@ enum Fase {
 struct Proposta {
     /// Ver [`Aceite::sessao`].
     sessao: String,
+    /// Blocos verificados em disco quando a oferta foi aceite.
+    tenho: u32,
     manifesto: Manifest,
     chave: TransferKey,
     /// Porta do servidor de quem envia, anunciada na oferta. Zero = sem
@@ -234,12 +236,58 @@ fn parcial(estado: &Estado, id: &str) -> std::path::PathBuf {
     estado.destino.join(format!("{id}.parcial"))
 }
 
-/// Quantos blocos completos já estão em disco.
-async fn tenho(estado: &Estado, id: &str, chunk_size: u32) -> u32 {
-    match tokio::fs::metadata(parcial(estado, id)).await {
-        Ok(m) => (m.len() / chunk_size as u64) as u32,
-        Err(_) => 0,
+/// Quantos blocos, a contar do início, conferem com o manifesto.
+fn blocos_bons(mut leitor: impl std::io::Read, manifesto: &Manifest) -> std::io::Result<u32> {
+    let mut buf = vec![0u8; manifesto.chunk_size as usize];
+    let mut bons = 0;
+    while let Some(tamanho) = manifesto.plain_len(bons) {
+        match leitor.read_exact(&mut buf[..tamanho]) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(e) => return Err(e),
+        }
+        if manifesto.verify_chunk(bons, &buf[..tamanho]).is_err() {
+            break;
+        }
+        bons += 1;
     }
+    Ok(bons)
+}
+
+/// Deixa o parcial num estado de onde se pode continuar: só blocos que
+/// conferem, e nada depois deles. Devolve quantos são.
+///
+/// Não se confia no que está em disco: uma queda de energia deixa meio bloco, e
+/// o ficheiro pode ter sido alterado entretanto. Um ficheiro vazio não tem
+/// blocos a receber, por isso o parcial é criado já aqui.
+fn preparar_parcial(caminho: &std::path::Path, manifesto: &Manifest) -> std::io::Result<u32> {
+    let ficheiro = match std::fs::OpenOptions::new().read(true).write(true).open(caminho) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if manifesto.size == 0 {
+                std::fs::File::create(caminho)?;
+            }
+            return Ok(0);
+        }
+        Err(e) => return Err(e),
+    };
+    let bons = blocos_bons(&ficheiro, manifesto)?;
+    let bytes = (bons as u64 * manifesto.chunk_size as u64).min(manifesto.size);
+    if ficheiro.metadata()?.len() != bytes {
+        ficheiro.set_len(bytes)?;
+    }
+    Ok(bons)
+}
+
+/// Dá ao parcial completo o seu nome final.
+async fn publicar(estado: &Estado, id: &str, manifesto: &Manifest) -> Result<std::path::PathBuf> {
+    let origem = parcial(estado, id);
+    // Em disco antes de aparecer com o nome final: um corte de energia não pode
+    // deixar um ficheiro com nome de completo e conteúdo a meio.
+    tokio::fs::File::open(&origem).await?.sync_all().await?;
+    let final_ = estado.destino.join(nome_seguro(&manifesto.name));
+    tokio::fs::rename(&origem, &final_).await?;
+    Ok(final_)
 }
 
 async fn identidade(State(e): State<Arc<Estado>>) -> Json<pombo_correio_core::identity::PublicIdentity> {
@@ -283,7 +331,46 @@ async fn propor(
 
     let id = hex::encode(manifesto.root);
     let reserva = Reserva::para_oferta(&estado, &id).ok_or_else(|| erro(StatusCode::LOCKED, OCUPADO))?;
-    let ja = tenho(&estado, &id, manifesto.chunk_size).await;
+
+    // Numa tarefa própria: verificar um parcial grande demora, e se quem envia
+    // desistir entretanto, a reserva só se larga quando o trabalho acabar.
+    tokio::spawn(preparar(reserva, oferta, manifesto, chave))
+        .await
+        .map_err(|e| erro(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+        .map(Json)
+}
+
+/// A segunda metade da oferta, já com o identificador reservado.
+async fn preparar(
+    reserva: Reserva,
+    oferta: Oferta,
+    manifesto: Manifest,
+    chave: TransferKey,
+) -> Result<Aceite, (StatusCode, String)> {
+    let estado = reserva.estado.clone();
+    let id = reserva.id.clone();
+    let total = manifesto.expected_chunks();
+
+    let inicio = Instant::now();
+    let caminho = parcial(&estado, &id);
+    let (ja, manifesto) = tokio::task::spawn_blocking(move || {
+        preparar_parcial(&caminho, &manifesto).map(|n| (n, manifesto))
+    })
+    .await
+    .map_err(std::io::Error::other)
+    .and_then(|r| r)
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("não consegui verificar o que já tinha chegado: {e}"),
+        )
+    })?;
+    if ja > 0 {
+        estado.metricas.registar(
+            "parcial_verificado",
+            serde_json::json!({ "id": id, "blocos": ja, "ms": inicio.elapsed().as_millis() as u64 }),
+        );
+    }
 
     // O número de segurança só interessa quando há algo a verificar; assinalar
     // um dispositivo já conhecido a cada ficheiro ensinaria a ignorá-lo, que é
@@ -305,19 +392,36 @@ async fn propor(
         novo: novo_dispositivo,
         nome_anterior: anterior.filter(|a| *a != oferta.de.label),
         retoma: ja,
-        total: manifesto.expected_chunks(),
+        total,
     });
+
+    // Já cá está tudo: publica-se agora, porque não vai chegar nenhum `PUT`.
+    if ja == total {
+        let publicado = publicar(&estado, &id, &manifesto).await;
+        drop(reserva);
+        return match publicado {
+            Ok(caminho) => {
+                (estado.ouvinte)(Evento::Recebido { id: id.clone(), caminho });
+                Ok(Aceite { versao: VERSAO, id, tenho: ja, sessao: String::new() })
+            }
+            Err(e) => {
+                (estado.ouvinte)(Evento::Falhou { id, erro: NAO_GRAVOU.into() });
+                Err((StatusCode::INTERNAL_SERVER_ERROR, format!("{NAO_GRAVOU}: {e}")))
+            }
+        };
+    }
 
     let sessao = hex::encode(&oferta.assinatura[..16]);
     reserva.pendente(Proposta {
         sessao: sessao.clone(),
+        tenho: ja,
         manifesto,
         chave,
         porta_resposta: oferta.porta_resposta,
         cancelar,
     });
 
-    Ok(Json(Aceite { versao: VERSAO, id, tenho: ja, sessao }))
+    Ok(Aceite { versao: VERSAO, id, tenho: ja, sessao })
 }
 
 #[derive(serde::Deserialize)]
@@ -415,10 +519,9 @@ async fn receber_blocos(
     de: u32,
     corpo: Body,
 ) -> Result<Fim> {
-    let Proposta { manifesto, chave, cancelar, .. } = proposta;
+    let Proposta { tenho: ja, manifesto, chave, cancelar, .. } = proposta;
 
-    let ja = tenho(estado, id, manifesto.chunk_size).await;
-    if de != ja {
+    if de != *ja {
         bail!("pediu para começar no bloco {de} mas tenho {ja}");
     }
 
@@ -542,8 +645,7 @@ async fn receber_blocos(
         return Ok(Fim::Cancelado { blocos: indice });
     }
 
-    let final_ = estado.destino.join(nome_seguro(&manifesto.name));
-    tokio::fs::rename(&caminho, &final_).await.context(NAO_GRAVOU)?;
+    let final_ = publicar(estado, id, manifesto).await.context(NAO_GRAVOU)?;
 
     let s = comeco.elapsed().as_secs_f64();
     let mut resumo = fases.json();
