@@ -17,8 +17,18 @@ jobs:
       matrix:
         maquina: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.maquina }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # Compilar a árvore do Tauri leva vinte minutos nas máquinas mais lentas.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -34,21 +44,54 @@ jobs:
       matrix:
         maquina: [windows-latest, macos-latest]
     runs-on: ${{ matrix.maquina }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # Compilar a árvore do Tauri leva vinte minutos nas máquinas mais lentas.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
       - uses: actions/setup-node@v4
         with:
           node-version: 24
       - run: npm ci && npm test && npm run build
         working-directory: ui
       - run: rustup update --no-self-update stable && rustup default stable && rustup component add clippy
-      - run: cargo test --workspace
+      # Até ao fim, para uma falha não esconder as seguintes.
+      - run: cargo test --workspace --no-fail-fast
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # Os binários, para experimentar em máquinas reais sem lá instalar o Rust.
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: cargo build --release -p pombo-correio && (cd ui && npx tauri build --no-bundle)
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pombo-windows
+          path: |
+            target/release/pombo.exe
+            target/release/pombo-correio-app.exe
+          retention-days: 7
 
   android:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # Compilar a árvore do Tauri leva vinte minutos nas máquinas mais lentas.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
       - uses: actions/setup-node@v4
         with:
           node-version: 24

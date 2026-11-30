@@ -485,7 +485,8 @@ fn nome_do_dispositivo(dados: &std::path::Path) -> String {
     #[cfg(all(not(windows), not(target_os = "android")))]
     let bruto = std::fs::read_to_string("/etc/hostname").ok();
 
-    #[cfg(all(not(windows), not(target_os = "android")))]
+    // Só o Android lê o nome da pasta de dados.
+    #[cfg(not(target_os = "android"))]
     let _ = dados;
 
     bruto

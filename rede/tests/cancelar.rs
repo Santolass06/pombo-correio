@@ -106,8 +106,10 @@ async fn cancelar_para_e_guarda_o_que_ja_passou() {
     tokio::spawn(async move {
         loop {
             let ja_passou = std::fs::read_dir(&recebidos).is_ok_and(|d| {
+                // Pergunta-se ao próprio ficheiro: no Windows, o tamanho que a
+                // listagem da pasta traz atrasa-se enquanto ele está aberto.
                 d.filter_map(Result::ok)
-                    .any(|e| e.metadata().is_ok_and(|m| m.len() >= 1 << 20))
+                    .any(|e| std::fs::metadata(e.path()).is_ok_and(|m| m.len() >= 1 << 20))
             });
             if ja_passou {
                 break;
