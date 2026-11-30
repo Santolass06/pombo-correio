@@ -3,9 +3,12 @@
 # O SSH só comanda o Windows; os ficheiros vão pela rede local.
 #
 #   scripts/windows.sh UTILIZADOR@HOST IP_DO_WINDOWS CAMINHO/pombo.exe
+#   scripts/windows.sh UTILIZADOR@HOST IP_DO_WINDOWS 'la:C:\caminho\pombo.exe'
 #
-# O `pombo.exe` vem do artefacto `pombo-windows` da integração contínua. Tudo se
-# faz numa pasta temporária do Windows, apagada no fim. Variáveis: BINARIO,
+# O `pombo.exe` vem do artefacto `pombo-windows` da integração contínua; com
+# `la:` usa-se um que já está no Windows (por exemplo numa pasta que o antivírus
+# deixe correr), e não se copia nem apaga. Os dados vão para uma pasta
+# temporária do Windows, apagada no fim. Variáveis: BINARIO,
 # PORTA, MIB. As duas firewalls têm de deixar entrar a PORTA.
 set -u
 
@@ -27,15 +30,22 @@ errado() { echo "  FALHOU: $1"; falhas=$((falhas + 1)); }
 SSH=(-o BatchMode=yes -o ConnectTimeout=20 -o LogLevel=ERROR -o ControlMaster=auto
      -o "ControlPath=$D/ssh" -o ControlPersist=120)
 PASTA='pombo-teste-automatico' # dentro de %TEMP%
+# Onde está o programa, como expressão PowerShell.
+if [[ $EXE == la:* ]]; then
+  PROGRAMA="'${EXE#la:}'"
+else
+  PROGRAMA="(Join-Path \$env:TEMP '$PASTA\\pombo.exe')"
+fi
 # Um comando PowerShell de uma linha, entregue pela entrada.
 ps_() {
   ssh "${SSH[@]}" "$WIN" 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command -' \
     <<<"\$ProgressPreference='SilentlyContinue'; \$p=\"\$env:TEMP\\$PASTA\"; $1" | tr -d '\r'
 }
-nossos="Get-Process pombo -ErrorAction SilentlyContinue | Where-Object { \$_.Path -like '*$PASTA*' }"
+# Só os processos deste teste: reconhecem-se pela pasta de dados.
+parar="Get-CimInstance Win32_Process -Filter \"Name='pombo.exe'\" | Where-Object { \$_.CommandLine -like '*$PASTA*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force }"
 
 limpar() {
-  ps_ "$nossos | Stop-Process -Force; Start-Sleep -m 500; Remove-Item -Recurse -Force \$p -ErrorAction SilentlyContinue" >/dev/null
+  ps_ "$parar; Start-Sleep -m 500; Remove-Item -Recurse -Force \$p -ErrorAction SilentlyContinue" >/dev/null
   [ -n "$RPID" ] && kill $RPID 2>/dev/null
   [ -n "$LPID" ] && kill $LPID 2>/dev/null
   ssh "${SSH[@]}" -O exit "$WIN" 2>/dev/null
@@ -44,11 +54,15 @@ limpar() {
 trap limpar EXIT
 
 ps_ "New-Item -ItemType Directory -Force \$p | Out-Null" || { echo "sem SSH para $WIN"; exit 2; }
-scp -q "${SSH[@]}" "$EXE" "$WIN:AppData/Local/Temp/$PASTA/pombo.exe" || { echo "não consegui copiar"; exit 2; }
+if [[ $EXE == la:* ]]; then
+  ps_ "Test-Path -LiteralPath $PROGRAMA" | grep -q True || { echo "não existe no Windows: ${EXE#la:}"; exit 2; }
+else
+  scp -q "${SSH[@]}" "$EXE" "$WIN:AppData/Local/Temp/$PASTA/pombo.exe" || { echo "não consegui copiar"; exit 2; }
+fi
 
 arranca() {
   ssh "${SSH[@]}" -o ControlPath=none "$WIN" \
-    "powershell -NoProfile -NonInteractive -Command \"& (Join-Path \$env:TEMP '$PASTA\\pombo.exe') --dados (Join-Path \$env:TEMP '$PASTA\\r') receber --porta $PORTA\"" >>"$D/r.log" 2>&1 &
+    "powershell -NoProfile -NonInteractive -Command \"& $PROGRAMA --dados (Join-Path \$env:TEMP '$PASTA\\r') receber --porta $PORTA\"" >>"$D/r.log" 2>&1 &
   RPID=$!
   for _ in $(seq 60); do curl -sf -m 1 -o /dev/null "http://$IP:$PORTA/identidade" && return; sleep 0.5; done
   errado "não chego a $IP:$PORTA (a app arrancou? há outra firewall, de um antivírus?)"
@@ -56,7 +70,7 @@ arranca() {
   mata
   return 1
 }
-mata() { ps_ "$nossos | Stop-Process -Force" >/dev/null; wait $RPID 2>/dev/null; sleep 1; }
+mata() { ps_ "$parar" >/dev/null; wait $RPID 2>/dev/null; sleep 1; }
 envia() { "$BINARIO" --dados "$D/e" enviar "$D/$1" "$IP:$PORTA" >"$D/envio.log" 2>&1; }
 resumo_la() { ps_ "(Get-FileHash -LiteralPath \"\$p\\r\\recebidos\\$1\" -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash" | tr 'A-F' 'a-f'; }
 compara() {
@@ -93,7 +107,7 @@ cria nome.bin 2000; envia nome.bin; compara nome.bin "nome (1).bin"
 
 echo "== recetor morto a meio, parcial estragado e retoma"
 envia grande.bin & EPID=$!
-espera_la $((GRANDE / 3)) "$nossos | Stop-Process -Force" || errado "não chegou a meio"
+espera_la $((GRANDE / 3)) "$parar" || errado "não chegou a meio"
 wait $EPID; rc=$?; wait $RPID 2>/dev/null
 [ $rc = 1 ] && certo "o emissor saiu com 1: $(grep -ao 'Falhou.*' "$D/envio.log")" || errado "o emissor saiu com $rc"
 ps_ "\$f=(Get-ChildItem \"\$p\\r\\recebidos\\*.parcial\").FullName; \$s=[IO.File]::Open(\$f,'Open','ReadWrite'); \$s.Position=3000000; \$s.WriteByte(88); \$s.WriteByte(89); \$s.Position=\$s.Length; \$s.Write((New-Object byte[] 12345),0,12345); \$s.Close()" >/dev/null
@@ -121,12 +135,12 @@ echo "== Windows → Linux"
 "$BINARIO" --dados "$D/aqui" receber --porta "$PORTA" >"$D/aqui.log" 2>&1 & LPID=$!
 for _ in $(seq 50); do ss -ltn | grep -q ":$PORTA " && break; sleep 0.1; done
 soma=$(ps_ "\$b=New-Object byte[] (200MB); (New-Object Random).NextBytes(\$b); [IO.File]::WriteAllBytes(\"\$p\\do-windows.bin\",\$b); (Get-FileHash \"\$p\\do-windows.bin\" -Algorithm SHA256).Hash" | tr 'A-F' 'a-f')
-rc=$(ps_ "\$t=Measure-Command { & \"\$p\\pombo.exe\" --dados \"\$p\\e\" enviar \"\$p\\do-windows.bin\" $MEU_IP:$PORTA | Out-Null }; \"\$LASTEXITCODE \$([math]::Round(200MB/1e6/\$t.TotalSeconds))\"")
+rc=$(ps_ "\$t=Measure-Command { & $PROGRAMA --dados \"\$p\\e\" enviar \"\$p\\do-windows.bin\" $MEU_IP:$PORTA | Out-Null }; \"\$LASTEXITCODE \$([math]::Round(200MB/1e6/\$t.TotalSeconds))\"")
 [ "${rc%% *}" = 0 ] && certo "envio de 200 MiB a ${rc##* } MB/s" || errado "o Windows saiu com ${rc%% *}"
 [ "$soma" = "$(sha256sum <"$D/aqui/recebidos/do-windows.bin" 2>/dev/null | cut -d' ' -f1)" ] && certo "idêntico: do-windows.bin" || errado "diferente ou em falta: do-windows.bin"
-ps_ "& \"\$p\\pombo.exe\" --dados \"\$p\\e\" dispositivos" >"$D/lista-la"
+ps_ "& $PROGRAMA --dados \"\$p\\e\" dispositivos" >"$D/lista-la"
 grep -aq "$MEU_IP:$PORTA" "$D/lista-la" && certo "o Windows descobre este computador" || errado "o Windows não descobre este computador: $(tail -n2 "$D/lista-la" | tr '\n' ' ')"
-rc=$(ps_ "& \"\$p\\pombo.exe\" --dados \"\$p\\e\" enviar \"\$p\\do-windows.bin\" ${MEU_IP}:1 *>\$null; \$LASTEXITCODE")
+rc=$(ps_ "& $PROGRAMA --dados \"\$p\\e\" enviar \"\$p\\do-windows.bin\" ${MEU_IP}:1 *>\$null; \$LASTEXITCODE")
 [ "$rc" = 1 ] && certo "porta fechada: o Windows sai com 1" || errado "porta fechada: $rc"
 
 echo
