@@ -196,6 +196,11 @@ impl Manifest {
                 self.chunk_size
             )));
         }
+        // Os blocos contam-se em 32 bits: um tamanho que desse a volta ao
+        // contador passaria por ficheiro de um bloco.
+        if self.size > u32::MAX as u64 * CHUNK_SIZE as u64 {
+            return Err(Error::BadManifest(format!("{} bytes é grande demais", self.size)));
+        }
         if self.chunks.len() != self.expected_chunks() as usize {
             return Err(Error::BadManifest(format!(
                 "declara {} bytes ({} blocos) mas traz {} hashes",
@@ -296,6 +301,13 @@ mod tests {
             m.chunk_size = tamanho;
             assert!(m.validate().is_err(), "aceitou blocos de {tamanho}");
         }
+    }
+
+    #[test]
+    fn validate_recusa_um_tamanho_que_da_a_volta_ao_contador() {
+        let mut m = Manifest::from_bytes("f", b"x");
+        m.size = (1 << 52) + 1;
+        assert!(m.validate().is_err(), "aceitou 4 PiB com um só bloco");
     }
 
     #[test]
