@@ -2,8 +2,12 @@
 # Compila o APK de release para ARM64 e confirma com que chave ficou assinado.
 # A chave vem de ~/.config/pombo-correio/assinatura.properties (fora do
 # repositório); sem ela o APK sai por assinar e o Android não o instala.
+#
+#   scripts/apk.sh            # a app a sério (pt.pombo.correio)
+#   scripts/apk.sh --teste    # pt.pombo.correio.teste: convive com a instalada
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [ "${1:-}" = --teste ]; then export POMBO_SUFIXO=.teste; else unset POMBO_SUFIXO; fi
 
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk}
 export NDK_HOME=${NDK_HOME:-$ANDROID_HOME/ndk/28.2.13676358}

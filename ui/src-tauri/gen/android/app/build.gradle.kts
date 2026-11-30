@@ -63,6 +63,13 @@ android {
         getByName("release") {
             // Sem a chave, o APK sai por assinar (é o caso na integração).
             signingConfig = signingConfigs.findByName("release")
+            // Variante de teste (`scripts/apk.sh --teste`): outro pacote, para
+            // conviver com a app instalada, e inspecionável por `adb run-as`.
+            // O código Rust é o mesmo, otimizado.
+            System.getenv("POMBO_SUFIXO")?.let {
+                applicationIdSuffix = it
+                isDebuggable = true
+            }
             isMinifyEnabled = true
             proguardFiles(
                 *fileTree(".") { include("**/*.pro") }
