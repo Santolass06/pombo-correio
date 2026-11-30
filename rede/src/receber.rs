@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail};
 use axum::{
     Json, Router,
     body::Body,
-    extract::{ConnectInfo, Path, Query, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State},
     http::StatusCode,
     routing::{get, post, put},
 };
@@ -22,7 +22,7 @@ use crate::{
     Cancelaveis, Evento, Metricas, Ouvinte,
     conhecidos::Conhecidos,
     metricas::{Fases, cronometrar},
-    protocolo::{Aceite, Oferta},
+    protocolo::{Aceite, LIMITE_DA_OFERTA, Oferta, VERSAO},
 };
 
 struct EmCurso {
@@ -140,6 +140,13 @@ async fn propor(
 ) -> Result<Json<Aceite>, (StatusCode, String)> {
     let erro = |c: StatusCode, m: &str| (c, m.to_string());
 
+    if oferta.versao != VERSAO {
+        return Err(erro(
+            StatusCode::UPGRADE_REQUIRED,
+            "as duas apps são de versões diferentes — atualiza a mais antiga",
+        ));
+    }
+
     // Autenticar antes de abrir seja o que for: a assinatura prova que o
     // manifesto vem mesmo de quem diz vir.
     oferta
@@ -192,7 +199,7 @@ async fn propor(
         EmCurso { manifesto, chave, porta_resposta: oferta.porta_resposta, cancelar },
     );
 
-    Ok(Json(Aceite { id, tenho: ja }))
+    Ok(Json(Aceite { versao: VERSAO, id, tenho: ja }))
 }
 
 #[derive(serde::Deserialize)]
@@ -431,7 +438,7 @@ pub async fn servir(
 
     let app = Router::new()
         .route("/identidade", get(identidade))
-        .route("/transferencia", post(propor))
+        .route("/transferencia", post(propor).layer(DefaultBodyLimit::max(LIMITE_DA_OFERTA)))
         .route("/transferencia/{id}/blocos", put(blocos))
         .route("/cancelar/{id}", post(cancelar_endpoint))
         .with_state(estado.clone());

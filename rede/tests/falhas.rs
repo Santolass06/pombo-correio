@@ -13,13 +13,13 @@ use std::{
 };
 
 use pombo_correio_core::{
-    chunk::{CHUNK_SIZE, Manifest},
+    chunk::{CHUNK_SIZE, ChunkHash, Manifest, merkle_root},
     crypto::{Envelope, TransferKey, seal_chunk, seal_manifest},
     identity::{Identity, PublicIdentity},
 };
 use pombo_correio_rede::{
     Evento, Metricas, enviar, receber, sem_cancelamento,
-    protocolo::{Aceite, Oferta},
+    protocolo::{Aceite, Oferta, VERSAO},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -123,6 +123,15 @@ impl Recetor {
         sleep(Duration::from_millis(200)).await;
     }
 
+    async fn oferecer(&self, oferta: &Oferta) -> reqwest::Response {
+        reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{}/transferencia", self.porta))
+            .json(oferta)
+            .send()
+            .await
+            .unwrap()
+    }
+
     /// Faz só a oferta e devolve o identificador e os blocos já selados, para o
     /// teste controlar o `PUT` à mão.
     async fn propor(&self, nome: &str, dados: &[u8]) -> (String, Vec<Vec<u8>>) {
@@ -130,22 +139,8 @@ impl Recetor {
         let manifesto = Manifest::from_bytes(nome, dados);
         let chave = TransferKey::generate();
         let selado = seal_manifest(&chave, &serde_json::to_vec(&manifesto).unwrap());
-        let oferta = Oferta {
-            de: eu.public(),
-            envelope: Envelope::seal(&chave, &self.publica),
-            assinatura: eu.sign(&selado),
-            manifesto_selado: selado,
-            porta_resposta: 0,
-        };
-        let aceite: Aceite = reqwest::Client::new()
-            .post(format!("http://127.0.0.1:{}/transferencia", self.porta))
-            .json(&oferta)
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
+        let resposta = self.oferecer(&oferta(&eu, &chave, &self.publica, selado)).await;
+        let aceite: Aceite = resposta.json().await.unwrap();
         let blocos = dados
             .chunks(BLOCO)
             .enumerate()
@@ -167,6 +162,17 @@ impl Recetor {
         .await
         .unwrap();
         s
+    }
+}
+
+fn oferta(eu: &Identity, chave: &TransferKey, para: &PublicIdentity, selado: Vec<u8>) -> Oferta {
+    Oferta {
+        versao: VERSAO,
+        de: eu.public(),
+        envelope: Envelope::seal(chave, para),
+        assinatura: eu.sign(&selado),
+        manifesto_selado: selado,
+        porta_resposta: 0,
     }
 }
 
@@ -215,6 +221,43 @@ async fn retoma_de_parcial_alinhado_chega_igual() {
     std::fs::write(r.parcial("f.bin", &d), &d[..BLOCO]).unwrap();
     r.enviar("f.bin", &d).await;
     igual(&r.pasta().join("f.bin"), &d);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn oferta_de_um_ficheiro_de_20_gib_e_aceite() {
+    // Só a oferta: o manifesto de um ficheiro grande tem de caber no pedido.
+    let r = Recetor::novo("grande").await;
+    let eu = Identity::generate("emissor");
+    let chunks = vec![ChunkHash([7; 32]); 20 * 1024];
+    let manifesto = Manifest {
+        name: "filme.mkv".into(),
+        size: chunks.len() as u64 * BLOCO as u64,
+        chunk_size: BLOCO as u32,
+        root: merkle_root(&chunks),
+        chunks,
+    };
+    let chave = TransferKey::generate();
+    let selado = seal_manifest(&chave, &serde_json::to_vec(&manifesto).unwrap());
+    let resposta = r.oferecer(&oferta(&eu, &chave, &r.publica, selado)).await;
+    assert_eq!(resposta.status(), 200, "{}", resposta.text().await.unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn oferta_de_outra_versao_e_recusada_sem_criar_cartao() {
+    let r = Recetor::novo("versao").await;
+    let eu = Identity::generate("emissor");
+    let chave = TransferKey::generate();
+    let manifesto = Manifest::from_bytes("f.bin", b"ola");
+    let selado = seal_manifest(&chave, &serde_json::to_vec(&manifesto).unwrap());
+    for versao in [0, VERSAO + 1] {
+        let mut o = oferta(&eu, &chave, &r.publica, selado.clone());
+        o.versao = versao;
+        let resposta = r.oferecer(&o).await;
+        assert_eq!(resposta.status(), 426);
+        assert!(resposta.text().await.unwrap().contains("atualiza"));
+    }
+    let eventos = r.eventos.lock().unwrap();
+    assert!(!eventos.iter().any(|e| matches!(e, Evento::Oferta { .. })));
 }
 
 // --- Defeitos confirmados ---------------------------------------------------

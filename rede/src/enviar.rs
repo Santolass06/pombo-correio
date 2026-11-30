@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use crate::{
     Cancelar, Evento, Ouvinte,
-    protocolo::{Aceite, Oferta},
+    protocolo::{Aceite, Oferta, VERSAO},
 };
 
 /// Traduz um erro de rede numa frase que alguém sem conhecimentos técnicos
@@ -110,6 +110,7 @@ pub async fn enviar_fonte(
     let manifesto_selado = seal_manifest(&chave, &serde_json::to_vec(&manifesto)?);
 
     let oferta = Oferta {
+        versao: VERSAO,
         de: eu.public(),
         envelope: Envelope::seal(&chave, &deles),
         assinatura: eu.sign(&manifesto_selado),
@@ -127,6 +128,9 @@ pub async fn enviar_fonte(
         bail!("recusado: {}", resposta.text().await.unwrap_or_default());
     }
     let aceite: Aceite = resposta.json().await?;
+    if aceite.versao != VERSAO {
+        bail!("o destino tem uma versão diferente da app — atualiza a mais antiga");
+    }
 
     let total = manifesto.expected_chunks();
     ouvinte(Evento::Oferta {

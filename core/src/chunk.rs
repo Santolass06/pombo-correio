@@ -188,8 +188,13 @@ impl Manifest {
     /// Deve correr-se em **todo** o manifesto recebido pela rede antes de se
     /// alocar seja o que for com base nele.
     pub fn validate(&self) -> Result<()> {
-        if self.chunk_size == 0 {
-            return Err(Error::BadManifest("chunk_size é zero".into()));
+        // O tamanho do bloco é fixo pelo protocolo. Aceitar o que o remetente
+        // declare deixá-lo-ia ditar a memória que quem recebe gasta.
+        if self.chunk_size != CHUNK_SIZE as u32 {
+            return Err(Error::BadManifest(format!(
+                "blocos de {} bytes; têm de ser de {CHUNK_SIZE}",
+                self.chunk_size
+            )));
         }
         if self.chunks.len() != self.expected_chunks() as usize {
             return Err(Error::BadManifest(format!(
@@ -282,6 +287,15 @@ mod tests {
         let mut m = Manifest::from_bytes("x", &dados(5000));
         m.root[0] ^= 1;
         assert!(matches!(m.validate(), Err(Error::RootMismatch)));
+    }
+
+    #[test]
+    fn validate_recusa_outro_tamanho_de_bloco() {
+        for tamanho in [0, 1, u32::MAX] {
+            let mut m = Manifest::from_bytes("f", b"ola");
+            m.chunk_size = tamanho;
+            assert!(m.validate().is_err(), "aceitou blocos de {tamanho}");
+        }
     }
 
     #[test]

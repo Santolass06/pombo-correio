@@ -7,12 +7,25 @@
 use pombo_correio_core::{crypto::Envelope, identity::PublicIdentity};
 use serde::{Deserialize, Serialize};
 
+/// Versão do formato de fio. Muda sempre que os dois lados deixem de se
+/// entender; versões diferentes recusam-se com uma mensagem, em vez de falharem
+/// a meio. Começa em 2: o 1 foi usado por trabalho que se descartou.
+pub const VERSAO: u32 = 2;
+
+/// Maior pedido de oferta aceite. O manifesto leva um resumo por MiB e viaja
+/// como JSON (cerca de 400 bytes por MiB de ficheiro), por isso 64 MiB chegam
+/// para ficheiros de mais de 100 GiB.
+pub const LIMITE_DA_OFERTA: usize = 64 << 20;
+
 /// Proposta de transferência: o envelope com a chave, e o manifesto selado.
 ///
 /// O manifesto vai selado porque traz o nome do ficheiro. O envelope vai em
 /// claro — é a chave embrulhada e só o destinatário a consegue abrir.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Oferta {
+    /// Ausente numa app antiga, e então vale zero.
+    #[serde(default)]
+    pub versao: u32,
     pub de: PublicIdentity,
     pub envelope: Envelope,
     pub manifesto_selado: Vec<u8>,
@@ -29,6 +42,8 @@ pub struct Oferta {
 /// Resposta a uma oferta.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Aceite {
+    #[serde(default)]
+    pub versao: u32,
     /// Identifica a transferência. É a raiz de Merkle em hexadecimal, por isso
     /// duas tentativas do mesmo ficheiro reencontram o mesmo trabalho a meio.
     pub id: String,
