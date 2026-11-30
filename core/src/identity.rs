@@ -265,6 +265,26 @@ mod tests {
     }
 
     #[test]
+    fn identidade_estragada_nao_e_substituida_por_outra() {
+        // Criar uma nova por cima apagaria as chaves: o aparelho passava a ser
+        // outro, sem ninguém perceber porquê.
+        let dir = std::env::temp_dir().join(format!("pombo-estragada-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ficheiro = dir.join("identidade");
+        std::fs::write(&ficheiro, b"curto demais").unwrap();
+        assert!(Identity::load_or_create(&ficheiro, "x").is_err());
+        assert_eq!(std::fs::read(&ficheiro).unwrap(), b"curto demais");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_chave_partilhada_nao_muda_entre_versoes() {
+        let a = Identity::from_secret_bytes([1; 32], [2; 32], "a");
+        let b = Identity::from_secret_bytes([3; 32], [4; 32], "b");
+        assert_eq!(hex::encode(a.shared_key(&b.public(), "teste")), "bc0817c399e02126fb484b9689e5eb5097507a6ffd68d29f67a94d09aa50b304");
+    }
+
+    #[test]
     fn contextos_diferentes_dao_chaves_diferentes() {
         let a = Identity::generate("a");
         let b = Identity::generate("b");

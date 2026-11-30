@@ -890,6 +890,26 @@ mod tests {
     }
 
     #[test]
+    fn um_erro_de_leitura_nao_passa_por_fim_do_parcial() {
+        // Tratá-lo como fim faria truncar blocos bons.
+        struct Avariado;
+        impl std::io::Read for Avariado {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("setor ilegível"))
+            }
+        }
+        assert!(blocos_bons(Avariado, &Manifest::from_bytes("f", b"ola")).is_err());
+    }
+
+    #[test]
+    fn uma_extensao_desmesurada_conta_como_parte_do_nome() {
+        let justa = format!("f.{}", "x".repeat(31));
+        assert_eq!(nome_alternativo(&justa, 1), format!("f (1).{}", "x".repeat(31)));
+        let desmesurada = format!("f.{}", "x".repeat(32));
+        assert_eq!(nome_alternativo(&desmesurada, 1), format!("{desmesurada} (1)"));
+    }
+
+    #[test]
     fn nome_que_desaparece_todo_tem_recurso() {
         assert_eq!(aceitavel_no_windows("..."), "recebido");
     }

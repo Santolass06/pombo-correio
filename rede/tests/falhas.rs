@@ -55,6 +55,11 @@ impl Recetor {
     }
 
     async fn com_prazos(nome: &str, prazos: Prazos) -> Self {
+        Self::com(nome, prazos, false).await
+    }
+
+    /// `recusa`: carrega em cancelar assim que a oferta chega, como na app.
+    async fn com(nome: &str, prazos: Prazos, recusa: bool) -> Self {
         let raiz = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("falhas-{nome}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&raiz);
@@ -69,13 +74,21 @@ impl Recetor {
             let s = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
             s.local_addr().unwrap().port()
         };
+        let cancelaveis: pombo_correio_rede::Cancelaveis = Default::default();
+        let botao = cancelaveis.clone();
         tokio::spawn(receber::servir_com_prazos(
             eu,
             raiz.join("recebidos"),
             raiz.join("conhecidos.json"),
             porta,
-            Arc::new(move |e| guarda.lock().unwrap().push(e)),
-            Default::default(),
+            Arc::new(move |e| {
+                if recusa && let Evento::Oferta { id, .. } = &e {
+                    let mapa = botao.lock().unwrap();
+                    mapa[id].store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                guarda.lock().unwrap().push(e)
+            }),
+            cancelaveis,
             Metricas::desligada(),
             prazos,
         ));
@@ -106,6 +119,22 @@ impl Recetor {
     fn parcial(&self, nome: &str, dados: &[u8]) -> PathBuf {
         let raiz = Manifest::from_bytes(nome, dados).root;
         self.pasta().join(format!("{}.parcial", hex::encode(raiz)))
+    }
+
+    /// Envia 100 bytes e devolve o desfecho de quem envia.
+    async fn desfecho(&self, nome: &str) -> anyhow::Result<enviar::Desfecho> {
+        let origem = self.raiz.join(nome);
+        std::fs::write(&origem, [9u8; 100]).unwrap();
+        enviar::enviar(
+            &Identity::generate("emissor"),
+            &origem,
+            ([127, 0, 0, 1], self.porta).into(),
+            pombo_correio_rede::silencio(),
+            sem_cancelamento(),
+            &Metricas::desligada(),
+            0,
+        )
+        .await
     }
 
     /// Envia pelo caminho de produção e exige que quem envia o dê por enviado:
@@ -471,6 +500,123 @@ async fn segunda_oferta_durante_a_rececao_nao_a_estraga() {
     assert!(!r.eventos.lock().unwrap().iter().any(falhou));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn um_ficheiro_maior_com_o_mesmo_principio_nao_conta_como_igual() {
+    let r = Recetor::novo("principio").await;
+    let d = dados(1000, 31);
+    let maior = [&d[..], b"mais"].concat();
+    std::fs::write(r.pasta().join("foto.jpg"), &maior).unwrap();
+    r.enviar("foto.jpg", &d).await;
+    igual(&r.pasta().join("foto.jpg"), &maior);
+    igual(&r.pasta().join("foto (1).jpg"), &d);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn o_ultimo_progresso_da_o_ficheiro_por_inteiro() {
+    let r = Recetor::novo("progresso").await;
+    let d = dados(3 * BLOCO + 7, 32);
+    r.enviar("f.bin", &d).await;
+    let eventos = r.eventos.lock().unwrap();
+    let ultimo = eventos.iter().rev().find_map(|e| match e {
+        Evento::Progresso { feitos, total, bytes, bytes_por_seg, .. } => {
+            Some((*feitos, *total, *bytes, *bytes_por_seg))
+        }
+        _ => None,
+    });
+    let (feitos, total, bytes, ritmo) = ultimo.expect("sem progresso");
+    assert_eq!((feitos, total, bytes), (4, 4, d.len() as u64));
+    assert!(ritmo.is_finite() && ritmo > 0.0, "débito {ritmo}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn so_um_nome_diferente_do_anterior_e_assinalado() {
+    let r = Recetor::novo("nomes").await;
+    let chave = TransferKey::generate();
+    for (volta, nome) in ["Portátil", "Portátil", "Portátil da Ana"].iter().enumerate() {
+        let eu = Identity::from_secret_bytes([8; 32], [9; 32], *nome);
+        let m = Manifest::from_bytes("f.bin", &dados(10, 40 + volta as u64));
+        let selado = seal_manifest(&chave, &serde_json::to_vec(&m).unwrap());
+        let resposta = r.oferecer(&oferta(&eu, &chave, &r.publica, selado)).await;
+        assert_eq!(resposta.status(), 200);
+    }
+    let anteriores: Vec<(bool, Option<String>)> = r
+        .eventos
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            Evento::Oferta { novo, nome_anterior, .. } => Some((*novo, nome_anterior.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(anteriores, [(true, None), (false, None), (false, Some("Portátil".into()))]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sessao_errada_nao_toca_na_oferta() {
+    let r = Recetor::novo("sessao").await;
+    let d = dados(100, 30);
+    let (alvo, blocos) = r.propor("f.bin", &d).await;
+    let falso = alvo.replace("sessao=", "sessao=00");
+    let mut intruso = r.abrir_put(&falso, blocos[0].len()).await;
+    let mut resposta = [0u8; 12];
+    intruso.read_exact(&mut resposta).await.unwrap();
+    assert_eq!(&resposta, b"HTTP/1.1 423");
+    // A oferta continua de pé para quem a fez.
+    let mut put = r.abrir_put(&alvo, blocos[0].len()).await;
+    put.write_all(&blocos[0]).await.unwrap();
+    assert!(r.espera(|e| matches!(e, Evento::Recebido { .. }), 5).await);
+    igual(&r.pasta().join("f.bin"), &d);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelar_de_quem_recebe_chega_como_cancelamento_e_nao_como_falha() {
+    let r = Recetor::com("cancela", Prazos::default(), true).await;
+    assert_eq!(r.desfecho("f.bin").await.unwrap(), enviar::Desfecho::Cancelado);
+    assert!(r.espera(cancelado, 5).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn porta_fechada_explica_se_em_portugues() {
+    let porta = {
+        let s = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        s.local_addr().unwrap().port()
+    };
+    let mut r = Recetor::novo("fechada").await;
+    r.porta = porta;
+    let erro = r.desfecho("f.bin").await.unwrap_err();
+    assert!(erro.to_string().contains("não consegui falar com o destino"), "{erro}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelar_com_o_destino_encravado_nao_fica_a_espera_do_prazo() {
+    let addr = destino_que_encrava().await;
+    let origem = Path::new(env!("CARGO_TARGET_TMPDIR")).join("falhas-encravado.bin");
+    std::fs::write(&origem, vec![1u8; 64 * BLOCO]).unwrap();
+    let cancelar = sem_cancelamento();
+    let gatilho = cancelar.clone();
+    tokio::spawn(async move {
+        sleep(Duration::from_millis(500)).await;
+        gatilho.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    let eu = Identity::generate("emissor");
+    let fonte = FonteCaminho(origem.clone());
+    let metricas = Metricas::desligada();
+    let envio = enviar::enviar_fonte_com_prazos(
+        &eu,
+        &fonte,
+        addr,
+        pombo_correio_rede::silencio(),
+        cancelar,
+        &metricas,
+        0,
+        Prazos { resposta: Duration::from_secs(1), ..Default::default() },
+    );
+    let desfecho = timeout(Duration::from_secs(10), envio).await;
+    let _ = std::fs::remove_file(&origem);
+    assert_eq!(desfecho.expect("ficou preso").unwrap(), enviar::Desfecho::Cancelado);
+}
+
 /// Envia `tamanho` bytes a `addr` com prazos curtos, e diz o que se viu.
 async fn envio_curto(nome: &str, addr: std::net::SocketAddr, tamanho: usize) -> (bool, Vec<Evento>) {
     let origem = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("falhas-{nome}.bin"));
@@ -542,8 +688,12 @@ async fn destino_que_encrava() -> std::net::SocketAddr {
 async fn destino_que_para_de_ler_ou_de_responder_acaba_em_falhou() {
     // Pequeno: sai tudo e a resposta não vem. Grande: encrava a meio.
     for (nome, tamanho) in [("sem-resposta", 100), ("sem-ler", 64 * BLOCO)] {
+        let inicio = std::time::Instant::now();
         let (acabou, vistos) = envio_curto(nome, destino_que_encrava().await, tamanho).await;
         assert!(acabou, "{nome}: quem envia ficou preso");
+        // Quem envia aguenta o dobro do prazo de quem recebe (aqui 500 ms), para
+        // a explicação do outro lado chegar primeiro.
+        assert!(inicio.elapsed() >= Duration::from_millis(950), "{nome}: desistiu cedo demais");
         assert!(vistos.iter().any(falhou), "{nome}: sem evento de falha");
     }
 }

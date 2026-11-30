@@ -357,6 +357,20 @@ mod tests {
     }
 
     #[test]
+    fn so_a_gama_do_tailscale_e_preterida() {
+        // 100.64.0.0/10, e nada à volta dela.
+        for (ip, penalizado) in [
+            ("100.63.255.255", false),
+            ("100.64.0.0", true),
+            ("100.127.255.255", true),
+            ("100.128.0.0", false),
+            ("192.100.0.1", false),
+        ] {
+            assert_eq!(preferencia(&ip.parse().unwrap()) == 1, penalizado, "{ip}");
+        }
+    }
+
+    #[test]
     fn tailscale_serve_quando_e_o_unico() {
         // Fora de casa, o Tailscale é o único caminho — e aí tem de ser usado.
         let escolhido = escolher_ip(ips(&["100.100.20.30"]).into_iter());

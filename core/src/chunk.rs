@@ -26,12 +26,6 @@ pub const CHUNK_SIZE: usize = 1 << 20;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChunkHash(pub [u8; 32]);
 
-impl ChunkHash {
-    pub fn to_hex(self) -> String {
-        hex::encode(self.0)
-    }
-}
-
 /// Resume um bloco, ligando-o à sua posição.
 ///
 /// O índice entra no resumo de propósito: sem ele, blocos com o mesmo conteúdo
