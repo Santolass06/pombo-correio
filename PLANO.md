@@ -487,7 +487,8 @@ então o S3, o S5 e o S6 voltam a ficar fechados.
 | Linux ↔ Linux, LAN sem Tailscale | **validado** nos dois sentidos; de cá para lá com retoma, cortes de cada lado, parcial estragado, nomes, descoberta e envio pelo nome | `scripts/processos.sh --remoto` |
 | Linux → Android 16 (Wi-Fi) | **validado**: 200 MiB, vazio, nomes, ecrã apagado, app morta a meio, Wi-Fi desligado a meio, retoma | `scripts/android.sh` |
 | Android → Linux | **validado** um envio de 100 MB pelo seletor. Lento (0,46 MB/s), como um envio em bruto sem a app: é a ligação do tablet, causa por apurar | à mão |
-| Windows 11 | **bloqueado**: a firewall do antivírus recusa a entrada, e depois o programa deixou de poder ser gravado. Os testes passam na integração contínua | `scripts/windows.sh` (por correr até ao fim) |
+| Windows 11 (terminal) ↔ Linux, LAN | **validado** nos dois sentidos: descoberta, 600 MiB, nomes que o Windows recusa, vazio, nome repetido, cortes de cada lado, parcial estragado e retoma. O antivírus bloqueia o programa por assinar: foi preciso uma pasta excluída | `scripts/windows.sh` |
+| Windows 11 (janela) | **por validar** | — |
 | macOS | compila e passa os testes na integração contínua; **por validar** no aparelho | — |
 | iPhone | nada antes do S9 | — |
 
@@ -498,7 +499,8 @@ enviadas.** Foto com coordenadas inventadas, escolhida no seletor da app (origem
 o que o Android entrega, por isso a verificação passa. Fere o requisito de byte
 exato. Por provar: a folha de partilha e os outros caminhos do seletor.
 
-Em aberto: a interface da app no Windows.
+Em aberto: a interface da app no Windows; a assinatura digital dos programas de
+Windows, para os antivírus não os bloquearem.
 
 ### Sprints seguintes
 

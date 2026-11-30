@@ -6,9 +6,9 @@
 #   scripts/windows.sh UTILIZADOR@HOST IP_DO_WINDOWS 'la:C:\caminho\pombo.exe'
 #
 # O `pombo.exe` vem do artefacto `pombo-windows` da integração contínua; com
-# `la:` usa-se um que já está no Windows (por exemplo numa pasta que o antivírus
-# deixe correr), e não se copia nem apaga. Os dados vão para uma pasta
-# temporária do Windows, apagada no fim. Variáveis: BINARIO,
+# `la:` usa-se um que já está no Windows (por exemplo numa pasta excluída no
+# antivírus), e não se copia nem apaga. Os dados vão para uma subpasta ao lado
+# do programa (ou de %TEMP%, quando é copiado), apagada no fim. Variáveis: BINARIO,
 # PORTA, MIB. As duas firewalls têm de deixar entrar a PORTA.
 set -u
 
@@ -30,16 +30,18 @@ errado() { echo "  FALHOU: $1"; falhas=$((falhas + 1)); }
 SSH=(-o BatchMode=yes -o ConnectTimeout=20 -o LogLevel=ERROR -o ControlMaster=auto
      -o "ControlPath=$D/ssh" -o ControlPersist=120)
 PASTA='pombo-teste-automatico' # dentro de %TEMP%
-# Onde está o programa, como expressão PowerShell.
+# Onde estão o programa e os dados, como expressões PowerShell.
 if [[ $EXE == la:* ]]; then
   PROGRAMA="'${EXE#la:}'"
+  BASE="(Split-Path '${EXE#la:}')"
 else
   PROGRAMA="(Join-Path \$env:TEMP '$PASTA\\pombo.exe')"
+  BASE='$env:TEMP'
 fi
 # Um comando PowerShell de uma linha, entregue pela entrada.
 ps_() {
   ssh "${SSH[@]}" "$WIN" 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command -' \
-    <<<"\$ProgressPreference='SilentlyContinue'; \$p=\"\$env:TEMP\\$PASTA\"; $1" | tr -d '\r'
+    <<<"\$ProgressPreference='SilentlyContinue'; \$p=Join-Path $BASE '$PASTA'; $1" | tr -d '\r'
 }
 # Só os processos deste teste: reconhecem-se pela pasta de dados.
 parar="Get-CimInstance Win32_Process -Filter \"Name='pombo.exe'\" | Where-Object { \$_.CommandLine -like '*$PASTA*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force }"
@@ -62,7 +64,7 @@ fi
 
 arranca() {
   ssh "${SSH[@]}" -o ControlPath=none "$WIN" \
-    "powershell -NoProfile -NonInteractive -Command \"& $PROGRAMA --dados (Join-Path \$env:TEMP '$PASTA\\r') receber --porta $PORTA\"" >>"$D/r.log" 2>&1 &
+    "powershell -NoProfile -NonInteractive -Command \"& $PROGRAMA --dados (Join-Path $BASE '$PASTA\\r') receber --porta $PORTA\"" >>"$D/r.log" 2>&1 &
   RPID=$!
   for _ in $(seq 60); do curl -sf -m 1 -o /dev/null "http://$IP:$PORTA/identidade" && return; sleep 0.5; done
   errado "não chego a $IP:$PORTA (a app arrancou? há outra firewall, de um antivírus?)"
