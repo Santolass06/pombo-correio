@@ -8,7 +8,8 @@
 #
 # HOST é o nome para o `ssh`; ENDERECO é o IP por onde o emissor lhe chega. O
 # binário local copia-se para lá, por isso as duas máquinas têm de ter a mesma
-# arquitetura. Variáveis: BINARIO, PORTA, MIB (tamanho do ficheiro grande).
+# arquitetura. Variáveis: BINARIO, PORTA, MIB (tamanho do ficheiro grande),
+# SEM_DESCOBERTA=1 (onde não há multicast).
 set -u
 
 REMOTO='' ENDERECO=127.0.0.1
@@ -144,7 +145,7 @@ echo "== códigos de saída"
 "$BINARIO" --dados "$D/e" enviar "$D/grande.bin" "$ENDERECO:1" >/dev/null 2>&1; rc=$?
 [ $rc = 1 ] && certo "porta fechada: 1" || errado "porta fechada: $rc"
 
-if [ -z "$REMOTO" ]; then
+if [ -z "$REMOTO" ] && [ -z "${SEM_DESCOBERTA:-}" ]; then
   echo "== descoberta na rede local e envio por nome"
   NOME=$(cat /etc/hostname)
   head -c 1000000 /dev/urandom >"$D/por-nome.bin"
