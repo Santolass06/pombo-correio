@@ -12,13 +12,19 @@ use std::{
     time::Duration,
 };
 
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::DefaultBodyLimit,
+    routing::{get, post, put},
+};
 use pombo_correio_core::{
     chunk::{CHUNK_SIZE, ChunkHash, Manifest, merkle_root},
     crypto::{Envelope, TransferKey, seal_chunk, seal_manifest},
     identity::{Identity, PublicIdentity},
 };
 use pombo_correio_rede::{
-    Evento, Metricas, Prazos, enviar, receber, sem_cancelamento,
+    Evento, FonteCaminho, Metricas, Prazos, enviar, receber, sem_cancelamento,
     protocolo::{Aceite, Oferta, VERSAO},
 };
 use tokio::{
@@ -455,8 +461,36 @@ async fn segunda_oferta_durante_a_rececao_nao_a_estraga() {
     assert!(!r.eventos.lock().unwrap().iter().any(falhou));
 }
 
+/// Envia `tamanho` bytes a `addr` com prazos curtos, e diz o que se viu.
+async fn envio_curto(nome: &str, addr: std::net::SocketAddr, tamanho: usize) -> (bool, Vec<Evento>) {
+    let origem = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("falhas-{nome}.bin"));
+    std::fs::write(&origem, vec![1u8; tamanho]).unwrap();
+    let vistos: Arc<Mutex<Vec<Evento>>> = Default::default();
+    let guarda = vistos.clone();
+    let eu = Identity::generate("emissor");
+    let fonte = FonteCaminho(origem.clone());
+    let metricas = Metricas::desligada();
+    let envio = enviar::enviar_fonte_com_prazos(
+        &eu,
+        &fonte,
+        addr,
+        Arc::new(move |e| guarda.lock().unwrap().push(e)),
+        sem_cancelamento(),
+        &metricas,
+        0,
+        Prazos {
+            resposta: Duration::from_secs(1),
+            inatividade: Duration::from_millis(500),
+            ..Default::default()
+        },
+    );
+    let acabou = timeout(Duration::from_secs(10), envio).await.is_ok();
+    let _ = std::fs::remove_file(&origem);
+    let vistos = vistos.lock().unwrap().clone();
+    (acabou, vistos)
+}
+
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "defeito: sem tempo-limite no envio"]
 async fn destino_mudo_nao_prende_quem_envia() {
     // Aceita a ligação e nunca responde.
     let escuta = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
@@ -465,20 +499,41 @@ async fn destino_mudo_nao_prende_quem_envia() {
         let _aberta = escuta.accept().await;
         sleep(Duration::from_secs(600)).await;
     });
-    let origem = Path::new(env!("CARGO_TARGET_TMPDIR")).join("falhas-mudo.bin");
-    std::fs::write(&origem, b"x").unwrap();
-    let eu = Identity::generate("emissor");
-    let metricas = Metricas::desligada();
-    let envio = enviar::enviar(
-        &eu,
-        &origem,
-        addr,
-        pombo_correio_rede::silencio(),
-        sem_cancelamento(),
-        &metricas,
-        0,
-    );
-    let acabou = timeout(Duration::from_secs(40), envio).await.is_ok();
-    let _ = std::fs::remove_file(&origem);
+    let (acabou, _) = envio_curto("mudo", addr, 1).await;
     assert!(acabou, "quem envia ficou preso");
+}
+
+/// Um destino que aceita a oferta e depois ignora os blocos.
+async fn destino_que_encrava() -> std::net::SocketAddr {
+    let publica = Identity::generate("encravado").public();
+    let app = Router::new()
+        .route("/identidade", get(move || async move { Json(publica) }))
+        .route(
+            "/transferencia",
+            post(|| async {
+                Json(Aceite { versao: VERSAO, id: "x".into(), tenho: 0, sessao: "s".into() })
+            })
+            .layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/transferencia/{id}/blocos",
+            put(|corpo: Body| async move {
+                sleep(Duration::from_secs(600)).await;
+                drop(corpo);
+            }),
+        );
+    let escuta = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let addr = escuta.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(escuta, app).await });
+    addr
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn destino_que_para_de_ler_ou_de_responder_acaba_em_falhou() {
+    // Pequeno: sai tudo e a resposta não vem. Grande: encrava a meio.
+    for (nome, tamanho) in [("sem-resposta", 100), ("sem-ler", 64 * BLOCO)] {
+        let (acabou, vistos) = envio_curto(nome, destino_que_encrava().await, tamanho).await;
+        assert!(acabou, "{nome}: quem envia ficou preso");
+        assert!(vistos.iter().any(falhou), "{nome}: sem evento de falha");
+    }
 }

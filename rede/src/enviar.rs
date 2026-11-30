@@ -8,10 +8,13 @@ use pombo_correio_core::{
 };
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
-use std::sync::atomic::Ordering::Relaxed;
+use std::{
+    sync::{Arc, Mutex, atomic::Ordering::Relaxed},
+    time::{Duration, Instant},
+};
 
 use crate::{
-    Cancelar, Evento, Ouvinte,
+    Cancelar, Evento, Ouvinte, Prazos,
     protocolo::{Aceite, Oferta, VERSAO},
 };
 
@@ -28,6 +31,41 @@ fn amigavel(e: &reqwest::Error) -> String {
         // cancelar — não há como distinguir por HTTP. A mensagem é neutra e
         // convida a retomar, que é seguro: o parcial ficou do outro lado.
         "a ligação ao destino terminou — podes tentar enviar de novo".into()
+    }
+}
+
+/// Quando é que o envio andou pela última vez.
+struct Pulso {
+    ultimo: Instant,
+    /// Já saiu tudo: o que falta é a resposta.
+    tudo_saiu: bool,
+}
+
+/// Só volta quando se deve desistir do envio: nada anda há demasiado tempo, ou
+/// foi cancelado e o pedido continua preso.
+async fn sem_andamento(
+    pulso: &Mutex<Pulso>,
+    cancelar: &Cancelar,
+    a_enviar: Duration,
+    no_fim: Duration,
+    apos_cancelar: Duration,
+) {
+    let fatia = Duration::from_millis(100).min(a_enviar / 4);
+    let mut cancelado_desde = None;
+    loop {
+        tokio::time::sleep(fatia).await;
+        {
+            let p = pulso.lock().unwrap();
+            let limite = if p.tudo_saiu { no_fim } else { a_enviar };
+            if p.ultimo.elapsed() >= limite {
+                return;
+            }
+        }
+        if cancelar.load(Relaxed)
+            && cancelado_desde.get_or_insert_with(Instant::now).elapsed() >= apos_cancelar
+        {
+            return;
+        }
     }
 }
 
@@ -83,6 +121,22 @@ pub async fn enviar_fonte(
     metricas: &crate::Metricas,
     porta_resposta: u16,
 ) -> Result<()> {
+    let prazos = Prazos::default();
+    enviar_fonte_com_prazos(eu, fonte, destino, ouvinte, cancelar, metricas, porta_resposta, prazos).await
+}
+
+/// Como [`enviar_fonte`], com os prazos escolhidos por quem chama.
+#[allow(clippy::too_many_arguments)]
+pub async fn enviar_fonte_com_prazos(
+    eu: &Identity,
+    fonte: &dyn crate::Fonte,
+    destino: std::net::SocketAddr,
+    ouvinte: Ouvinte,
+    cancelar: Cancelar,
+    metricas: &crate::Metricas,
+    porta_resposta: u16,
+    prazos: Prazos,
+) -> Result<()> {
     // O `Display` de um endereço IPv6 já traz os parênteses retos que o URL
     // exige, por isso não é preciso tratá-lo à parte.
     let base = format!("http://{destino}");
@@ -92,12 +146,17 @@ pub async fn enviar_fonte(
     let aberto = fonte.abrir().context("não consegui abrir o ficheiro a enviar")?;
     let manifesto = Manifest::from_reader(&nome, aberto)?;
 
-    let cliente = reqwest::Client::new();
+    // Sem prazo total: um ficheiro grande demora o que demorar. Os prazos são
+    // por fase.
+    let cliente = reqwest::Client::builder()
+        .connect_timeout(prazos.ligacao)
+        .build()?;
 
     // Quem recebe publica a sua chave pública; é para ela que a chave da
     // transferência vai embrulhada.
     let deles: PublicIdentity = cliente
         .get(format!("{base}/identidade"))
+        .timeout(prazos.resposta)
         .send()
         .await
         .context("não consegui falar com o destino")?
@@ -118,11 +177,14 @@ pub async fn enviar_fonte(
         porta_resposta,
     };
 
+    // Antes de responder, quem recebe verifica o que já tem deste ficheiro.
     let resposta = cliente
         .post(format!("{base}/transferencia"))
+        .timeout(prazos.resposta + prazos.para_disco(manifesto.size))
         .json(&oferta)
         .send()
-        .await?;
+        .await
+        .map_err(|e| anyhow::anyhow!(amigavel(&e)))?;
 
     if !resposta.status().is_success() {
         bail!("recusado: {}", resposta.text().await.unwrap_or_default());
@@ -185,6 +247,9 @@ pub async fn enviar_fonte(
         })
     };
 
+    let pulso = Arc::new(Mutex::new(Pulso { ultimo: Instant::now(), tudo_saiu: false }));
+    let pulso_fluxo = pulso.clone();
+
     let m = manifesto.clone();
     let ouvinte_fluxo = ouvinte.clone();
     let id_fluxo = aceite.id.clone();
@@ -200,6 +265,8 @@ pub async fn enviar_fonte(
         let mut bytes_no_ultimo_evento: u64 = 0;
 
         for indice in aceite.tenho..total {
+            // Só se chega aqui quando a ligação pede mais: é sinal de que anda.
+            pulso_fluxo.lock().unwrap().ultimo = Instant::now();
             // Parar antes de ler o bloco seguinte: o que já saiu fica em disco do
             // outro lado, por isso cancelar não deita fora o trabalho feito.
             if cancelar_fluxo.load(Relaxed) {
@@ -231,16 +298,29 @@ pub async fn enviar_fonte(
                 ouvinte_fluxo(Evento::Progresso { id: id_fluxo.clone(), feitos, total, bytes: movidos, bytes_por_seg });
             }
         }
+        *pulso_fluxo.lock().unwrap() = Pulso { ultimo: Instant::now(), tudo_saiu: true };
     });
 
-    let envio = cliente
+    let pedido = cliente
         .put(format!(
             "{base}/transferencia/{}/blocos?de={}&sessao={}",
             aceite.id, aceite.tenho, aceite.sessao
         ))
         .body(reqwest::Body::wrap_stream(fluxo))
-        .send()
-        .await;
+        .send();
+    let parado = prazos.inatividade * 2;
+    // `None` = desistiu-se; largar o pedido corta a ligação.
+    let envio = tokio::select! {
+        r = pedido => Some(r),
+        _ = sem_andamento(
+            &pulso,
+            &cancelar,
+            parado,
+            // No fim, quem recebe ainda sincroniza e publica o ficheiro.
+            parado + prazos.para_disco(manifesto.size),
+            prazos.resposta,
+        ) => None,
+    };
 
     // O envio acabou (de que maneira for): a vigia já não é precisa. Se cancelou,
     // ela já disparou o aviso; se não, estava só à espera.
@@ -262,6 +342,14 @@ pub async fn enviar_fonte(
     // A partir daqui os erros já não sobem: há um cartão de transferência que
     // precisa de ser fechado, e deixar o erro propagar deixava-o preso para
     // sempre. Reporta-se pelo evento e devolve-se Ok.
+    let Some(envio) = envio else {
+        metricas.registar("envio_falhou", serde_json::json!({ "id": aceite.id, "erro": "sem andamento" }));
+        ouvinte(Evento::Falhou {
+            id: aceite.id,
+            erro: "o destino deixou de responder — podes tentar enviar de novo".into(),
+        });
+        return Ok(());
+    };
     match envio {
         Err(e) => {
             metricas.registar("envio_falhou", serde_json::json!({ "id": aceite.id, "erro": e.to_string() }));

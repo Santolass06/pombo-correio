@@ -24,7 +24,12 @@ use pombo_correio_core::identity::PublicIdentity;
 /// omissão servem a rede de casa; os testes encurtam-nos.
 #[derive(Debug, Clone, Copy)]
 pub struct Prazos {
-    /// Quanto tempo uma receção aguenta sem chegarem bytes.
+    /// Quem envia: quanto espera por uma ligação ao destino.
+    pub ligacao: Duration,
+    /// Quem envia: quanto espera por uma resposta curta do destino.
+    pub resposta: Duration,
+    /// Quanto tempo uma receção aguenta sem chegarem bytes. Quem envia aguenta o
+    /// dobro, para a explicação de quem recebe chegar primeiro.
     pub inatividade: Duration,
     /// Quanto tempo uma oferta aceite espera pelo envio dos blocos.
     pub oferta_pendente: Duration,
@@ -33,9 +38,19 @@ pub struct Prazos {
 impl Default for Prazos {
     fn default() -> Self {
         Self {
+            ligacao: Duration::from_secs(5),
+            resposta: Duration::from_secs(10),
             inatividade: Duration::from_secs(30),
             oferta_pendente: Duration::from_secs(60),
         }
+    }
+}
+
+impl Prazos {
+    /// Folga para o outro lado ler ou sincronizar `bytes` em disco, no pior caso
+    /// razoável (um cartão lento, a 20 MB/s).
+    fn para_disco(&self, bytes: u64) -> Duration {
+        Duration::from_secs(bytes / 20_000_000)
     }
 }
 
