@@ -61,13 +61,18 @@ cargo build --release -p pombo-correio
 ./target/release/pombo identidade
 ```
 
+`enviar` sai com 0 se o ficheiro chegou, 1 se falhou e 2 se foi cancelado.
+
+Os dois lados têm de ter a mesma versão do formato de fio; se não tiverem, a
+recusa diz para atualizar a app mais antiga.
+
 Usa `-p pombo-correio`: sem isso o `--release` arrasta a árvore de dependências
 do Tauri, que é enorme e demora minutos.
 
 ## Testes
 
 ```sh
-cargo test --workspace     # 70 testes e 11 ignorados (defeitos por corrigir)
+cargo test --workspace     # 91 testes
 cargo clippy --workspace --all-targets
 cd ui && npm run check
 ```

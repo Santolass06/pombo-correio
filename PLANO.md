@@ -358,6 +358,9 @@ uma há revisão do diff por um agente.
 
 ### Fase A — Corrigir os defeitos confirmados (reabre S3 e S5)
 
+**Feita a 2026-11-30, em loopback** (D1 a D13). Falta a revisão do diff e, na
+Fase D, prová-la entre máquinas.
+
 D1 a D12 (tabela em «Verificação de 2026-11-30»), um de cada vez, com desenho
 escrito antes nos que têm duas pontas ou timing (regra 8). Inclui um campo de
 versão do protocolo na `Oferta`.
@@ -369,7 +372,7 @@ e o clippy dá zero. Fica «corrigido em loopback».
 
 **Estado de uma receção, por identificador** (num só mapa, trinco síncrono nunca
 detido através de um `await`): *a verificar* → *oferta pendente* (com uma
-**sessão** aleatória) → *a receber* → fora do mapa.
+**sessão** própria de cada oferta) → *a receber* → fora do mapa.
 
 **Oferta (`POST /transferencia`).**
 1. Versão do protocolo diferente → recusa com «atualiza a app». `chunk_size`
@@ -518,9 +521,9 @@ estão aprovadas para avançar já.
 
 - [x] **S1 — Primitivas do núcleo**
 - [x] **S2 — Cifra e identidade em disco**
-- [ ] **S3 — Transferência sobre HTTP** (reaberto: Fase A)
+- [ ] **S3 — Transferência sobre HTTP** (corrigido em loopback; fecha na Fase D)
 - [x] **S4 — Descoberta e dispositivos conhecidos** (o QR passou para o S7 e o S9)
-- [ ] **S5 — Interface e desktop** (Fase A; Windows e tag na Fase D)
+- [ ] **S5 — Interface e desktop** (falhas corrigidas em loopback; Windows e tag na Fase D)
 - [x] **S6 — Android** (por reverificar: Fase D)
 - [ ] S7 a S15 — ver «Rumo»
 
@@ -539,8 +542,9 @@ Tudo o que se segue foi provado em Linux x86-64, **numa só máquina**. O `core`
 | S5 | `svelte-check`; app em release desenha a interface e recebe 40 MB idênticos | Windows; envio a partir da app (exige gesto); tag `sprint-5` |
 | S6 | o teste `partilha_pendente`; as peças existem no código | tudo o que é no aparelho |
 
-**Defeitos confirmados**, cada um com um teste em `rede/tests/falhas.rs`
-(marcado `ignore` até estar corrigido; ainda nenhum foi visto passar):
+**Defeitos confirmados e corrigidos na Fase A** (loopback), cada um com um teste
+em `rede/tests/falhas.rs` ou `cli/tests/e2e.rs`, visto falhar antes e passar
+depois:
 
 | # | Sprint | Defeito | Teste |
 |---|---|---|---|
@@ -555,12 +559,11 @@ Tudo o que se segue foi provado em Linux x86-64, **numa só máquina**. O `core`
 | D9 | S5 | ligação cortada não emite `Falhou` no recetor | `ligacao_cortada_a_meio_emite_falhou` |
 | D10 | S5 | bloco inválido não emite `Falhou` | `bloco_adulterado_emite_falhou` |
 | D11 | S5 | emissor parado deixa o recetor à espera (40 s) | `emissor_parado_liberta_o_recetor` |
+| D12 | S3 | o CLI saía com código 0 quando o envio falhava a meio | `disco_cheio_no_destino_sai_com_codigo_de_erro` |
+| D13 | S3 | ficheiros acima de uns 5 GB eram recusados (413) | `oferta_de_um_ficheiro_de_20_gib_e_aceite` |
 
-Sem teste ainda:
-
-- D12 (S3): o CLI sai com código 0 quando o envio falha a meio.
-- Por desenho, resolve-se no S7: qualquer dispositivo da rede envia ficheiros
-  sem aceitação, e `/cancelar/{id}` não é autenticado.
+Por desenho, resolve-se no S7: qualquer dispositivo da rede envia ficheiros sem
+aceitação, e `/cancelar/{id}` não é autenticado.
 
 ### S1 — Primitivas do núcleo ✅
 
@@ -645,7 +648,7 @@ Selagem de blocos, envelope para o destinatário, identidade persistida.
   sistema sem camadas pelo meio, e deixa de haver acoplamento entre as versões
   da `rand` e da `aead`.
 
-### S3 — Transferência sobre HTTP ⚠️ reaberto (ver «Verificação de 2026-11-30»)
+### S3 — Transferência sobre HTTP ⚠️ corrigido em loopback (ver «Verificação de 2026-11-30»)
 
 `cli/src/protocolo.rs` · `cli/src/receber.rs` · `cli/src/enviar.rs` ·
 `cli/src/progresso.rs` · `cli/src/main.rs` · `cli/tests/e2e.rs`

@@ -32,7 +32,6 @@ cargo build --release -p pombo-correio     # -p, senão arrasta a árvore do Tau
 
 # Testes
 cargo test --workspace                     # inclui o crate da app
-cargo test -p pombo-correio-rede --test falhas -- --ignored   # defeitos por corrigir
 cargo clippy --workspace --all-targets     # tem de dar zero
 cd ui && npm run check
 ```
