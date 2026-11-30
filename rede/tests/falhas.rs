@@ -97,22 +97,29 @@ impl Recetor {
         self.pasta().join(format!("{}.parcial", hex::encode(raiz)))
     }
 
-    /// Envia pelo caminho de produção.
+    /// Envia pelo caminho de produção e exige que quem envia o dê por enviado:
+    /// se o ficheiro depois faltar, foi um falso sucesso.
     async fn enviar(&self, nome: &str, dados: &[u8]) {
         let origem = self.raiz.join("origem");
         std::fs::create_dir_all(&origem).unwrap();
         std::fs::write(origem.join(nome), dados).unwrap();
+        let vistos: Arc<Mutex<Vec<Evento>>> = Default::default();
+        let guarda = vistos.clone();
         enviar::enviar(
             &Identity::generate("emissor"),
             &origem.join(nome),
             ([127, 0, 0, 1], self.porta).into(),
-            pombo_correio_rede::silencio(),
+            Arc::new(move |e| guarda.lock().unwrap().push(e)),
             sem_cancelamento(),
             &Metricas::desligada(),
             0,
         )
         .await
         .unwrap();
+        assert!(
+            vistos.lock().unwrap().iter().any(|e| matches!(e, Evento::Enviado { .. })),
+            "quem envia não deu o ficheiro por enviado"
+        );
         sleep(Duration::from_millis(200)).await;
     }
 
@@ -326,6 +333,10 @@ async fn dois_envios_em_simultaneo_nao_corrompem() {
     let mut a = r.abrir_put(&id, total).await;
     let mut b = r.abrir_put(&id, total).await;
     sleep(Duration::from_millis(200)).await;
+    // Um recetor correto responde logo a um deles; continua-se com o outro.
+    if a.try_read(&mut [0u8; 1]).is_ok() {
+        std::mem::swap(&mut a, &mut b);
+    }
     a.write_all(&blocos[0]).await.unwrap();
     sleep(Duration::from_millis(200)).await;
     // Um recetor correto recusa o segundo e pode fechar-lhe a ligação.

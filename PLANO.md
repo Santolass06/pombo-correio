@@ -184,7 +184,7 @@ mesma interface no desktop e no Android. O Flutter obrigaria a manter duas
 interfaces para o mesmo produto.
 
 ```
-core/     Rust. Protocolo, identidade, cifra, blocos. Compila nativo E wasm32.
+core/     Rust. Protocolo, identidade, cifra, blocos. Compila nativo; wasm32 previsto (S8).
 ui/       TypeScript + Svelte. UMA interface, quatro consumidores:
           Tauri desktop · Tauri Android · PWA iOS · página de download.
 app/      Invólucro Tauri v2: Windows, macOS, Linux x64+arm64, Android.
@@ -347,11 +347,12 @@ Foi criado precisamente para o problema em aberto abaixo.
 ### Verificação de 2026-11-30
 
 O tronco é o `f7860ee` (`origin/main`). O trabalho posterior foi descartado.
-Tudo o que se segue foi provado em Linux x86-64, **numa só máquina**.
+Tudo o que se segue foi provado em Linux x86-64, **numa só máquina**. O `core`
+**não compila** hoje para wasm32 (`getrandom` sem `wasm_js`); fica para o S8.
 
 | Sprint | Reverificado | Por provar ou em falta |
 |---|---|---|
-| S1 | testes do `core` | `core` **não compila** para wasm32 (`getrandom` sem `wasm_js`) |
+| S1 | testes do `core` | — |
 | S2 | testes do `core`; identidade a `0600` | — |
 | S3 | e2e; 400 MB a 329 MB/s em release; `kill -9` do recetor (5×) e do emissor com retoma idêntica; dois envios em simultâneo | defeitos abaixo; ARM64, Windows, LAN e Tailscale não se repetiram |
 | S4 | mDNS e envio por nome na mesma máquina; não se lista a si próprio; aviso só na primeira vez | descoberta entre máquinas; QR |
@@ -365,7 +366,7 @@ Tudo o que se segue foi provado em Linux x86-64, **numa só máquina**.
 |---|---|---|---|
 | D1 | S3 | parcial a meio de um bloco → ficheiro corrompido, sem erro | `parcial_com_meio_bloco_a_mais_chega_igual` |
 | D2 | S3 | parcial completo por renomear → ficheiro corrompido | `parcial_completo_por_renomear_chega_igual` |
-| D3 | S3 | o mesmo, com tamanho múltiplo do bloco → nunca é publicado | `parcial_completo_de_tamanho_exato_e_publicado` |
+| D3 | S3 | o mesmo, com tamanho múltiplo do bloco → dado por enviado, nunca publicado | `parcial_completo_de_tamanho_exato_e_publicado` |
 | D4 | S3 | byte alterado no parcial passa para o ficheiro final | `byte_alterado_no_parcial_nao_chega_ao_ficheiro` |
 | D5 | S3 | mesmo nome substitui o ficheiro anterior | `mesmo_nome_com_outro_conteudo_nao_apaga_o_anterior` |
 | D6 | S3 | dois `PUT` ao mesmo id corrompem o ficheiro | `dois_envios_em_simultaneo_nao_corrompem` |

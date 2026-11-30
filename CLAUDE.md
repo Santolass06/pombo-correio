@@ -10,7 +10,7 @@ sem serviços de terceiros. Android, iOS (PWA), macOS, Windows, Linux x64+arm64.
 ## Estrutura
 
 ```
-core/          Rust puro. Protocolo, identidade, cifra, blocos Merkle. Compila nativo E wasm32.
+core/          Rust puro. Protocolo, identidade, cifra, blocos Merkle. Compila nativo; wasm32 fica para o S8 (hoje falha).
 rede/          Descoberta (mDNS), envio, receção. NÃO escreve no terminal — comunica por Evento.
 cli/           Binário `pombo`. Um ouvinte que imprime os eventos.
 ui/            Tauri v2 + Svelte 5. A app. src-tauri/ é a ponte para a rede.
