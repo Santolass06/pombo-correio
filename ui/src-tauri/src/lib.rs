@@ -108,6 +108,31 @@ async fn endereco_de(app: &tauri::AppHandle, destino: &Vizinho) -> Result<std::n
     .map_err(|e| e.to_string())
 }
 
+/// O que dizer quando o Android vai alterar algum destes ficheiros: sem a
+/// permissão de localização de multimédia, apaga as coordenadas das fotos e dos
+/// vídeos que a app lê.
+///
+/// Compilado em toda a parte para a regra ter teste onde é cómodo corrê-lo.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn alerta_de_localizacao(sem_permissao: bool, nomes: &[String]) -> Option<String> {
+    const MULTIMEDIA: &[&str] = &[
+        "jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "tif", "tiff", "dng", "mp4", "m4v",
+        "mov", "3gp", "mkv", "webm",
+    ];
+    let afetado = nomes.iter().any(|n| {
+        std::path::Path::new(n)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| MULTIMEDIA.iter().any(|m| e.eq_ignore_ascii_case(m)))
+    });
+    (sem_permissao && afetado).then(|| {
+        "O Android vai retirar a localização destas fotos ou vídeos, por isso não chegam \
+         iguais ao original. Para irem completos, permite «Fotos e vídeos» nas definições \
+         da app e envia de novo."
+            .into()
+    })
+}
+
 /// Põe ficheiros a caminho do destino e devolve logo; o resto conta-se por
 /// acontecimentos, para a interface não ficar presa à espera.
 ///
@@ -122,6 +147,18 @@ fn despachar(
     let eu = copiar(&app.state::<Estado>().eu);
     let metricas = app.state::<Estado>().metricas.clone();
     let app = app.clone();
+
+    #[cfg(target_os = "android")]
+    {
+        let sem_permissao = app
+            .path()
+            .app_data_dir()
+            .is_ok_and(|d| d.join("sem-localizacao").exists());
+        let nomes: Vec<String> = fontes.iter().map(|f| f.nome()).collect();
+        if let Some(texto) = alerta_de_localizacao(sem_permissao, &nomes) {
+            let _ = app.emit(CANAL, ParaInterface::Alerta { texto });
+        }
+    }
 
     tauri::async_runtime::spawn(async move {
         for fonte in fontes {
@@ -410,6 +447,11 @@ enum ParaInterface {
 
     #[serde(rename = "falhou")]
     Falhou { id: String, erro: String },
+
+    /// Fica à vista até a pessoa o fechar. Só o Android o emite.
+    #[serde(rename = "alerta")]
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    Alerta { texto: String },
 }
 
 impl From<Evento> for ParaInterface {
@@ -566,6 +608,16 @@ pub fn run() {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn so_se_avisa_quando_o_android_vai_mesmo_alterar_o_ficheiro() {
+        let nomes = |l: &[&str]| l.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        for afetado in ["IMG_1.JPG", "video.mp4", "a.heic"] {
+            assert!(alerta_de_localizacao(true, &nomes(&["nota.pdf", afetado])).is_some(), "{afetado}");
+            assert!(alerta_de_localizacao(false, &nomes(&[afetado])).is_none(), "{afetado}");
+        }
+        assert!(alerta_de_localizacao(true, &nomes(&["nota.pdf", "jpg", "mp4.zip"])).is_none());
+    }
 
     #[test]
     fn partilha_pendente_consome_uma_vez() {

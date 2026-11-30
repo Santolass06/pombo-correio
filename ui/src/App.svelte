@@ -27,6 +27,8 @@
   let aba = $state<"dispositivos" | "transferencias" | "definicoes">("dispositivos");
   let tema = $state<"auto" | "light" | "dark">("auto");
   let aviso = $state("");
+  /** Fica até a pessoa o fechar: os avisos passageiros não lhe passam por cima. */
+  let alerta = $state("");
   /** Ficheiros que outra app partilhou para cá e ainda não têm destino. */
   let partilha = $state<Partilhado[]>([]);
 
@@ -87,6 +89,11 @@
   function trata(e: Evento) {
     if (e.tipo === "a_escutar") {
       escuta = { porta: e.porta, anunciado: e.anunciado };
+      return;
+    }
+
+    if (e.tipo === "alerta") {
+      alerta = e.texto;
       return;
     }
 
@@ -173,6 +180,13 @@
       class="seg-opt btn" role="tab" aria-selected={aba === "definicoes"}
       onclick={() => (aba = "definicoes")}>Definições</button>
   </div>
+
+  {#if alerta}
+    <div class="card elev-sm linha" role="alert" style="margin-bottom: var(--space-4)">
+      <span class="cresce">{alerta}</span>
+      <button class="btn btn-ghost" onclick={() => (alerta = "")}>Fechar</button>
+    </div>
+  {/if}
 
   {#if aviso}
     <div class="card elev-sm linha" style="margin-bottom: var(--space-4)">

@@ -20,7 +20,10 @@ export type Transferencia = {
 };
 
 /** Os acontecimentos que dizem respeito a uma transferência. */
-export type EventoDeTransferencia = Exclude<Evento, { tipo: "a_escutar" } | { tipo: "destino" }>;
+export type EventoDeTransferencia = Exclude<
+  Evento,
+  { tipo: "a_escutar" } | { tipo: "destino" } | { tipo: "alerta" }
+>;
 
 export function aplicar(
   lista: Transferencia[],

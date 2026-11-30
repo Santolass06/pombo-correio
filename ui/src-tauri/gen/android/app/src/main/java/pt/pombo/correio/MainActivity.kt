@@ -1,6 +1,8 @@
 package pt.pombo.correio
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -25,8 +27,15 @@ class MainActivity : TauriActivity() {
     } catch (_: Throwable) {
     }
 
+    anotarLocalizacao()
+
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+
+    // O Android deixa de mostrar o diálogo depois de duas recusas.
+    if (semLocalizacaoDeMedia()) {
+      requestPermissions(arrayOf(Manifest.permission.ACCESS_MEDIA_LOCATION), 1)
+    }
 
     // Arranca o foreground service que mantém a app a receber em segundo plano
     // (sem ele o Android de alguns fabricantes bloqueia as ligações de entrada) e segura o
@@ -36,6 +45,34 @@ class MainActivity : TauriActivity() {
       startForegroundService(servico)
     } else {
       startService(servico)
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    anotarLocalizacao()
+  }
+
+  override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    anotarLocalizacao()
+  }
+
+  private fun semLocalizacaoDeMedia(): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+      checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) != PackageManager.PERMISSION_GRANTED
+
+  /**
+   * Deixa dito em ficheiro se o Android vai apagar a localização das fotos e
+   * vídeos que a app ler, para o Rust avisar antes de os enviar. Sem a
+   * permissão, o ficheiro chega com o mesmo tamanho e outro conteúdo, e nenhuma
+   * verificação nossa dá por isso.
+   */
+  private fun anotarLocalizacao() {
+    try {
+      val marca = java.io.File(applicationInfo.dataDir, "sem-localizacao")
+      if (semLocalizacaoDeMedia()) marca.writeText("") else marca.delete()
+    } catch (_: Throwable) {
     }
   }
 

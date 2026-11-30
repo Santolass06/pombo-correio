@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Sem ela o Android apaga as coordenadas das fotos e vídeos que se leem,
+         e o ficheiro deixa de chegar byte a byte. -->
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Necessária para o mDNS: sem MulticastLock, o Android filtra os pacotes
          multicast e a descoberta não vê nem é vista na rede local. -->
@@ -15,13 +18,13 @@
 
     <application
         android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
+        android:label="${rotulo}"
         android:theme="@style/Theme.pombo_correio_app"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:launchMode="singleTask"
-            android:label="@string/main_activity_title"
+            android:label="${rotulo}"
             android:name=".MainActivity"
             android:exported="true">
             <intent-filter>

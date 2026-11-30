@@ -31,6 +31,7 @@ android {
         // e o conteúdo já vai cifrado ponta-a-ponta na nossa camada. Também no
         // release — senão as transferências parariam na versão final.
         manifestPlaceholders["usesCleartextTraffic"] = "true"
+        manifestPlaceholders["rotulo"] = "@string/app_name"
         applicationId = "pt.pombo.correio"
         minSdk = 24
         targetSdk = 36
@@ -69,6 +70,8 @@ android {
             System.getenv("POMBO_SUFIXO")?.let {
                 applicationIdSuffix = it
                 isDebuggable = true
+                // Para se distinguir da instalada na folha de partilha.
+                manifestPlaceholders["rotulo"] = "Pombo (teste)"
             }
             isMinifyEnabled = true
             proguardFiles(

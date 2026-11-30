@@ -41,7 +41,8 @@ export type Evento =
   | { tipo: "recebido"; id: string; caminho: string }
   | { tipo: "enviado"; id: string }
   | { tipo: "cancelado"; id: string }
-  | { tipo: "falhou"; id: string; erro: string };
+  | { tipo: "falhou"; id: string; erro: string }
+  | { tipo: "alerta"; texto: string };
 
 export const identidade = () => invoke<Eu>("identidade");
 export const dispositivos = () => invoke<Vizinho[]>("dispositivos");
