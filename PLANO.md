@@ -480,7 +480,7 @@ Selagem de blocos, envelope para o destinatário, identidade persistida.
   sistema sem camadas pelo meio, e deixa de haver acoplamento entre as versões
   da `rand` e da `aead`.
 
-### S3 — Transferência sobre HTTP ✅
+### S3 — Transferência sobre HTTP ⚠️ reaberto (ver «Verificação de 2026-11-30»)
 
 `cli/src/protocolo.rs` · `cli/src/receber.rs` · `cli/src/enviar.rs` ·
 `cli/src/progresso.rs` · `cli/src/main.rs` · `cli/tests/e2e.rs`
