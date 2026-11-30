@@ -17,7 +17,8 @@ O alojamento é em servidores próprios e modestos, x86-64 ou ARM64.
 ### Requisitos
 
 - Todas as plataformas acima, incluindo Linux ARM64.
-- Simples ao ponto de alguém sem conhecimentos técnicos conseguir usá-lo.
+- Pensada para uma **pessoa comum**, com um **modo fácil e de acessibilidade**
+  pensado para quem não se entende com tecnologia: alguém sem conhecimentos técnicos consegue usá-lo.
 - Transferência **byte-exata**. Sem transcodificação, nunca.
 - Vários caminhos independentes, com degradação automática.
 - **Funcionar normalmente sem Tailscale**, em casa e fora dela.
@@ -106,6 +107,10 @@ com a fundamentação e o histórico.
 
 12. **Uma coisa de cada vez**, completa (núcleo, interface, CLI, teste,
     documentação, validação) antes da seguinte.
+
+13. **Ecrãs novos nascem prontos para o S16:** estilos e componentes comuns,
+    elementos com nome para o leitor de ecrã, utilizáveis por teclado, letra que
+    aceita ser aumentada.
 
 ---
 
@@ -491,6 +496,7 @@ Numeração nova. Os números S6.1 e S9 a S14 do trabalho descartado, e os do ra
 | S13 | Apoio à distância | S14 (K1, K2, K6) | S7, S8 |
 | S14 | Ecrã partilhado e voz | S13 | S7, S8 |
 | S15 | Extras opcionais | S14 (K3, K4, K5) | S8 |
+| S16 | Aspeto final: visual e animações | novo | todos os anteriores que se façam |
 
 A correção de falhas do antigo S6.1 passou para a Fase A.
 
@@ -530,7 +536,7 @@ estão aprovadas para avançar já.
 - [x] **S4 — Descoberta e dispositivos conhecidos** (o QR passou para o S7 e o S9)
 - [ ] **S5 — Interface e desktop** (falhas corrigidas em loopback; Windows e tag na Fase D)
 - [x] **S6 — Android** (por reverificar: Fase D)
-- [ ] S7 a S15 — ver «Rumo»
+- [ ] S7 a S16 — ver «Rumo»
 
 ### Verificação de 2026-11-30
 
@@ -1305,9 +1311,10 @@ sensível (palavras-passe) nunca sai; também pelo relay.
 
 ### S12 — Família: simplicidade e atualizações
 
-Modo simples · retentativa automática · pasta por aparelho · diagnóstico ·
-versões e **atualização da app** em cada plataforma. Critério: quem nunca a usou envia
-uma foto sem instruções faladas.
+**Modo fácil e de acessibilidade**, para quem não se entende com tecnologia, à parte do modo normal ·
+retentativa automática · pasta por aparelho · diagnóstico · versões e
+**atualização da app** em cada plataforma. Critério: quem nunca a usou envia uma foto
+sem instruções faladas.
 
 ### S13 — Apoio à distância
 
@@ -1326,6 +1333,13 @@ visto e botão para parar sempre à mão. Controlar o aparelho do outro é decis
 
 Pedir um ficheiro a outro aparelho · notificações do telemóvel no PC · cópia de
 segurança de fotos.
+
+### S16 — Aspeto final: visual e animações
+
+A interface funciona mas não é bonita. Redesenho visual e animações (respeitando
+«reduzir movimento») nos dois modos, em todas as plataformas, com revisão de
+acessibilidade. Fica para o fim, quando existirem os ecrãs todos; as mudanças são
+sobretudo estéticas. Escolhe-se o visual em maquetes, na sessão de detalhe.
 
 ---
 
