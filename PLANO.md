@@ -412,6 +412,9 @@ do recetor, para a resposta dele chegar primeiro) e, depois do último, espera u
 prazo proporcional ao tamanho. O envio devolve o **desfecho**; o CLI sai com 1 na
 falha e 2 no cancelamento (D12).
 
+Num corte silencioso, a biblioteca HTTP desiste por si ao fim de 30 s sem a
+rede confirmar nada, por isso quem envia pode acabar antes do seu prazo.
+
 **O que cada lado observa:**
 
 | Situação | Quem envia | Quem recebe |

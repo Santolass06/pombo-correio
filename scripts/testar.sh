@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Todas as verificações desta máquina, com um comando.
 #
-#   scripts/testar.sh              # testes, clippy, interface e processos reais
-#   scripts/testar.sh --rapido     # sem os processos reais
+#   scripts/testar.sh              # testes, clippy, interface, processos reais e
+#                                  # rede simulada (esta onde o sistema deixar)
+#   scripts/testar.sh --rapido     # sem os processos reais nem a rede
 #   scripts/testar.sh --mutacao    # só a mutação (demora; precisa de cargo-mutants)
 #   scripts/testar.sh --fuzz [s]   # só o fuzz, s segundos por alvo (precisa de
 #                                  # cargo-fuzz e do Rust nightly)
@@ -46,6 +47,13 @@ if [ "${1:-}" != --rapido ]; then
   passo "processos reais"
   cargo build --release -p pombo-correio
   scripts/processos.sh
+
+  passo "rede simulada: atraso, perdas e cortes"
+  if unshare -rn true 2>/dev/null; then
+    scripts/rede-simulada.sh
+  else
+    echo "  SALTADO: este sistema não deixa criar espaços de rede sem privilégios"
+  fi
 fi
 
 passo "tudo certo"
