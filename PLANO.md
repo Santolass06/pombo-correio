@@ -459,6 +459,8 @@ e as contas necessárias. Repor o que falta para compilar (SDK Android, JDK 17) 
 criar a **chave de assinatura de release**, guardada fora do repositório e com
 cópia.
 
+O inventário fica fora do repositório.
+
 ### Fase D — Validação entre dispositivos e sistemas
 
 Matriz com o que já existe (enviar, receber, retomar, cortar a rede, descobrir),

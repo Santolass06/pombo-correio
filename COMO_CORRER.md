@@ -72,10 +72,34 @@ do Tauri, que é enorme e demora minutos.
 ## Testes
 
 ```sh
-cargo test --workspace     # 91 testes
-cargo clippy --workspace --all-targets
-cd ui && npm run check
+scripts/testar.sh            # tudo o que se prova nesta máquina
+scripts/testar.sh --rapido   # sem processos reais nem rede simulada
+scripts/testar.sh --mutacao  # demora; precisa de cargo-mutants
+scripts/testar.sh --fuzz 120 # precisa de cargo-fuzz e do Rust nightly
 ```
+
+| O quê | Onde |
+|---|---|
+| unidade e integração em Rust, incluindo falhas a meio | `cargo test --workspace` |
+| compatibilidade com o que já foi escrito e enviado | `rede/tests/compatibilidade.rs` |
+| propriedades para qualquer entrada | `core/tests/propriedades.rs` |
+| lógica da interface | `cd ui && npm test` |
+| processos reais, `kill -9`, retoma | `scripts/processos.sh` (ou `--remoto HOST IP`) |
+| atraso, perdas e cortes silenciosos (só Linux, simulados) | `scripts/rede-simulada.sh` |
+| fuzz do que chega da rede | `rede/fuzz/` |
+| Linux x64 e ARM64, Windows, macOS, compilação Android | `.github/workflows/testes.yml` |
+
+## Android
+
+```sh
+scripts/preparar-android.sh  # uma vez, num terminal: aceitas as licenças da Google
+scripts/apk.sh               # APK de release para ARM64, assinado
+```
+
+A chave de assinatura está em `~/.config/pombo-correio/` (`assinatura.jks` e
+`assinatura.properties`). **Guarda uma cópia das duas fora deste computador:** sem
+elas, uma versão nova não atualiza a instalada, e é preciso desinstalar (a
+identidade do aparelho perde-se).
 
 ## Métricas de diagnóstico
 
