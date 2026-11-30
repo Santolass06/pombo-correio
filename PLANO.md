@@ -480,6 +480,20 @@ a desinstalar, e a identidade perde-se).
 **Fecha quando:** cada célula está «validada» ou «impossível hoje, porquê». Só
 então o S3, o S5 e o S6 voltam a ficar fechados.
 
+#### Resultados a 2026-11-30
+
+| Par | Estado | Script |
+|---|---|---|
+| Linux ↔ Linux, LAN sem Tailscale | **validado** nos dois sentidos; de cá para lá com retoma, cortes de cada lado, parcial estragado, nomes, descoberta e envio pelo nome | `scripts/processos.sh --remoto` |
+| Linux → Android 16 (Wi-Fi) | **validado**: 200 MiB, vazio, nomes, ecrã apagado, app morta a meio, Wi-Fi desligado a meio, retoma | `scripts/android.sh` |
+| Android → Linux | **validado** um envio de 100 MB pelo seletor. Lento (0,46 MB/s), como um envio em bruto sem a app: é a ligação do tablet, causa por apurar | à mão |
+| Windows 11 | **bloqueado**: a firewall do antivírus recusa a entrada, e depois o programa deixou de poder ser gravado. Os testes passam na integração contínua | `scripts/windows.sh` (por correr até ao fim) |
+| macOS | compila e passa os testes na integração contínua; **por validar** no aparelho | — |
+| iPhone | nada antes do S9 | — |
+
+Em aberto: se o Android apaga a localização das fotos enviadas (o requisito de
+byte exato); a interface da app no Windows.
+
 ### Sprints seguintes
 
 Numeração nova. Os números S6.1 e S9 a S14 do trabalho descartado, e os do ramo
