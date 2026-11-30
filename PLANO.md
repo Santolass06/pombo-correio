@@ -34,7 +34,7 @@ O alojamento é em servidores próprios e modestos, x86-64 ou ARM64.
 
 | Questão | Decisão |
 |---|---|
-| Conta Apple Developer | **Por reabrir ou confirmar** (ver «Limites por plataforma»). Até lá: não, o iOS usa a app web. |
+| Conta Apple Developer | **Não** . O iOS continua plataforma-alvo, pela app web. |
 | Stack | Rust + Tauri v2 + interface web. Ver justificação abaixo. |
 | Exposição | Relay de casa acessível pela internet (domínio e TLS). Tailscale só como ferramenta de administração. |
 | Plataformas | Uma funcionalidade só fecha em **todas** as plataformas-alvo, ou com a impossibilidade escrita para cada uma. |
@@ -365,6 +365,71 @@ versão do protocolo na `Oferta`.
 **Fecha quando:** nenhum teste de `falhas.rs` está em `ignore`, o D12 tem teste
 e o clippy dá zero. Fica «corrigido em loopback».
 
+#### Desenho da Fase A (escrito antes do código)
+
+**Estado de uma receção, por identificador** (num só mapa, trinco síncrono nunca
+detido através de um `await`): *a verificar* → *oferta pendente* (com uma
+**sessão** aleatória) → *a receber* → fora do mapa.
+
+**Oferta (`POST /transferencia`).**
+1. Versão do protocolo diferente → recusa com «atualiza a app». `chunk_size`
+   diferente de 1 MiB → manifesto recusado (senão o remetente dita a memória que
+   o recetor gasta).
+2. Já *a verificar* ou *a receber* → **423** «ocupado», sem eventos nem tocar no
+   parcial. Uma oferta *pendente* é substituída: ganha a mais recente.
+3. Verifica o parcial bloco a bloco contra o manifesto e **trunca no primeiro
+   bloco incompleto ou errado** (D1, D2, D4).
+4. Se estão todos (inclui o ficheiro vazio), publica já e responde
+   `tenho = total` (D3, D7). Senão responde `tenho` e a sessão.
+
+**Publicar.** Um de cada vez: sincroniza o parcial; escolhe `nome`, `nome (1)`,
+…; se um candidato já tem o mesmo conteúdo, fica esse e apaga-se o parcial; senão
+cria-se em exclusivo e renomeia-se por cima (D5). Não se usam ligações diretas
+(*hard links*): o Android não as permite.
+
+**Blocos (`PUT …/blocos?de=N&sessao=S`).** Sessão desconhecida ou outra receção
+ativa → **423** sem eventos (D6). A receção corre numa tarefa própria, que não
+morre com o pedido, e tem **uma só saída**: qualquer erro limpa o estado e emite
+`Falhou`; cancelamento emite `Cancelado` (D9, D10). Sem bytes durante o prazo de
+inatividade → falha (D11). Uma oferta pendente sem `PUT` expira com `Falhou`; um
+cancelamento sobre uma pendente fecha-a logo.
+
+**Quem detém a reserva é a tarefa que faz o trabalho**, não o pedido: a
+verificação (bloqueante) e a receção correm em tarefas próprias que levam consigo
+a reserva e a largam quando acabam. Se o pedido for largado a meio, ninguém começa
+um segundo trabalho sobre o mesmo parcial.
+
+Todos os prazos vêm de uma `Prazos` entregue a quem serve e a quem envia, para os
+testes os encurtarem.
+
+**Quem envia.** Prazo de ligação; prazo curto no `/identidade` (D8); prazo da
+oferta proporcional ao tamanho (o recetor pode estar a verificar gigabytes); no
+`PUT`, desiste se nenhum bloco sair durante o prazo de inatividade (maior que o
+do recetor, para a resposta dele chegar primeiro) e, depois do último, espera um
+prazo proporcional ao tamanho. O envio devolve o **desfecho**; o CLI sai com 1 na
+falha e 2 no cancelamento (D12).
+
+**O que cada lado observa:**
+
+| Situação | Quem envia | Quem recebe |
+|---|---|---|
+| normal | oferta → progresso → enviado | oferta → progresso → recebido |
+| já lá está tudo | oferta → enviado | oferta → recebido |
+| ocupado (423) | erro «já está a ser recebido» | nada |
+| corte, bloco errado, disco cheio | falhou | falhou, parcial guardado |
+| emissor calado | (parado) | falhou ao fim do prazo |
+| recetor calado | falhou ao fim do prazo | — |
+
+**Pré-mortem.** *Se a ligação morre agora:* durante a verificação, ela acaba na
+mesma, a reserva só então se larga (até lá, repetir dá 423) e fica uma oferta
+pendente que a repetição substitui ou que expira; entre a resposta e o `PUT`, a pendente
+expira; durante o `PUT`, os dois mostram falha e o parcial retoma; depois do
+último bloco e antes da resposta, o recetor tem o ficheiro, o emissor mostra
+falha, e repetir encontra o mesmo conteúdo sem o duplicar.
+
+**Compatibilidade.** Muda o formato de fio (versão e sessão). Não fala com
+nenhuma app anterior, e di-lo com uma mensagem em vez de falhar a meio.
+
 ### Fase B — Camada de testes
 
 1. Falhas injetadas: juntar disco cheio e parcial de outro ficheiro.
@@ -439,13 +504,15 @@ sprint respetivo, antes de prometer.
 Uma app nativa para iOS (conta Apple, 99 €/ano) permite partilhar o ecrã e
 trabalhar melhor em rede, mas não elimina todas as restrições em segundo plano.
 
-### Em aberto
+### Decidido a 2026-11-30 (segunda ronda)
 
-1. Que aparelhos há a servir, e reabre-se a conta Apple?
-2. Onde corre o relay: há um aparelho sempre ligado em casa, ou um servidor
-   alugado (esconde o IP de casa, tem custo)?
-3. Que quer dizer «comandos remotos» na prática: que ações?
-4. Quem mais é administrador, e onde fica a cópia da chave?
+1. **Sem conta Apple.**
+2. **O relay corre num servidor próprio.**
+3. **Comandos remotos:** detalham-se no S13.
+4. **Administrador:** no computador do dono do projeto.
+
+**Antes de cada sprint há uma sessão de detalhe com o dono do projeto.** As fases A a D
+estão aprovadas para avançar já.
 
 ## Sprints
 
