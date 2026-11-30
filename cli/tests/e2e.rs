@@ -131,3 +131,28 @@ fn reenviar_o_mesmo_ficheiro_nao_o_duplica() {
         b"conteudo pequeno"
     );
 }
+
+/// Só em Linux: usa `/dev/full` para o recetor ficar sem espaço a meio.
+#[cfg(target_os = "linux")]
+#[test]
+fn disco_cheio_no_destino_sai_com_codigo_de_erro() {
+    use pombo_correio_core::chunk::{CHUNK_SIZE, Manifest};
+
+    let emissor = Temp::novo("emissor3");
+    let recetor = Temp::novo("recetor3");
+    let conteudo = vec![5u8; 3 * CHUNK_SIZE];
+    let origem = emissor.join("a.bin");
+    std::fs::write(&origem, &conteudo).unwrap();
+
+    let (_guarda, porta) = arrancar_recetor(&recetor.0);
+    // O parcial que o recetor vai usar passa a ser um disco sem espaço.
+    let raiz = Manifest::from_bytes("a.bin", &conteudo).root;
+    let nome: String = raiz.iter().map(|b| format!("{b:02x}")).collect();
+    std::os::unix::fs::symlink("/dev/full", recetor.join(&format!("recebidos/{nome}.parcial")))
+        .unwrap();
+
+    let saida = enviar(&emissor.0, &origem, porta);
+    let texto = String::from_utf8_lossy(&saida.stdout);
+    assert!(texto.contains("Falhou"), "não chegou a falhar a meio: {texto}");
+    assert_eq!(saida.status.code(), Some(1), "um script daria o envio por bom");
+}

@@ -1,8 +1,8 @@
 //! Falhas a meio de uma receção.
 //!
-//! Cada teste afirma o comportamento **correto**. Os marcados com `ignore` são
-//! defeitos por corrigir: falham de propósito e correm-se com
-//! `cargo test -p pombo-correio-rede --test falhas -- --ignored`.
+//! Cada teste afirma o comportamento correto perante algo que corre mal: um
+//! parcial estragado, uma ligação que cai, um lado que se cala, duas ligações
+//! para o mesmo ficheiro.
 //!
 //! Tudo em loopback.
 
@@ -272,7 +272,7 @@ async fn oferta_de_outra_versao_e_recusada_sem_criar_cartao() {
     assert!(!eventos.iter().any(|e| matches!(e, Evento::Oferta { .. })));
 }
 
-// --- Defeitos confirmados ---------------------------------------------------
+// --- Falhas -----------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread")]
 async fn parcial_com_meio_bloco_a_mais_chega_igual() {

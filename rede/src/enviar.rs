@@ -34,6 +34,18 @@ fn amigavel(e: &reqwest::Error) -> String {
     }
 }
 
+/// Como acabou uma transferência que chegou a ser proposta. Os erros anteriores
+/// à proposta (ligar, abrir o ficheiro, ser recusado) vêm como `Err`.
+///
+/// Quem tem interface fica a saber pelos eventos; isto é para quem precisa de
+/// um resultado, como o código de saída do terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Desfecho {
+    Enviado,
+    Cancelado,
+    Falhou,
+}
+
 /// Quando é que o envio andou pela última vez.
 struct Pulso {
     ultimo: Instant,
@@ -105,7 +117,7 @@ pub async fn enviar(
     cancelar: Cancelar,
     metricas: &crate::Metricas,
     porta_resposta: u16,
-) -> Result<()> {
+) -> Result<Desfecho> {
     let fonte = crate::FonteCaminho(ficheiro.to_owned());
     enviar_fonte(eu, &fonte, destino, ouvinte, cancelar, metricas, porta_resposta).await
 }
@@ -120,7 +132,7 @@ pub async fn enviar_fonte(
     cancelar: Cancelar,
     metricas: &crate::Metricas,
     porta_resposta: u16,
-) -> Result<()> {
+) -> Result<Desfecho> {
     let prazos = Prazos::default();
     enviar_fonte_com_prazos(eu, fonte, destino, ouvinte, cancelar, metricas, porta_resposta, prazos).await
 }
@@ -136,7 +148,7 @@ pub async fn enviar_fonte_com_prazos(
     metricas: &crate::Metricas,
     porta_resposta: u16,
     prazos: Prazos,
-) -> Result<()> {
+) -> Result<Desfecho> {
     // O `Display` de um endereço IPv6 já traz os parênteses retos que o URL
     // exige, por isso não é preciso tratá-lo à parte.
     let base = format!("http://{destino}");
@@ -208,7 +220,7 @@ pub async fn enviar_fonte_com_prazos(
 
     if aceite.tenho >= total {
         ouvinte(Evento::Enviado { id: aceite.id.clone() });
-        return Ok(());
+        return Ok(Desfecho::Enviado);
     }
 
     metricas.registar(
@@ -333,7 +345,7 @@ pub async fn enviar_fonte_com_prazos(
         metricas.registar("envio_cancelado", serde_json::json!({ "id": aceite.id }));
         // O aviso a quem recebe foi dado pela vigia, no instante do cancelamento.
         ouvinte(Evento::Cancelado { id: aceite.id });
-        return Ok(());
+        return Ok(Desfecho::Cancelado);
     }
 
     let s = comeco.elapsed().as_secs_f64();
@@ -341,37 +353,39 @@ pub async fn enviar_fonte_com_prazos(
 
     // A partir daqui os erros já não sobem: há um cartão de transferência que
     // precisa de ser fechado, e deixar o erro propagar deixava-o preso para
-    // sempre. Reporta-se pelo evento e devolve-se Ok.
+    // sempre. Reporta-se pelo evento e pelo desfecho.
+    let falhou = |id: String, erro: String| {
+        ouvinte(Evento::Falhou { id, erro });
+        Ok(Desfecho::Falhou)
+    };
     let Some(envio) = envio else {
         metricas.registar("envio_falhou", serde_json::json!({ "id": aceite.id, "erro": "sem andamento" }));
-        ouvinte(Evento::Falhou {
-            id: aceite.id,
-            erro: "o destino deixou de responder — podes tentar enviar de novo".into(),
-        });
-        return Ok(());
+        return falhou(aceite.id, "o destino deixou de responder — podes tentar enviar de novo".into());
     };
     match envio {
         Err(e) => {
             metricas.registar("envio_falhou", serde_json::json!({ "id": aceite.id, "erro": e.to_string() }));
-            ouvinte(Evento::Falhou { id: aceite.id, erro: amigavel(&e) })
+            falhou(aceite.id, amigavel(&e))
         }
         // 409: foi o outro lado a cancelar. É um cancelamento, não uma falha —
         // os dois lados mostram o mesmo estado.
         Ok(r) if r.status() == reqwest::StatusCode::CONFLICT => {
             metricas.registar("envio_cancelado_pelo_destino", serde_json::json!({ "id": aceite.id }));
-            ouvinte(Evento::Cancelado { id: aceite.id })
+            ouvinte(Evento::Cancelado { id: aceite.id });
+            Ok(Desfecho::Cancelado)
         }
-        Ok(r) if !r.status().is_success() => ouvinte(Evento::Falhou {
-            id: aceite.id,
-            erro: r.text().await.unwrap_or_else(|_| "o destino recusou".into()),
-        }),
+        Ok(r) if !r.status().is_success() => {
+            let erro = r.text().await.unwrap_or_else(|_| "o destino recusou".into());
+            metricas.registar("envio_falhou", serde_json::json!({ "id": aceite.id, "erro": erro }));
+            falhou(aceite.id, erro)
+        }
         Ok(_) => {
             metricas.registar(
                 "envio_fim",
                 serde_json::json!({ "id": aceite.id, "bytes": enviados, "segundos": s, "mb_por_s": enviados as f64 / 1e6 / s.max(1e-9) }),
             );
-            ouvinte(Evento::Enviado { id: aceite.id })
+            ouvinte(Evento::Enviado { id: aceite.id });
+            Ok(Desfecho::Enviado)
         }
     }
-    Ok(())
 }

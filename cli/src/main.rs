@@ -5,7 +5,11 @@ use std::{collections::HashMap, sync::Arc};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use pombo_correio_core::identity::Identity;
-use pombo_correio_rede::{Evento, Metricas, Ouvinte, descoberta, enviar, receber, sem_cancelamento};
+use pombo_correio_rede::{
+    Evento, Metricas, Ouvinte, descoberta, enviar,
+    enviar::Desfecho,
+    receber, sem_cancelamento,
+};
 
 use progresso::Progresso;
 
@@ -202,7 +206,15 @@ async fn main() -> Result<()> {
             let metricas = Metricas::no_diretorio(&dados);
             // Porta 0: o CLI a enviar não corre servidor, por isso quem recebe
             // não o pode avisar de um cancelamento — mas o Ctrl+C basta.
-            enviar::enviar(&eu, &ficheiro, endereco, ouvinte, sem_cancelamento(), &metricas, 0).await
+            let desfecho =
+                enviar::enviar(&eu, &ficheiro, endereco, ouvinte, sem_cancelamento(), &metricas, 0)
+                    .await?;
+            // A mensagem já saiu pelo evento; falta o código, para os scripts.
+            match desfecho {
+                Desfecho::Enviado => Ok(()),
+                Desfecho::Falhou => std::process::exit(1),
+                Desfecho::Cancelado => std::process::exit(2),
+            }
         }
 
         Comando::Dispositivos => {
