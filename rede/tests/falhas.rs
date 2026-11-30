@@ -18,7 +18,7 @@ use pombo_correio_core::{
     identity::{Identity, PublicIdentity},
 };
 use pombo_correio_rede::{
-    Evento, Metricas, enviar, receber, sem_cancelamento,
+    Evento, Metricas, Prazos, enviar, receber, sem_cancelamento,
     protocolo::{Aceite, Oferta, VERSAO},
 };
 use tokio::{
@@ -45,6 +45,10 @@ impl Drop for Recetor {
 
 impl Recetor {
     async fn novo(nome: &str) -> Self {
+        Self::com_prazos(nome, Prazos::default()).await
+    }
+
+    async fn com_prazos(nome: &str, prazos: Prazos) -> Self {
         let raiz = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("falhas-{nome}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&raiz);
@@ -59,7 +63,7 @@ impl Recetor {
             let s = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
             s.local_addr().unwrap().port()
         };
-        tokio::spawn(receber::servir(
+        tokio::spawn(receber::servir_com_prazos(
             eu,
             raiz.join("recebidos"),
             raiz.join("conhecidos.json"),
@@ -67,6 +71,7 @@ impl Recetor {
             Arc::new(move |e| guarda.lock().unwrap().push(e)),
             Default::default(),
             Metricas::desligada(),
+            prazos,
         ));
 
         let r = Self { raiz, porta, publica, eventos };
@@ -132,8 +137,8 @@ impl Recetor {
             .unwrap()
     }
 
-    /// Faz só a oferta e devolve o identificador e os blocos já selados, para o
-    /// teste controlar o `PUT` à mão.
+    /// Faz só a oferta e devolve o caminho do `PUT` e os blocos já selados, para
+    /// o teste o controlar à mão.
     async fn propor(&self, nome: &str, dados: &[u8]) -> (String, Vec<Vec<u8>>) {
         let eu = Identity::generate("emissor");
         let manifesto = Manifest::from_bytes(nome, dados);
@@ -146,15 +151,16 @@ impl Recetor {
             .enumerate()
             .map(|(i, b)| seal_chunk(&chave, i as u32, b))
             .collect();
-        (aceite.id, blocos)
+        let alvo = format!("{}/blocos?de=0&sessao={}", aceite.id, aceite.sessao);
+        (alvo, blocos)
     }
 
     /// Abre um `PUT` cru, com o tamanho anunciado e ainda sem corpo.
-    async fn abrir_put(&self, id: &str, tamanho: usize) -> TcpStream {
+    async fn abrir_put(&self, alvo: &str, tamanho: usize) -> TcpStream {
         let mut s = TcpStream::connect(("127.0.0.1", self.porta)).await.unwrap();
         s.write_all(
             format!(
-                "PUT /transferencia/{id}/blocos?de=0 HTTP/1.1\r\nHost: x\r\n\
+                "PUT /transferencia/{alvo} HTTP/1.1\r\nHost: x\r\n\
                  Content-Length: {tamanho}\r\nConnection: close\r\n\r\n"
             )
             .as_bytes(),
@@ -329,13 +335,12 @@ async fn ficheiro_vazio_chega() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "defeito: ligação cortada não emite evento terminal no recetor"]
 async fn ligacao_cortada_a_meio_emite_falhou() {
     let r = Recetor::novo("corte").await;
     let d = dados(3 * BLOCO, 9);
-    let (id, blocos) = r.propor("f.bin", &d).await;
+    let (alvo, blocos) = r.propor("f.bin", &d).await;
     let total: usize = blocos.iter().map(Vec::len).sum();
-    let mut put = r.abrir_put(&id, total).await;
+    let mut put = r.abrir_put(&alvo, total).await;
     put.write_all(&blocos[0]).await.unwrap();
     // O corte só vale depois de o primeiro bloco estar em disco.
     let parcial = r.parcial("f.bin", &d);
@@ -351,13 +356,12 @@ async fn ligacao_cortada_a_meio_emite_falhou() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "defeito: bloco inválido não emite evento terminal no recetor"]
 async fn bloco_adulterado_emite_falhou() {
     let r = Recetor::novo("adulterado").await;
     let d = dados(BLOCO, 10);
-    let (id, mut blocos) = r.propor("f.bin", &d).await;
+    let (alvo, mut blocos) = r.propor("f.bin", &d).await;
     *blocos[0].last_mut().unwrap() ^= 1;
-    let mut put = r.abrir_put(&id, blocos[0].len()).await;
+    let mut put = r.abrir_put(&alvo, blocos[0].len()).await;
     put.write_all(&blocos[0]).await.unwrap();
     let mut resposta = [0u8; 12];
     put.read_exact(&mut resposta).await.unwrap();
@@ -366,15 +370,14 @@ async fn bloco_adulterado_emite_falhou() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "defeito: dois PUT ao mesmo id intercalam blocos no mesmo parcial"]
 async fn dois_envios_em_simultaneo_nao_corrompem() {
     let r = Recetor::novo("duplo").await;
     let d = dados(3 * BLOCO, 11);
-    let (id, blocos) = r.propor("f.bin", &d).await;
+    let (alvo, blocos) = r.propor("f.bin", &d).await;
     let total: usize = blocos.iter().map(Vec::len).sum();
     // Os dois abrem com o parcial vazio, por isso ambos passam a verificação.
-    let mut a = r.abrir_put(&id, total).await;
-    let mut b = r.abrir_put(&id, total).await;
+    let mut a = r.abrir_put(&alvo, total).await;
+    let mut b = r.abrir_put(&alvo, total).await;
     sleep(Duration::from_millis(200)).await;
     // Um recetor correto responde logo a um deles; continua-se com o outro.
     if a.try_read(&mut [0u8; 1]).is_ok() {
@@ -392,16 +395,66 @@ async fn dois_envios_em_simultaneo_nao_corrompem() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "defeito: sem limite de inatividade no recetor"]
 async fn emissor_parado_liberta_o_recetor() {
-    let r = Recetor::novo("parado").await;
+    let prazos = Prazos { inatividade: Duration::from_secs(1), ..Default::default() };
+    let r = Recetor::com_prazos("parado", prazos).await;
     let d = dados(2 * BLOCO, 12);
-    let (id, blocos) = r.propor("f.bin", &d).await;
-    let mut put = r.abrir_put(&id, blocos.iter().map(Vec::len).sum()).await;
+    let (alvo, blocos) = r.propor("f.bin", &d).await;
+    let mut put = r.abrir_put(&alvo, blocos.iter().map(Vec::len).sum()).await;
     put.write_all(&blocos[0]).await.unwrap();
-    // 40 s: folga sobre os 30 s propostos para o limite de inatividade.
-    assert!(r.espera(falhou, 40).await, "o recetor esperou para sempre");
+    assert!(r.espera(falhou, 5).await, "o recetor esperou para sempre");
     drop(put);
+}
+
+fn cancelado(e: &Evento) -> bool {
+    matches!(e, Evento::Cancelado { .. })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn oferta_sem_blocos_expira() {
+    let prazos = Prazos { oferta_pendente: Duration::from_millis(500), ..Default::default() };
+    let r = Recetor::com_prazos("expira", prazos).await;
+    let (alvo, blocos) = r.propor("f.bin", &dados(100, 13)).await;
+    assert!(r.espera(falhou, 5).await, "o cartão ficaria à espera para sempre");
+    // Chegar tarde já não vale.
+    let mut put = r.abrir_put(&alvo, blocos[0].len()).await;
+    let mut resposta = [0u8; 12];
+    put.read_exact(&mut resposta).await.unwrap();
+    assert_eq!(&resposta, b"HTTP/1.1 400");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelar_uma_oferta_pendente_fecha_o_cartao() {
+    let r = Recetor::novo("pendente").await;
+    let (alvo, _) = r.propor("f.bin", &dados(100, 14)).await;
+    let id = alvo.split('/').next().unwrap();
+    reqwest::Client::new()
+        .post(format!("http://127.0.0.1:{}/cancelar/{id}", r.porta))
+        .send()
+        .await
+        .unwrap();
+    assert!(r.espera(cancelado, 5).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn segunda_oferta_durante_a_rececao_nao_a_estraga() {
+    let r = Recetor::novo("ocupado").await;
+    let d = dados(2 * BLOCO, 15);
+    let (alvo, blocos) = r.propor("f.bin", &d).await;
+    let mut put = r.abrir_put(&alvo, blocos.iter().map(Vec::len).sum()).await;
+    put.write_all(&blocos[0]).await.unwrap();
+    sleep(Duration::from_millis(200)).await;
+
+    let eu = Identity::generate("outro");
+    let chave = TransferKey::generate();
+    let manifesto = serde_json::to_vec(&Manifest::from_bytes("f.bin", &d)).unwrap();
+    let o = oferta(&eu, &chave, &r.publica, seal_manifest(&chave, &manifesto));
+    assert_eq!(r.oferecer(&o).await.status(), 423);
+
+    put.write_all(&blocos[1]).await.unwrap();
+    assert!(r.espera(|e| matches!(e, Evento::Recebido { .. }), 5).await);
+    igual(&r.pasta().join("f.bin"), &d);
+    assert!(!r.eventos.lock().unwrap().iter().any(falhou));
 }
 
 #[tokio::test(flavor = "multi_thread")]

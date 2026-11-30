@@ -49,6 +49,10 @@ pub struct Aceite {
     pub id: String,
     /// Blocos que quem recebe já tem verificados. Zero numa transferência nova.
     pub tenho: u32,
+    /// Distingue esta oferta de outra do mesmo ficheiro; vai no envio dos
+    /// blocos. Vazio quando já não há blocos a enviar.
+    #[serde(default)]
+    pub sessao: String,
 }
 
 /// O `serde` não trata arrays de 64 por omissão; passa por Vec na fronteira.

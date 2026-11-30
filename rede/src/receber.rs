@@ -1,6 +1,10 @@
 //! Lado de quem recebe: servidor HTTP.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result, bail};
 use axum::{
@@ -19,33 +23,141 @@ use pombo_correio_core::{
 use tokio::io::AsyncWriteExt;
 
 use crate::{
-    Cancelaveis, Evento, Metricas, Ouvinte,
+    Cancelaveis, Evento, Metricas, Ouvinte, Prazos,
     conhecidos::Conhecidos,
     metricas::{Fases, cronometrar},
     protocolo::{Aceite, LIMITE_DA_OFERTA, Oferta, VERSAO},
 };
 
-struct EmCurso {
+/// Em que ponto está uma receção. Há no máximo uma por identificador.
+enum Fase {
+    /// A oferta chegou e está a ser preparada.
+    AVerificar,
+    /// Aceite, à espera dos blocos.
+    Pendente(Box<Proposta>),
+    /// Há um `PUT` a escrever no parcial.
+    AReceber,
+}
+
+struct Proposta {
+    /// Ver [`Aceite::sessao`].
+    sessao: String,
     manifesto: Manifest,
     chave: TransferKey,
     /// Porta do servidor de quem envia, anunciada na oferta. Zero = sem
     /// servidor, não avisar de cancelamentos.
     porta_resposta: u16,
-    /// Sinal de cancelamento desta transferência. Criado **aqui**, quando a
-    /// oferta é aceite — não quando o PUT começa. Senão há uma janela entre os
-    /// dois em que um aviso /cancelar chega e não encontra token, e o
-    /// cancelamento perde-se (era o bug do emissor cancelar cedo).
+    /// Sinal de cancelamento desta transferência. Criado quando a oferta é
+    /// aceite — não quando o PUT começa. Senão há uma janela entre os dois em
+    /// que um aviso /cancelar chega e não encontra token, e o cancelamento
+    /// perde-se (era o bug do emissor cancelar cedo).
     cancelar: crate::Cancelar,
 }
 
 struct Estado {
     eu: Identity,
     destino: std::path::PathBuf,
-    em_curso: tokio::sync::Mutex<HashMap<String, EmCurso>>,
+    /// Trinco síncrono, nunca detido através de um `await`.
+    em_curso: Mutex<HashMap<String, Fase>>,
     conhecidos: tokio::sync::Mutex<Conhecidos>,
     cancelaveis: Cancelaveis,
     metricas: Metricas,
     ouvinte: Ouvinte,
+    prazos: Prazos,
+}
+
+/// A posse de um identificador. Só quem a tem mexe no parcial, e ao ser largada
+/// — por que caminho for — o identificador fica livre.
+///
+/// Pertence à **tarefa** que faz o trabalho, não ao pedido HTTP: se o pedido for
+/// largado a meio, ninguém começa um segundo trabalho sobre o mesmo parcial.
+struct Reserva {
+    estado: Arc<Estado>,
+    id: String,
+    entregue: bool,
+}
+
+impl Reserva {
+    /// `None` se alguém está a trabalhar neste identificador. Uma oferta ainda
+    /// pendente é substituída: ganha a mais recente.
+    fn para_oferta(estado: &Arc<Estado>, id: &str) -> Option<Self> {
+        let mut mapa = estado.em_curso.lock().unwrap();
+        if matches!(mapa.get(id), Some(Fase::AVerificar | Fase::AReceber)) {
+            return None;
+        }
+        mapa.insert(id.to_string(), Fase::AVerificar);
+        Some(Self { estado: estado.clone(), id: id.to_string(), entregue: false })
+    }
+
+    /// Toma a oferta pendente desta sessão, para receber os blocos.
+    fn para_blocos(
+        estado: &Arc<Estado>,
+        id: &str,
+        sessao: &str,
+    ) -> Result<(Self, Box<Proposta>), (StatusCode, String)> {
+        let ocupado = || (StatusCode::LOCKED, OCUPADO.to_string());
+        let mut mapa = estado.em_curso.lock().unwrap();
+        match mapa.remove(id) {
+            Some(Fase::Pendente(p)) if p.sessao == sessao => {
+                mapa.insert(id.to_string(), Fase::AReceber);
+                let reserva = Self { estado: estado.clone(), id: id.to_string(), entregue: false };
+                Ok((reserva, p))
+            }
+            Some(outra) => {
+                mapa.insert(id.to_string(), outra);
+                Err(ocupado())
+            }
+            None => Err((StatusCode::BAD_REQUEST, "transferência desconhecida".into())),
+        }
+    }
+
+    /// Deixa a oferta à espera dos blocos, e dá-lhe um prazo.
+    fn pendente(mut self, proposta: Proposta) {
+        let (estado, id, sessao) = (self.estado.clone(), self.id.clone(), proposta.sessao.clone());
+        estado
+            .em_curso
+            .lock()
+            .unwrap()
+            .insert(id.clone(), Fase::Pendente(Box::new(proposta)));
+        self.entregue = true;
+        tokio::spawn(async move {
+            tokio::time::sleep(estado.prazos.oferta_pendente).await;
+            fechar_pendente(&estado, &id, Some(&sessao));
+        });
+    }
+}
+
+impl Drop for Reserva {
+    fn drop(&mut self) {
+        if !self.entregue {
+            self.estado.em_curso.lock().unwrap().remove(&self.id);
+            self.estado.cancelaveis.lock().unwrap().remove(&self.id);
+        }
+    }
+}
+
+const OCUPADO: &str = "este ficheiro já está a ser recebido noutra ligação — tenta daqui a pouco";
+
+/// Fecha uma oferta que não vai ser seguida de blocos, para o cartão não ficar
+/// à espera para sempre. Com `sessao`, só fecha essa.
+fn fechar_pendente(estado: &Estado, id: &str, sessao: Option<&str>) {
+    let cancelado = {
+        let mut mapa = estado.em_curso.lock().unwrap();
+        let Some(Fase::Pendente(p)) = mapa.get(id) else { return };
+        if sessao.is_some_and(|s| s != p.sessao) {
+            return;
+        }
+        let cancelado = p.cancelar.load(std::sync::atomic::Ordering::Relaxed);
+        mapa.remove(id);
+        cancelado
+    };
+    estado.cancelaveis.lock().unwrap().remove(id);
+    let id = id.to_string();
+    (estado.ouvinte)(if cancelado {
+        Evento::Cancelado { id }
+    } else {
+        Evento::Falhou { id, erro: "quem enviava não chegou a mandar o ficheiro".into() }
+    });
 }
 
 /// Reduz o nome recebido ao seu último componente.
@@ -170,6 +282,7 @@ async fn propor(
         .map_err(|e| erro(StatusCode::BAD_REQUEST, &e.to_string()))?;
 
     let id = hex::encode(manifesto.root);
+    let reserva = Reserva::para_oferta(&estado, &id).ok_or_else(|| erro(StatusCode::LOCKED, OCUPADO))?;
     let ja = tenho(&estado, &id, manifesto.chunk_size).await;
 
     // O número de segurança só interessa quando há algo a verificar; assinalar
@@ -180,6 +293,9 @@ async fn propor(
     let novo_dispositivo = anterior.is_none();
     let _ = registo.registar(&oferta.de);
     drop(registo);
+
+    let cancelar: crate::Cancelar = Default::default();
+    estado.cancelaveis.lock().unwrap().insert(id.clone(), cancelar.clone());
 
     (estado.ouvinte)(Evento::Oferta {
         id: id.clone(),
@@ -192,36 +308,28 @@ async fn propor(
         total: manifesto.expected_chunks(),
     });
 
-    let cancelar: crate::Cancelar = Default::default();
-    estado.cancelaveis.lock().unwrap().insert(id.clone(), cancelar.clone());
-    estado.em_curso.lock().await.insert(
-        id.clone(),
-        EmCurso { manifesto, chave, porta_resposta: oferta.porta_resposta, cancelar },
-    );
+    let sessao = hex::encode(&oferta.assinatura[..16]);
+    reserva.pendente(Proposta {
+        sessao: sessao.clone(),
+        manifesto,
+        chave,
+        porta_resposta: oferta.porta_resposta,
+        cancelar,
+    });
 
-    Ok(Json(Aceite { versao: VERSAO, id, tenho: ja }))
+    Ok(Json(Aceite { versao: VERSAO, id, tenho: ja, sessao }))
 }
 
 #[derive(serde::Deserialize)]
-struct De {
+struct Pedido {
     de: u32,
+    #[serde(default)]
+    sessao: String,
 }
-
-/// Marca o erro "cancelado por quem recebe" para o distinguir de uma falha
-/// verdadeira. Vai como estado HTTP próprio, para que quem envia saiba que foi
-/// um cancelamento intencional e não um problema.
-#[derive(Debug)]
-struct CanceladoPeloRecetor;
-impl std::fmt::Display for CanceladoPeloRecetor {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "cancelado por quem recebe")
-    }
-}
-impl std::error::Error for CanceladoPeloRecetor {}
 
 /// Um dispositivo avisa que cancelou uma transferência. Aciona o sinal local
 /// correspondente — seja de um envio ou de uma receção — e o resto trata-se
-/// sozinho no ciclo respetivo.
+/// sozinho no ciclo respetivo. Uma oferta ainda sem blocos fecha-se logo.
 async fn cancelar_endpoint(
     State(estado): State<Arc<Estado>>,
     Path(id): Path<String>,
@@ -229,53 +337,98 @@ async fn cancelar_endpoint(
     if let Some(sinal) = estado.cancelaveis.lock().unwrap().get(&id) {
         sinal.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+    fechar_pendente(&estado, &id, None);
     StatusCode::OK
 }
 
 async fn blocos(
     State(estado): State<Arc<Estado>>,
     Path(id): Path<String>,
-    Query(De { de }): Query<De>,
+    Query(Pedido { de, sessao }): Query<Pedido>,
     ConnectInfo(quem_envia): ConnectInfo<std::net::SocketAddr>,
     corpo: Body,
-) -> Result<String, (StatusCode, String)> {
-    receber_blocos(estado, id, de, quem_envia.ip(), corpo).await.map_err(|e| {
-        // 409 quando foi o próprio recetor a cancelar; qualquer outra coisa é
-        // um pedido malformado ou uma falha.
-        if e.downcast_ref::<CanceladoPeloRecetor>().is_some() {
-            (StatusCode::CONFLICT, "cancelado".into())
-        } else {
-            (StatusCode::BAD_REQUEST, e.to_string())
-        }
-    })
+) -> Result<&'static str, (StatusCode, String)> {
+    let (reserva, proposta) = Reserva::para_blocos(&estado, &id, &sessao)?;
+    // Numa tarefa própria: se a ligação cair, o hyper larga este pedido, e a
+    // receção tem de chegar na mesma ao seu fim e dizê-lo.
+    tokio::spawn(receber(reserva, proposta, de, quem_envia.ip(), corpo))
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
 }
 
-async fn receber_blocos(
-    estado: Arc<Estado>,
-    id: String,
+/// Como acabou uma receção que não falhou.
+enum Fim {
+    Completo(std::path::PathBuf),
+    Cancelado { blocos: u32 },
+}
+
+/// A **única saída** de uma receção: aconteça o que acontecer, o identificador
+/// fica livre e a transferência fecha-se com um evento.
+async fn receber(
+    reserva: Reserva,
+    proposta: Box<Proposta>,
     de: u32,
     ip_emissor: std::net::IpAddr,
     corpo: Body,
-) -> Result<String> {
-    let guarda = estado.em_curso.lock().await;
-    let curso = guarda.get(&id).context("transferência desconhecida")?;
-    let manifesto = curso.manifesto.clone();
-    let chave = curso.chave.clone();
-    let porta_resposta = curso.porta_resposta;
-    let cancelar = curso.cancelar.clone();
-    drop(guarda);
+) -> Result<&'static str, (StatusCode, String)> {
+    let estado = reserva.estado.clone();
+    let id = reserva.id.clone();
+    let fim = receber_blocos(&estado, &id, &proposta, de, corpo).await;
+    drop(reserva);
 
-    let ja = tenho(&estado, &id, manifesto.chunk_size).await;
+    match fim {
+        Ok(Fim::Completo(caminho)) => {
+            (estado.ouvinte)(Evento::Recebido { id, caminho });
+            Ok("ok")
+        }
+        // O parcial fica em disco (retomar continua a valer). Avisa-se quem
+        // envia por uma ligação nova, e devolve-se 409 — que ele reconhece —
+        // para o caso de a resposta ainda lhe chegar apesar de estar a meio do
+        // upload.
+        Ok(Fim::Cancelado { blocos }) => {
+            estado.metricas.registar("rececao_cancelada", serde_json::json!({ "id": id, "blocos": blocos }));
+            // Só se quem envia tiver servidor (porta anunciada na oferta).
+            if proposta.porta_resposta != 0 {
+                let base = format!("http://{}", std::net::SocketAddr::new(ip_emissor, proposta.porta_resposta));
+                crate::avisar_cancelamento(&base, &id).await;
+            }
+            (estado.ouvinte)(Evento::Cancelado { id });
+            Err((StatusCode::CONFLICT, "cancelado".into()))
+        }
+        Err(e) => {
+            estado.metricas.registar("rececao_falhou", serde_json::json!({ "id": id, "erro": format!("{e:#}") }));
+            (estado.ouvinte)(Evento::Falhou { id, erro: e.to_string() });
+            Err((StatusCode::BAD_REQUEST, e.to_string()))
+        }
+    }
+}
+
+const CAIU: &str = "a ligação a quem enviava caiu — podes pedir de novo";
+const CALOU: &str = "quem enviava deixou de responder — podes pedir de novo";
+const NAO_CONFERE: &str = "chegou um bloco que não confere — tenta enviar de novo";
+const NAO_GRAVOU: &str = "não consegui gravar o ficheiro";
+
+async fn receber_blocos(
+    estado: &Estado,
+    id: &str,
+    proposta: &Proposta,
+    de: u32,
+    corpo: Body,
+) -> Result<Fim> {
+    let Proposta { manifesto, chave, cancelar, .. } = proposta;
+
+    let ja = tenho(estado, id, manifesto.chunk_size).await;
     if de != ja {
         bail!("pediu para começar no bloco {de} mas tenho {ja}");
     }
 
-    let caminho = parcial(&estado, &id);
+    let caminho = parcial(estado, id);
     let mut ficheiro = tokio::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&caminho)
-        .await?;
+        .await
+        .context(NAO_GRAVOU)?;
 
     let total = manifesto.expected_chunks();
     let mut indice = de;
@@ -312,45 +465,45 @@ async fn receber_blocos(
         // O tempo aqui é "rede", mas inclui esperar que o outro lado envie — se
         // domina, o gargalo pode ser a ligação ou o emissor, não este disco.
         let t_rede = std::time::Instant::now();
+        let mut ultimo_pedaco = Instant::now();
         while sobra.len() < esperado {
-            match fluxo.next().await {
-                Some(pedaco) => sobra.extend_from_slice(&pedaco?),
-                None => {
+            if cancelar.load(cancelado) {
+                break 'blocos;
+            }
+            // Em fatias curtas, para o cancelamento não esperar pelo prazo.
+            let fatia = Duration::from_millis(100).min(estado.prazos.inatividade);
+            match tokio::time::timeout(fatia, fluxo.next()).await {
+                Err(_) if ultimo_pedaco.elapsed() >= estado.prazos.inatividade => bail!(CALOU),
+                Err(_) => {}
+                Ok(Some(Ok(pedaco))) => {
+                    sobra.extend_from_slice(&pedaco);
+                    ultimo_pedaco = Instant::now();
+                }
+                Ok(Some(Err(_)) | None) => {
                     // O fluxo acabou antes de tempo. Pode ser um cancelamento de
                     // quem envia cujo aviso ainda vem a caminho — dá-se uma folga
                     // a ver se o sinal chega. 2 s cobre um aviso atrasado por
                     // carga; num cancelamento real chega em milissegundos.
                     for _ in 0..20 {
                         if cancelar.load(cancelado) {
-                            break;
+                            break 'blocos;
                         }
-                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                        tokio::time::sleep(Duration::from_millis(100)).await;
                     }
-                    if cancelar.load(cancelado) {
-                        break 'blocos;
-                    }
-                    // Não foi cancelamento: a ligação caiu. O parcial fica em
-                    // disco, mas tem de se emitir um evento terminal — senão a
-                    // interface fica presa em "a passar" para sempre.
-                    estado.cancelaveis.lock().unwrap().remove(&id);
-                    estado.em_curso.lock().await.remove(&id);
-                    (estado.ouvinte)(Evento::Falhou {
-                        id: id.clone(),
-                        erro: "a ligação a quem enviava caiu — podes pedir de novo".into(),
-                    });
-                    bail!("fluxo acabou no bloco {indice} de {total}");
+                    bail!(CAIU);
                 }
             }
         }
         fases.rede += t_rede.elapsed();
 
         let selado: Vec<u8> = sobra.drain(..esperado).collect();
-        let claro = cronometrar(&mut fases.decifra, || open_chunk(&chave, indice, &selado))
-            .context("bloco não abre")?;
-        cronometrar(&mut fases.verifica, || manifesto.verify_chunk(indice, &claro))?;
+        let claro = cronometrar(&mut fases.decifra, || open_chunk(chave, indice, &selado))
+            .context(NAO_CONFERE)?;
+        cronometrar(&mut fases.verifica, || manifesto.verify_chunk(indice, &claro))
+            .context(NAO_CONFERE)?;
 
         let t_disco = std::time::Instant::now();
-        ficheiro.write_all(&claro).await?;
+        ficheiro.write_all(&claro).await.context(NAO_GRAVOU)?;
         fases.disco += t_disco.elapsed();
 
         indice += 1;
@@ -362,7 +515,7 @@ async fn receber_blocos(
             ultimo_evento = std::time::Instant::now();
             bytes_no_ultimo_evento = movidos;
             (estado.ouvinte)(Evento::Progresso {
-                id: id.clone(),
+                id: id.to_string(),
                 feitos: indice,
                 total,
                 bytes: movidos,
@@ -381,38 +534,26 @@ async fn receber_blocos(
         }
     }
 
-    ficheiro.flush().await?;
+    ficheiro.flush().await.context(NAO_GRAVOU)?;
     drop(ficheiro);
-    estado.cancelaveis.lock().unwrap().remove(&id);
-    estado.em_curso.lock().await.remove(&id);
 
-    // Saiu do ciclo sem chegar ao fim: foi cancelamento. O parcial fica em
-    // disco (retomar continua a valer). Avisa-se quem envia por uma ligação
-    // nova, e devolve-se 409 — que ele reconhece — para o caso de a resposta
-    // ainda lhe chegar apesar de estar a meio do upload.
+    // Saiu do ciclo sem chegar ao fim: foi cancelamento.
     if indice < total {
-        estado.metricas.registar("rececao_cancelada", serde_json::json!({ "id": id, "blocos": indice }));
-        // Avisa quem envia, se ele tiver servidor (porta anunciada na oferta).
-        if porta_resposta != 0 {
-            crate::avisar_cancelamento(&format!("http://{ip_emissor}:{porta_resposta}"), &id).await;
-        }
-        (estado.ouvinte)(Evento::Cancelado { id });
-        return Err(CanceladoPeloRecetor.into());
+        return Ok(Fim::Cancelado { blocos: indice });
     }
 
     let final_ = estado.destino.join(nome_seguro(&manifesto.name));
-    tokio::fs::rename(&caminho, &final_).await?;
+    tokio::fs::rename(&caminho, &final_).await.context(NAO_GRAVOU)?;
 
     let s = comeco.elapsed().as_secs_f64();
     let mut resumo = fases.json();
-    resumo["id"] = id.clone().into();
+    resumo["id"] = id.into();
     resumo["bytes"] = movidos.into();
     resumo["segundos"] = s.into();
     resumo["mb_por_s"] = (movidos as f64 / 1e6 / s.max(1e-9)).into();
     estado.metricas.registar("rececao_fim", resumo);
 
-    (estado.ouvinte)(Evento::Recebido { id, caminho: final_ });
-    Ok("ok".into())
+    Ok(Fim::Completo(final_))
 }
 
 pub async fn servir(
@@ -424,6 +565,21 @@ pub async fn servir(
     cancelaveis: Cancelaveis,
     metricas: Metricas,
 ) -> Result<()> {
+    servir_com_prazos(eu, destino, conhecidos, porta, ouvinte, cancelaveis, metricas, Prazos::default()).await
+}
+
+/// Como [`servir`], com os prazos escolhidos por quem chama.
+#[allow(clippy::too_many_arguments)]
+pub async fn servir_com_prazos(
+    eu: Identity,
+    destino: std::path::PathBuf,
+    conhecidos: std::path::PathBuf,
+    porta: u16,
+    ouvinte: Ouvinte,
+    cancelaveis: Cancelaveis,
+    metricas: Metricas,
+    prazos: Prazos,
+) -> Result<()> {
     tokio::fs::create_dir_all(&destino).await?;
 
     let estado = Arc::new(Estado {
@@ -434,6 +590,7 @@ pub async fn servir(
         cancelaveis,
         metricas,
         ouvinte: ouvinte.clone(),
+        prazos,
     });
 
     let app = Router::new()

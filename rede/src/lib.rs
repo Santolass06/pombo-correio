@@ -16,9 +16,28 @@ pub mod receber;
 
 pub use metricas::Metricas;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use pombo_correio_core::identity::PublicIdentity;
+
+/// Quanto se espera antes de dar o outro lado por perdido. Os valores por
+/// omissão servem a rede de casa; os testes encurtam-nos.
+#[derive(Debug, Clone, Copy)]
+pub struct Prazos {
+    /// Quanto tempo uma receção aguenta sem chegarem bytes.
+    pub inatividade: Duration,
+    /// Quanto tempo uma oferta aceite espera pelo envio dos blocos.
+    pub oferta_pendente: Duration,
+}
+
+impl Default for Prazos {
+    fn default() -> Self {
+        Self {
+            inatividade: Duration::from_secs(30),
+            oferta_pendente: Duration::from_secs(60),
+        }
+    }
+}
 
 /// Tudo o que acontece durante uma transferência.
 ///

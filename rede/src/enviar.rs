@@ -235,8 +235,8 @@ pub async fn enviar_fonte(
 
     let envio = cliente
         .put(format!(
-            "{base}/transferencia/{}/blocos?de={}",
-            aceite.id, aceite.tenho
+            "{base}/transferencia/{}/blocos?de={}&sessao={}",
+            aceite.id, aceite.tenho, aceite.sessao
         ))
         .body(reqwest::Body::wrap_stream(fluxo))
         .send()
