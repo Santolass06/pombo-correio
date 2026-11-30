@@ -90,18 +90,30 @@ async fn cancelar_para_e_guarda_o_que_ja_passou() {
     });
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    // Grande o suficiente para durar bem mais do que os 50 ms até ao
-    // cancelamento — senão, em loopback, acabava antes.
+    // Grande o suficiente para durar bem mais do que a reação ao primeiro bloco
+    // — senão, em loopback, acabava antes.
     let origem = dir.0.join("grande.bin");
     std::fs::write(&origem, vec![7u8; 150_000_000]).unwrap();
 
     let emissor = Identity::generate("emissor");
     let cancelar = Arc::new(AtomicBool::new(false));
 
-    // Dispara o cancelamento pouco depois do arranque.
+    // Dispara o cancelamento assim que o primeiro bloco está em disco do outro
+    // lado. Um prazo fixo não chegava: com a máquina ocupada disparava antes de
+    // haver envio, e aí não há parcial nenhum para guardar.
     let gatilho = cancelar.clone();
+    let recebidos = dir.0.join("recebidos");
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        loop {
+            let ja_passou = std::fs::read_dir(&recebidos).is_ok_and(|d| {
+                d.filter_map(Result::ok)
+                    .any(|e| e.metadata().is_ok_and(|m| m.len() >= 1 << 20))
+            });
+            if ja_passou {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
         gatilho.store(true, Relaxed);
     });
 
