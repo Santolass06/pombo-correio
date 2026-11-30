@@ -1,7 +1,8 @@
 # Pombo-Correio
 
-Partilha de ficheiros entre os dispositivos de casa, sem perder qualidade e sem
-depender de nenhum serviço de terceiros.
+O canivete suíço da família: partilhar ficheiros sem perder qualidade e ajudar à
+distância quem precisa (encontrar o telemóvel, comandos remotos, ver o ecrã),
+sem entregar conteúdo a serviços de terceiros.
 
 ---
 
@@ -19,18 +20,28 @@ O alojamento é em servidores próprios e modestos, x86-64 ou ARM64.
 - Simples ao ponto de alguém sem conhecimentos técnicos conseguir usá-lo.
 - Transferência **byte-exata**. Sem transcodificação, nunca.
 - Vários caminhos independentes, com degradação automática.
-- Tailscale **opcional** — tem de haver caminho para quem não o tem.
+- **Funcionar normalmente sem Tailscale**, em casa e fora dela.
 - O esforço fica nos dispositivos que transferem, não nos servidores.
+- **Só entra quem o administrador inscrever**, e ele pode revogar um dispositivo
+  comprometido a partir de um painel.
+- **Convidados sem a app** enviam e recebem ficheiros por link ou QR, da forma
+  mais privada possível para o dono.
+- Ferramentas de apoio à família: encontrar o telemóvel, comandos remotos, ver o
+  ecrã e falar.
+- Nenhuma plataforma fica para trás (ver «Decisões fechadas»).
 
 ### Decisões fechadas
 
 | Questão | Decisão |
 |---|---|
-| Conta Apple Developer | Não. iOS recebe PWA no ecrã principal. |
+| Conta Apple Developer | **Por reabrir ou confirmar** (ver «Limites por plataforma»). Até lá: não, o iOS usa a app web. |
 | Stack | Rust + Tauri v2 + interface web. Ver justificação abaixo. |
-| Exposição | Servidores na mesma rede, porta aberta possível, ambos em Tailscale. |
-| Ordem | Linux → Windows → Android → **iOS por último**, já polido. |
+| Exposição | Relay de casa acessível pela internet (domínio e TLS). Tailscale só como ferramenta de administração. |
+| Plataformas | Uma funcionalidade só fecha em **todas** as plataformas-alvo, ou com a impossibilidade escrita para cada uma. |
+| Pertença | Inscrição e revogação pelo administrador. Sem aceitar ficheiros de quem não é membro. |
+| Trabalho descartado | As ideias aproveitam-se; o código refaz-se de raiz. |
 | Onde se implementa | Máquina local na rede de casa. O ambiente web só planeia e revê. |
+| Segredos | **Nenhum no repositório, que é público:** chave de administrador, chave de assinatura Android, chaves de notificações. |
 
 ---
 
@@ -89,6 +100,13 @@ com a fundamentação e o histórico.
     hardware real depois de dados por feitos. Um sprint com uma ponta distribuída
     só fecha com validação em máquinas reais, como o S3 já exige.
 
+11. **Nenhuma plataforma para trás.** O critério de fecho de cada funcionalidade
+    traz uma linha por plataforma: validada, ou impossível e porquê. «Compila na
+    integração contínua» não é «validada».
+
+12. **Uma coisa de cada vez**, completa (núcleo, interface, CLI, teste,
+    documentação, validação) antes da seguinte.
+
 ---
 
 ## Arquitetura
@@ -107,7 +125,7 @@ Há duas metades, e ambas são precisas:
   com `?de=N`. É o que liga dispositivo a dispositivo, e também dispositivo ao
   relay. Feito em S3.
 - **Descer** — quem recebe puxa com um `GET` e `Range`. Só é preciso do relay
-  para quem recebe. Entra em S7.
+  para quem recebe. Entra no S8.
 
 | Caminho | Como se alcança o outro lado | Passa pelo servidor? |
 |---|---|---|
@@ -155,7 +173,7 @@ instruções AES, e aí o ChaCha20 ganha com folga. Daí XChaCha20-Poly1305.
   Separados de propósito — reutilizar a mesma chave para assinatura e acordo de
   chaves é possível mas frágil, e a conversão Ed25519→X25519 abre um flanco
   desnecessário quando gerar dois pares custa microssegundos.
-- Emparelhamento por QR ou por comparação do número de segurança em voz alta.
+- Pertença assinada pelo administrador (ver «Pertença e administração»).
 - Chave aleatória por transferência, embrulhada para a chave pública de cada
   destinatário. **O relay só vê texto cifrado.** Isto importa precisamente
   porque o relay está exposto à internet: comprometê-lo não expõe ficheiro
@@ -184,7 +202,7 @@ mesma interface no desktop e no Android. O Flutter obrigaria a manter duas
 interfaces para o mesmo produto.
 
 ```
-core/     Rust. Protocolo, identidade, cifra, blocos. Compila nativo; wasm32 previsto (S8).
+core/     Rust. Protocolo, identidade, cifra, blocos. Compila nativo; wasm32 previsto (S9).
 ui/       TypeScript + Svelte. UMA interface, quatro consumidores:
           Tauri desktop · Tauri Android · PWA iOS · página de download.
 app/      Invólucro Tauri v2: Windows, macOS, Linux x64+arm64, Android.
@@ -239,7 +257,7 @@ mais bonita do que é.
 Hoje o relay são "os dois servidores de casa". A generalização certa: **qualquer
 nó estável e alcançável anuncia a capacidade de relay**, e a rede escolhe quem
 está de pé. O servidor e a placa ARM são só os que mais provavelmente qualificam. Encaixa no
-desenho ativo-ativo que o S7 já tem — é a forma certa de o desenhar, não uma
+desenho ativo-ativo que o S8 já tem — é a forma certa de o desenhar, não uma
 funcionalidade à parte.
 
 - **Ranquear por adequação**, não aceitar qualquer voluntário: tempo de
@@ -252,11 +270,11 @@ funcionalidade à parte.
 
 ### Mandar remotamente um dispositivo de confiança começar a dar host
 
-Anda em cima do canal de notificações autenticado que o S7 precisa de ter, por
+Anda em cima do canal de notificações autenticado que o S8 precisa de ter, por
 isso não é grátis mas está no caminho. **Inegociável: o comando tem de ser
 assinado por um dispositivo de confiança.** Abrir serviços por ordem remota é
 uma superfície de ataque apetitosa; a assinatura Ed25519 que já temos resolve.
-Depois do S7 existir.
+É o S13.
 
 ### Suporte remoto: ver o ecrã + voz
 
@@ -333,22 +351,112 @@ Foi criado precisamente para o problema em aberto abaixo.
 
 ---
 
+## Rumo (decidido a 2026-11-30)
+
+Por esta ordem, sem saltar: cada fase fecha antes da seguinte, e no fim de cada
+uma há revisão do diff por um agente.
+
+### Fase A — Corrigir os defeitos confirmados (reabre S3 e S5)
+
+D1 a D12 (tabela em «Verificação de 2026-11-30»), um de cada vez, com desenho
+escrito antes nos que têm duas pontas ou timing (regra 8). Inclui um campo de
+versão do protocolo na `Oferta`.
+
+**Fecha quando:** nenhum teste de `falhas.rs` está em `ignore`, o D12 tem teste
+e o clippy dá zero. Fica «corrigido em loopback».
+
+### Fase B — Camada de testes
+
+1. Falhas injetadas: juntar disco cheio e parcial de outro ficheiro.
+2. Compatibilidade: ofertas, manifestos e identidades fixos no repositório,
+   capturados no fim da Fase A.
+3. Processos reais: `kill -9` em ciclo e comparação byte a byte.
+4. Integração contínua: Linux, Windows, macOS, ARM64 e Android; wasm32 quando
+   existir.
+5. Propriedades no `core` (`proptest`, dependência só de desenvolvimento).
+6. Mutação (`cargo-mutants`) no `core` e em `receber.rs`.
+7. Interface com a ponte Tauri simulada: todo o cartão acaba num estado final.
+8. Fuzz do que chega da rede.
+
+**Fecha quando:** tudo corre com um comando e na integração contínua.
+
+### Fase C — Inventário do material
+
+Para cada aparelho: sistema, arquitetura, como se acede e o que se pode provar
+nele. Incluir os de quem não se entende com tecnologia, o servidor sempre ligado, a rede de casa (há CGNAT?)
+e as contas necessárias. Repor o que falta para compilar (SDK Android, JDK 17) e
+criar a **chave de assinatura de release**, guardada fora do repositório e com
+cópia.
+
+### Fase D — Validação entre dispositivos e sistemas
+
+Matriz com o que já existe (enviar, receber, retomar, cortar a rede, descobrir),
+em cada par possível. Reinstalar a app a partir do tronco, com a chave nova (um
+APK assinado com outra chave obriga a desinstalar, e a identidade perde-se).
+
+**Fecha quando:** cada célula está «validada» ou «impossível hoje, porquê». Só
+então o S3, o S5 e o S6 voltam a ficar fechados.
+
+### Sprints seguintes
+
+Numeração nova. Os números S6.1 e S9 a S14 do trabalho descartado, e os do ramo
+`s7-relay`, **não** correspondem a estes.
+
+| Sprint | Conteúdo | Ideia anterior | Depende de |
+|---|---|---|---|
+| S7 | Pertença e administração | S9 (confiança), refeita | Fases A–D |
+| S8 | Relay: funcionar sem Tailscale | S7 | S7 |
+| S9 | Navegador: convidados por link/QR e iPhone | S7-R5 e S8 | S8 |
+| S10 | Dia-a-dia | S11 | S7 |
+| S11 | Clipboard | S10 | S7; relay no S8 |
+| S12 | Família: simplicidade e atualizações | S12 | S9 |
+| S13 | Apoio à distância | S14 (K1, K2, K6) | S7, S8 |
+| S14 | Ecrã partilhado e voz | S13 | S7, S8 |
+| S15 | Extras opcionais | S14 (K3, K4, K5) | S8 |
+
+A correção de falhas do antigo S6.1 passou para a Fase A.
+
+### Limites por plataforma
+
+Do conhecimento atual das plataformas; **cada um confirma-se com um ensaio** no
+sprint respetivo, antes de prometer.
+
+| Capacidade | Android | iPhone/iPad (app web) | Windows, macOS, Linux |
+|---|---|---|---|
+| Enviar e receber na rede local | sim | não: sem descoberta nem servidor, passa pelo relay | sim |
+| Receber com a app fechada | com serviço em segundo plano | não, só um aviso | com a app a correr |
+| Tocar para encontrar | por provar | não | não se aplica |
+| Comandos remotos | limitados ao que o sistema permite a uma app | não em segundo plano | sim |
+| Partilhar o ecrã | com consentimento em cada sessão | **não** | sim; Wayland pede aprovação |
+| Ver um ecrã partilhado | sim | sim | sim |
+| Clipboard automático | só receber; enviar com um toque | só com toque | sim; GNOME limitado |
+
+Uma app nativa para iOS (conta Apple, 99 €/ano) permite partilhar o ecrã e
+trabalhar melhor em rede, mas não elimina todas as restrições em segundo plano.
+
+### Em aberto
+
+1. Que aparelhos há a servir, e reabre-se a conta Apple?
+2. Onde corre o relay: há um aparelho sempre ligado em casa, ou um servidor
+   alugado (esconde o IP de casa, tem custo)?
+3. Que quer dizer «comandos remotos» na prática: que ações?
+4. Quem mais é administrador, e onde fica a cópia da chave?
+
 ## Sprints
 
 - [x] **S1 — Primitivas do núcleo**
 - [x] **S2 — Cifra e identidade em disco**
-- [ ] **S3 — Transferência sobre HTTP** (reaberto: perde dados na retoma)
+- [ ] **S3 — Transferência sobre HTTP** (reaberto: Fase A)
 - [x] **S4 — Descoberta e dispositivos conhecidos** (falta o QR)
-- [ ] **S5 — Interface e desktop** (falta Windows, a tag, e o evento de falha)
-- [x] **S6 — Android** (por reverificar: sem SDK nem tablet a 2026-11-30)
-- [ ] **S7 — Relay e link sem instalação**
-- [ ] **S8 — PWA iOS**
+- [ ] **S5 — Interface e desktop** (Fase A; Windows e tag na Fase D)
+- [x] **S6 — Android** (por reverificar: Fase D)
+- [ ] S7 a S15 — ver «Rumo»
 
 ### Verificação de 2026-11-30
 
 O tronco é o `f7860ee` (`origin/main`). O trabalho posterior foi descartado.
 Tudo o que se segue foi provado em Linux x86-64, **numa só máquina**. O `core`
-**não compila** hoje para wasm32 (`getrandom` sem `wasm_js`); fica para o S8.
+**não compila** hoje para wasm32 (`getrandom` sem `wasm_js`); fica para o S9.
 
 | Sprint | Reverificado | Por provar ou em falta |
 |---|---|---|
@@ -379,24 +487,8 @@ Tudo o que se segue foi provado em Linux x86-64, **numa só máquina**. O `core`
 Sem teste ainda:
 
 - D12 (S3): o CLI sai com código 0 quando o envio falha a meio.
-- Por desenho, sem sprint atribuído: qualquer dispositivo da rede envia ficheiros
+- Por desenho, resolve-se no S7: qualquer dispositivo da rede envia ficheiros
   sem aceitação, e `/cancelar/{id}` não é autenticado.
-
-### Camada de testes proposta (por aprovar)
-
-Por ordem de valor:
-
-1. **Falhas injetadas** (`falhas.rs`): juntar disco cheio e parcial de outro
-   ficheiro.
-2. **Compatibilidade do formato de fio:** ofertas, manifestos e identidades fixos
-   no repositório, que têm de continuar a abrir.
-3. **Processos reais:** `kill -9` em ciclo e comparação byte a byte, nesta
-   máquina e entre duas (Linux por Tailscale).
-4. **Integração contínua:** Linux, Windows, macOS, ARM64 e `core` em wasm32.
-5. **Propriedades** no `core` (`proptest`, dependência só de desenvolvimento).
-6. **Mutação** (`cargo-mutants`) no `core` e em `receber.rs`.
-7. **Interface** com a ponte Tauri simulada: todo o cartão acaba num estado final.
-8. **Fuzz** do que chega da rede.
 
 ### S1 — Primitivas do núcleo ✅
 
@@ -556,13 +648,13 @@ linha a linha.
   A razão é que empurrar é necessário de qualquer maneira — no caminho do relay
   quem envia também empurra — enquanto puxar só é preciso do relay para quem
   recebe. Fazer primeiro a metade que serve os dois casos evita escrever dois
-  servidores. O `GET` com `Range` entra em S7, para a descida do relay.
+  servidores. O `GET` com `Range` entra no S8, para a descida do relay.
   O princípio que interessava mantém-se: **um pedido só, com o corpo em fluxo**,
   em vez de um pedido por bloco.
 - **Sem TLS nesta fase.** O conteúdo já vai selado ponta-a-ponta desde S2, o
   Tailscale já cifra por WireGuard, e a LAN é a rede de casa. TLS aqui só
   acrescentaria gestão de certificados sem tapar nenhum buraco real. Entra em
-  S7, onde o relay fica exposto à internet e existe um certificado a sério.
+  S8, onde o relay fica exposto à internet e existe um certificado a sério.
 - **O manifesto passou a ir selado.** Consequência direta de dispensar o TLS:
   sem isso, o nome do ficheiro viajaria em claro mesmo com os blocos cifrados —
   e o nome costuma dizer mais sobre o conteúdo do que os próprios bytes. O
@@ -697,7 +789,7 @@ refatoração mudou onde o código vive, não o que faz.
 - **Áreas seguras desde já.** No iPhone a aplicação corre instalada no ecrã
   principal, sem barra de browser a proteger o conteúdo; sem `env(safe-area-*)`
   o cabeçalho fica sob o entalhe e os botões sob a barra de gestos. Custa duas
-  linhas agora e evita refazer o layout em S8.
+  linhas agora e evita refazer o layout no S9.
 - **O servidor arranca com a aplicação.** Ter a janela aberta é o que significa
   estar disponível para receber; pedir que se ligue algo à parte seria a
   primeira coisa que alguém esqueceria.
@@ -726,7 +818,7 @@ refatoração mudou onde o código vive, não o que faz.
 **Ecrãs do desenho ainda sem suporte no núcleo:** histórico, emparelhamento por
 QR, dispositivos de confiança, prazo dos links, modo simples. Ficaram de fora em
 vez de aparecerem sem função — o histórico e o QR entram quando houver onde os
-guardar, os links em S7.
+guardar, os links no S9.
 
 ### S6 — Android ✅
 
@@ -982,11 +1074,58 @@ Prioridade menor.
 - Todo o código de Android fica atrás de `#[cfg(target_os = "android")]` — o
   desktop e o CLI não mudam.
 
-### S7 — Relay e link sem instalação
+### S7 — Pertença e administração
 
-Em branch própria (`s7-relay`), com o `main` sempre verde: o S7 mexe no formato
-de fio e tem uma ponta que só se valida com os servidores de casa de pé. O `main`
-tem de continuar a ser o que se instala nos aparelhos da família a meio disto.
+Proposta de desenho, a rever antes de codificar.
+
+**Quem.** *Administrador*: tem uma chave Ed25519 só para administrar, separada
+da identidade do aparelho. *Membros*: aparelhos inscritos. *Relay* (S8).
+*Convidados* (S9): não são membros.
+
+**Lista de membros.** `{versão, validade, [impressão, nome, permissões]}`,
+assinada pelo administrador. A versão só cresce.
+
+**Inscrição.** O aparelho novo mostra um QR ou código com a sua identidade; o
+administrador aprova, assina a versão seguinte e entrega-a ao aparelho, junto
+com a chave pública de administração, que o aparelho fixa nesse momento.
+
+**Verificação, também na rede local.** Cada lado só fala com quem está na lista:
+quem recebe verifica o remetente, e **quem envia verifica o destino** (hoje cifra
+para quem responder naquele endereço). Em cada contacto trocam a versão e adotam
+a mais recente com assinatura válida. O cancelamento passa a ser assinado.
+
+**Revogação.** Nova versão sem o aparelho.
+
+*O que cada lado observa:* o administrador vê «revogado; N de M aparelhos já
+receberam»; os outros passam a recusar; o revogado recebe uma recusa clara.
+
+*Pré-mortem:*
+- O revogado está offline: não interessa, quem o recusa são os outros.
+- Dois membros só na rede local ainda sem a lista nova: **continuam a aceitar o
+  revogado**. Mitiga-se com validade na lista, renovada pelo relay; ao expirar,
+  deixam de aceitar. Prazo por decidir: curto protege mais, longo tolera mais
+  tempo sem relay.
+- Perder a chave de administração: ninguém consegue inscrever nem revogar.
+  Cópia cifrada e, de preferência, um segundo administrador.
+
+**O que a revogação não faz.** Não apaga ficheiros já recebidos. A ordem «apaga a
+identidade» só é cumprida se o aparelho ainda correr a app verdadeira; num
+aparelho comprometido não há garantia. A proteção real é os outros recusarem.
+
+**Peças:** lista e verificação no `core`/`rede` · painel de administração (na app
+do administrador, não no relay: um relay comprometido não deve poder inscrever
+ninguém) · inscrição por QR/código · revogação · cópia da chave.
+
+### S8 — Relay: funcionar sem Tailscale
+
+O relay entrega quando o destino está desligado ou fora de casa, distribui a
+lista de membros e serve de sinalização aos sprints S13 e S14. Num ramo próprio,
+com o `main` sempre verde. Só membros depositam e levantam.
+
+**Condições para dispensar o Tailscale:** domínio (ou DDNS), certificado TLS,
+porta aberta numa ligação sem CGNAT (ou servidor alugado) e um aparelho sempre
+ligado. As notificações de Android e iOS passam obrigatoriamente pelos serviços
+da Google e da Apple, que não veem conteúdo.
 
 #### O que o relay é — e o que não pode ser
 
@@ -1030,20 +1169,16 @@ menos o último. É esta conta que mantém o relay ignorante.
       `PUT /deposito/{id}?de=N` (subir, retomável), `GET /deposito/{id}`
       (cabeçalho: oferta selada e bytes já lá), `GET /deposito/{id}/blocos` com
       `Range` (descer, retomável), TTL com limpeza. Testável em loopback.
-- [ ] **R2 — registo de dispositivos e caixa autenticada.** `POST /registo` com a
-      `PublicIdentity` auto-assinada; `GET /caixa` assinada com Ed25519 e um
-      instante, para o relay saber que é mesmo o dono a perguntar o que tem à
-      espera. Sem isto, qualquer um lista a caixa alheia — não lê nada, mas fica
-      a saber quanto e quando, e pode gastar a largura de banda de casa.
+- [ ] **R2 — caixa autenticada.** O registo é a lista de membros do S7.
+      `GET /caixa` assinada com Ed25519 e um instante, para o relay saber que é
+      mesmo o dono a perguntar o que tem à espera. Sem isto, qualquer um lista a
+      caixa alheia — não lê nada, mas fica a saber quanto e quando, e pode gastar
+      a largura de banda de casa.
 - [ ] **R3 — o cliente desce a escada.** Direto → relay, e ao abrir a app
       pergunta pela caixa. É aqui que o "o destino não está disponível" deixa de
       ser um beco.
 - [ ] **R4 — dois nós ativo-ativo.** Cliente corre ambos em paralelo e fica com o
-      primeiro. Blobs não replicam; só o registo, por vetor de versões.
-- [ ] **R5 — página sem instalação.** *Depende do `core/` em WASM* — o browser
-      tem de decifrar e verificar sozinho, senão a chave passaria pelo servidor e
-      todo o modelo caía. Por isso **faz-se junto do S8**, que traz o WASM de
-      qualquer maneira, em vez de o trazer duas vezes.
+      primeiro. Blobs não replicam; só a lista de membros, pela versão.
 - [ ] **R6 — push.** FCM no Android, Web Push no iOS. Precisa de contas e chaves
       de serviço — decisão do utilizador, não técnica.
 - [ ] Binários musl para amd64 e arm64.
@@ -1053,11 +1188,57 @@ internet (domínio, IP público ou CGNAT). Enquanto não estiverem, R1–R4 faze
 validam-se em loopback e na LAN; a ponta pela internet fica marcada como não
 provada.
 
-### S8 — PWA iOS
+### S9 — Navegador: convidados por link ou QR, e iPhone
 
-- [ ] `core/` para WASM.
-- [ ] Service worker, Web Push, instalação no ecrã principal.
-- [ ] Encaminhamento explícito para a app Ficheiros (contorna o HEIC→JPEG).
+- [ ] `core` para wasm32.
+- [ ] **Enviar a um convidado:** `https://dominio/d/<id>#<chave>`.
+- [ ] **Receber de um convidado:** um link teu com a tua chave pública; o browser
+      cifra para ti antes de enviar.
+- [ ] QR para os dois sentidos.
+- [ ] App web no iPhone: instalação, notificações, envio pela app Ficheiros
+      (contorna a conversão HEIC→JPEG).
+
+**Privacidade:** a chave vai depois do `#`, que o browser não envia ao servidor.
+Só pelo relay, nunca pela rede local; uso único, prazo, limite de tamanho e de
+débito; PIN opcional enviado por outro canal. **Limites:** o relay vê tamanhos,
+horas e IPs; o convidado vê o domínio e o IP do servidor; quem controlar o
+servidor pode servir código adulterado à página. O canal por onde envias o link
+(mensagens) vê a chave, daí o PIN.
+
+### S10 — Dia-a-dia
+
+Histórico · notificações · arrastar e largar · texto e links · pastas e vários
+ficheiros · fila e vários destinos · menu «Enviar com Pombo-Correio» ·
+pré-visualização.
+
+### S11 — Clipboard
+
+Texto e imagem entre membros, ligado por aparelho e por sentido; conteúdo
+sensível (palavras-passe) nunca sai; também pelo relay.
+
+### S12 — Família: simplicidade e atualizações
+
+Modo simples · retentativa automática · pasta por aparelho · diagnóstico ·
+versões e **atualização da app** em cada plataforma. Critério: quem nunca a usou envia
+uma foto sem instruções faladas.
+
+### S13 — Apoio à distância
+
+Encontrar o telemóvel · estado do aparelho (bateria, rede, espaço) · comandos
+remotos. Só de administrador, assinados, com instante e proteção contra
+repetição, a partir de uma **lista fechada de ações** (nunca uma consola livre).
+
+### S14 — Ecrã partilhado e voz
+
+Ver na rede local · partilhar a partir do Android · voz e acesso fora de casa
+(WebRTC, com servidor TURN junto do relay). Consentimento visível de quem é
+visto e botão para parar sempre à mão. Controlar o aparelho do outro é decisão
+à parte.
+
+### S15 — Extras opcionais
+
+Pedir um ficheiro a outro aparelho · notificações do telemóvel no PC · cópia de
+segurança de fotos.
 
 ---
 

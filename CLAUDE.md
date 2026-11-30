@@ -5,12 +5,14 @@ histórico estão em **PLANO.md** (fonte de verdade do plano). Como correr, em
 **COMO_CORRER.md**.
 
 Pombo-Correio: partilha de ficheiros entre os dispositivos de casa, byte-exata,
-sem serviços de terceiros. Android, iOS (PWA), macOS, Windows, Linux x64+arm64.
+sem entregar conteúdo a terceiros. Android, iOS (PWA), macOS, Windows, Linux
+x64+arm64. **Nenhuma plataforma fica para trás.** O repositório é público:
+nenhum segredo entra nele. Ordem de trabalho em «Rumo», no PLANO.md.
 
 ## Estrutura
 
 ```
-core/          Rust puro. Protocolo, identidade, cifra, blocos Merkle. Compila nativo; wasm32 fica para o S8 (hoje falha).
+core/          Rust puro. Protocolo, identidade, cifra, blocos Merkle. Compila nativo; wasm32 fica para o S9 (hoje falha).
 rede/          Descoberta (mDNS), envio, receção. NÃO escreve no terminal — comunica por Evento.
 cli/           Binário `pombo`. Um ouvinte que imprime os eventos.
 ui/            Tauri v2 + Svelte 5. A app. src-tauri/ é a ponte para a rede.
