@@ -491,8 +491,14 @@ então o S3, o S5 e o S6 voltam a ficar fechados.
 | macOS | compila e passa os testes na integração contínua; **por validar** no aparelho | — |
 | iPhone | nada antes do S9 | — |
 
-Em aberto: se o Android apaga a localização das fotos enviadas (o requisito de
-byte exato); a interface da app no Windows.
+**D16 (confirmado, por corrigir): o Android apaga a localização das fotos
+enviadas.** Foto com coordenadas inventadas, escolhida no seletor da app (origem
+`com.android.providers.media.documents`) no Android 16: chega com o mesmo tamanho,
+14 bytes a zero e a latitude e longitude vazias. O resumo BLAKE3 é calculado sobre
+o que o Android entrega, por isso a verificação passa. Fere o requisito de byte
+exato. Por provar: a folha de partilha e os outros caminhos do seletor.
+
+Em aberto: a interface da app no Windows.
 
 ### Sprints seguintes
 
