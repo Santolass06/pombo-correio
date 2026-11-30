@@ -488,7 +488,8 @@ então o S3, o S5 e o S6 voltam a ficar fechados.
 | Linux → Android 16 (Wi-Fi) | **validado**: 200 MiB, vazio, nomes, ecrã apagado, app morta a meio, Wi-Fi desligado a meio, retoma | `scripts/android.sh` |
 | Android → Linux | **validado** um envio de 100 MB pelo seletor. Lento (0,46 MB/s), como um envio em bruto sem a app: é a ligação do tablet, causa por apurar | à mão |
 | Windows 11 (terminal) ↔ Linux, LAN | **validado** nos dois sentidos: descoberta, 600 MiB, nomes que o Windows recusa, vazio, nome repetido, cortes de cada lado, parcial estragado e retoma. O antivírus bloqueia o programa por assinar: foi preciso uma pasta excluída | `scripts/windows.sh` |
-| Windows 11 (janela) | **por validar** | — |
+| Windows 11 (janela) ↔ Linux | **validado**: a janela desenha-se e é utilizável; recebe 300 MB, vazio e nomes repetidos; cancelar do lado de quem recebe, com parcial guardado e retoma idêntica (6 GiB) | à mão |
+| Windows 11 (janela) → Android | **validado** um envio pequeno | à mão |
 | macOS | compila e passa os testes na integração contínua; **por validar** no aparelho | — |
 | iPhone | nada antes do S9 | — |
 
@@ -499,8 +500,9 @@ enviadas.** Foto com coordenadas inventadas, escolhida no seletor da app (origem
 o que o Android entrega, por isso a verificação passa. Fere o requisito de byte
 exato. Por provar: a folha de partilha e os outros caminhos do seletor.
 
-Em aberto: a interface da app no Windows; a assinatura digital dos programas de
-Windows, para os antivírus não os bloquearem.
+Em aberto: a assinatura digital dos programas de Windows, para os antivírus não
+os bloquearem; o envio a partir da janela do Windows para Linux.
+A interface precisa de acabamento visual (S16).
 
 ### Sprints seguintes
 
