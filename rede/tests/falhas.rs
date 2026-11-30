@@ -1,0 +1,379 @@
+//! Falhas a meio de uma receção.
+//!
+//! Cada teste afirma o comportamento **correto**. Os marcados com `ignore` são
+//! defeitos por corrigir: falham de propósito e correm-se com
+//! `cargo test -p pombo-correio-rede --test falhas -- --ignored`.
+//!
+//! Tudo em loopback.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use pombo_correio_core::{
+    chunk::{CHUNK_SIZE, Manifest},
+    crypto::{Envelope, TransferKey, seal_chunk, seal_manifest},
+    identity::{Identity, PublicIdentity},
+};
+use pombo_correio_rede::{
+    Evento, Metricas, enviar, receber, sem_cancelamento,
+    protocolo::{Aceite, Oferta},
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+    time::{sleep, timeout},
+};
+
+const BLOCO: usize = CHUNK_SIZE;
+
+/// Um recetor a correr, com a sua pasta e os eventos que emitiu.
+struct Recetor {
+    raiz: PathBuf,
+    porta: u16,
+    publica: PublicIdentity,
+    eventos: Arc<Mutex<Vec<Evento>>>,
+}
+
+impl Drop for Recetor {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.raiz);
+    }
+}
+
+impl Recetor {
+    async fn novo(nome: &str) -> Self {
+        let raiz = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("falhas-{nome}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&raiz);
+        std::fs::create_dir_all(raiz.join("recebidos")).unwrap();
+
+        let eu = Identity::generate("recetor");
+        let publica = eu.public();
+        let eventos: Arc<Mutex<Vec<Evento>>> = Default::default();
+        let guarda = eventos.clone();
+
+        let porta = {
+            let s = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            s.local_addr().unwrap().port()
+        };
+        tokio::spawn(receber::servir(
+            eu,
+            raiz.join("recebidos"),
+            raiz.join("conhecidos.json"),
+            porta,
+            Arc::new(move |e| guarda.lock().unwrap().push(e)),
+            Default::default(),
+            Metricas::desligada(),
+        ));
+
+        let r = Self { raiz, porta, publica, eventos };
+        assert!(
+            r.espera(|e| matches!(e, Evento::AEscutar { .. }), 5).await,
+            "o recetor não arrancou"
+        );
+        r
+    }
+
+    async fn espera(&self, quer: impl Fn(&Evento) -> bool, segundos: u64) -> bool {
+        for _ in 0..segundos * 20 {
+            if self.eventos.lock().unwrap().iter().any(&quer) {
+                return true;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        false
+    }
+
+    fn pasta(&self) -> PathBuf {
+        self.raiz.join("recebidos")
+    }
+
+    /// O parcial que o recetor usaria para este conteúdo.
+    fn parcial(&self, nome: &str, dados: &[u8]) -> PathBuf {
+        let raiz = Manifest::from_bytes(nome, dados).root;
+        self.pasta().join(format!("{}.parcial", hex::encode(raiz)))
+    }
+
+    /// Envia pelo caminho de produção.
+    async fn enviar(&self, nome: &str, dados: &[u8]) {
+        let origem = self.raiz.join("origem");
+        std::fs::create_dir_all(&origem).unwrap();
+        std::fs::write(origem.join(nome), dados).unwrap();
+        enviar::enviar(
+            &Identity::generate("emissor"),
+            &origem.join(nome),
+            ([127, 0, 0, 1], self.porta).into(),
+            pombo_correio_rede::silencio(),
+            sem_cancelamento(),
+            &Metricas::desligada(),
+            0,
+        )
+        .await
+        .unwrap();
+        sleep(Duration::from_millis(200)).await;
+    }
+
+    /// Faz só a oferta e devolve o identificador e os blocos já selados, para o
+    /// teste controlar o `PUT` à mão.
+    async fn propor(&self, nome: &str, dados: &[u8]) -> (String, Vec<Vec<u8>>) {
+        let eu = Identity::generate("emissor");
+        let manifesto = Manifest::from_bytes(nome, dados);
+        let chave = TransferKey::generate();
+        let selado = seal_manifest(&chave, &serde_json::to_vec(&manifesto).unwrap());
+        let oferta = Oferta {
+            de: eu.public(),
+            envelope: Envelope::seal(&chave, &self.publica),
+            assinatura: eu.sign(&selado),
+            manifesto_selado: selado,
+            porta_resposta: 0,
+        };
+        let aceite: Aceite = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{}/transferencia", self.porta))
+            .json(&oferta)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let blocos = dados
+            .chunks(BLOCO)
+            .enumerate()
+            .map(|(i, b)| seal_chunk(&chave, i as u32, b))
+            .collect();
+        (aceite.id, blocos)
+    }
+
+    /// Abre um `PUT` cru, com o tamanho anunciado e ainda sem corpo.
+    async fn abrir_put(&self, id: &str, tamanho: usize) -> TcpStream {
+        let mut s = TcpStream::connect(("127.0.0.1", self.porta)).await.unwrap();
+        s.write_all(
+            format!(
+                "PUT /transferencia/{id}/blocos?de=0 HTTP/1.1\r\nHost: x\r\n\
+                 Content-Length: {tamanho}\r\nConnection: close\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+        s
+    }
+}
+
+/// Bytes que não se repetem de bloco para bloco, para um deslocamento se notar.
+fn dados(tamanho: usize, semente: u64) -> Vec<u8> {
+    let mut x = semente | 1;
+    (0..tamanho)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as u8
+        })
+        .collect()
+}
+
+fn igual(caminho: &Path, esperado: &[u8]) {
+    let lido = std::fs::read(caminho)
+        .unwrap_or_else(|e| panic!("{} não existe: {e}", caminho.display()));
+    assert!(
+        lido == esperado,
+        "conteúdo diferente: {} bytes em disco, esperados {}",
+        lido.len(),
+        esperado.len()
+    );
+}
+
+fn falhou(e: &Evento) -> bool {
+    matches!(e, Evento::Falhou { .. })
+}
+
+// --- Controlos: têm de passar -----------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn multiplo_exato_do_bloco_chega_igual() {
+    let r = Recetor::novo("multiplo").await;
+    let d = dados(3 * BLOCO, 1);
+    r.enviar("exato.bin", &d).await;
+    igual(&r.pasta().join("exato.bin"), &d);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn retoma_de_parcial_alinhado_chega_igual() {
+    let r = Recetor::novo("alinhado").await;
+    let d = dados(2 * BLOCO + 100, 2);
+    std::fs::write(r.parcial("f.bin", &d), &d[..BLOCO]).unwrap();
+    r.enviar("f.bin", &d).await;
+    igual(&r.pasta().join("f.bin"), &d);
+}
+
+// --- Defeitos confirmados ---------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "defeito: retoma corrompe o ficheiro sem erro"]
+async fn parcial_com_meio_bloco_a_mais_chega_igual() {
+    // O que fica depois de disco cheio ou falta de energia a meio de um bloco.
+    let r = Recetor::novo("meio").await;
+    let d = dados(3 * BLOCO, 3);
+    std::fs::write(r.parcial("f.bin", &d), &d[..BLOCO + BLOCO / 2]).unwrap();
+    r.enviar("f.bin", &d).await;
+    igual(&r.pasta().join("f.bin"), &d);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "defeito: parcial completo com último bloco curto é corrompido"]
+async fn parcial_completo_por_renomear_chega_igual() {
+    let r = Recetor::novo("completo").await;
+    let d = dados(2 * BLOCO + 100, 4);
+    std::fs::write(r.parcial("f.bin", &d), &d).unwrap();
+    r.enviar("f.bin", &d).await;
+    igual(&r.pasta().join("f.bin"), &d);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "defeito: parcial completo de tamanho exato nunca é publicado"]
+async fn parcial_completo_de_tamanho_exato_e_publicado() {
+    let r = Recetor::novo("completo-exato").await;
+    let d = dados(2 * BLOCO, 5);
+    std::fs::write(r.parcial("f.bin", &d), &d).unwrap();
+    r.enviar("f.bin", &d).await;
+    igual(&r.pasta().join("f.bin"), &d);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "defeito: o parcial nunca é verificado na retoma"]
+async fn byte_alterado_no_parcial_nao_chega_ao_ficheiro() {
+    let r = Recetor::novo("alterado").await;
+    let d = dados(2 * BLOCO + 100, 6);
+    let mut estragado = d[..BLOCO].to_vec();
+    estragado[1000] ^= 1;
+    std::fs::write(r.parcial("f.bin", &d), estragado).unwrap();
+    r.enviar("f.bin", &d).await;
+    igual(&r.pasta().join("f.bin"), &d);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "defeito: um ficheiro com o mesmo nome substitui o anterior"]
+async fn mesmo_nome_com_outro_conteudo_nao_apaga_o_anterior() {
+    let r = Recetor::novo("nome").await;
+    let (a, b) = (dados(1000, 7), dados(1000, 8));
+    r.enviar("foto.jpg", &a).await;
+    r.enviar("foto.jpg", &b).await;
+    let guardados: Vec<Vec<u8>> = std::fs::read_dir(r.pasta())
+        .unwrap()
+        .map(|f| std::fs::read(f.unwrap().path()).unwrap())
+        .collect();
+    assert!(guardados.contains(&b), "o segundo não chegou");
+    assert!(guardados.contains(&a), "o primeiro foi apagado");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "defeito: ficheiro vazio é dado por enviado e nunca é criado"]
+async fn ficheiro_vazio_chega() {
+    let r = Recetor::novo("vazio").await;
+    r.enviar("vazio.txt", &[]).await;
+    igual(&r.pasta().join("vazio.txt"), &[]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "defeito: ligação cortada não emite evento terminal no recetor"]
+async fn ligacao_cortada_a_meio_emite_falhou() {
+    let r = Recetor::novo("corte").await;
+    let d = dados(3 * BLOCO, 9);
+    let (id, blocos) = r.propor("f.bin", &d).await;
+    let total: usize = blocos.iter().map(Vec::len).sum();
+    let mut put = r.abrir_put(&id, total).await;
+    put.write_all(&blocos[0]).await.unwrap();
+    // O corte só vale depois de o primeiro bloco estar em disco.
+    let parcial = r.parcial("f.bin", &d);
+    timeout(Duration::from_secs(5), async {
+        while std::fs::metadata(&parcial).map_or(0, |m| m.len()) < BLOCO as u64 {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("o primeiro bloco não chegou ao disco");
+    drop(put);
+    assert!(r.espera(falhou, 5).await, "o cartão ficaria preso em «a passar»");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "defeito: bloco inválido não emite evento terminal no recetor"]
+async fn bloco_adulterado_emite_falhou() {
+    let r = Recetor::novo("adulterado").await;
+    let d = dados(BLOCO, 10);
+    let (id, mut blocos) = r.propor("f.bin", &d).await;
+    *blocos[0].last_mut().unwrap() ^= 1;
+    let mut put = r.abrir_put(&id, blocos[0].len()).await;
+    put.write_all(&blocos[0]).await.unwrap();
+    let mut resposta = [0u8; 12];
+    put.read_exact(&mut resposta).await.unwrap();
+    assert_eq!(&resposta, b"HTTP/1.1 400");
+    assert!(r.espera(falhou, 5).await, "o cartão ficaria preso em «a passar»");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "defeito: dois PUT ao mesmo id intercalam blocos no mesmo parcial"]
+async fn dois_envios_em_simultaneo_nao_corrompem() {
+    let r = Recetor::novo("duplo").await;
+    let d = dados(3 * BLOCO, 11);
+    let (id, blocos) = r.propor("f.bin", &d).await;
+    let total: usize = blocos.iter().map(Vec::len).sum();
+    // Os dois abrem com o parcial vazio, por isso ambos passam a verificação.
+    let mut a = r.abrir_put(&id, total).await;
+    let mut b = r.abrir_put(&id, total).await;
+    sleep(Duration::from_millis(200)).await;
+    a.write_all(&blocos[0]).await.unwrap();
+    sleep(Duration::from_millis(200)).await;
+    // Um recetor correto recusa o segundo e pode fechar-lhe a ligação.
+    let _ = b.write_all(&blocos[0]).await;
+    sleep(Duration::from_millis(200)).await;
+    a.write_all(&blocos[1]).await.unwrap();
+    a.write_all(&blocos[2]).await.unwrap();
+    assert!(r.espera(|e| matches!(e, Evento::Recebido { .. }), 5).await);
+    igual(&r.pasta().join("f.bin"), &d);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "defeito: sem limite de inatividade no recetor"]
+async fn emissor_parado_liberta_o_recetor() {
+    let r = Recetor::novo("parado").await;
+    let d = dados(2 * BLOCO, 12);
+    let (id, blocos) = r.propor("f.bin", &d).await;
+    let mut put = r.abrir_put(&id, blocos.iter().map(Vec::len).sum()).await;
+    put.write_all(&blocos[0]).await.unwrap();
+    // 40 s: folga sobre os 30 s propostos para o limite de inatividade.
+    assert!(r.espera(falhou, 40).await, "o recetor esperou para sempre");
+    drop(put);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "defeito: sem tempo-limite no envio"]
+async fn destino_mudo_nao_prende_quem_envia() {
+    // Aceita a ligação e nunca responde.
+    let escuta = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let addr = escuta.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _aberta = escuta.accept().await;
+        sleep(Duration::from_secs(600)).await;
+    });
+    let origem = Path::new(env!("CARGO_TARGET_TMPDIR")).join("falhas-mudo.bin");
+    std::fs::write(&origem, b"x").unwrap();
+    let eu = Identity::generate("emissor");
+    let metricas = Metricas::desligada();
+    let envio = enviar::enviar(
+        &eu,
+        &origem,
+        addr,
+        pombo_correio_rede::silencio(),
+        sem_cancelamento(),
+        &metricas,
+        0,
+    );
+    let acabou = timeout(Duration::from_secs(40), envio).await.is_ok();
+    let _ = std::fs::remove_file(&origem);
+    assert!(acabou, "quem envia ficou preso");
+}
