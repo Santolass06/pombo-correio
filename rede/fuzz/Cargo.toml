@@ -1,0 +1,32 @@
+# Fuzz do que chega da rede. Fica fora do workspace porque precisa do Rust
+# nightly: `scripts/testar.sh --fuzz`.
+[package]
+name = "pombo-correio-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = "1"
+pombo-correio-core = { path = "../../core" }
+pombo-correio-rede = { path = ".." }
+
+[[bin]]
+name = "oferta"
+path = "fuzz_targets/oferta.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifesto"
+path = "fuzz_targets/manifesto.rs"
+test = false
+doc = false
+bench = false

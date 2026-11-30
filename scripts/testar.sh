@@ -12,11 +12,19 @@ cd "$(dirname "$0")/.."
 passo() { printf '\n== %s\n' "$*"; }
 
 if [ "${1:-}" = --mutacao ]; then
-  exec cargo mutants -p pombo-correio-core -p pombo-correio-rede \
-    --test-package pombo-correio-core,pombo-correio-rede,pombo-correio
+  # `/tmp` costuma ser memória, e cada cópia compila a árvore inteira.
+  TMPDIR=${TMPDIR:-/var/tmp} exec cargo mutants \
+    -p pombo-correio-core -p pombo-correio-rede \
+    --test-package pombo-correio-core,pombo-correio-rede,pombo-correio \
+    --jobs "${TAREFAS:-4}" --timeout 120 -o target/mutacao
 fi
 if [ "${1:-}" = --fuzz ]; then
-  cd core
+  cd rede
+  # Sementes: sem exemplos válidos o fuzz mal passa do primeiro `{`.
+  mkdir -p fuzz/corpus/oferta fuzz/corpus/manifesto
+  cp tests/vetores/v*/oferta.json fuzz/corpus/oferta/
+  printf '{"name":"f","size":0,"chunk_size":1048576,"root":[%s0],"chunks":[]}' \
+    "$(printf '0,%.0s' $(seq 31))" >fuzz/corpus/manifesto/vazio.json
   for alvo in $(cargo +nightly fuzz list); do
     passo "fuzz: $alvo"
     cargo +nightly fuzz run "$alvo" -- -max_total_time="${2:-60}" -rss_limit_mb=2048
