@@ -526,9 +526,9 @@ devolve já entrega o ficheiro original, foto ou vídeo; converter para o endere
 de média ou pedir `requireOriginal` não é preciso. A app não declara
 acesso à biblioteca de fotos. A app pede-a ao arrancar; o diálogo do Android fala em «fotos e vídeos».
 Sem ela o envio faz-se na mesma, com um **alerta visível** quando o ficheiro é
-foto ou vídeo (a confirmar com o dono do projeto: avisar ou recusar). *Pré-mortem:* a
-permissão muda a meio de um envio → o Android reinicia a app, o envio falha e
-retoma-se.
+foto ou vídeo (decidido a 2026-11-30: avisar chega, não se recusa o envio).
+*Pré-mortem:* a permissão muda a meio de um envio → o Android reinicia a app, o
+envio falha e retoma-se.
 
 Em aberto: a assinatura digital dos programas de Windows, para os antivírus não
 os bloquearem; o envio a partir da janela do Windows para Linux.
