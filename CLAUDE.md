@@ -29,8 +29,10 @@ cd ui && npm run app:build    # release, o que se usa a sério
 cargo build --release -p pombo-correio     # -p, senão arrasta a árvore do Tauri
 
 # Testes
-cargo test -p pombo-correio-core -p pombo-correio-rede -p pombo-correio
+cargo test --workspace                     # inclui o crate da app
+cargo test -p pombo-correio-rede --test falhas -- --ignored   # defeitos por corrigir
 cargo clippy --workspace --all-targets     # tem de dar zero
+cd ui && npm run check
 ```
 
 ## Workflow
@@ -38,6 +40,10 @@ cargo clippy --workspace --all-targets     # tem de dar zero
 Sprints; commits por unidade coerente; tag `sprint-N` no fim. PLANO.md atualizado
 à medida. Implementação **local** (o remoto não tem rota para a LAN/placa ARM/Tailscale).
 Cada lógica não-trivial deixa **um teste que falha se ela partir**.
+
+**Quem faz:** implementação direta, sem subagentes nem delegação. A revisão é de
+um agente que o dono do projeto corre no fim, sobre o diff; o relatório volta para se
+verificar e corrigir cada achado. Push só depois de perguntar.
 
 **As três regras que custaram caro (segue-as sempre):**
 

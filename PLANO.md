@@ -54,7 +54,10 @@ com a fundamentação e o histórico.
    barato. Delegar compensa em trabalho mecânico e paralelo (o mesmo padrão em
    dezenas de ficheiros); este projeto é protocolo e cifra, onde os erros são
    silenciosos e passam nos testes que um modelo mais fraco escreveria.
-   Reavaliar se aparecer fan-out genuinamente mecânico.
+   Reavaliar se aparecer fan-out genuinamente mecânico. **Revisão (decidido a
+   2026-11-30):** no fim de cada bloco de trabalho o dono do projeto manda um agente rever
+   o diff e devolve o relatório; cada achado verifica-se no código e corrige-se.
+   O Opus serve de conselheiro. Push só depois de perguntar.
 6. **Implementação na máquina local, não no ambiente web/remoto.** O código dos
    sprints é escrito, corrido, testado e commitado a partir de uma máquina na
    rede de casa. O ambiente remoto é efémero, não tem rota para a LAN, o ARM64
@@ -334,12 +337,65 @@ Foi criado precisamente para o problema em aberto abaixo.
 
 - [x] **S1 — Primitivas do núcleo**
 - [x] **S2 — Cifra e identidade em disco**
-- [x] **S3 — Transferência sobre HTTP**
-- [x] **S4 — Descoberta e dispositivos conhecidos**
-- [x] **S5 — Interface e desktop** (falta Windows)
-- [x] **S6 — Android**
+- [ ] **S3 — Transferência sobre HTTP** (reaberto: perde dados na retoma)
+- [x] **S4 — Descoberta e dispositivos conhecidos** (falta o QR)
+- [ ] **S5 — Interface e desktop** (falta Windows, a tag, e o evento de falha)
+- [x] **S6 — Android** (por reverificar: sem SDK nem tablet a 2026-11-30)
 - [ ] **S7 — Relay e link sem instalação**
 - [ ] **S8 — PWA iOS**
+
+### Verificação de 2026-11-30
+
+O tronco é o `f7860ee` (`origin/main`). O trabalho posterior foi descartado.
+Tudo o que se segue foi provado em Linux x86-64, **numa só máquina**.
+
+| Sprint | Reverificado | Por provar ou em falta |
+|---|---|---|
+| S1 | testes do `core` | `core` **não compila** para wasm32 (`getrandom` sem `wasm_js`) |
+| S2 | testes do `core`; identidade a `0600` | — |
+| S3 | e2e; 400 MB a 329 MB/s em release; `kill -9` do recetor (5×) e do emissor com retoma idêntica; dois envios em simultâneo | defeitos abaixo; ARM64, Windows, LAN e Tailscale não se repetiram |
+| S4 | mDNS e envio por nome na mesma máquina; não se lista a si próprio; aviso só na primeira vez | descoberta entre máquinas; QR |
+| S5 | `svelte-check`; app em release desenha a interface e recebe 40 MB idênticos | Windows; envio a partir da app (exige gesto); tag `sprint-5` |
+| S6 | o teste `partilha_pendente`; as peças existem no código | tudo o que é no aparelho |
+
+**Defeitos confirmados**, cada um com um teste em `rede/tests/falhas.rs`
+(marcado `ignore` até estar corrigido; ainda nenhum foi visto passar):
+
+| # | Sprint | Defeito | Teste |
+|---|---|---|---|
+| D1 | S3 | parcial a meio de um bloco → ficheiro corrompido, sem erro | `parcial_com_meio_bloco_a_mais_chega_igual` |
+| D2 | S3 | parcial completo por renomear → ficheiro corrompido | `parcial_completo_por_renomear_chega_igual` |
+| D3 | S3 | o mesmo, com tamanho múltiplo do bloco → nunca é publicado | `parcial_completo_de_tamanho_exato_e_publicado` |
+| D4 | S3 | byte alterado no parcial passa para o ficheiro final | `byte_alterado_no_parcial_nao_chega_ao_ficheiro` |
+| D5 | S3 | mesmo nome substitui o ficheiro anterior | `mesmo_nome_com_outro_conteudo_nao_apaga_o_anterior` |
+| D6 | S3 | dois `PUT` ao mesmo id corrompem o ficheiro | `dois_envios_em_simultaneo_nao_corrompem` |
+| D7 | S3 | ficheiro vazio é dado por enviado e não chega | `ficheiro_vazio_chega` |
+| D8 | S3 | destino que não responde prende quem envia (40 s sem desistir) | `destino_mudo_nao_prende_quem_envia` |
+| D9 | S5 | ligação cortada não emite `Falhou` no recetor | `ligacao_cortada_a_meio_emite_falhou` |
+| D10 | S5 | bloco inválido não emite `Falhou` | `bloco_adulterado_emite_falhou` |
+| D11 | S5 | emissor parado deixa o recetor à espera (40 s) | `emissor_parado_liberta_o_recetor` |
+
+Sem teste ainda:
+
+- D12 (S3): o CLI sai com código 0 quando o envio falha a meio.
+- Por desenho, sem sprint atribuído: qualquer dispositivo da rede envia ficheiros
+  sem aceitação, e `/cancelar/{id}` não é autenticado.
+
+### Camada de testes proposta (por aprovar)
+
+Por ordem de valor:
+
+1. **Falhas injetadas** (`falhas.rs`): juntar disco cheio e parcial de outro
+   ficheiro.
+2. **Compatibilidade do formato de fio:** ofertas, manifestos e identidades fixos
+   no repositório, que têm de continuar a abrir.
+3. **Processos reais:** `kill -9` em ciclo e comparação byte a byte, nesta
+   máquina e entre duas (Linux por Tailscale).
+4. **Integração contínua:** Linux, Windows, macOS, ARM64 e `core` em wasm32.
+5. **Propriedades** no `core` (`proptest`, dependência só de desenvolvimento).
+6. **Mutação** (`cargo-mutants`) no `core` e em `receber.rs`.
+7. **Interface** com a ponte Tauri simulada: todo o cartão acaba num estado final.
+8. **Fuzz** do que chega da rede.
 
 ### S1 — Primitivas do núcleo ✅
 

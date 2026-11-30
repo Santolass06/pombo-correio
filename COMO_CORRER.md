@@ -67,7 +67,7 @@ do Tauri, que é enorme e demora minutos.
 ## Testes
 
 ```sh
-cargo test --workspace     # 57 testes
+cargo test --workspace     # 70 testes e 11 ignorados (defeitos por corrigir)
 cargo clippy --workspace --all-targets
 cd ui && npm run check
 ```
