@@ -497,14 +497,18 @@ testar), iPhone (S9). O S3, o S5 e o S6 fecham depois da revisão do diff.
 | macOS | compila e passa os testes na integração contínua; **por validar** no aparelho | — |
 | iPhone | nada antes do S9 | — |
 
-**D16 (corrigido a 2026-11-30): o Android apagava a localização das fotos e
-vídeos enviados.** Foto com coordenadas inventadas, escolhida no seletor da app (origem
+**D16 (corrigido a 2026-11-30, por confirmar numa instalação limpa): o Android
+apagava a localização das fotos e vídeos enviados.** Foto com coordenadas inventadas, escolhida no seletor da app (origem
 `com.android.providers.media.documents`) no Android 16: chega com o mesmo tamanho,
 14 bytes a zero e a latitude e longitude vazias. O resumo BLAKE3 é calculado sobre
 o que o Android entrega, por isso a verificação passa. Fere o requisito de byte
 exato. Os vídeos MP4 também eram alterados.
 
-**Validado no tablet** com `scripts/android-envia.sh`, três corridas seguidas:
+O tablet usado ainda tinha concedida `READ_MEDIA_VISUAL_USER_SELECTED`, de um
+ensaio que declarava acesso a fotos e vídeos: **falta repetir de raiz** para saber
+se basta `ACCESS_MEDIA_LOCATION`.
+
+**Passou no tablet** com `scripts/android-envia.sh`, três corridas seguidas:
 foto JPEG e vídeo MP4 com coordenadas, pelo seletor da app e pela folha de
 partilha da app «Ficheiros», idênticos. Por validar no aparelho: o alerta quando
 a permissão é recusada (só a regra tem teste); a partilha a partir da galeria,
@@ -513,8 +517,8 @@ que pode retirar a localização por iniciativa própria; Android anterior ao 16
 **Desenho da correção do D16** (ensaiado no tablet a 2026-11-30). Basta ter a
 permissão `ACCESS_MEDIA_LOCATION`: com ela, o mesmo endereço que o seletor
 devolve já entrega o ficheiro original, foto ou vídeo; converter para o endereço
-de média ou pedir `requireOriginal` não é preciso. Sem acesso à biblioteca de
-fotos. A app pede-a ao arrancar; o diálogo do Android fala em «fotos e vídeos».
+de média ou pedir `requireOriginal` não é preciso. A app não declara
+acesso à biblioteca de fotos (por confirmar que não precisa). A app pede-a ao arrancar; o diálogo do Android fala em «fotos e vídeos».
 Sem ela o envio faz-se na mesma, com um **alerta visível** quando o ficheiro é
 foto ou vídeo (a confirmar com o dono do projeto: avisar ou recusar). *Pré-mortem:* a
 permissão muda a meio de um envio → o Android reinicia a app, o envio falha e
