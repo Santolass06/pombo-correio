@@ -391,8 +391,13 @@ cópia.
 ### Fase D — Validação entre dispositivos e sistemas
 
 Matriz com o que já existe (enviar, receber, retomar, cortar a rede, descobrir),
-em cada par possível. Reinstalar a app a partir do tronco, com a chave nova (um
-APK assinado com outra chave obriga a desinstalar, e a identidade perde-se).
+em cada par possível, **só em aparelhos de teste**.
+
+Os aparelhos em uso real ficam como estão **até ao fim do S7**: o tronco ainda
+aceita ficheiros de qualquer aparelho da rede, e o APK publicado (compilado do
+trabalho descartado) já pedia aceitação. Depois do S7 há **uma única**
+reinstalação, já com a chave de release (um APK assinado com outra chave obriga
+a desinstalar, e a identidade perde-se).
 
 **Fecha quando:** cada célula está «validada» ou «impossível hoje, porquê». Só
 então o S3, o S5 e o S6 voltam a ficar fechados.
@@ -447,7 +452,7 @@ trabalhar melhor em rede, mas não elimina todas as restrições em segundo plan
 - [x] **S1 — Primitivas do núcleo**
 - [x] **S2 — Cifra e identidade em disco**
 - [ ] **S3 — Transferência sobre HTTP** (reaberto: Fase A)
-- [x] **S4 — Descoberta e dispositivos conhecidos** (falta o QR)
+- [x] **S4 — Descoberta e dispositivos conhecidos** (o QR passou para o S7 e o S9)
 - [ ] **S5 — Interface e desktop** (Fase A; Windows e tag na Fase D)
 - [x] **S6 — Android** (por reverificar: Fase D)
 - [ ] S7 a S15 — ver «Rumo»
@@ -463,7 +468,7 @@ Tudo o que se segue foi provado em Linux x86-64, **numa só máquina**. O `core`
 | S1 | testes do `core` | — |
 | S2 | testes do `core`; identidade a `0600` | — |
 | S3 | e2e; 400 MB a 329 MB/s em release; `kill -9` do recetor (5×) e do emissor com retoma idêntica; dois envios em simultâneo | defeitos abaixo; ARM64, Windows, LAN e Tailscale não se repetiram |
-| S4 | mDNS e envio por nome na mesma máquina; não se lista a si próprio; aviso só na primeira vez | descoberta entre máquinas; QR |
+| S4 | mDNS e envio por nome na mesma máquina; não se lista a si próprio; aviso só na primeira vez | descoberta entre máquinas |
 | S5 | `svelte-check`; app em release desenha a interface e recebe 40 MB idênticos | Windows; envio a partir da app (exige gesto); tag `sprint-5` |
 | S6 | o teste `partilha_pendente`; as peças existem no código | tudo o que é no aparelho |
 
@@ -820,7 +825,7 @@ QR, dispositivos de confiança, prazo dos links, modo simples. Ficaram de fora e
 vez de aparecerem sem função — o histórico e o QR entram quando houver onde os
 guardar, os links no S9.
 
-### S6 — Android ✅
+### S6 — Android ⚠️ por reverificar (Fase D)
 
 Testado num tablet, Android 16, ARM64, por USB (adb).
 
@@ -1103,8 +1108,13 @@ receberam»; os outros passam a recusar; o revogado recebe uma recusa clara.
 - O revogado está offline: não interessa, quem o recusa são os outros.
 - Dois membros só na rede local ainda sem a lista nova: **continuam a aceitar o
   revogado**. Mitiga-se com validade na lista, renovada pelo relay; ao expirar,
-  deixam de aceitar. Prazo por decidir: curto protege mais, longo tolera mais
-  tempo sem relay.
+  a lista conta como expirada. Prazo por decidir: curto protege mais, longo
+  tolera mais tempo sem renovação.
+- Até ao S8 não há relay: a renovação faz-se pela app do administrador, na rede
+  local.
+- **Por decidir, o que acontece ao expirar:** *fechar* (seguro, mas com o
+  administrador ausente a família fica sem app) ou *degradar* (só ficheiros entre
+  membros já vistos, sem comandos remotos nem ecrã).
 - Perder a chave de administração: ninguém consegue inscrever nem revogar.
   Cópia cifrada e, de preferência, um segundo administrador.
 
@@ -1266,3 +1276,6 @@ segurança de fotos.
 | Tauri no Android é mais recente que no desktop | S6 isolado, com plugins já validados. Falha cedo e visivelmente. |
 | Upload de casa é o gargalo com ambos os lados remotos | Aceite por agora. WebRTC se doer. |
 | iOS pode despejar o armazenamento da PWA | Nada de estado crítico só no iOS; identidade recuperável por reemparelhamento. |
+| Perder a chave de administração | Cópia cifrada e segundo administrador (S7). |
+| Um aparelho revogado ainda é aceite na rede local por quem não recebeu a lista nova | Validade na lista; renovação pela app do administrador e depois pelo relay (S7, S8). |
+| O IP de casa fica visível aos convidados se o relay correr em casa | Decisão em aberto: casa ou servidor alugado (S8, S9). |
