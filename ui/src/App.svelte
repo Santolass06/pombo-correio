@@ -17,20 +17,7 @@
     type Partilhado,
     type Vizinho,
   } from "./lib/api";
-
-  type Transferencia = {
-    id: string;
-    ficheiro: string;
-    tamanho: number;
-    feitos: number;
-    total: number;
-    estado: "a_correr" | "pronto" | "cancelado" | "falhou";
-    detalhe?: string;
-    /** Velocidade em bytes por segundo, medida pelo Rust e só mostrada aqui. */
-    velocidade: number;
-    /** Só na primeira vez que se vê um dispositivo. */
-    porVerificar?: { de: string; numero: string };
-  };
+  import { aplicar, type Transferencia } from "./lib/transferencias";
 
   let eu = $state<Eu | null>(null);
   let vizinhos = $state<Vizinho[]>([]);
@@ -108,45 +95,10 @@
       return;
     }
 
-    if (e.tipo === "oferta") {
-      // Um envio e a receção correspondente partilham identificador — é a raiz
-      // de Merkle do ficheiro — por isso substitui-se em vez de acumular.
-      transferencias = [
-        {
-          id: e.id,
-          ficheiro: e.ficheiro,
-          tamanho: e.tamanho,
-          feitos: e.retoma,
-          total: e.total,
-          estado: "a_correr",
-          velocidade: 0,
-          detalhe: e.retoma > 0 ? "Retomada — o progresso anterior foi mantido" : undefined,
-          porVerificar: e.novo ? { de: e.de, numero: e.numero_seguranca } : undefined,
-        },
-        ...transferencias.filter((t) => t.id !== e.id),
-      ];
-      aba = "transferencias";
-      return;
-    }
-
-    const conhecida = transferencias.some((t) => t.id === e.id);
-
-    transferencias = transferencias.map((t) => {
-      if (t.id !== e.id) return t;
-      if (e.tipo === "progresso")
-        return { ...t, feitos: e.feitos, velocidade: e.bytes_por_seg };
-      if (e.tipo === "recebido")
-        return { ...t, estado: "pronto" as const, feitos: t.total, detalhe: e.caminho };
-      if (e.tipo === "enviado") return { ...t, estado: "pronto" as const, feitos: t.total };
-      if (e.tipo === "cancelado")
-        return { ...t, estado: "cancelado" as const, detalhe: "Cancelado — o que já passou fica guardado" };
-      if (e.tipo === "falhou") return { ...t, estado: "falhou" as const, detalhe: e.erro };
-      return t;
-    });
-
-    // Uma falha antes de existir transferência — destino inalcançável, por
-    // exemplo — não tem a que se colar, e mostra-se à parte.
-    if (e.tipo === "falhou" && !conhecida) aviso = e.erro;
+    const mudou = aplicar(transferencias, e);
+    transferencias = mudou.transferencias;
+    if (e.tipo === "oferta") aba = "transferencias";
+    if (mudou.aviso) aviso = mudou.aviso;
   }
 
   async function procurar(quieto = false) {
