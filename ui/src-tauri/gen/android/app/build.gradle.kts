@@ -13,6 +13,16 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// A chave de assinatura vive fora do repositório, que é público.
+val assinatura = Properties().apply {
+    val caminho = System.getenv("POMBO_ASSINATURA")
+        ?: "${System.getProperty("user.home")}/.config/pombo-correio/assinatura.properties"
+    val ficheiro = file(caminho)
+    if (ficheiro.exists()) {
+        ficheiro.inputStream().use { load(it) }
+    }
+}
+
 android {
     compileSdk = 36
     namespace = "pt.pombo.correio"
@@ -26,6 +36,16 @@ android {
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+    }
+    signingConfigs {
+        if (assinatura.containsKey("ficheiro")) {
+            create("release") {
+                storeFile = file(assinatura.getProperty("ficheiro"))
+                storePassword = assinatura.getProperty("senha")
+                keyAlias = assinatura.getProperty("alcunha")
+                keyPassword = assinatura.getProperty("senha")
+            }
+        }
     }
     buildTypes {
         getByName("debug") {
@@ -41,6 +61,8 @@ android {
             }
         }
         getByName("release") {
+            // Sem a chave, o APK sai por assinar (é o caso na integração).
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             proguardFiles(
                 *fileTree(".") { include("**/*.pro") }

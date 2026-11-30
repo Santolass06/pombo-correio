@@ -8,6 +8,10 @@ dist/
 
 # Chaves de identidade e estado local — nunca versionar
 *.key
+# Assinatura da app Android: vive em ~/.config/pombo-correio/
+*.jks
+*.keystore
+assinatura.properties
 /state/
 
 # Ficheiros grandes para testes manuais
