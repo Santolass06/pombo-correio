@@ -9,7 +9,7 @@
 # HOST é o nome para o `ssh`; ENDERECO é o IP por onde o emissor lhe chega. O
 # binário local copia-se para lá, por isso as duas máquinas têm de ter a mesma
 # arquitetura. Variáveis: BINARIO, PORTA, MIB (tamanho do ficheiro grande),
-# SEM_DESCOBERTA=1 (onde não há multicast).
+# SEM_DESCOBERTA=1 (onde não há multicast, como pelo Tailscale).
 set -u
 
 REMOTO='' ENDERECO=127.0.0.1
@@ -24,12 +24,15 @@ MIB=${MIB:-$([ -n "$REMOTO" ] && echo 100 || echo 400)}
 
 D=$(mktemp -d /var/tmp/pombo-processos.XXXXXX)
 falhas=0
+# Uma só ligação SSH, reutilizada: abrir centenas seguidas falha de vez em quando.
+SSH=(-o BatchMode=yes -o ConnectTimeout=20 -o ControlMaster=auto
+     -o "ControlPath=$D/ssh" -o ControlPersist=120)
 
 # Corre um guião bash do lado de quem recebe (o outro lado pode ter outra
 # `shell` de entrada, por isso o guião vai pela entrada do `bash -s`).
 la() {
   if [ -n "$REMOTO" ]; then
-    ssh -o BatchMode=yes -o ConnectTimeout=10 "$REMOTO" bash -s <<<"$1"
+    ssh "${SSH[@]}" "$REMOTO" bash -s <<<"$1"
   else
     bash -c "$1"
   fi
@@ -37,7 +40,7 @@ la() {
 
 if [ -n "$REMOTO" ]; then
   R=$(la 'mktemp -d /var/tmp/pombo-processos.XXXXXX') || { echo "sem SSH para $REMOTO"; rm -rf "$D"; exit 2; }
-  scp -q -o BatchMode=yes "$BINARIO" "$REMOTO:$R/pombo" || { echo "não consegui copiar o binário"; exit 2; }
+  scp -q "${SSH[@]}" "$BINARIO" "$REMOTO:$R/pombo" || { echo "não consegui copiar o binário"; exit 2; }
   PR=$R/pombo
 else
   R=$D/r PR=$BINARIO
@@ -45,6 +48,7 @@ fi
 
 limpar() {
   la "[ -f '$R/pid' ] && kill -9 \$(cat '$R/pid') 2>/dev/null; rm -rf '$R'"
+  [ -n "$REMOTO" ] && ssh "${SSH[@]}" -O exit "$REMOTO" 2>/dev/null
   rm -rf "$D"
 }
 trap limpar EXIT
@@ -145,13 +149,13 @@ echo "== códigos de saída"
 "$BINARIO" --dados "$D/e" enviar "$D/grande.bin" "$ENDERECO:1" >/dev/null 2>&1; rc=$?
 [ $rc = 1 ] && certo "porta fechada: 1" || errado "porta fechada: $rc"
 
-if [ -z "$REMOTO" ] && [ -z "${SEM_DESCOBERTA:-}" ]; then
+if [ -z "${SEM_DESCOBERTA:-}" ]; then
   echo "== descoberta na rede local e envio por nome"
-  NOME=$(cat /etc/hostname)
+  NOME=$(la 'cat /etc/hostname')
   head -c 1000000 /dev/urandom >"$D/por-nome.bin"
   "$BINARIO" --dados "$D/e" enviar "$D/por-nome.bin" "$NOME" >"$D/envio.log" 2>&1; rc=$?
   [ $rc = 0 ] && compara por-nome.bin || errado "envio por nome: $(tail -n1 "$D/envio.log")"
-  "$BINARIO" --dados "$R/dados" dispositivos | grep -q ":$PORTA" && errado "listou-se a si próprio" || certo "não se lista a si próprio"
+  la "'$PR' --dados '$R/dados' dispositivos" | grep -q ":$PORTA" && errado "listou-se a si próprio" || certo "não se lista a si próprio"
 fi
 
 echo
