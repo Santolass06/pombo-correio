@@ -61,6 +61,7 @@ struct Estado {
     destino: std::path::PathBuf,
     /// Trinco síncrono, nunca detido através de um `await`.
     em_curso: Mutex<HashMap<String, Fase>>,
+    publicacao: Arc<tokio::sync::Mutex<()>>,
     conhecidos: tokio::sync::Mutex<Conhecidos>,
     cancelaveis: Cancelaveis,
     metricas: Metricas,
@@ -279,15 +280,88 @@ fn preparar_parcial(caminho: &std::path::Path, manifesto: &Manifest) -> std::io:
     Ok(bons)
 }
 
-/// Dá ao parcial completo o seu nome final.
-async fn publicar(estado: &Estado, id: &str, manifesto: &Manifest) -> Result<std::path::PathBuf> {
-    let origem = parcial(estado, id);
+/// O nome a tentar na `n`-ésima vez: `foto.jpg`, `foto (1).jpg`, … Encurta o
+/// nome se for preciso para caber no limite dos sistemas de ficheiros.
+fn nome_alternativo(nome: &str, n: u32) -> String {
+    // 255 bytes é o limite comum.
+    const LIMITE: usize = 255;
+    let caminho = std::path::Path::new(nome);
+    let (mut raiz, mut extensao) = match (caminho.file_stem(), caminho.extension()) {
+        (Some(r), Some(e)) => (r.to_string_lossy().into_owned(), format!(".{}", e.to_string_lossy())),
+        _ => (nome.to_string(), String::new()),
+    };
+    // Uma «extensão» desmesurada é parte do nome.
+    if extensao.len() > 32 {
+        raiz = nome.to_string();
+        extensao.clear();
+    }
+    let sufixo = if n == 0 { String::new() } else { format!(" ({n})") };
+    let sobra = LIMITE - sufixo.len() - extensao.len();
+    if raiz.len() > sobra {
+        let mut fim = sobra;
+        while !raiz.is_char_boundary(fim) {
+            fim -= 1;
+        }
+        raiz.truncate(fim);
+    }
+    format!("{raiz}{sufixo}{extensao}")
+}
+
+fn mesmo_conteudo(caminho: &std::path::Path, manifesto: &Manifest) -> bool {
+    std::fs::metadata(caminho).is_ok_and(|m| m.is_file() && m.len() == manifesto.size)
+        && std::fs::File::open(caminho)
+            .and_then(|f| blocos_bons(f, manifesto))
+            .is_ok_and(|n| n == manifesto.expected_chunks())
+}
+
+/// Dá ao parcial completo um nome final **sem nunca substituir** um ficheiro.
+///
+/// Se o nome já existe com o mesmo conteúdo, fica esse e o parcial apaga-se; se
+/// o conteúdo é outro, passa ao nome seguinte.
+fn guardar_sem_substituir(
+    origem: &std::path::Path,
+    destino: &std::path::Path,
+    manifesto: &Manifest,
+) -> std::io::Result<std::path::PathBuf> {
     // Em disco antes de aparecer com o nome final: um corte de energia não pode
     // deixar um ficheiro com nome de completo e conteúdo a meio.
-    tokio::fs::File::open(&origem).await?.sync_all().await?;
-    let final_ = estado.destino.join(nome_seguro(&manifesto.name));
-    tokio::fs::rename(&origem, &final_).await?;
-    Ok(final_)
+    std::fs::OpenOptions::new().write(true).open(origem)?.sync_all()?;
+
+    let nome = nome_seguro(&manifesto.name);
+    for n in 0..10_000 {
+        let alvo = destino.join(nome_alternativo(&nome, n));
+        // Reservar o nome em exclusivo, e só então renomear por cima do que é
+        // nosso: `rename` sozinho substituiria o que lá estivesse.
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&alvo) {
+            Ok(_) => {
+                if let Err(e) = std::fs::rename(origem, &alvo) {
+                    let _ = std::fs::remove_file(&alvo);
+                    return Err(e);
+                }
+                return Ok(alvo);
+            }
+            Err(_) if alvo.exists() => {
+                if mesmo_conteudo(&alvo, manifesto) {
+                    std::fs::remove_file(origem)?;
+                    return Ok(alvo);
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("há demasiados ficheiros com este nome"))
+}
+
+/// Publica um de cada vez: dois ficheiros com o mesmo nome não podem disputar o
+/// mesmo candidato (um marcador vazio pareceria um ficheiro vazio já recebido).
+async fn publicar(estado: &Estado, id: &str, manifesto: &Manifest) -> Result<std::path::PathBuf> {
+    let vez = estado.publicacao.clone().lock_owned().await;
+    let (origem, destino, manifesto) = (parcial(estado, id), estado.destino.clone(), manifesto.clone());
+    Ok(tokio::task::spawn_blocking(move || {
+        let _vez = vez;
+        guardar_sem_substituir(&origem, &destino, &manifesto)
+    })
+    .await??)
 }
 
 async fn identidade(State(e): State<Arc<Estado>>) -> Json<pombo_correio_core::identity::PublicIdentity> {
@@ -688,6 +762,7 @@ pub async fn servir_com_prazos(
         eu,
         destino: destino.clone(),
         em_curso: Default::default(),
+        publicacao: Default::default(),
         conhecidos: Conhecidos::carregar(conhecidos).into(),
         cancelaveis,
         metricas,
@@ -776,6 +851,17 @@ mod tests {
         assert_eq!(aceitavel_no_windows("con.txt"), "_con.txt");
         assert_eq!(aceitavel_no_windows("COM1.log"), "_COM1.log");
         assert_eq!(aceitavel_no_windows("console.txt"), "console.txt");
+    }
+
+    #[test]
+    fn nomes_alternativos_guardam_a_extensao_e_cabem_no_limite() {
+        assert_eq!(nome_alternativo("foto.jpg", 0), "foto.jpg");
+        assert_eq!(nome_alternativo("foto.jpg", 2), "foto (2).jpg");
+        assert_eq!(nome_alternativo(".bashrc", 1), ".bashrc (1)");
+        assert_eq!(nome_alternativo("LEIAME", 1), "LEIAME (1)");
+        let comprido = format!("{}.mkv", "á".repeat(130));
+        let curto = nome_alternativo(&comprido, 7);
+        assert!(curto.len() <= 255 && curto.ends_with(" (7).mkv"), "{curto}");
     }
 
     #[test]

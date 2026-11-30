@@ -308,7 +308,6 @@ async fn byte_alterado_no_parcial_nao_chega_ao_ficheiro() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "defeito: um ficheiro com o mesmo nome substitui o anterior"]
 async fn mesmo_nome_com_outro_conteudo_nao_apaga_o_anterior() {
     let r = Recetor::novo("nome").await;
     let (a, b) = (dados(1000, 7), dados(1000, 8));
@@ -320,6 +319,10 @@ async fn mesmo_nome_com_outro_conteudo_nao_apaga_o_anterior() {
         .collect();
     assert!(guardados.contains(&b), "o segundo não chegou");
     assert!(guardados.contains(&a), "o primeiro foi apagado");
+    // Repetir um deles não cria um terceiro.
+    r.enviar("foto.jpg", &b).await;
+    r.enviar("foto.jpg", &a).await;
+    assert_eq!(std::fs::read_dir(r.pasta()).unwrap().count(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
