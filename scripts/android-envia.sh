@@ -10,6 +10,11 @@
 # mostra ficheiros pessoais: o guião só lê e imprime os nós do teste.
 #
 #   scripts/android-envia.sh      # variáveis: BINARIO, PACOTE, PORTA
+#   REMOTO=host ENDERECO=ip scripts/android-envia.sh   # recebe noutra máquina
+#                                 # Linux (SSH), em vez deste computador
+#   SEM_PERMISSAO=1 scripts/android-envia.sh   # com a permissão recusada: cada
+#                                 # envio tem de mostrar o alerta (e chega
+#                                 # alterado, que é o defeito que o alerta avisa)
 set -u
 
 RAIZ=$(cd "$(dirname "$0")/.." && pwd)
@@ -20,20 +25,35 @@ PORTA=${PORTA:-53911}
 ADB=${ADB:-${ANDROID_HOME:-$HOME/Android/Sdk}/platform-tools/adb}
 [ -x "$BINARIO" ] || { echo "falta $BINARIO — cargo build --release -p pombo-correio"; exit 2; }
 "$ADB" get-state >/dev/null 2>&1 || { echo "sem aparelho no adb"; exit 2; }
-"$ADB" shell dumpsys package "$PACOTE" | grep -q 'ACCESS_MEDIA_LOCATION: granted=true' ||
-  { echo "abre a app no aparelho e permite «fotos e vídeos»"; exit 2; }
+SEM_PERMISSAO=${SEM_PERMISSAO:-}
+QUERO=$([ -n "$SEM_PERMISSAO" ] && echo false || echo true)
+"$ADB" shell dumpsys package "$PACOTE" | grep -q "ACCESS_MEDIA_LOCATION: granted=$QUERO" ||
+  { echo "esperava a permissão de localização de multimédia com granted=$QUERO"; exit 2; }
 "$ADB" shell dumpsys window | grep -q 'isKeyguardShowing=false' || { echo "desbloqueia o aparelho"; exit 2; }
 IP_APARELHO=$("$ADB" shell ip -4 -o addr show wlan0 | grep -oE 'inet [0-9.]+' | awk '{print $2}')
-AQUI=$(ip -4 route get "$IP_APARELHO" | grep -oE 'src [0-9.]+' | awk '{print $2}')
+REMOTO=${REMOTO:-}
+if [ -n "$REMOTO" ]; then
+  AQUI=${ENDERECO:?com REMOTO é preciso ENDERECO}
+else
+  AQUI=$(ip -4 route get "$IP_APARELHO" | grep -oE 'src [0-9.]+' | awk '{print $2}')
+fi
 
 D=$(mktemp -d /var/tmp/pombo-envia.XXXXXX)
 NO_APARELHO=/sdcard/DCIM/pombo-teste-auto
 ANTES=$("$ADB" shell settings get global stay_on_while_plugged_in | tr -d '\r')
-falhas=0 RPID=''
+falhas=0 RPID='' R=''
+SSH=(-o BatchMode=yes -o ConnectTimeout=20 -o ControlMaster=auto
+     -o "ControlPath=$D/ssh" -o ControlPersist=120)
+# Guião bash do lado de quem recebe, quando é outra máquina.
+la() { ssh "${SSH[@]}" "$REMOTO" bash -s <<<"$1"; }
 certo() { echo "  ok: $1"; }
 errado() { echo "  FALHOU: $1"; falhas=$((falhas + 1)); }
 limpar() {
   [ -n "$RPID" ] && kill $RPID 2>/dev/null
+  if [ -n "$R" ]; then
+    la "kill \$(cat '$R/pid') 2>/dev/null; rm -rf '$R'"
+    ssh "${SSH[@]}" -O exit "$REMOTO" 2>/dev/null
+  fi
   "$ADB" shell rm -rf "$NO_APARELHO"
   "$ADB" shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null 2>&1
   "$ADB" shell am force-stop "$PACOTE"
@@ -158,29 +178,64 @@ dom() {
   ' "$1"
 }
 BOTAO="[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==="
+# Sem a permissão, a app volta a pedi-la a cada arranque: fecha-se o diálogo sem
+# escolher nada, que a decisão é da pessoa.
+fecha_pedido() {
+  "$ADB" shell dumpsys activity activities 2>/dev/null | grep -q 'topResumedActivity.*ermission' &&
+    { "$ADB" shell input keyevent KEYCODE_BACK; sleep 1; }
+  return 0
+}
 abre_app() {
   "$ADB" shell input keyevent KEYCODE_WAKEUP
   "$ADB" shell am start -n "$PACOTE/pt.pombo.correio.MainActivity" >/dev/null 2>&1
   sleep 3
+  fecha_pedido
 }
 espera_destino() {
   [ "$(dom "(async()=>{ ${BOTAO}'Dispositivos').click(); for(let i=0;i<15;i++){ if(document.body.innerText.includes('$AQUI:$PORTA')) return 'sim'; ${BOTAO}'Procurar')?.click(); await new Promise(r=>setTimeout(r,2000)) } return 'não' })()")" = sim ]
 }
+resumo_recebido() { # SHA-256 do que chegou, vazio se não chegou
+  if [ -n "$REMOTO" ]; then
+    la "sha256sum '$R/dados/recebidos/$1' 2>/dev/null" | cut -d' ' -f1
+  else
+    sha256sum "$D/r/recebidos/$1" 2>/dev/null | cut -d' ' -f1
+  fi
+}
+registo() {
+  if [ -n "$REMOTO" ]; then la "tail -n2 '$R/log'"; else tail -n2 "$D/r.log"; fi
+}
 confere() { # confere ficheiro rótulo
-  local alvo="$D/r/recebidos/$1"
-  for _ in $(seq 40); do [ -f "$alvo" ] && break; sleep 0.5; done
-  if [ ! -f "$alvo" ]; then errado "$2: não chegou"
+  local chegou=''
+  for _ in $(seq 40); do chegou=$(resumo_recebido "$1"); [ -n "$chegou" ] && break; sleep 0.5; done
+  if [ -z "$chegou" ]; then errado "$2: não chegou"
     # O que cada lado viu (a app arranca de novo em cada caso: só há o do teste).
     echo "    app: $(dom "document.body.innerText.replace(/\\n+/g,' / ').slice(0,400)")"
     echo "    foco: $("$ADB" shell dumpsys activity activities | grep -m1 -oE 'topResumedActivity=.*' | awk '{print $3}')"
-    echo "    recetor: $(tail -n2 "$D/r.log" | tr '\n' ' ')"
-  elif cmp -s "$D/$1" "$alvo"; then certo "$2: idêntico, com a localização"
-  else errado "$2: chegou alterado ($(cmp -l "$D/$1" "$alvo" 2>/dev/null | wc -l) bytes diferentes)"; fi
-  rm -f "$alvo"
+    echo "    recetor: $(registo | tr '\n' ' ')"
+  else
+    local igual=não alerta
+    [ "$chegou" = "$(sha256sum "$D/$1" | cut -d' ' -f1)" ] && igual=sim
+    alerta=$(dom "document.querySelector('[role=alert]')?.innerText.includes('retirar a localização') ? 'sim' : 'não'")
+    if [ -z "$SEM_PERMISSAO" ]; then
+      [ $igual = sim ] && [ "$alerta" = não ] && certo "$2: idêntico, com a localização, sem alerta" \
+        || errado "$2: idêntico=$igual, alerta=$alerta"
+    else
+      [ $igual = não ] && [ "$alerta" = sim ] && certo "$2: o Android alterou-o, e a app avisou" \
+        || errado "$2: idêntico=$igual, alerta=$alerta"
+    fi
+  fi
+  if [ -n "$REMOTO" ]; then la "rm -f '$R/dados/recebidos/$1'"; else rm -f "$D/r/recebidos/$1"; fi
 }
 
-"$BINARIO" --dados "$D/r" receber --porta "$PORTA" >"$D/r.log" 2>&1 &
-RPID=$!
+if [ -n "$REMOTO" ]; then
+  R=$(la 'mktemp -d /var/tmp/pombo-envia.XXXXXX') || { echo "sem SSH para $REMOTO"; exit 2; }
+  scp -q "${SSH[@]}" "$BINARIO" "$REMOTO:$R/pombo" || { echo "não consegui copiar o binário"; exit 2; }
+  la "nohup '$R/pombo' --dados '$R/dados' receber --porta $PORTA >'$R/log' 2>&1 </dev/null &
+      echo \$! >'$R/pid'"
+else
+  "$BINARIO" --dados "$D/r" receber --porta "$PORTA" >"$D/r.log" 2>&1 &
+  RPID=$!
+fi
 "$ADB" shell am force-stop "$PACOTE"
 
 echo "== seletor de ficheiros da app"
@@ -214,6 +269,7 @@ for f in pombo-auto-foto.jpg pombo-auto-video.mp4; do
   sleep 2
   toca text "$ROTULO" || { errado "«$ROTULO» não está na folha de partilha"; continue; }
   sleep 3
+  fecha_pedido
   espera_destino || { errado "a app não vê este computador"; continue; }
   # Com ficheiros partilhados, o botão envia-os sem abrir seletor.
   # Só se carrega depois de o botão já dizer «Enviar aqui»: antes disso a
