@@ -175,7 +175,9 @@ fn nome_seguro(bruto: &str) -> String {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .filter(|n| !n.is_empty() && n != "." && n != "..")
-        .unwrap_or_else(|| "recebido".into());
+        .unwrap_or_else(|| "recebido".into())
+        // Nenhum sistema aceita o byte nulo num nome: a receção falharia sempre.
+        .replace('\0', "_");
 
     // Só no Windows. Em Unix estes caracteres são legítimos e trocá-los seria
     // estragar nomes perfeitamente válidos.
@@ -862,6 +864,29 @@ mod tests {
         let comprido = format!("{}.mkv", "á".repeat(130));
         let curto = nome_alternativo(&comprido, 7);
         assert!(curto.len() <= 255 && curto.ends_with(" (7).mkv"), "{curto}");
+    }
+
+    proptest::proptest! {
+        /// O nome vem de outra máquina: venha o que vier, o que se grava é um
+        /// só componente, utilizável e dentro do limite.
+        #[test]
+        fn qualquer_nome_recebido_da_um_ficheiro_dentro_da_pasta(
+            bruto in proptest::prop_oneof![
+                "\\PC*",
+                ".{0,400}",
+                r"(\.\.|/|\\|\x00|\n| |\.|a|á){0,300}",
+            ],
+            n in 0u32..10_000,
+        ) {
+            let nome = nome_alternativo(&nome_seguro(&bruto), n);
+            proptest::prop_assert!(!nome.is_empty() && nome.len() <= 255, "{nome:?}");
+            proptest::prop_assert!(!nome.contains('\0'), "{nome:?}");
+            let componentes: Vec<_> = std::path::Path::new(&nome).components().collect();
+            proptest::prop_assert!(
+                matches!(componentes[..], [std::path::Component::Normal(c)] if c == nome.as_str()),
+                "{nome:?} → {componentes:?}"
+            );
+        }
     }
 
     #[test]

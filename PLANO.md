@@ -562,6 +562,7 @@ depois:
 | D12 | S3 | o CLI saía com código 0 quando o envio falhava a meio | `disco_cheio_no_destino_sai_com_codigo_de_erro` |
 | D13 | S3 | ficheiros acima de uns 5 GB eram recusados (413) | `oferta_de_um_ficheiro_de_20_gib_e_aceite` |
 | D14 | S1 | um manifesto a declarar 4 PiB com um só bloco passava a validação (contador de 32 bits) | `validate_recusa_um_tamanho_que_da_a_volta_ao_contador` |
+| D15 | S3 | um nome com o byte nulo fazia a receção falhar sempre | `qualquer_nome_recebido_da_um_ficheiro_dentro_da_pasta` |
 
 Por desenho, resolve-se no S7: qualquer dispositivo da rede envia ficheiros sem
 aceitação, e `/cancelar/{id}` não é autenticado.

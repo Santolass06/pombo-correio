@@ -2787,6 +2787,7 @@ dependencies = [
  "hex",
  "mdns-sd",
  "pombo-correio-core",
+ "proptest",
  "reqwest",
  "serde",
  "serde_json",
