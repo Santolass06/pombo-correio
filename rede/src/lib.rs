@@ -11,6 +11,7 @@ pub mod conhecidos;
 pub mod descoberta;
 pub mod enviar;
 pub mod metricas;
+pub mod nome;
 pub mod protocolo;
 pub mod receber;
 mod registo;

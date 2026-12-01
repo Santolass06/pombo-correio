@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use pombo_correio_core::identity::Identity;
-use pombo_correio_rede::{Cancelar, Cancelaveis, Evento, Metricas, descoberta, enviar, receber};
+use pombo_correio_rede::{Cancelar, Cancelaveis, Evento, Metricas, descoberta, enviar, nome, receber};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
 
@@ -557,34 +557,23 @@ fn para_interface(e: Evento, envio: Option<&str>) -> ParaInterface {
 }
 
 fn nome_do_dispositivo(dados: &std::path::Path) -> String {
-    #[cfg(windows)]
-    let bruto = std::env::var("COMPUTERNAME").ok();
-
     // No Android o nome que a pessoa reconhece é o das Definições
     // (`Settings.Global.device_name`, ex. "Tablet da sala"), não o modelo. Só é
     // acessível por código Android, por isso a MainActivity (Kotlin) lê-o e
     // escreve-o neste ficheiro antes de o Rust arrancar. Cai para o modelo se
     // ainda não estiver.
     #[cfg(target_os = "android")]
-    let bruto = std::fs::read_to_string(dados.join("nome-dispositivo")).ok().or_else(|| {
-        std::process::Command::new("getprop")
-            .arg("ro.product.model")
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-    });
-
-    #[cfg(all(not(windows), not(target_os = "android")))]
-    let bruto = std::fs::read_to_string("/etc/hostname").ok();
+    if let Ok(nome) = std::fs::read_to_string(dados.join("nome-dispositivo"))
+        && !nome.trim().is_empty()
+    {
+        return nome.trim().to_string();
+    }
 
     // Só o Android lê o nome da pasta de dados.
     #[cfg(not(target_os = "android"))]
     let _ = dados;
 
-    bruto
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "dispositivo".into())
+    nome::do_sistema()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

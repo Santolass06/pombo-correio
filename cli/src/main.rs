@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use pombo_correio_core::identity::Identity;
 use pombo_correio_rede::{
-    Evento, Metricas, Ouvinte, descoberta, enviar, legivel,
+    Evento, Metricas, Ouvinte, descoberta, enviar, legivel, nome,
     enviar::Desfecho,
     receber, sem_cancelamento,
 };
@@ -70,26 +70,6 @@ fn pasta_dados(escolhida: Option<std::path::PathBuf>) -> Result<std::path::PathB
         .context("nem XDG_DATA_HOME nem HOME estão definidos")?;
 
     Ok(base.join("pombo"))
-}
-
-/// Nome por omissão deste dispositivo, para não obrigar a configurar nada antes
-/// da primeira utilização.
-///
-/// Não vale a pena uma dependência para isto: são duas fontes, uma por sistema.
-/// Sem a variante do Windows, todas as máquinas Windows apareceriam com o mesmo
-/// nome na lista de dispositivos — que é precisamente o que torna a lista
-/// inútil.
-fn nome_do_dispositivo() -> String {
-    #[cfg(windows)]
-    let bruto = std::env::var("COMPUTERNAME").ok();
-
-    #[cfg(not(windows))]
-    let bruto = std::fs::read_to_string("/etc/hostname").ok();
-
-    bruto
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "dispositivo".into())
 }
 
 /// Traduz os acontecimentos da rede em linhas de terminal.
@@ -178,7 +158,7 @@ fn ouvinte_terminal() -> Ouvinte {
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     let dados = pasta_dados(cli.dados)?;
-    let eu = Identity::load_or_create(&dados.join("identidade"), nome_do_dispositivo())?;
+    let eu = Identity::load_or_create(&dados.join("identidade"), nome::do_sistema())?;
     let ouvinte = ouvinte_terminal();
 
     match cli.comando {
