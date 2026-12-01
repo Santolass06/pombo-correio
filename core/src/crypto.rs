@@ -71,9 +71,10 @@ impl Envelope {
     /// Embrulha uma chave de transferência para um destinatário.
     ///
     /// Usa um par efémero em vez da chave estática de quem envia, à maneira do
-    /// `age`. Isto dá sigilo futuro: o segredo efémero é destruído aqui, por
-    /// isso quem venha a roubar a chave estática do destinatário mais tarde não
-    /// consegue reabrir o que já passou pelo relay.
+    /// `age`. **Não há sigilo futuro** contra o roubo do destinatário: quem
+    /// venha a ter a chave estática dele reabre os envelopes que tiver
+    /// guardado. O efémero só garante que o roubo da chave de quem envia não os
+    /// abre.
     pub fn seal(key: &TransferKey, recipient: &PublicIdentity) -> Self {
         let secret = EphemeralSecret::random_from_rng(&mut rand::rng());
         let ephemeral = XPublicKey::from(&secret).to_bytes();
@@ -243,7 +244,7 @@ mod tests {
 
     #[test]
     fn cada_envelope_usa_um_efemero_novo() {
-        // Se o efémero se repetisse, perdia-se o sigilo futuro.
+        // Um efémero repetido ligaria os envelopes uns aos outros.
         let d = Identity::generate("d").public();
         let a = Envelope::seal(&TransferKey::generate(), &d);
         let b = Envelope::seal(&TransferKey::generate(), &d);

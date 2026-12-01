@@ -690,9 +690,11 @@ Selagem de blocos, envelope para o destinatário, identidade persistida.
 **Dificuldades e detalhes**
 
 - **Par efémero em vez de DH estático-estático.** Quem envia gera um par novo
-  para cada envelope e destrói-o a seguir. Isto dá sigilo futuro: quem venha a
-  roubar a chave estática do destinatário mais tarde não reabre o que já passou
-  pelo relay. Custou dez linhas e é o desenho do `age`.
+  para cada envelope e destrói-o a seguir. É o desenho do `age`. **Correção de
+  2026-12-01:** isto *não* dá sigilo futuro contra o roubo do destinatário, como
+  aqui se dizia: a chave estática dele reabre qualquer envelope guardado. O que
+  protege é o lado de quem envia. Antes do relay (S8), que guarda envelopes,
+  decidir se é preciso chave por transferência ou apagar após a entrega.
 - **Nonce aleatório por bloco, e não um contador.** É a decisão que mais
   interage com a retoma. Um contador obrigaria a persistir o seu estado entre
   sessões, e retomar uma transferência ao fim de dias com o contador errado

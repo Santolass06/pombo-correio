@@ -69,6 +69,24 @@ recusa diz para atualizar a app mais antiga.
 Usa `-p pombo-correio`: sem isso o `--release` arrasta a árvore de dependências
 do Tauri, que é enorme e demora minutos.
 
+## Firewall
+
+Para receber, o aparelho tem de deixar entrar a porta 53318 (TCP) e a
+descoberta (5353 UDP). Sem isso fica «à escuta» e ninguém lhe chega. Abre-as só
+para a rede de casa (troca a gama pela tua).
+
+```sh
+# Linux com ufw
+sudo ufw allow from 192.168.0.0/24 to any port 53318 proto tcp
+sudo ufw allow from 192.168.0.0/24 to any port 5353 proto udp
+```
+
+```powershell
+# Windows, num PowerShell de administrador, com a rede marcada como privada
+New-NetFirewallRule -DisplayName "Pombo-Correio" -Direction Inbound -Action Allow -Profile Private -Protocol TCP -LocalPort 53318
+New-NetFirewallRule -DisplayName "Pombo-Correio (descoberta)" -Direction Inbound -Action Allow -Profile Private -Protocol UDP -LocalPort 5353
+```
+
 ## Testes
 
 ```sh
