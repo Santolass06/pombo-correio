@@ -41,7 +41,12 @@ impl Drop for Processo {
 /// Pedir a porta 0 deixa o sistema escolher uma livre; adivinhar um número
 /// fixo tornaria o teste dependente do que mais estivesse a correr na máquina.
 fn arrancar_recetor(dados: &std::path::Path) -> (Processo, u16) {
-    let mut filho = std::process::Command::new(env!("CARGO_BIN_EXE_pombo"))
+    arrancar(std::process::Command::new(env!("CARGO_BIN_EXE_pombo")), dados)
+}
+
+/// `comando` é o que corre o programa; leva a seguir os argumentos do recetor.
+fn arrancar(mut comando: std::process::Command, dados: &std::path::Path) -> (Processo, u16) {
+    let mut filho = comando
         .args(["--dados", dados.to_str().unwrap(), "receber", "--porta", "0"])
         .stdout(std::process::Stdio::piped())
         .spawn()
@@ -132,27 +137,26 @@ fn reenviar_o_mesmo_ficheiro_nao_o_duplica() {
     );
 }
 
-/// Só em Linux: usa `/dev/full` para o recetor ficar sem espaço a meio.
+/// Só em Linux: o recetor corre com um limite ao tamanho dos ficheiros, que
+/// falha a escrita a meio como um disco sem espaço.
 #[cfg(target_os = "linux")]
 #[test]
 fn disco_cheio_no_destino_sai_com_codigo_de_erro() {
-    use pombo_correio_core::chunk::{CHUNK_SIZE, Manifest};
+    use pombo_correio_core::chunk::CHUNK_SIZE;
 
     let emissor = Temp::novo("emissor3");
     let recetor = Temp::novo("recetor3");
-    let conteudo = vec![5u8; 3 * CHUNK_SIZE];
     let origem = emissor.join("a.bin");
-    std::fs::write(&origem, &conteudo).unwrap();
+    std::fs::write(&origem, vec![5u8; 3 * CHUNK_SIZE]).unwrap();
 
-    let (_guarda, porta) = arrancar_recetor(&recetor.0);
-    // O parcial que o recetor vai usar passa a ser um disco sem espaço.
-    let raiz = Manifest::from_bytes("a.bin", &conteudo).root;
-    let nome: String = raiz.iter().map(|b| format!("{b:02x}")).collect();
-    std::os::unix::fs::symlink("/dev/full", recetor.join(&format!("recebidos/{nome}.parcial")))
-        .unwrap();
+    // Blocos de 512 ou 1024 bytes, conforme a `sh`: 1 ou 2 MiB, menos do que o
+    // ficheiro. Sem o `trap`, o sistema matava o processo em vez de falhar.
+    let mut limitado = std::process::Command::new("sh");
+    limitado.args(["-c", r#"ulimit -f 2048; trap '' XFSZ; exec "$0" "$@""#, env!("CARGO_BIN_EXE_pombo")]);
+    let (_guarda, porta) = arrancar(limitado, &recetor.0);
 
     let saida = enviar(&emissor.0, &origem, porta);
     let texto = String::from_utf8_lossy(&saida.stdout);
-    assert!(texto.contains("Falhou"), "não chegou a falhar a meio: {texto}");
+    assert!(texto.contains("não consegui gravar"), "não falhou por falta de espaço: {texto}");
     assert_eq!(saida.status.code(), Some(1), "um script daria o envio por bom");
 }
