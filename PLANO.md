@@ -534,6 +534,61 @@ Em aberto: a assinatura digital dos programas de Windows, para os antivírus nã
 os bloquearem; o envio a partir da janela do Windows para Linux.
 A interface precisa de acabamento visual (S16).
 
+### Auditoria de 2026-12-01 (revisão pedida pelo dono do projeto)
+
+Cada achado confirma-se aqui antes de se corrigir.
+
+| Achado | Estado | Prova |
+|---|---|---|
+| Um parcial alterado entre a oferta e os blocos publica um ficheiro errado como sucesso | corrigido | `falhas.rs`, loopback |
+| Um nome acabado em `.parcial` apaga o ficheiro; ligação simbólica no parcial | corrigido | `falhas.rs`, loopback |
+| Android 11 rebenta ao arrancar (tipo do serviço) | corrigido | emulador: rebenta antes; serviço de pé em 11 e 14 |
+| Android 7 rebenta ao arrancar (Jackson 2.15 do Tauri; e o construtor da notificação) | por confirmar no emulador | — |
+| Cópias de segurança levavam a identidade; partilha `file://` podia enviá-la | corrigido | teste Rust; o filtro Kotlin só por leitura |
+| Identidade: escrita não atómica, permissões, ligações, corrida | corrigido | `core/tests/identidade.rs`, Linux |
+| Envio que falha depois da oferta fica «a passar» | corrigido | `falhas.rs` |
+| Ofertas pendentes sem limite | corrigido (32) | `falhas.rs` |
+| Caracteres de controlo no terminal | corrigido | teste de unidade |
+| Dependências com falhas conhecidas | atualizadas; ficam `quick-xml` (via Tauri) e avisos sem correção | `cargo audit` |
+| «Sigilo futuro» do envelope | texto corrigido; decidir antes do S8 | — |
+| Firewall bloqueia a receção | documentado em `COMO_CORRER.md` | — |
+| Endereço do Docker ganha ao da rede local | não se confirma: o `mdns-sd` só anuncia, em cada interface, os endereços dela | leitura da biblioteca |
+| **Envio para um impostor** | **confirmado no código; desenho abaixo, à espera de decisão** | — |
+
+Por corrigir, antes do S7: dois envios do mesmo conteúdo partilham o cartão e o
+cancelamento; o estado «à escuta» pode perder-se antes de a janela o ouvir;
+política de conteúdos (CSP) na janela; cada oferta relê o parcial inteiro; o
+nome do macOS no terminal.
+
+Para o S7: ofertas e cancelamentos sem autenticação; o aceite do destino não é
+conferido (um destino falso diz que já tem tudo); o identificador é a raiz do
+conteúdo; o tamanho do manifesto não entra na raiz.
+
+#### Destino confirmado (proposta, até ao S7)
+
+Hoje quem envia cifra para a chave que o endereço devolver: quem responder lá
+fica com o ficheiro.
+
+- Quem envia guarda a lista dos destinos confirmados: a impressão digital
+  **completa** (32 bytes) e o nome. Nunca a que vem no anúncio mDNS.
+- A confirmação faz-se **dentro do envio**, sobre a mesma identidade para a qual
+  se vai cifrar, antes de selar o que quer que seja. Pedir a identidade duas
+  vezes deixaria trocá-la pelo meio.
+- Destino desconhecido: nada se envia. A app mostra o número de segurança e pede
+  para o comparar com o que o outro aparelho mostra; confirmado, guarda e envia.
+  No terminal, o envio falha mostrando o número, e repete-se com
+  `--confirmar "<número>"`.
+- Mesmo nome com outra chave: aviso destacado de que o aparelho mudou (app
+  reinstalada ou impostor). Nunca se substitui sozinho.
+- *O que cada lado observa:* o destino só vê o pedido da identidade; quem envia
+  não abre transferência nenhuma antes de confirmar.
+- *Pré-mortem:* a ligação cai entre a identidade e a confirmação → nada saiu; a
+  confirmação fica e o envio repete-se.
+- Reinstalar (a troca de chave de assinatura depois do S7) muda as identidades:
+  cai no aviso de aparelho mudado.
+- Não protege quem confirme sem comparar, nem trava quem envia para nós: isso é
+  a lista de membros do S7, que substitui esta.
+
 ### Sprints seguintes
 
 Numeração nova. Os números S6.1 e S9 a S14 do trabalho descartado, e os do ramo
