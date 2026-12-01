@@ -186,7 +186,7 @@ impl Recetor {
             .enumerate()
             .map(|(i, b)| seal_chunk(&chave, i as u32, b))
             .collect();
-        let alvo = format!("{}/blocos?de=0&sessao={}", aceite.id, aceite.sessao);
+        let alvo = format!("{}/blocos?de={}&sessao={}", aceite.id, aceite.tenho, aceite.sessao);
         (alvo, blocos)
     }
 
@@ -696,4 +696,106 @@ async fn destino_que_para_de_ler_ou_de_responder_acaba_em_falhou() {
         assert!(inicio.elapsed() >= Duration::from_millis(950), "{nome}: desistiu cedo demais");
         assert!(vistos.iter().any(falhou), "{nome}: sem evento de falha");
     }
+}
+
+// --- O parcial muda debaixo dos pés do recetor ------------------------------
+
+/// Manda os blocos de uma só vez e devolve a linha de estado da resposta.
+async fn mandar(r: &Recetor, alvo: &str, blocos: &[Vec<u8>]) -> String {
+    let corpo = blocos.concat();
+    let mut put = r.abrir_put(alvo, corpo.len()).await;
+    // O recetor pode recusar e fechar antes de o corpo sair todo.
+    let _ = put.write_all(&corpo).await;
+    let mut estado = [0u8; 12];
+    put.read_exact(&mut estado).await.unwrap();
+    String::from_utf8_lossy(&estado).into_owned()
+}
+
+/// Há um bloco bom em disco, a oferta conta com ele, e `estraga` mexe no
+/// parcial antes de chegarem os restantes. Nada pode ser publicado.
+async fn parcial_mexido_depois_da_oferta(nome: &str, estraga: impl Fn(&Path)) {
+    let r = Recetor::novo(nome).await;
+    let d = dados(3 * BLOCO + 100, 31);
+    let parcial = r.parcial("f.bin", &d);
+    std::fs::write(&parcial, &d[..BLOCO]).unwrap();
+    let (alvo, blocos) = r.propor("f.bin", &d).await;
+    assert!(alvo.contains("de=1&"), "a oferta devia contar com o bloco em disco");
+    // Para a data de alteração poder mudar em qualquer sistema de ficheiros.
+    sleep(Duration::from_millis(50)).await;
+    estraga(&parcial);
+    assert_eq!(mandar(&r, &alvo, &blocos[1..]).await, "HTTP/1.1 400");
+    assert!(r.espera(falhou, 5).await);
+    assert!(!r.pasta().join("f.bin").exists(), "publicou um ficheiro errado");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn parcial_apagado_depois_da_oferta_nao_e_publicado() {
+    parcial_mexido_depois_da_oferta("apagado", |p| std::fs::remove_file(p).unwrap()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn parcial_reescrito_depois_da_oferta_nao_e_publicado() {
+    parcial_mexido_depois_da_oferta("reescrito", |p| std::fs::write(p, vec![0u8; BLOCO]).unwrap()).await;
+}
+
+/// Troca o parcial por outro ficheiro, de `tamanho` bytes, já com blocos a
+/// chegar.
+async fn parcial_trocado_durante_a_rececao(nome: &str, tamanho: usize) {
+    let r = Recetor::novo(nome).await;
+    let d = dados(3 * BLOCO, 32);
+    let (alvo, blocos) = r.propor("f.bin", &d).await;
+    let mut put = r.abrir_put(&alvo, blocos.iter().map(Vec::len).sum()).await;
+    put.write_all(&blocos[0]).await.unwrap();
+    let parcial = r.parcial("f.bin", &d);
+    timeout(Duration::from_secs(5), async {
+        while std::fs::metadata(&parcial).map_or(0, |m| m.len()) < BLOCO as u64 {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("o primeiro bloco não chegou ao disco");
+    std::fs::rename(&parcial, r.raiz.join("levado")).unwrap();
+    std::fs::write(&parcial, vec![0u8; tamanho]).unwrap();
+    put.write_all(&blocos[1]).await.unwrap();
+    put.write_all(&blocos[2]).await.unwrap();
+    assert!(r.espera(falhou, 5).await, "deu por recebido um ficheiro que não é o que escreveu");
+    assert!(!r.pasta().join("f.bin").exists(), "publicou um ficheiro errado");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn parcial_trocado_a_meio_por_um_mais_curto_nao_e_publicado() {
+    parcial_trocado_durante_a_rececao("trocado-curto", BLOCO).await;
+}
+
+// No Windows só o tamanho denuncia a troca.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn parcial_trocado_a_meio_por_um_do_mesmo_tamanho_nao_e_publicado() {
+    parcial_trocado_durante_a_rececao("trocado-igual", 3 * BLOCO).await;
+}
+
+/// Quem envia escolhe o nome, e pode escolher o de um parcial: o seu (o
+/// ficheiro era apagado e dado por recebido) ou o de outra transferência.
+#[tokio::test(flavor = "multi_thread")]
+async fn nome_de_um_parcial_nao_e_nome_de_ficheiro_recebido() {
+    let r = Recetor::novo("nome-parcial").await;
+    let d = dados(BLOCO + 100, 33);
+    let proprio = r.parcial("", &d);
+    let nome = proprio.file_name().unwrap().to_str().unwrap().to_string();
+    r.enviar(&nome, &d).await;
+    assert!(!proprio.exists(), "ficou um ficheiro com nome de parcial");
+    igual(&r.pasta().join(format!("{nome}_")), &d);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn ligacao_simbolica_no_lugar_do_parcial_nao_toca_no_alvo() {
+    let r = Recetor::novo("ligacao").await;
+    let d = dados(BLOCO + 100, 34);
+    let alheio = r.raiz.join("alheio");
+    std::fs::write(&alheio, b"nao mexer").unwrap();
+    std::os::unix::fs::symlink(&alheio, r.parcial("f.bin", &d)).unwrap();
+    r.enviar("f.bin", &d).await;
+    igual(&alheio, b"nao mexer");
+    igual(&r.pasta().join("f.bin"), &d);
 }

@@ -20,7 +20,7 @@ use pombo_correio_core::{
     crypto::{SEAL_OVERHEAD, TransferKey, open_chunk, open_manifest},
     identity::Identity,
 };
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
 use crate::{
     Cancelaveis, Evento, Metricas, Ouvinte, Prazos,
@@ -44,6 +44,8 @@ struct Proposta {
     sessao: String,
     /// Blocos verificados em disco quando a oferta foi aceite.
     tenho: u32,
+    /// Como o parcial ficou nesse momento; `None` se não havia.
+    marca: Option<Marca>,
     manifesto: Manifest,
     chave: TransferKey,
     /// Porta do servidor de quem envia, anunciada na oferta. Zero = sem
@@ -184,8 +186,16 @@ fn nome_seguro(bruto: &str) -> String {
     #[cfg(windows)]
     let base = aceitavel_no_windows(&base);
 
+    // `.parcial` é dos parciais, que vivem na mesma pasta: quem envia escolhe o
+    // nome, e com este apagava o próprio ficheiro ou mexia no de outra
+    // transferência.
+    if base.to_ascii_lowercase().ends_with(SUFIXO_PARCIAL) {
+        return format!("{base}_");
+    }
     base
 }
+
+const SUFIXO_PARCIAL: &str = ".parcial";
 
 /// Torna um nome aceitável para o sistema de ficheiros do Windows.
 ///
@@ -236,7 +246,39 @@ fn aceitavel_no_windows(nome: &str) -> String {
 }
 
 fn parcial(estado: &Estado, id: &str) -> std::path::PathBuf {
-    estado.destino.join(format!("{id}.parcial"))
+    estado.destino.join(format!("{id}{SUFIXO_PARCIAL}"))
+}
+
+/// O bastante para reconhecer um parcial que deixou de ser o que era.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Marca {
+    tamanho: u64,
+    alterado: Option<std::time::SystemTime>,
+    /// Dispositivo e inode, que denunciam a troca por outro ficheiro. No Windows
+    /// não há forma portável de os saber.
+    ficheiro: (u64, u64),
+}
+
+impl Marca {
+    fn de(m: &std::fs::Metadata) -> Self {
+        #[cfg(unix)]
+        let ficheiro = {
+            use std::os::unix::fs::MetadataExt;
+            (m.dev(), m.ino())
+        };
+        #[cfg(not(unix))]
+        let ficheiro = (0, 0);
+        Self { tamanho: m.len(), alterado: m.modified().ok(), ficheiro }
+    }
+
+    /// A do que está em `caminho`, sem seguir ligações; `None` se não há nada.
+    fn ler(caminho: &std::path::Path) -> std::io::Result<Option<Self>> {
+        match std::fs::symlink_metadata(caminho) {
+            Ok(m) => Ok(Some(Self::de(&m))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
 }
 
 /// Quantos blocos, a contar do início, conferem com o manifesto.
@@ -264,6 +306,10 @@ fn blocos_bons(mut leitor: impl std::io::Read, manifesto: &Manifest) -> std::io:
 /// o ficheiro pode ter sido alterado entretanto. Um ficheiro vazio não tem
 /// blocos a receber, por isso o parcial é criado já aqui.
 fn preparar_parcial(caminho: &std::path::Path, manifesto: &Manifest) -> std::io::Result<u32> {
+    // Uma ligação simbólica no lugar do parcial faria cortar e escrever no alvo.
+    if std::fs::symlink_metadata(caminho).is_ok_and(|m| !m.is_file()) {
+        std::fs::remove_file(caminho)?;
+    }
     let ficheiro = match std::fs::OpenOptions::new().read(true).write(true).open(caminho) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -326,8 +372,14 @@ fn guardar_sem_substituir(
     manifesto: &Manifest,
 ) -> std::io::Result<std::path::PathBuf> {
     // Em disco antes de aparecer com o nome final: um corte de energia não pode
-    // deixar um ficheiro com nome de completo e conteúdo a meio.
-    std::fs::OpenOptions::new().write(true).open(origem)?.sync_all()?;
+    // deixar um ficheiro com nome de completo e conteúdo a meio. E nunca se
+    // publica um parcial que não tenha o tamanho declarado.
+    let parcial = std::fs::OpenOptions::new().write(true).open(origem)?;
+    if parcial.metadata()?.len() != manifesto.size {
+        return Err(std::io::Error::other("o parcial não tem o tamanho do ficheiro"));
+    }
+    parcial.sync_all()?;
+    drop(parcial);
 
     let nome = nome_seguro(&manifesto.name);
     for n in 0..10_000 {
@@ -429,8 +481,9 @@ async fn preparar(
 
     let inicio = Instant::now();
     let caminho = parcial(&estado, &id);
-    let (ja, manifesto) = tokio::task::spawn_blocking(move || {
-        preparar_parcial(&caminho, &manifesto).map(|n| (n, manifesto))
+    let (ja, marca, manifesto) = tokio::task::spawn_blocking(move || {
+        let bons = preparar_parcial(&caminho, &manifesto)?;
+        Ok((bons, Marca::ler(&caminho)?, manifesto))
     })
     .await
     .map_err(std::io::Error::other)
@@ -491,6 +544,7 @@ async fn preparar(
     reserva.pendente(Proposta {
         sessao: sessao.clone(),
         tenho: ja,
+        marca,
         manifesto,
         chave,
         porta_resposta: oferta.porta_resposta,
@@ -587,6 +641,7 @@ const CAIU: &str = "a ligação a quem enviava caiu — podes pedir de novo";
 const CALOU: &str = "quem enviava deixou de responder — podes pedir de novo";
 const NAO_CONFERE: &str = "chegou um bloco que não confere — tenta enviar de novo";
 const NAO_GRAVOU: &str = "não consegui gravar o ficheiro";
+const MUDOU: &str = "o que já tinha chegado foi alterado ou apagado — envia de novo";
 
 async fn receber_blocos(
     estado: &Estado,
@@ -595,19 +650,30 @@ async fn receber_blocos(
     de: u32,
     corpo: Body,
 ) -> Result<Fim> {
-    let Proposta { tenho: ja, manifesto, chave, cancelar, .. } = proposta;
+    let Proposta { tenho: ja, marca, manifesto, chave, cancelar, .. } = proposta;
 
     if de != *ja {
         bail!("pediu para começar no bloco {de} mas tenho {ja}");
     }
 
+    // A oferta verificou o que estava em disco e prometeu `ja` blocos. Se isso
+    // mudou entretanto (limpeza, antivírus, outro programa), escrever a seguir
+    // publicaria um ficheiro errado. Quem envia volta a oferecer, e o que houver
+    // é verificado de novo.
     let caminho = parcial(estado, id);
+    if Marca::ler(&caminho).context(NAO_GRAVOU)? != *marca {
+        bail!(MUDOU);
+    }
+    // Nunca se recria o que existia, nem se abre o que apareceu entretanto.
     let mut ficheiro = tokio::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
+        .write(true)
+        .create_new(marca.is_none())
         .open(&caminho)
         .await
         .context(NAO_GRAVOU)?;
+    // No sítio do bloco `de`, e não no fim que o ficheiro tiver.
+    let inicio = (de as u64 * manifesto.chunk_size as u64).min(manifesto.size);
+    ficheiro.seek(std::io::SeekFrom::Start(inicio)).await.context(NAO_GRAVOU)?;
 
     let total = manifesto.expected_chunks();
     let mut indice = de;
@@ -714,11 +780,19 @@ async fn receber_blocos(
     }
 
     ficheiro.flush().await.context(NAO_GRAVOU)?;
+    let escrito = Marca::de(&ficheiro.metadata().await.context(NAO_GRAVOU)?);
     drop(ficheiro);
 
     // Saiu do ciclo sem chegar ao fim: foi cancelamento.
     if indice < total {
         return Ok(Fim::Cancelado { blocos: indice });
+    }
+
+    // O que se vai publicar é o que está no caminho: tem de ser o ficheiro onde
+    // se escreveu, inteiro.
+    let no_disco = Marca::ler(&caminho).context(NAO_GRAVOU)?;
+    if !no_disco.is_some_and(|m| m.ficheiro == escrito.ficheiro && m.tamanho == manifesto.size) {
+        bail!(MUDOU);
     }
 
     let final_ = publicar(estado, id, manifesto).await.context(NAO_GRAVOU)?;
