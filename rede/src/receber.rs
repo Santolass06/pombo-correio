@@ -83,15 +83,24 @@ struct Reserva {
 }
 
 impl Reserva {
-    /// `None` se alguém está a trabalhar neste identificador. Uma oferta ainda
-    /// pendente é substituída: ganha a mais recente.
-    fn para_oferta(estado: &Arc<Estado>, id: &str) -> Option<Self> {
+    /// Recusa se alguém está a trabalhar neste identificador, ou se já há
+    /// demasiados. Uma oferta ainda pendente é substituída: ganha a mais
+    /// recente.
+    fn para_oferta(estado: &Arc<Estado>, id: &str) -> Result<Self, (StatusCode, String)> {
         let mut mapa = estado.em_curso.lock().unwrap();
-        if matches!(mapa.get(id), Some(Fase::AVerificar | Fase::AReceber)) {
-            return None;
+        match mapa.get(id) {
+            Some(Fase::AVerificar | Fase::AReceber) => {
+                return Err((StatusCode::LOCKED, OCUPADO.to_string()));
+            }
+            // Cada oferta guarda o manifesto em memória, e qualquer um na rede
+            // pode fazê-las.
+            None if mapa.len() >= MAXIMO_EM_CURSO => {
+                return Err((StatusCode::SERVICE_UNAVAILABLE, CHEIO.to_string()));
+            }
+            _ => {}
         }
         mapa.insert(id.to_string(), Fase::AVerificar);
-        Some(Self { estado: estado.clone(), id: id.to_string(), entregue: false })
+        Ok(Self { estado: estado.clone(), id: id.to_string(), entregue: false })
     }
 
     /// Toma a oferta pendente desta sessão, para receber os blocos.
@@ -142,6 +151,9 @@ impl Drop for Reserva {
 }
 
 const OCUPADO: &str = "este ficheiro já está a ser recebido noutra ligação — tenta daqui a pouco";
+/// Transferências abertas ao mesmo tempo, entre ofertas à espera e receções.
+const MAXIMO_EM_CURSO: usize = 32;
+const CHEIO: &str = "há demasiadas transferências a decorrer — tenta daqui a pouco";
 
 /// Fecha uma oferta que não vai ser seguida de blocos, para o cartão não ficar
 /// à espera para sempre. Com `sessao`, só fecha essa.
@@ -458,7 +470,7 @@ async fn propor(
         .map_err(|e| erro(StatusCode::BAD_REQUEST, &e.to_string()))?;
 
     let id = hex::encode(manifesto.root);
-    let reserva = Reserva::para_oferta(&estado, &id).ok_or_else(|| erro(StatusCode::LOCKED, OCUPADO))?;
+    let reserva = Reserva::para_oferta(&estado, &id)?;
 
     // Numa tarefa própria: verificar um parcial grande demora, e se quem envia
     // desistir entretanto, a reserva só se larga quando o trabalho acabar.

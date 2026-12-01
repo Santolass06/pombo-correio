@@ -207,6 +207,15 @@ pub async fn enviar_fonte_com_prazos(
     }
 
     let total = manifesto.expected_chunks();
+    // Abre-se a fonte de novo (handle fresco) e envolve-se no I/O assíncrono.
+    // Antes de anunciar a transferência: se falhar, não fica nada por fechar.
+    let mut origem = tokio::fs::File::from_std(fonte.abrir()?);
+    origem
+        .seek(std::io::SeekFrom::Start(
+            aceite.tenho as u64 * manifesto.chunk_size as u64,
+        ))
+        .await?;
+
     ouvinte(Evento::Oferta {
         id: aceite.id.clone(),
         de: eu.public(),
@@ -231,13 +240,6 @@ pub async fn enviar_fonte_com_prazos(
 
     // Um pedido só, com os blocos a sair em fluxo. Um pedido por bloco daria
     // um ida-e-volta por MiB e limitaria o débito à latência da ligação.
-    // Abre-se a fonte de novo (handle fresco) e envolve-se no I/O assíncrono.
-    let mut origem = tokio::fs::File::from_std(fonte.abrir()?);
-    origem
-        .seek(std::io::SeekFrom::Start(
-            aceite.tenho as u64 * manifesto.chunk_size as u64,
-        ))
-        .await?;
 
     // Vigia à parte: espera que o cancelamento seja acionado e avisa quem recebe
     // por uma ligação nova, no instante em que acontece — em paralelo com o

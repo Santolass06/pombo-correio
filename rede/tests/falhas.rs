@@ -799,3 +799,59 @@ async fn ligacao_simbolica_no_lugar_do_parcial_nao_toca_no_alvo() {
     igual(&alheio, b"nao mexer");
     igual(&r.pasta().join("f.bin"), &d);
 }
+
+/// Abre uma vez (para o manifesto) e falha quando se vai enviar.
+struct SoAbreUmaVez(PathBuf, std::sync::atomic::AtomicBool);
+
+impl pombo_correio_rede::Fonte for SoAbreUmaVez {
+    fn nome(&self) -> String {
+        "some.bin".into()
+    }
+    fn abrir(&self) -> std::io::Result<std::fs::File> {
+        if self.1.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
+        std::fs::File::open(&self.0)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ficheiro_que_desaparece_antes_de_sair_nao_deixa_o_envio_aberto() {
+    let r = Recetor::novo("some").await;
+    let origem = r.raiz.join("some.bin");
+    std::fs::write(&origem, [1u8; 100]).unwrap();
+    let vistos: Arc<Mutex<Vec<Evento>>> = Default::default();
+    let guarda = vistos.clone();
+    let desfecho = enviar::enviar_fonte(
+        &Identity::generate("emissor"),
+        &SoAbreUmaVez(origem, Default::default()),
+        ([127, 0, 0, 1], r.porta).into(),
+        Arc::new(move |e| guarda.lock().unwrap().push(e)),
+        sem_cancelamento(),
+        &Metricas::desligada(),
+        0,
+    )
+    .await;
+    assert!(desfecho.is_err());
+    // Um cartão aberto pela oferta tinha de ser fechado; sem oferta não há cartão.
+    let vistos = vistos.lock().unwrap();
+    assert!(!vistos.iter().any(|e| matches!(e, Evento::Oferta { .. })), "ficou um envio «a passar»");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ofertas_sem_blocos_tem_um_limite() {
+    let r = Recetor::novo("limite").await;
+    let eu = Identity::generate("emissor");
+    let oferecer = async |n: u64| {
+        let manifesto = Manifest::from_bytes("f.bin", &dados(64, 1001 + 2 * n)); // sementes ímpares: dados diferentes
+        let chave = TransferKey::generate();
+        let selado = seal_manifest(&chave, &serde_json::to_vec(&manifesto).unwrap());
+        r.oferecer(&oferta(&eu, &chave, &r.publica, selado)).await.status().as_u16()
+    };
+    for n in 0..32 {
+        assert_eq!(oferecer(n).await, 200, "oferta {n}");
+    }
+    assert_eq!(oferecer(32).await, 503);
+    // Repetir uma que já está à espera não conta como nova.
+    assert_eq!(oferecer(0).await, 200);
+}
