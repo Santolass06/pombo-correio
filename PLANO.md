@@ -536,14 +536,18 @@ A interface precisa de acabamento visual (S16).
 
 ### Auditoria de 2026-12-01 (revisão pedida pelo dono do projeto)
 
-Cada achado confirma-se aqui antes de se corrigir.
+Cada achado confirma-se aqui antes de se corrigir. O relatório fica fora do
+repositório. Os testes em Rust correram só em Linux x86-64; **o Windows e o
+tablet ainda não viram estas alterações**. Nos emuladores a app foi instalada
+com as permissões já concedidas (`adb install -g`): o arranque com recusa não se
+ensaiou.
 
 | Achado | Estado | Prova |
 |---|---|---|
 | Um parcial alterado entre a oferta e os blocos publica um ficheiro errado como sucesso | corrigido | `falhas.rs`, loopback |
 | Um nome acabado em `.parcial` apaga o ficheiro; ligação simbólica no parcial | corrigido | `falhas.rs`, loopback |
-| Android 11 rebenta ao arrancar (tipo do serviço) | corrigido | emulador: rebentava; agora arranca e recebe em 11 e 14 |
-| Android 7 rebenta ao arrancar (Jackson 2.15 do Tauri; e o construtor da notificação) | corrigido | emulador: rebentava no Jackson; agora arranca e recebe |
+| Android 11 rebenta ao arrancar (tipo do serviço) | corrigido | emulador: rebentava no 11; agora arranca e recebe no 11 e no 14. O 10, 12 e 13 não se ensaiaram |
+| Android 7 rebenta ao arrancar (Jackson 2.15 do Tauri; e o construtor da notificação) | arranque e receção corrigidos | emulador: rebentava no Jackson; agora arranca e recebe. No 14, seletor e envio provados com o Jackson 2.14 |
 | Cópias de segurança levavam a identidade; partilha `file://` podia enviá-la | corrigido | teste Rust; o filtro Kotlin só por leitura |
 | Identidade: escrita não atómica, permissões, ligações, corrida | corrigido | `core/tests/identidade.rs`, Linux |
 | Envio que falha depois da oferta fica «a passar» | corrigido | `falhas.rs` |
@@ -554,6 +558,28 @@ Cada achado confirma-se aqui antes de se corrigir.
 | Firewall bloqueia a receção | documentado em `COMO_CORRER.md` | — |
 | Endereço do Docker ganha ao da rede local | não se confirma: o `mdns-sd` só anuncia, em cada interface, os endereços dela | leitura da biblioteca |
 | **Envio para um impostor** | **confirmado no código; desenho abaixo, à espera de decisão** | — |
+
+**Janela em branco em WebView antigo** (achado ao validar, anterior a esta
+auditoria): o código da interface pede o Chrome 85 ou mais recente; no emulador
+do Android 11 (WebView 83) a janela fica vazia, no 14 (113) desenha. Os
+telemóveis atualizam o WebView pela loja. Decidir com a versão mínima do
+Android.
+
+Estado por identificador:
+
+- **Corrigidos:** receber-1, 2, 6; enviar-1, 6; exploits-4; UI-TAURI-2; CORE-2,
+  3, 6; CORE-1 (dependências); android-1, 2, 3; infra-docs-01; descoberta-12, 15.
+- **Em parte:** android-5 (recusa `file://`; ainda se apaga uma partilha
+  pendente com outro pedido); CORE-4 (texto; o desenho decide-se no S8); CORE-8
+  (só o terminal).
+- **Não se confirma:** descoberta-04.
+- **Destino confirmado (abaixo):** exploits-2, enviar-4, descoberta-01, 02,
+  UI-TAURI-5.
+- **S7:** exploits-1, 3, 5; enviar-3; android-10; UI-TAURI-1.
+- **Adiados, por verificar:** receber-3, 4, 5, 7, 8, 9, 10; enviar-2 (hoje
+  ninguém larga o envio a meio), 5, 7, 8, 9, 10, 11; CORE-5, 7, 9, 10, 11, 12,
+  13; android-4, 6, 7, 8, 9; infra-docs-02 a 16; descoberta-03, 05 a 11, 13, 14,
+  16; UI-TAURI-3, 4 (CSP, e caminhos e endereços arbitrários), 6 a 17.
 
 Por corrigir, antes do S7: dois envios do mesmo conteúdo partilham o cartão e o
 cancelamento; o estado «à escuta» pode perder-se antes de a janela o ouvir;
