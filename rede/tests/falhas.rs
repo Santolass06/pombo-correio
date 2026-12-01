@@ -700,15 +700,17 @@ async fn destino_que_para_de_ler_ou_de_responder_acaba_em_falhou() {
 
 // --- O parcial muda debaixo dos pés do recetor ------------------------------
 
-/// Manda os blocos de uma só vez e devolve a linha de estado da resposta.
-async fn mandar(r: &Recetor, alvo: &str, blocos: &[Vec<u8>]) -> String {
+/// Manda os blocos de uma só vez e devolve a linha de estado da resposta, se
+/// chegar: o recetor recusa sem ler o corpo, e no Windows isso corta a ligação
+/// antes de a resposta se ler.
+async fn mandar(r: &Recetor, alvo: &str, blocos: &[Vec<u8>]) -> Option<String> {
     let corpo = blocos.concat();
     let mut put = r.abrir_put(alvo, corpo.len()).await;
     // O recetor pode recusar e fechar antes de o corpo sair todo.
     let _ = put.write_all(&corpo).await;
     let mut estado = [0u8; 12];
-    put.read_exact(&mut estado).await.unwrap();
-    String::from_utf8_lossy(&estado).into_owned()
+    put.read_exact(&mut estado).await.ok()?;
+    Some(String::from_utf8_lossy(&estado).into_owned())
 }
 
 /// Há um bloco bom em disco, a oferta conta com ele, e `estraga` mexe no
@@ -723,7 +725,9 @@ async fn parcial_mexido_depois_da_oferta(nome: &str, estraga: impl Fn(&Path)) {
     // Para a data de alteração poder mudar em qualquer sistema de ficheiros.
     sleep(Duration::from_millis(50)).await;
     estraga(&parcial);
-    assert_eq!(mandar(&r, &alvo, &blocos[1..]).await, "HTTP/1.1 400");
+    if let Some(estado) = mandar(&r, &alvo, &blocos[1..]).await {
+        assert_eq!(estado, "HTTP/1.1 400");
+    }
     assert!(r.espera(falhou, 5).await);
     assert!(!r.pasta().join("f.bin").exists(), "publicou um ficheiro errado");
 }
