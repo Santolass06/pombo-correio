@@ -56,18 +56,24 @@ class RecetorService : Service() {
             }
         }
 
-        val notificacao: Notification = Notification.Builder(this, canal)
+        // Os canais, e o construtor que os recebe, só existem a partir da API 26.
+        @Suppress("DEPRECATION")
+        val construtor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, canal)
+        } else {
+            Notification.Builder(this)
+        }
+        val notificacao: Notification = construtor
             .setContentTitle("Pombo-Correio")
             .setContentText("Pronto a receber ficheiros")
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setOngoing(true)
             .build()
 
-        // O tipo tem de bater com o declarado no manifesto (specialUse, API 34+).
+        // O tipo tem de caber no declarado no manifesto (specialUse), senão o
+        // serviço rebenta. Antes da API 34, sem o dizer, vale o do manifesto.
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(1, notificacao, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(1, notificacao, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             startForeground(1, notificacao)
         }

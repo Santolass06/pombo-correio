@@ -105,3 +105,10 @@ dependencies {
 }
 
 apply(from = "tauri.build.gradle.kts")
+// O Jackson que o Tauri traz (2.15) usa uma classe que só existe a partir do
+// Android 8: no 7, que o `minSdk` promete, a app rebentava ao arrancar.
+configurations.all {
+    resolutionStrategy.eachDependency {
+        if (requested.group.startsWith("com.fasterxml.jackson")) useVersion("2.14.3")
+    }
+}

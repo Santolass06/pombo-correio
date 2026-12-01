@@ -1,6 +1,7 @@
 package pt.pombo.correio
 
 import android.Manifest
+import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -86,6 +87,15 @@ class MainActivity : TauriActivity() {
   }
 
   /**
+   * Só aceita o que outra app entrega por `content://`. Um `file://`, ou o
+   * fornecedor desta app, abrir-se-ia com as permissões dela: quem partilha
+   * podia pedir assim o envio da própria identidade.
+   */
+  private fun deOutraApp(uri: Uri): Boolean =
+    uri.scheme == ContentResolver.SCHEME_CONTENT &&
+      uri.authority?.substringAfterLast('@') != "$packageName.fileprovider"
+
+  /**
    * Deixa em ficheiro os URIs que outra app partilhou para cá, um por linha.
    *
    * O ficheiro descreve **sempre** o intent atual — um intent que não é partilha
@@ -104,7 +114,7 @@ class MainActivity : TauriActivity() {
       // Inclui a partilha de texto simples, que não traz EXTRA_STREAM: não há
       // ficheiro nenhum para enviar.
       else -> emptyList()
-    }
+    }.filter(::deOutraApp)
 
     try {
       val ficheiro = java.io.File(applicationInfo.dataDir, "partilha-pendente")

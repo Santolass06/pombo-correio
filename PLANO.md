@@ -542,8 +542,8 @@ Cada achado confirma-se aqui antes de se corrigir.
 |---|---|---|
 | Um parcial alterado entre a oferta e os blocos publica um ficheiro errado como sucesso | corrigido | `falhas.rs`, loopback |
 | Um nome acabado em `.parcial` apaga o ficheiro; ligação simbólica no parcial | corrigido | `falhas.rs`, loopback |
-| Android 11 rebenta ao arrancar (tipo do serviço) | corrigido | emulador: rebenta antes; serviço de pé em 11 e 14 |
-| Android 7 rebenta ao arrancar (Jackson 2.15 do Tauri; e o construtor da notificação) | por confirmar no emulador | — |
+| Android 11 rebenta ao arrancar (tipo do serviço) | corrigido | emulador: rebentava; agora arranca e recebe em 11 e 14 |
+| Android 7 rebenta ao arrancar (Jackson 2.15 do Tauri; e o construtor da notificação) | corrigido | emulador: rebentava no Jackson; agora arranca e recebe |
 | Cópias de segurança levavam a identidade; partilha `file://` podia enviá-la | corrigido | teste Rust; o filtro Kotlin só por leitura |
 | Identidade: escrita não atómica, permissões, ligações, corrida | corrigido | `core/tests/identidade.rs`, Linux |
 | Envio que falha depois da oferta fica «a passar» | corrigido | `falhas.rs` |

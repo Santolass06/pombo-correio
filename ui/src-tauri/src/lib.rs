@@ -288,6 +288,13 @@ struct Partilhado {
     nome: String,
 }
 
+/// Só `content://`: um `file://` seria aberto com as permissões desta app, e
+/// há um que leva à identidade.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn partilhavel(uri: &str) -> bool {
+    uri.starts_with("content://")
+}
+
 /// Lê e **apaga** a lista de URIs que a `MainActivity` deixou em disco.
 ///
 /// Apagar não é limpeza, é correção: a permissão de leitura de um `content://`
@@ -306,7 +313,7 @@ fn consumir_pendentes(caminho: &std::path::Path) -> Vec<String> {
     texto
         .lines()
         .map(str::trim)
-        .filter(|l| !l.is_empty())
+        .filter(|l| partilhavel(l))
         .map(str::to_string)
         .collect()
 }
@@ -362,6 +369,9 @@ async fn enviar_partilhados(
     {
         if ficheiros.is_empty() {
             return Ok(());
+        }
+        if !ficheiros.iter().all(|f| partilhavel(&f.uri)) {
+            return Err("só se enviam ficheiros que outra app tenha partilhado".into());
         }
         let endereco = endereco_de(&app, &destino).await?;
         let fontes = ficheiros
@@ -624,7 +634,8 @@ mod testes {
         let dir = std::env::temp_dir().join(format!("pombo-partilha-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("partilha-pendente");
-        std::fs::write(&f, "content://a\n\ncontent://b\n").unwrap();
+        // O `file://` à identidade fica pelo caminho.
+        std::fs::write(&f, "content://a\n\nfile:///data/data/x/identidade\ncontent://b\n").unwrap();
 
         assert_eq!(consumir_pendentes(&f), ["content://a", "content://b"]);
         // A segunda leitura tem de vir vazia. Um URI de partilha não vale fora

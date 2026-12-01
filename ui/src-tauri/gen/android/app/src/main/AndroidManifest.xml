@@ -16,7 +16,12 @@
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
+    <!-- Sem cópias de segurança: a identidade é uma chave privada e não sai do
+         aparelho. A partir do Android 12 o `allowBackup` não trava a
+         transferência entre aparelhos; as regras de extração sim. -->
     <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/regras_extracao"
         android:icon="@mipmap/ic_launcher"
         android:label="${rotulo}"
         android:theme="@style/Theme.pombo_correio_app"
