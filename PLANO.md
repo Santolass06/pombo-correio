@@ -532,9 +532,10 @@ A app só declara `ACCESS_MEDIA_LOCATION`, e não acesso à biblioteca
 (`READ_MEDIA_IMAGES`/`VIDEO`). Ao permitir, o Android concede também, por si,
 `READ_MEDIA_VISUAL_USER_SELECTED`.
 
-Por validar: a escolha «acesso limitado» no diálogo; a partilha a partir da
-galeria, que pode retirar a localização por iniciativa própria; Android anterior
-ao 16.
+Validado a 2026-12-01, com uma foto: «acesso limitado» e partilha a partir da
+galeria do aparelho de teste. Por validar: um vídeo nessas duas condições; outras
+galerias, que podem retirar a localização por iniciativa própria; Android
+anterior ao 16.
 
 **Desenho da correção do D16** (ensaiado no tablet a 2026-11-30). Basta ter a
 permissão `ACCESS_MEDIA_LOCATION`: com ela, o mesmo endereço que o seletor
@@ -671,7 +672,7 @@ movem sem decisão.
 | Linux → Android 16, com a interface atual | `scripts/android.sh` (`SEM_CORTE_WIFI=1` com o `adb` por Wi-Fi) | **em parte** (2026-12-01, `adb` por Wi-Fi, app compilada antes da atualização do `vite`): descoberta, 60 MiB, vazio, nome repetido, ecrã apagado, app morta a meio e retoma. Por fazer: corte do Wi-Fi do tablet (por cabo) e a interface atual |
 | Android 16 → Linux, com a interface atual | `scripts/android-envia.sh` | **em parte** (2026-12-01, Wi-Fi): foto e vídeo, pelo seletor e pela folha de partilha, idênticos. Por fazer: a interface atual |
 | Cancelar na app que recebe avisa a app que envia, entre máquinas | app Linux envia, cancela-se no tablet | **validado** a 2026-12-01, por Wi-Fi: 150 MB, cancelado no tablet a meio; a app que enviava passou a «Cancelado» |
-| Android: fotos com «acesso limitado» e partilha a partir da galeria | à mão no tablet | por fazer: tablet |
+| Android: fotos com «acesso limitado» e partilha a partir da galeria | à mão no tablet | **validado** a 2026-12-01 no Android 16, com uma foto com coordenadas inventadas e o acesso limitado ligado: três envios (um pela partilha da galeria, outro pelo seletor da app) chegaram idênticos, com a localização e sem alerta |
 | Windows (terminal) ↔ Linux, com as cinco correções | os cenários de `scripts/windows.sh`, com o lado Linux numa segunda máquina comandada por SSH, e o `pombo.exe` compilado de `cbb8961` (o código do terminal não mudou desde então) | **validado** a 2026-12-01, pela rede local: descoberta nos dois sentidos; para o Windows 600 MiB a 102 MB/s, nomes que o Windows recusa, vazio, nome repetido, cortes de cada lado, parcial estragado e retoma; do Windows 200 MiB a 65 MB/s e porta fechada |
 | Windows (janela) → Linux | à mão, com a app compilada de `cbb8961` | por fazer: escolher o ficheiro à mão |
 | macOS num aparelho | — | impossível hoje: sem aparelho à mão |
