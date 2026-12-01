@@ -886,7 +886,9 @@ pub async fn servir_com_prazos(
         .route("/cancelar/{id}", post(cancelar_endpoint))
         .with_state(estado.clone());
 
-    let escuta = tokio::net::TcpListener::bind(("0.0.0.0", porta)).await?;
+    let escuta = tokio::net::TcpListener::bind(("0.0.0.0", porta))
+        .await
+        .with_context(|| format!("não consegui escutar na porta {porta} — já está em uso?"))?;
     let porta_real = escuta.local_addr()?.port();
 
     // Falhar a anunciar não é motivo para não receber: numa rede que bloqueie

@@ -9,6 +9,7 @@
     enviarAndroid,
     enviarFicheiro,
     enviarPartilhados,
+    estadoDaRececao,
     identidade,
     partilhaPendente,
     tamanhoLegivel,
@@ -17,12 +18,13 @@
     type Partilhado,
     type Vizinho,
   } from "./lib/api";
+  import { juntar, type Rececao } from "./lib/rececao";
   import { aplicar, type Transferencia } from "./lib/transferencias";
 
   let eu = $state<Eu | null>(null);
   let vizinhos = $state<Vizinho[]>([]);
   let aProcurar = $state(false);
-  let escuta = $state<{ porta: number; anunciado: boolean } | null>(null);
+  let rececao = $state<Rececao>({ estado: "a_arrancar" });
   let transferencias = $state<Transferencia[]>([]);
   let aba = $state<"dispositivos" | "transferencias" | "definicoes">("dispositivos");
   let tema = $state<"auto" | "light" | "dark">("auto");
@@ -39,13 +41,17 @@
     const parar = { fn: () => {} };
 
     (async () => {
+      // Primeiro ouvir, depois perguntar: ao contrário, o que acontecesse entre
+      // as duas coisas perdia-se.
+      const off = await aoAcontecer(trata);
+      if (!vivo) return off();
+      parar.fn = off;
+      const agora = await estadoDaRececao();
+      rececao = juntar(rececao, agora);
       eu = await identidade();
       procurar();
       verPartilha();
-      const off = await aoAcontecer(trata);
-      if (vivo) parar.fn = off;
-      else off();
-    })();
+    })().catch((erro) => (aviso = String(erro)));
 
     // Uma partilha com a app já aberta não remonta nada: o Android traz a
     // atividade à frente e a WebView volta a ficar visível. É o único aviso que
@@ -87,8 +93,8 @@
   }
 
   function trata(e: Evento) {
-    if (e.tipo === "a_escutar") {
-      escuta = { porta: e.porta, anunciado: e.anunciado };
+    if (e.tipo === "rececao") {
+      rececao = juntar(rececao, e);
       return;
     }
 
@@ -180,6 +186,13 @@
       class="seg-opt btn" role="tab" aria-selected={aba === "definicoes"}
       onclick={() => (aba = "definicoes")}>Definições</button>
   </div>
+
+  {#if rececao.estado === "falhou"}
+    <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
+      <strong>Este dispositivo não está a receber.</strong>
+      <div class="card-meta text-muted">{rececao.erro}</div>
+    </div>
+  {/if}
 
   {#if alerta}
     <div class="card elev-sm linha" role="alert" style="margin-bottom: var(--space-4)">
@@ -318,11 +331,13 @@
       <div class="card elev-sm">
         <div class="card-title">Receção</div>
         <div class="card-meta text-muted">
-          {#if escuta}
-            À escuta na porta {escuta.porta}.
-            {escuta.anunciado
+          {#if rececao.estado === "a_escuta"}
+            À escuta na porta {rececao.porta}.
+            {rececao.anunciado
               ? "Visível na rede local."
               : "Sem anúncio na rede — os outros têm de escrever o endereço."}
+          {:else if rececao.estado === "falhou"}
+            Parada: {rececao.erro}
           {:else}
             A arrancar...
           {/if}

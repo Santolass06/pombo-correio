@@ -29,6 +29,31 @@ struct Estado {
     envios: std::sync::Mutex<std::collections::HashMap<String, Cancelar>>,
     /// Registo de métricas, partilhado com o servidor e com cada envio.
     metricas: Metricas,
+    rececao: EstadoDaRececao,
+}
+
+/// Como está a receção. Guarda-se, e não só se anuncia: o servidor arranca com a
+/// aplicação, muitas vezes antes de a janela estar a ouvir.
+#[derive(Serialize, Clone, Default, Debug, PartialEq)]
+#[serde(tag = "estado", rename_all = "snake_case")]
+enum Rececao {
+    #[default]
+    AArrancar,
+    AEscuta { porta: u16, anunciado: bool },
+    Falhou { erro: String },
+}
+
+type EstadoDaRececao = Arc<std::sync::Mutex<Rececao>>;
+
+/// Guarda o novo estado e devolve o aviso a dar à janela.
+fn anotar(guardado: &EstadoDaRececao, novo: Rececao) -> ParaInterface {
+    *guardado.lock().unwrap() = novo.clone();
+    ParaInterface::Rececao(novo)
+}
+
+#[tauri::command]
+fn estado_da_rececao(estado: tauri::State<'_, Estado>) -> Rececao {
+    estado.rececao.lock().unwrap().clone()
 }
 
 /// Como a interface vê este dispositivo.
@@ -406,13 +431,15 @@ fn cancelar(estado: tauri::State<'_, Estado>, chave: String) {
     }
 }
 
-/// Encaminha os acontecimentos da rede para a WebView.
-fn ouvinte_para(app: tauri::AppHandle) -> pombo_correio_rede::Ouvinte {
-    Arc::new(move |e: Evento| {
-        // Perder um acontecimento não pode derrubar uma transferência: se a
-        // janela já fechou, não há para onde o enviar, e isso é normal.
-        let _ = app.emit(CANAL, para_interface(e, None));
-    })
+/// Os acontecimentos do servidor de receção, prontos para a janela. O estado
+/// fica guardado antes de seguir, para quem perguntar depois.
+fn do_recetor(guardado: &EstadoDaRececao, e: Evento) -> ParaInterface {
+    match e {
+        Evento::AEscutar { porta, anunciado } => {
+            anotar(guardado, Rececao::AEscuta { porta, anunciado })
+        }
+        e => para_interface(e, None),
+    }
 }
 
 /// Os acontecimentos, na forma que a interface consome.
@@ -423,8 +450,8 @@ fn ouvinte_para(app: tauri::AppHandle) -> pombo_correio_rede::Ouvinte {
 #[derive(Serialize, Clone)]
 #[serde(tag = "tipo")]
 enum ParaInterface {
-    #[serde(rename = "a_escutar")]
-    AEscutar { porta: u16, anunciado: bool },
+    #[serde(rename = "rececao")]
+    Rececao(Rececao),
 
     #[serde(rename = "oferta")]
     Oferta {
@@ -482,7 +509,9 @@ fn para_interface(e: Evento, envio: Option<&str>) -> ParaInterface {
         None => format!("{PREFIXO_RECECAO}{id}"),
     };
     match e {
-        Evento::AEscutar { porta, anunciado } => ParaInterface::AEscutar { porta, anunciado },
+        Evento::AEscutar { porta, anunciado } => {
+            ParaInterface::Rececao(Rececao::AEscuta { porta, anunciado })
+        }
         Evento::Oferta {
             id,
             sessao: _,
@@ -576,7 +605,16 @@ pub fn run() {
             // O servidor arranca com a aplicação: ter a janela aberta é o que
             // significa estar disponível para receber. Pedir que se ligue algo à
             // parte seria a primeira coisa que alguém esqueceria.
-            let ouvinte = ouvinte_para(app.handle().clone());
+            // Criado antes de o servidor arrancar, e não lido do `Estado`, que
+            // só é registado a seguir.
+            let rececao: EstadoDaRececao = Default::default();
+            let (guardado, janela) = (rececao.clone(), app.handle().clone());
+            // Perder um acontecimento não pode derrubar uma transferência: se a
+            // janela já fechou, não há para onde o enviar, e isso é normal.
+            let ouvinte: pombo_correio_rede::Ouvinte = Arc::new(move |e| {
+                let _ = janela.emit(CANAL, do_recetor(&guardado, e));
+            });
+            let (guardado, janela) = (rececao.clone(), app.handle().clone());
             let recetor = copiar(&eu);
             let destino = dados.join("recebidos");
             let conhecidos = dados.join("conhecidos.json");
@@ -593,16 +631,14 @@ pub fn run() {
                     destino,
                     conhecidos,
                     PORTA,
-                    ouvinte.clone(),
+                    ouvinte,
                     cancelaveis_recetor,
                     metricas_recetor,
                 )
                 .await
                 {
-                    ouvinte(Evento::Falhou {
-                        id: String::new(),
-                        erro: format!("não consegui ficar à escuta: {e}"),
-                    });
+                    let falha = Rececao::Falhou { erro: format!("{e:#}") };
+                    let _ = janela.emit(CANAL, anotar(&guardado, falha));
                 }
             });
 
@@ -611,11 +647,13 @@ pub fn run() {
                 cancelaveis,
                 envios: Default::default(),
                 metricas,
+                rececao,
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             identidade,
+            estado_da_rececao,
             dispositivos,
             enviar_ficheiro,
             enviar_android,
@@ -652,6 +690,29 @@ mod testes {
         // sabe que é uma.
         assert_eq!(chave(para_interface(fim(), None)), format!("{PREFIXO_RECECAO}abc").as_str());
         assert!(!um.starts_with(PREFIXO_RECECAO));
+    }
+
+    #[test]
+    fn o_estado_da_rececao_fica_para_quem_perguntar_depois() {
+        let guardado: EstadoDaRececao = Default::default();
+        assert_eq!(*guardado.lock().unwrap(), Rececao::AArrancar);
+
+        // Ninguém a ouvir: o aviso perde-se, o estado não.
+        drop(do_recetor(&guardado, Evento::AEscutar { porta: 1, anunciado: false }));
+        let a_escuta = Rececao::AEscuta { porta: 1, anunciado: false };
+        assert_eq!(*guardado.lock().unwrap(), a_escuta);
+
+        // A falha de uma transferência não é a falha da receção.
+        let falha = Evento::Falhou { id: "abc".into(), erro: "x".into() };
+        drop(do_recetor(&guardado, falha));
+        assert_eq!(*guardado.lock().unwrap(), a_escuta);
+
+        // É esta forma que a janela lê.
+        let aviso = anotar(&guardado, Rececao::Falhou { erro: "porta ocupada".into() });
+        assert_eq!(
+            serde_json::to_value(aviso).unwrap(),
+            serde_json::json!({ "tipo": "rececao", "estado": "falhou", "erro": "porta ocupada" })
+        );
     }
 
     #[test]

@@ -6,6 +6,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { Rececao } from "./rececao";
 
 export type Eu = { nome: string; numero_seguranca: string };
 
@@ -16,7 +17,7 @@ export type Vizinho = {
 };
 
 export type Evento =
-  | { tipo: "a_escutar"; porta: number; anunciado: boolean }
+  | ({ tipo: "rececao" } & Rececao)
   | {
       tipo: "oferta";
       /** Identifica o cartão. O `id` é do conteúdo, e repete-se. */
@@ -48,6 +49,7 @@ export type Evento =
   | { tipo: "alerta"; texto: string };
 
 export const identidade = () => invoke<Eu>("identidade");
+export const estadoDaRececao = () => invoke<Rececao>("estado_da_rececao");
 export const dispositivos = () => invoke<Vizinho[]>("dispositivos");
 
 /// O destino vai inteiro, e não só o nome: o endereço que já veio da lista
