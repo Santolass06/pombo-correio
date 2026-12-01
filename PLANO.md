@@ -596,6 +596,37 @@ Para o S7: ofertas e cancelamentos sem autenticação; o aceite do destino não 
 conferido (um destino falso diz que já tem tudo); o identificador é a raiz do
 conteúdo; o tamanho do manifesto não entra na raiz.
 
+#### Cinco correções antes do S7 (desenho, escrito antes do código)
+
+**1. Envios e receções do mesmo conteúdo.** O identificador é a raiz do conteúdo,
+por isso o mesmo ficheiro para dois destinos, ou a sair e a entrar ao mesmo tempo,
+partilha-o. O registo de cancelamentos passa a guardar uma entrada por
+transferência (lado, identificador, sessão, sinal) e cada uma retira só a sua.
+O aviso `POST /cancelar/{id}` leva `?sessao=`, que os dois lados já conhecem; sem
+ela vale para todas as do identificador, como até aqui. Na janela, cada cartão tem
+uma chave própria; repetir um envio substitui o cartão **acabado** do mesmo
+conteúdo e sentido, nunca um a decorrer.
+- *O que cada lado observa:* cancelar um envio para B não mexe no envio para C nem
+  numa receção do mesmo conteúdo.
+- *Pré-mortem:* o aviso perde-se → como até aqui: quem envia fica a saber pela
+  resposta ao envio, ou os prazos fecham os dois lados.
+
+**2. Estado «à escuta».** A ponte guarda o estado da receção (a arrancar; à escuta,
+com porta e anúncio; falhou, com o motivo) e atualiza-o antes de o emitir. A janela
+regista primeiro o ouvinte e só depois pergunta; uma resposta «a arrancar» não
+apaga o que já tenha chegado.
+- *Falhas:* porta ocupada → «Não está a receber», com o motivo.
+- *Fica por resolver:* um cartão de transferência emitido antes do ouvinte, ou antes
+  de a janela recarregar, continua a perder-se.
+
+**4. Releitura do parcial.** Quem recebe lembra o resultado da última verificação,
+com o tamanho, a hora de alteração, o ficheiro e, em Unix, a hora de mudança de
+estado (que não se repõe sem privilégios). Só se salta a releitura se nada disso
+mudou, e só se guarda quando o parcial não mudou durante a própria verificação.
+No Windows continua a reler sempre: sem essa segunda hora, um programa que reponha
+a de alteração passaria despercebido, e a publicação não volta a conferir.
+- *Falhas:* a app reinicia → perde a lembrança e relê.
+
 #### Destino confirmado (primeiro ponto do S7)
 
 Decidido a 2026-12-01: não se faz à parte, antes dos sprints; é a primeira coisa
