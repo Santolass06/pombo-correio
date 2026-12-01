@@ -658,6 +658,26 @@ dizer «a ligação ao destino terminou» em vez de «Cancelado» (o terminal n�
 servidor para ser avisado). Visto também: enquanto a app resume um ficheiro grande,
 antes de o oferecer, não mostra cartão nenhum.
 
+#### Fecho do S3, S5 e S6 (aberto a 2026-12-01)
+
+Por esta ordem: validar nos aparelhos, rever tudo, corrigir os achados, correr
+`testes` e `codeql` uma vez, e só então marcar os sprints como fechados e pôr as
+tags. As etiquetas `sprint-3` e `sprint-6` já existem, em commits antigos: não se
+movem sem decisão.
+
+| Célula | Como se fecha | Estado |
+|---|---|---|
+| Linux ↔ Linux entre máquinas, com o código atual | `scripts/processos.sh --remoto` | por fazer: segunda máquina ligada |
+| Linux → Android 16, com a interface atual | `scripts/android.sh` | por fazer: tablet |
+| Android 16 → Linux, com a interface atual | `scripts/android-envia.sh` | por fazer: tablet |
+| Cancelar na app que recebe avisa a app que envia, entre máquinas | app Linux envia, cancela-se no tablet | por fazer: tablet e porta aberta no computador que envia |
+| Android: fotos com «acesso limitado» e partilha a partir da galeria | à mão no tablet | por fazer: tablet |
+| Windows (terminal) ↔ Linux, com as cinco correções | `scripts/windows.sh`, com o `pombo.exe` compilado de `cbb8961` (o código do terminal não mudou desde então) | por fazer: porta aberta no computador Linux |
+| Windows (janela) → Linux | à mão, com a app compilada de `cbb8961` | por fazer: escolher o ficheiro à mão |
+| macOS num aparelho | — | impossível hoje: sem aparelho à mão |
+| Linux ARM64 num aparelho | — | impossível hoje: nenhuma máquina alcançável; só integração contínua |
+| iPhone e iPad | — | nada antes do S9 |
+
 #### Destino confirmado (primeiro ponto do S7)
 
 Decidido a 2026-12-01: não se faz à parte, antes dos sprints; é a primeira coisa
@@ -898,7 +918,8 @@ Selagem de blocos, envelope para o destinatário, identidade persistida.
 - [x] Progresso ao vivo nos dois lados: percentagem, blocos e débito.
 - [x] **Validado em rede real, x86-64 → ARM64.**
 
-**Matriz validada em máquinas reais**
+**Matriz validada em máquinas reais** (anterior à verificação de 2026-11-30; o
+estado atual de cada par está em «Fase D»)
 
 | | Linux x86-64 | Linux ARM64 | Windows |
 |---|---|---|---|
@@ -1051,7 +1072,7 @@ Acabaram-se os endereços escritos à mão na rede local.
 - **Um ficheiro de conhecidos corrompido não impede receber.** Perde-se a
   memória de quem já cá passou, o que é um incómodo e não uma falha.
 
-### S5 — Interface e desktop ⚠️ falta correr em Windows
+### S5 — Interface e desktop ⚠️ a fechar (ver «Fecho do S3, S5 e S6»)
 
 Aplicação gráfica a funcionar em Linux. Recebe e envia, com progresso ao vivo.
 
@@ -1065,7 +1086,7 @@ Aplicação gráfica a funcionar em Linux. Recebe e envia, com progresso ao vivo
 - [x] Tema claro e escuro, com botão que ganha sobre a preferência do sistema.
 - [x] **Bytes nunca passam pelo IPC** — só nomes, tamanhos e contagens.
 - [x] Verificado: 40 MB do CLI para a aplicação, byte a byte idênticos.
-- [ ] **Correr em Windows.**
+- [x] **Corre em Windows** (2026-11-30, antes das cinco correções).
 
 **Estrutura que a interface obrigou a criar**
 
@@ -1130,7 +1151,7 @@ QR, dispositivos de confiança, prazo dos links, modo simples. Ficaram de fora e
 vez de aparecerem sem função — o histórico e o QR entram quando houver onde os
 guardar, os links no S9.
 
-### S6 — Android ⚠️ por reverificar (Fase D)
+### S6 — Android ⚠️ a fechar (ver «Fecho do S3, S5 e S6»)
 
 Testado num tablet com Android 16, ARM64, por USB (adb).
 
