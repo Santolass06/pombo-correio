@@ -321,15 +321,6 @@ e proibido pela raiz no iOS. Ver+voz resolve ~70% dos casos ("carrega no botão
 azul em cima"); controlar resolve o resto mas é outro monstro. Fica marcado à
 parte para não entrar disfarçado de screen sharing.
 
-### App em inglês
-
-Proposta a 2026-12-01, sem sprint atribuído. Abrange a janela, o terminal e a
-notificação do Android; o português continua. A armadilha: as recusas de quem
-recebe atravessam a rede como texto, e quem envia mostra-o tal como chega. Para
-cada lado ler na sua língua, o protocolo tem de passar a levar um código de erro,
-**antes** de os vetores de compatibilidade ficarem fixos (primeira instalação a
-sério, depois do S7).
-
 ---
 
 ## TODO — ASAP
@@ -695,18 +686,29 @@ Numeração nova. Os números S6.1 e S9 a S14 do trabalho descartado, e os do ra
 
 | Sprint | Conteúdo | Ideia anterior | Depende de |
 |---|---|---|---|
-| S7 | Pertença e administração | S9 (confiança), refeita | Fases A–D |
+| S7 | Pertença e administração; recusas por código e textos num só sítio | S9 (confiança), refeita | Fases A–D |
 | S8 | Relay: funcionar sem Tailscale | S7 | S7 |
 | S9 | Navegador: convidados por link/QR e iPhone | S7-R5 e S8 | S8 |
 | S10 | Dia-a-dia | S11 | S7 |
 | S11 | Clipboard | S10 | S7; relay no S8 |
-| S12 | Família: simplicidade e atualizações | S12 | S9 |
+| S12 | Família: simplicidade e atualizações; app em inglês | S12 | S9 |
 | S13 | Apoio à distância | S14 (K1, K2, K6) | S7, S8 |
 | S14 | Ecrã partilhado e voz | S13 | S7, S8 |
 | S15 | Extras opcionais | S14 (K3, K4, K5) | S8 |
 | S16 | Aspeto final: visual e animações | novo | todos os anteriores que se façam |
 
 A correção de falhas do antigo S6.1 passou para a Fase A.
+
+#### App em inglês (decidido a 2026-12-01)
+
+Abrange a janela, o terminal e a notificação do Android; o português continua.
+
+- **S7:** as recusas de quem recebe deixam de atravessar a rede como texto, que
+  quem envia mostra tal como chega, e passam a **código de erro**, antes de os
+  vetores de compatibilidade ficarem fixos (primeira instalação a sério). Os
+  textos juntam-se num só sítio, para os ecrãs novos nascerem traduzíveis.
+- **S12 ou mais tarde:** tradução e escolha da língua, que por omissão segue a do
+  aparelho.
 
 ### Limites por plataforma
 
