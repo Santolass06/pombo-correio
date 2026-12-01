@@ -116,7 +116,7 @@ scripts/testar.sh --fuzz 120 # needs cargo-fuzz and Rust nightly
 | real processes, `kill -9`, resuming | `scripts/processos.sh` (or `--remoto HOST IP`) |
 | delay, loss and silent cuts (Linux only, simulated) | `scripts/rede-simulada.sh` |
 | fuzzing of what arrives from the network | `rede/fuzz/` |
-| Linux x64 and ARM64, Windows, macOS, Android build | `.github/workflows/testes.yml` |
+| Linux x64 and ARM64, Windows, macOS, Android build | `.github/workflows/testes.yml`, run on demand: `gh workflow run testes` |
 
 Between real devices (each script lists what it needs at the top):
 

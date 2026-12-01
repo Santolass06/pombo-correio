@@ -1,11 +1,13 @@
 # Só ações oficiais do GitHub; o resto é o que as máquinas já trazem.
 #
 # «Passa aqui» não é «validado nessa plataforma»: ver a regra 11 do PLANO.md.
+#
+# Corre só a pedido, uma vez no fim de cada sprint, antes da tag:
+#   gh workflow run testes --ref main
 name: testes
 
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read

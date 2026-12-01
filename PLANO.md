@@ -59,7 +59,12 @@ com a fundamentação e o histórico.
 2. **Commits por unidade coerente**, não só no fim do sprint. Um sprint são
    dias; um único commit gigante torna o `git bisect` inútil.
 3. Fim de sprint: testes verdes, este documento atualizado, e uma **tag**
-   `sprint-N` a marcar a fronteira.
+   `sprint-N` a marcar a fronteira. **Ramos e integração contínua (decidido a
+   2026-12-01):** cada funcionalidade no seu ramo, junta à `main` à medida que
+   fica pronta, depois de testada localmente o melhor possível. A integração
+   contínua corre só no fim do sprint, a pedido, e passa antes da tag: custa tempo
+   e tem limites. Consequência aceite: um erro que só apareça noutro sistema
+   descobre-se no fim do sprint.
 4. Este ficheiro é a **única** fonte de verdade do plano. Atualizado à medida
    que se executa: o que ficou feito, o que se descobriu, o que se decidiu
    mudar. O plano original em `~/.claude/plans/` está morto.
