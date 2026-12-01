@@ -321,6 +321,15 @@ e proibido pela raiz no iOS. Ver+voz resolve ~70% dos casos ("carrega no botão
 azul em cima"); controlar resolve o resto mas é outro monstro. Fica marcado à
 parte para não entrar disfarçado de screen sharing.
 
+### App em inglês
+
+Proposta a 2026-12-01, sem sprint atribuído. Abrange a janela, o terminal e a
+notificação do Android; o português continua. A armadilha: as recusas de quem
+recebe atravessam a rede como texto, e quem envia mostra-o tal como chega. Para
+cada lado ler na sua língua, o protocolo tem de passar a levar um código de erro,
+**antes** de os vetores de compatibilidade ficarem fixos (primeira instalação a
+sério, depois do S7).
+
 ---
 
 ## TODO — ASAP
