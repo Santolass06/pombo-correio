@@ -73,6 +73,37 @@ impl PublicIdentity {
     }
 }
 
+fn ao_lado(caminho: &std::path::Path, sufixo: &str) -> std::path::PathBuf {
+    let mut nome = caminho.as_os_str().to_owned();
+    nome.push(sufixo);
+    nome.into()
+}
+
+/// Uma ligação simbólica no lugar da identidade levaria o segredo para outro
+/// sítio, ou traria de lá outra identidade.
+fn recusar_ligacao(caminho: &std::path::Path) -> Result<()> {
+    if std::fs::symlink_metadata(caminho).is_ok_and(|m| m.is_symlink()) {
+        return Err(Error::Io(std::io::Error::other(
+            "o ficheiro de identidade é uma ligação simbólica",
+        )));
+    }
+    Ok(())
+}
+
+/// Tranca até o ficheiro devolvido ser largado. Onde o sistema não saiba
+/// trancar, segue-se sem trinco.
+fn trancar(caminho: &std::path::Path) -> Result<std::fs::File> {
+    let ficheiro = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(caminho)?;
+    match ficheiro.lock() {
+        Err(e) if e.kind() != std::io::ErrorKind::Unsupported => Err(e.into()),
+        _ => Ok(ficheiro),
+    }
+}
+
 /// Identidade completa, com as partes secretas. Nunca sai do dispositivo.
 pub struct Identity {
     signing: SigningKey,
@@ -122,18 +153,25 @@ impl Identity {
     /// Formato: 32 bytes de assinatura, 32 de cifra, e o nome a seguir. Sem
     /// serializador nem cabeçalho — são dois campos de tamanho fixo e um resto.
     ///
-    /// Em Unix o ficheiro fica `0600` antes de levar o segredo. A ordem importa:
-    /// criar primeiro e restringir depois deixaria uma janela em que o material
-    /// esteve legível a toda a gente.
+    /// Escreve-se ao lado e troca-se no fim: uma escrita que falhe a meio deixa
+    /// a identidade antiga intacta. Em Unix o ficheiro nasce `0600`, antes de
+    /// levar o segredo.
     pub fn save(&self, path: &std::path::Path) -> Result<()> {
+        recusar_ligacao(path)?;
         let (s, e) = self.secret_bytes();
         let mut bytes = Vec::with_capacity(64 + self.label.len());
         bytes.extend_from_slice(&s);
         bytes.extend_from_slice(&e);
         bytes.extend_from_slice(self.label.as_bytes());
 
+        let novo = ao_lado(path, ".novo");
+        // Sobra de uma gravação interrompida.
+        match std::fs::remove_file(&novo) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
         let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
+        opts.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -141,7 +179,14 @@ impl Identity {
         }
 
         use std::io::Write;
-        opts.open(path)?.write_all(&bytes)?;
+        let escrito = opts.open(&novo).and_then(|mut f| {
+            f.write_all(&bytes)?;
+            f.sync_all()
+        });
+        if let Err(e) = escrito.and_then(|()| std::fs::rename(&novo, path)) {
+            let _ = std::fs::remove_file(&novo);
+            return Err(e.into());
+        }
         Ok(())
     }
 
@@ -171,16 +216,26 @@ impl Identity {
     /// continua conhecido dos outros; só passa a mostrar o nome novo.
     pub fn load_or_create(path: &std::path::Path, label: impl Into<String>) -> Result<Self> {
         let label = label.into();
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        // Um de cada vez: dois arranques ao mesmo tempo geravam duas
+        // identidades, e a segunda apagava a primeira.
+        let _trinco = trancar(&ao_lado(path, ".trinco"))?;
+        recusar_ligacao(path)?;
         match Self::load(path) {
             Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
                 let id = Self::generate(label);
-                if let Some(dir) = path.parent() {
-                    std::fs::create_dir_all(dir)?;
-                }
                 id.save(path)?;
                 Ok(id)
             }
             Ok(mut id) => {
+                // Uma cópia ou uma versão antiga podem tê-lo deixado legível.
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+                }
                 if id.label != label {
                     id.label = label;
                     id.save(path)?;
