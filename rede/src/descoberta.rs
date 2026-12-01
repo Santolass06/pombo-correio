@@ -201,7 +201,7 @@ pub fn resolver(destino: &str, porta_omissao: u16, ignorar: Option<&str>) -> Res
 
     match iguais.as_slice() {
         [um] => {
-            println!("Encontrado: {} em {}", um.nome, um.endereco);
+            println!("Encontrado: {} em {}", crate::legivel(&um.nome), um.endereco);
             Ok(um.endereco)
         }
         [] if encontrados.is_empty() => {
@@ -212,7 +212,7 @@ pub fn resolver(destino: &str, porta_omissao: u16, ignorar: Option<&str>) -> Res
             )
         }
         [] => {
-            let nomes: Vec<_> = encontrados.iter().map(|d| d.nome.as_str()).collect();
+            let nomes: Vec<_> = encontrados.iter().map(|d| crate::legivel(&d.nome)).collect();
             anyhow::bail!(
                 "não encontrei \"{destino}\". Estão à espera: {}",
                 nomes.join(", ")
@@ -223,7 +223,7 @@ pub fn resolver(destino: &str, porta_omissao: u16, ignorar: Option<&str>) -> Res
             // errado é pior do que falhar com uma pergunta.
             let detalhe: Vec<_> = varios
                 .iter()
-                .map(|d| format!("{} ({})", d.endereco, d.impressao.as_deref().unwrap_or("?")))
+                .map(|d| format!("{} ({})", d.endereco, crate::legivel(d.impressao.as_deref().unwrap_or("?"))))
                 .collect();
             anyhow::bail!(
                 "há {} dispositivos chamados \"{destino}\": {}.\n\

@@ -125,6 +125,20 @@ pub trait Fonte: Send + Sync {
     fn abrir(&self) -> std::io::Result<std::fs::File>;
 }
 
+/// Texto vindo de outra máquina, pronto a mostrar: sem caracteres de controlo
+/// (um nome com sequências de escape manda no terminal) nem os que invertem o
+/// sentido da leitura (fazem `fdp.exe` parecer um PDF).
+pub fn legivel(texto: &str) -> String {
+    texto
+        .chars()
+        .map(|c| match c {
+            '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => '?',
+            c if c.is_control() => '?',
+            c => c,
+        })
+        .collect()
+}
+
 /// A origem mais comum: um caminho no disco (desktop, CLI).
 pub struct FonteCaminho(pub std::path::PathBuf);
 
@@ -198,4 +212,13 @@ pub type Ouvinte = Arc<dyn Fn(Evento) + Send + Sync>;
 /// Um ouvinte que deita tudo fora, para testes e para quem não quer saber.
 pub fn silencio() -> Ouvinte {
     Arc::new(|_| {})
+}
+
+#[cfg(test)]
+mod testes_legivel {
+    #[test]
+    fn tira_o_que_manda_no_terminal_e_deixa_o_resto() {
+        assert_eq!(super::legivel("a\u{1b}[2Jb\rc\nd\u{202e}e"), "a?[2Jb?c?d?e");
+        assert_eq!(super::legivel("férias — praia (1).jpg 📷"), "férias — praia (1).jpg 📷");
+    }
 }

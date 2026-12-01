@@ -199,7 +199,7 @@ pub async fn enviar_fonte_com_prazos(
         .map_err(|e| anyhow::anyhow!(amigavel(&e)))?;
 
     if !resposta.status().is_success() {
-        bail!("recusado: {}", resposta.text().await.unwrap_or_default());
+        bail!("recusado: {}", crate::legivel(&resposta.text().await.unwrap_or_default()));
     }
     let aceite: Aceite = resposta.json().await?;
     if aceite.versao != VERSAO {

@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use pombo_correio_core::identity::Identity;
 use pombo_correio_rede::{
-    Evento, Metricas, Ouvinte, descoberta, enviar,
+    Evento, Metricas, Ouvinte, descoberta, enviar, legivel,
     enviar::Desfecho,
     receber, sem_cancelamento,
 };
@@ -109,7 +109,7 @@ fn ouvinte_terminal() -> Ouvinte {
         }
 
         Evento::Destino { quem } => {
-            println!("Destino: {} — {}", quem.label, quem.safety_number());
+            println!("Destino: {} — {}", legivel(&quem.label), quem.safety_number());
         }
 
         Evento::Oferta {
@@ -122,12 +122,12 @@ fn ouvinte_terminal() -> Ouvinte {
             retoma,
             total,
         } => {
-            println!("\n  {ficheiro} ({:.1} MB)", tamanho as f64 / 1e6);
+            println!("\n  {} ({:.1} MB)", legivel(&ficheiro), tamanho as f64 / 1e6);
             if novo {
                 println!("  DISPOSITIVO NOVO — confirma este número com quem enviou:");
                 println!("    {}", de.safety_number());
             } else if let Some(antes) = nome_anterior {
-                println!("  (este dispositivo chamava-se \"{antes}\")");
+                println!("  (este dispositivo chamava-se \"{}\")", legivel(&antes));
             }
             if retoma > 0 {
                 println!("  A retomar: {retoma} de {total} blocos já feitos");
@@ -154,7 +154,7 @@ fn ouvinte_terminal() -> Ouvinte {
             if let Some(mut p) = barras.lock().unwrap().remove(&id) {
                 p.fim();
             }
-            println!("  Recebido: {}", caminho.display());
+            println!("  Recebido: {}", legivel(&caminho.display().to_string()));
         }
 
         Evento::Enviado { id } => {
@@ -169,7 +169,7 @@ fn ouvinte_terminal() -> Ouvinte {
             println!("\n  Cancelado. O que já passou fica guardado — retomar continua a valer.");
         }
 
-        Evento::Falhou { erro, .. } => println!("  Falhou: {erro}"),
+        Evento::Falhou { erro, .. } => println!("  Falhou: {}", legivel(&erro)),
     })
 }
 
@@ -231,7 +231,7 @@ async fn main() -> Result<()> {
             }
 
             for d in &achados {
-                println!("  {}  —  {}", d.nome, d.endereco);
+                println!("  {}  —  {}", legivel(&d.nome), d.endereco);
             }
             Ok(())
         }
