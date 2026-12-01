@@ -64,7 +64,9 @@ com a fundamentação e o histórico.
    fica pronta, depois de testada localmente o melhor possível. A integração
    contínua corre só no fim do sprint, a pedido, e passa antes da tag: custa tempo
    e tem limites. Consequência aceite: um erro que só apareça noutro sistema
-   descobre-se no fim do sprint.
+   descobre-se no fim do sprint. Os alertas de dependências revêm-se na sessão de
+   detalhe de cada sprint e atualizam-se num ramo; o Dependabot só avisa, não abre
+   pedidos de alteração.
 4. Este ficheiro é a **única** fonte de verdade do plano. Atualizado à medida
    que se executa: o que ficou feito, o que se descobriu, o que se decidiu
    mudar. O plano original em `~/.claude/plans/` está morto.
