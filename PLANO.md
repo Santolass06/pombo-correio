@@ -687,7 +687,7 @@ estão aprovadas para avançar já.
 
 ### Verificação de 2026-11-30
 
-O tronco é o `a4179ec` (`origin/main`). O trabalho posterior foi descartado.
+O tronco é o `9a106e2` (`origin/main`). O trabalho posterior foi descartado.
 Tudo o que se segue foi provado em Linux x86-64, **numa só máquina**. O `core`
 **não compila** hoje para wasm32 (`getrandom` sem `wasm_js`); fica para o S9.
 
