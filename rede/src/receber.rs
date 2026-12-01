@@ -65,6 +65,8 @@ struct Estado {
     /// Trinco síncrono, nunca detido através de um `await`.
     em_curso: Mutex<HashMap<String, Fase>>,
     publicacao: Arc<tokio::sync::Mutex<()>>,
+    /// O que se concluiu da última leitura de cada parcial.
+    verificados: Mutex<HashMap<String, Verificado>>,
     conhecidos: tokio::sync::Mutex<Conhecidos>,
     cancelaveis: Cancelaveis,
     metricas: Metricas,
@@ -282,18 +284,21 @@ struct Marca {
     /// Dispositivo e inode, que denunciam a troca por outro ficheiro. No Windows
     /// não há forma portável de os saber.
     ficheiro: (u64, u64),
+    /// A hora de mudança de estado, que muda a cada escrita e não se repõe sem
+    /// privilégios, ao contrário da de alteração. Só em Unix.
+    estado: (i64, i64),
 }
 
 impl Marca {
     fn de(m: &std::fs::Metadata) -> Self {
         #[cfg(unix)]
-        let ficheiro = {
+        let (ficheiro, estado) = {
             use std::os::unix::fs::MetadataExt;
-            (m.dev(), m.ino())
+            ((m.dev(), m.ino()), (m.ctime(), m.ctime_nsec()))
         };
         #[cfg(not(unix))]
-        let ficheiro = (0, 0);
-        Self { tamanho: m.len(), alterado: m.modified().ok(), ficheiro }
+        let (ficheiro, estado) = ((0, 0), (0, 0));
+        Self { tamanho: m.len(), alterado: m.modified().ok(), ficheiro, estado }
     }
 
     /// A do que está em `caminho`, sem seguir ligações; `None` se não há nada.
@@ -351,6 +356,59 @@ fn preparar_parcial(caminho: &std::path::Path, manifesto: &Manifest) -> std::io:
         ficheiro.set_len(bytes)?;
     }
     Ok(bons)
+}
+
+/// O resultado de uma leitura do parcial, válido enquanto ele não mudar.
+#[derive(Debug, Clone, Copy)]
+struct Verificado {
+    marca: Marca,
+    tamanho: u64,
+    tamanho_do_bloco: u32,
+    bons: u32,
+}
+
+/// O que há no parcial, pronto a continuar.
+struct Parcial {
+    bons: u32,
+    marca: Option<Marca>,
+    /// Foi preciso lê-lo.
+    lido: bool,
+    /// O que vale a pena lembrar para a próxima oferta.
+    lembrar: Option<Verificado>,
+}
+
+/// Como [`preparar_parcial`], sem reler o que já foi lido e não mudou desde
+/// então: cada oferta custa uns quilobytes a quem a faz, e a leitura pode custar
+/// gigabytes.
+///
+/// No Windows lê sempre: sem a hora de mudança de estado, um programa que repusesse
+/// a de alteração passaria despercebido, e a publicação não volta a conferir.
+fn verificar_parcial(
+    caminho: &std::path::Path,
+    manifesto: &Manifest,
+    anterior: Option<Verificado>,
+) -> std::io::Result<Parcial> {
+    let antes = Marca::ler(caminho)?;
+    if let Some(v) = anterior
+        && Some(v.marca) == antes
+        && v.tamanho == manifesto.size
+        && v.tamanho_do_bloco == manifesto.chunk_size
+    {
+        return Ok(Parcial { bons: v.bons, marca: antes, lido: false, lembrar: anterior });
+    }
+    let bons = preparar_parcial(caminho, manifesto)?;
+    let marca = Marca::ler(caminho)?;
+    // Só se lembra o que não mudou durante a própria leitura (nem por ela, que
+    // corta o que não confere).
+    let lembrar = marca
+        .filter(|m| cfg!(unix) && bons > 0 && Some(*m) == antes)
+        .map(|marca| Verificado {
+            marca,
+            tamanho: manifesto.size,
+            tamanho_do_bloco: manifesto.chunk_size,
+            bons,
+        });
+    Ok(Parcial { bons, marca, lido: true, lembrar })
 }
 
 /// O nome a tentar na `n`-ésima vez: `foto.jpg`, `foto (1).jpg`, … Encurta o
@@ -436,11 +494,13 @@ fn guardar_sem_substituir(
 async fn publicar(estado: &Estado, id: &str, manifesto: &Manifest) -> Result<std::path::PathBuf> {
     let vez = estado.publicacao.clone().lock_owned().await;
     let (origem, destino, manifesto) = (parcial(estado, id), estado.destino.clone(), manifesto.clone());
-    Ok(tokio::task::spawn_blocking(move || {
+    let caminho = tokio::task::spawn_blocking(move || {
         let _vez = vez;
         guardar_sem_substituir(&origem, &destino, &manifesto)
     })
-    .await??)
+    .await??;
+    estado.verificados.lock().unwrap().remove(id);
+    Ok(caminho)
 }
 
 async fn identidade(State(e): State<Arc<Estado>>) -> Json<pombo_correio_core::identity::PublicIdentity> {
@@ -506,9 +566,9 @@ async fn preparar(
 
     let inicio = Instant::now();
     let caminho = parcial(&estado, &id);
-    let (ja, marca, manifesto) = tokio::task::spawn_blocking(move || {
-        let bons = preparar_parcial(&caminho, &manifesto)?;
-        Ok((bons, Marca::ler(&caminho)?, manifesto))
+    let anterior = estado.verificados.lock().unwrap().get(&id).copied();
+    let (achado, manifesto) = tokio::task::spawn_blocking(move || {
+        Ok((verificar_parcial(&caminho, &manifesto, anterior)?, manifesto))
     })
     .await
     .map_err(std::io::Error::other)
@@ -519,7 +579,15 @@ async fn preparar(
             format!("não consegui verificar o que já tinha chegado: {e}"),
         )
     })?;
-    if ja > 0 {
+    let Parcial { bons: ja, marca, lido, lembrar } = achado;
+    {
+        let mut verificados = estado.verificados.lock().unwrap();
+        match lembrar {
+            Some(v) => verificados.insert(id.clone(), v),
+            None => verificados.remove(&id),
+        };
+    }
+    if lido && ja > 0 {
         estado.metricas.registar(
             "parcial_verificado",
             serde_json::json!({ "id": id, "blocos": ja, "ms": inicio.elapsed().as_millis() as u64 }),
@@ -872,6 +940,7 @@ pub async fn servir_com_prazos(
         destino: destino.clone(),
         em_curso: Default::default(),
         publicacao: Default::default(),
+        verificados: Default::default(),
         conhecidos: Conhecidos::carregar(conhecidos).into(),
         cancelaveis,
         metricas,

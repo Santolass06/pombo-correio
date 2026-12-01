@@ -88,7 +88,7 @@ impl Recetor {
                 guarda.lock().unwrap().push(e)
             }),
             cancelaveis,
-            Metricas::desligada(),
+            Metricas::no_diretorio(&raiz),
             prazos,
         ));
 
@@ -108,6 +108,15 @@ impl Recetor {
             sleep(Duration::from_millis(50)).await;
         }
         false
+    }
+
+    /// Quantas vezes o recetor releu um parcial com blocos bons.
+    fn verificacoes(&self) -> usize {
+        std::fs::read_to_string(self.raiz.join("metricas/eventos.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| l.contains("parcial_verificado"))
+            .count()
     }
 
     fn pasta(&self) -> PathBuf {
@@ -169,6 +178,13 @@ impl Recetor {
             .send()
             .await
             .unwrap()
+    }
+
+    /// Faz uma oferta e devolve quantos blocos o recetor diz que já tem.
+    async fn tenho(&self, nome: &str, dados: &[u8]) -> u32 {
+        let (alvo, _) = self.propor(nome, dados).await;
+        let de = alvo.split("de=").nth(1).unwrap();
+        de.split('&').next().unwrap().parse().unwrap()
     }
 
     /// Faz só a oferta e devolve o caminho do `PUT` e os blocos já selados, para
@@ -347,6 +363,49 @@ async fn byte_alterado_no_parcial_nao_chega_ao_ficheiro() {
     let mut estragado = d[..BLOCO].to_vec();
     estragado[1000] ^= 1;
     std::fs::write(r.parcial("f.bin", &d), estragado).unwrap();
+    r.enviar("f.bin", &d).await;
+    igual(&r.pasta().join("f.bin"), &d);
+}
+
+/// Repetir a oferta custa pouco a quem a faz; reler o parcial a cada uma
+/// custava muito a quem a recebe.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn ofertas_repetidas_nao_releem_um_parcial_que_nao_mudou() {
+    let r = Recetor::novo("releitura").await;
+    let d = dados(2 * BLOCO + 100, 31);
+    std::fs::write(r.parcial("f.bin", &d), &d[..BLOCO]).unwrap();
+    // As horas do sistema de ficheiros têm poucos milissegundos de resolução.
+    sleep(Duration::from_millis(50)).await;
+    for _ in 0..5 {
+        assert_eq!(r.tenho("f.bin", &d).await, 1);
+    }
+    assert_eq!(r.verificacoes(), 1);
+    // E o que se lembra continua a servir para receber o resto.
+    r.enviar("f.bin", &d).await;
+    igual(&r.pasta().join("f.bin"), &d);
+    assert_eq!(r.verificacoes(), 1);
+}
+
+/// A hora de alteração repõe-se; a de mudança de estado não.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn um_parcial_alterado_com_a_hora_reposta_volta_a_ser_lido() {
+    let r = Recetor::novo("hora").await;
+    let d = dados(2 * BLOCO + 100, 32);
+    let parcial = r.parcial("f.bin", &d);
+    std::fs::write(&parcial, &d[..BLOCO]).unwrap();
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(r.tenho("f.bin", &d).await, 1);
+
+    let hora = std::fs::metadata(&parcial).unwrap().modified().unwrap();
+    sleep(Duration::from_millis(50)).await;
+    let mut estragado = d[..BLOCO].to_vec();
+    estragado[1000] ^= 1;
+    std::fs::write(&parcial, estragado).unwrap();
+    std::fs::File::options().write(true).open(&parcial).unwrap().set_modified(hora).unwrap();
+
+    assert_eq!(r.tenho("f.bin", &d).await, 0, "aceitou um bloco que já não confere");
     r.enviar("f.bin", &d).await;
     igual(&r.pasta().join("f.bin"), &d);
 }
