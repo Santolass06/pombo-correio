@@ -541,8 +541,10 @@ A interface precisa de acabamento visual (S16).
 ### Auditoria de 2026-12-01
 
 Cada achado confirma-se aqui antes de se corrigir. O relatório fica fora do
-repositório. Os testes em Rust correram só em Linux x86-64; **o Windows e o
-tablet ainda não viram estas alterações**. Nos emuladores a app foi instalada
+repositório. Depois das correções, a integração contínua passou nas
+cinco plataformas e repetiu-se entre máquinas: no tablet Android 16,
+`android.sh` e `android-envia.sh` completos; no Windows (terminal),
+`windows.sh` nos dois sentidos. Nos emuladores a app foi instalada
 com as permissões já concedidas (`adb install -g`): o arranque com recusa não se
 ensaiou.
 
