@@ -38,7 +38,7 @@ tests is not enough. The details of each trial, with dates, are in
 |---|---|
 | Linux x86-64 | validated |
 | Linux ARM64 | automated tests only |
-| Windows 11 | command line and window validated before the latest fixes, which have only passed the automated tests there; sending from the window to Linux still untried |
+| Windows 11 | command line validated, including the latest fixes; the window was validated before them, and sending from it to Linux is unverified |
 | Android 8 or later | validated on 16; 11 and 14 on emulators only (on 11, with the stock WebView, it receives but the window stays blank); other versions untried |
 | macOS | automated tests only; **never tried on a real device** |
 | iPhone and iPad | nothing yet (planned as a web app) |
