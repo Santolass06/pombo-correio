@@ -563,7 +563,7 @@ ensaiou.
 | «Sigilo futuro» do envelope | texto corrigido; decidir antes do S8 | — |
 | Firewall bloqueia a receção | documentado em `COMO_CORRER.md` | — |
 | Endereço do Docker ganha ao da rede local | não se confirma: o `mdns-sd` só anuncia, em cada interface, os endereços dela | leitura da biblioteca |
-| **Envio para um impostor** | **confirmado no código; desenho abaixo, à espera de decisão** | — |
+| **Envio para um impostor** | **confirmado no código; por corrigir: primeiro ponto do S7** | — |
 
 **Janela em branco em WebView antigo** (achado ao validar, anterior a esta
 auditoria): o código da interface pede o Chrome 85 ou mais recente; no emulador
@@ -596,7 +596,10 @@ Para o S7: ofertas e cancelamentos sem autenticação; o aceite do destino não 
 conferido (um destino falso diz que já tem tudo); o identificador é a raiz do
 conteúdo; o tamanho do manifesto não entra na raiz.
 
-#### Destino confirmado (proposta, até ao S7)
+#### Destino confirmado (primeiro ponto do S7)
+
+Decidido a 2026-12-01: não se faz à parte, antes dos sprints; é a primeira coisa
+do S7. Até lá a versão atual continua sem verificar o destino.
 
 Hoje quem envia cifra para a chave que o endereço devolver: quem responder lá
 fica com o ficheiro.
@@ -1311,6 +1314,9 @@ Prioridade menor.
 ### S7 — Pertença e administração
 
 Proposta de desenho, a rever antes de codificar.
+
+**Primeiro ponto.** «Destino confirmado» (em «Auditoria de 2026-12-01»): fecha o
+envio para um impostor antes de existir a lista de membros, que depois o substitui.
 
 **Quem.** *Administrador*: tem uma chave Ed25519 só para administrar, separada
 da identidade do aparelho. *Membros*: aparelhos inscritos. *Relay* (S8).
