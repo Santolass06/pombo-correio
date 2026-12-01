@@ -42,11 +42,7 @@ class MainActivity : TauriActivity() {
     // (sem ele o Android de alguns fabricantes bloqueia as ligações de entrada) e segura o
     // MulticastLock do mDNS. Pára sozinho quando a app é retirada (stopWithTask).
     val servico = Intent(this, RecetorService::class.java)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      startForegroundService(servico)
-    } else {
-      startService(servico)
-    }
+    startForegroundService(servico)
   }
 
   override fun onResume() {

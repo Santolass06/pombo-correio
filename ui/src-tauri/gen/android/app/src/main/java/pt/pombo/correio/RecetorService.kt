@@ -47,23 +47,14 @@ class RecetorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val canal = "pombo_rececao"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (nm.getNotificationChannel(canal) == null) {
-                nm.createNotificationChannel(
-                    NotificationChannel(canal, "Receção", NotificationManager.IMPORTANCE_LOW)
-                )
-            }
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (nm.getNotificationChannel(canal) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(canal, "Receção", NotificationManager.IMPORTANCE_LOW)
+            )
         }
 
-        // Os canais, e o construtor que os recebe, só existem a partir da API 26.
-        @Suppress("DEPRECATION")
-        val construtor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, canal)
-        } else {
-            Notification.Builder(this)
-        }
-        val notificacao: Notification = construtor
+        val notificacao: Notification = Notification.Builder(this, canal)
             .setContentTitle("Pombo-Correio")
             .setContentText("Pronto a receber ficheiros")
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
