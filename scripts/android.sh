@@ -6,7 +6,9 @@
 # instalada. **Desliga o Wi-Fi do aparelho** durante um dos cenários e volta a
 # ligá-lo. Só apaga os ficheiros que ele próprio enviou.
 #
-#   scripts/android.sh            # variáveis: BINARIO, PACOTE, MIB
+#   scripts/android.sh            # variáveis: BINARIO, PACOTE, MIB,
+#                                 # SEM_CORTE_WIFI=1 (quando o `adb` é por Wi-Fi:
+#                                 # desligá-lo cortava também o comando)
 set -u
 
 RAIZ=$(cd "$(dirname "$0")/.." && pwd)
@@ -113,6 +115,7 @@ envia pombo-teste-morta.bin
 grep -q 'A retomar' "$D/envio.log" && certo "$(grep -o 'A retomar.*' "$D/envio.log" | head -1)" || errado "não retomou"
 compara pombo-teste-morta.bin
 
+if [ -z "${SEM_CORTE_WIFI:-}" ]; then
 echo "== Wi-Fi do aparelho desligado a meio, e retoma"
 cria pombo-teste-wifi.bin $GRANDE
 antes=$(metrica rececao_falhou)
@@ -132,6 +135,9 @@ a_escutar && certo "a app voltou a responder com o Wi-Fi ligado" || errado "a ap
 envia pombo-teste-wifi.bin
 grep -q 'A retomar' "$D/envio.log" && certo "$(grep -o 'A retomar.*' "$D/envio.log" | head -1)" || errado "não retomou: $(tail -n1 "$D/envio.log")"
 compara pombo-teste-wifi.bin
+else
+  echo "== Wi-Fi do aparelho desligado a meio: saltado"
+fi
 
 echo
 [ $falhas = 0 ] && echo "TUDO CERTO" || echo "$falhas verificações falharam"
