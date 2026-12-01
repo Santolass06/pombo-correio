@@ -1,7 +1,9 @@
 //! A identidade em disco: permissões, ligações simbólicas, escritas que falham
 //! e arranques em simultâneo.
 
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{Arc, Barrier};
 use std::time::{SystemTime, UNIX_EPOCH};
 
