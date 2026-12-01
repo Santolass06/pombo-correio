@@ -672,7 +672,7 @@ movem sem decisão.
 | Android 16 → Linux, com a interface atual | `scripts/android-envia.sh` | por fazer: tablet |
 | Cancelar na app que recebe avisa a app que envia, entre máquinas | app Linux envia, cancela-se no tablet | por fazer: tablet e porta aberta no computador que envia |
 | Android: fotos com «acesso limitado» e partilha a partir da galeria | à mão no tablet | por fazer: tablet |
-| Windows (terminal) ↔ Linux, com as cinco correções | `scripts/windows.sh`, com o `pombo.exe` compilado de `cbb8961` (o código do terminal não mudou desde então) | por fazer: porta aberta no computador Linux |
+| Windows (terminal) ↔ Linux, com as cinco correções | os cenários de `scripts/windows.sh`, com o lado Linux numa segunda máquina comandada por SSH, e o `pombo.exe` compilado de `cbb8961` (o código do terminal não mudou desde então) | **validado** a 2026-12-01, pela rede local: descoberta nos dois sentidos; para o Windows 600 MiB a 102 MB/s, nomes que o Windows recusa, vazio, nome repetido, cortes de cada lado, parcial estragado e retoma; do Windows 200 MiB a 65 MB/s e porta fechada |
 | Windows (janela) → Linux | à mão, com a app compilada de `cbb8961` | por fazer: escolher o ficheiro à mão |
 | macOS num aparelho | — | impossível hoje: sem aparelho à mão |
 | Linux ARM64 num aparelho | — | impossível hoje: nenhuma máquina alcançável; só integração contínua |
