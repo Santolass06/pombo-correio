@@ -118,4 +118,7 @@ rede, endereços nem nomes de máquinas. Isso anota-se fora do repositório.
 
 ## Idioma
 
-Tudo em português de Portugal — código, comentários, mensagens, interface.
+Tudo em português de Portugal — código, comentários, mensagens, interface,
+commits e documentos de desenvolvimento (este, o PLANO.md). **Exceção:** a
+documentação para quem chega de fora — `README.md`, `COMO_CORRER.md` e
+`ui/README.md` — é em inglês.

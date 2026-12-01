@@ -1,76 +1,78 @@
 # Pombo-Correio
 
-Partilha de ficheiros entre os dispositivos de casa, **byte a byte** e sem
-entregar conteúdo a serviços de terceiros. O que chega é igual ao que saiu: sem
-recompressão nem conversões.
+File sharing between your home devices, **byte for byte**, without handing your
+content to third-party services. What arrives is identical to what left: no
+recompression, no conversion.
 
-> **Em desenvolvimento.** Ainda não há versões publicadas: compila-se a partir
-> do código. Usa-o apenas numa rede em que confies (ver
-> [Segurança](#segurança)).
+*Pombo-correio* is Portuguese for "carrier pigeon". The app and the command-line
+tool speak European Portuguese.
 
-## O que faz hoje
+> **Work in progress.** There are no releases yet: you build it from source. Only
+> use it on a network you trust (see [Security](#security)).
 
-- Envia e recebe na **rede local**, de aparelho para aparelho, sem servidor pelo
-  meio. Os aparelhos encontram-se sozinhos (mDNS).
-- Cifra o conteúdo, o nome e o tamanho declarado de cada ficheiro.
-- Verifica cada bloco de 1 MiB (BLAKE3) e **retoma** o que ficou a meio:
-  basta repetir o envio.
-- Cancela de qualquer um dos lados, guardando o que já passou.
-- Não duplica um ficheiro que já lá está; um diferente com o mesmo nome fica
-  como `nome (1)`.
-- Mostra um número de segurança quando recebe de um dispositivo pela primeira
-  vez.
-- Tem uma **aplicação gráfica** e um **programa de terminal** (`pombo`), com a
-  mesma lógica de transferência.
+## What it does today
 
-Fora da rede local não há ainda caminho próprio: só funciona se os dois lados já
-se alcançarem (por exemplo, numa VPN), escrevendo o endereço no terminal.
+- Sends and receives over the **local network**, device to device, with no server
+  in between. Devices find each other on their own (mDNS).
+- Encrypts each file's content, name and declared size.
+- Verifies every 1 MiB block (BLAKE3) and **resumes** interrupted transfers: just
+  send the file again.
+- Cancels from either side, keeping what has already arrived.
+- Does not duplicate a file that is already there; a different file with the same
+  name is saved as `name (1)`.
+- Shows a safety number the first time it receives from a device.
+- Comes as a **graphical app** and a **command-line tool** (`pombo`), sharing the
+  same transfer logic.
 
-## Plataformas
+There is no dedicated path outside the local network yet: it only works if both
+sides can already reach each other (over a VPN, for instance), by typing the
+address in the command-line tool.
 
-«Validado» quer dizer experimentado entre máquinas reais; compilar ou passar os
-testes automáticos não chega. O pormenor de cada ensaio, com datas, está no
-[PLANO.md](PLANO.md).
+## Platforms
 
-| Sistema | Estado |
+"Validated" means tried between real machines; building or passing the automated
+tests is not enough. The details of each trial, with dates, are in
+[PLANO.md](PLANO.md) (in Portuguese).
+
+| System | Status |
 |---|---|
-| Linux x86-64 | validado |
-| Linux ARM64 | só testes automáticos |
-| Windows 11 | terminal e janela validados antes das últimas correções, que aí só passaram nos testes automáticos; por ensaiar o envio da janela para Linux |
-| Android 8 ou mais recente | validado no 16; no 11 e no 14 só em emulador (no 11, com o WebView de origem, recebe mas a janela fica em branco); as restantes versões por ensaiar |
-| macOS | só testes automáticos; **nunca experimentado num aparelho** |
-| iPhone e iPad | ainda não há nada (previsto como app web) |
+| Linux x86-64 | validated |
+| Linux ARM64 | automated tests only |
+| Windows 11 | command line and window validated before the latest fixes, which have only passed the automated tests there; sending from the window to Linux still untried |
+| Android 8 or later | validated on 16; 11 and 14 on emulators only (on 11, with the stock WebView, it receives but the window stays blank); other versions untried |
+| macOS | automated tests only; **never tried on a real device** |
+| iPhone and iPad | nothing yet (planned as a web app) |
 
-## Segurança
+## Security
 
-O conteúdo vai cifrado (XChaCha20-Poly1305, com uma chave nova por oferta,
-fechada para a chave do destino) e o manifesto vai assinado por quem envia
-(Ed25519). O que **ainda não** está protegido:
+Content is encrypted (XChaCha20-Poly1305, with a new key for each offer, sealed
+to the destination's key) and the manifest is signed by the sender (Ed25519).
+What is **not** protected yet:
 
-- **Quem envia não confirma o destino.** Um aparelho na mesma rede que se faça
-  passar por outro recebe o ficheiro e consegue abri-lo. É a primeira correção
-  prevista.
-- **Quem recebe aceita de qualquer um.** Não há lista de membros nem pergunta
-  antes de guardar: quem chegar à porta 53318 pode enviar ficheiros.
-- O transporte é HTTP simples. Quem observe a rede vê os nomes e as chaves
-  públicas dos dispositivos e o volume transferido.
-- Os avisos de cancelamento não são autenticados.
-- A chave privada de cada dispositivo fica num ficheiro por cifrar (em Linux e
-  macOS, legível só pelo dono).
+- **The sender does not confirm the destination.** A device on the same network
+  posing as another one receives the file and can open it. This is the next
+  planned fix.
+- **The receiver accepts files from anyone.** There is no member list and no
+  prompt before saving: whoever reaches port 53318 can send files.
+- Transport is plain HTTP. Someone watching the network sees device names, public
+  keys and the amount of data transferred.
+- Cancellation notices are not authenticated.
+- Each device's private key is stored in an unencrypted file (on Linux and macOS,
+  readable only by its owner).
 
-Não exponhas a porta à internet.
+Do not expose the port to the internet.
 
-## Começar
+## Getting started
 
-Precisas do [Rust](https://rustup.rs) estável. Para a aplicação gráfica, também
-do Node 24 e dos
-[pré-requisitos do Tauri](https://v2.tauri.app/start/prerequisites/). Em Ubuntu:
+You need stable [Rust](https://rustup.rs). For the graphical app you also need
+Node 24 and the
+[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). On Ubuntu:
 
 ```sh
 sudo apt-get install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev patchelf
 ```
 
-### Aplicação gráfica
+### Graphical app
 
 ```sh
 cd ui
@@ -79,65 +81,75 @@ npm run app:build
 ../target/release/pombo-correio-app
 ```
 
-Abre-a nos dois aparelhos, na mesma rede, escolhe o destino na lista e o
-ficheiro a enviar. Só recebe enquanto estiver aberta. O que chega fica na pasta
-`recebidos` dos dados da app ([onde fica](COMO_CORRER.md#onde-ficam-os-dados)).
+Open it on both devices, on the same network, pick the destination from the list
+and then the file to send. It only receives while it is open. Received files go to
+the `recebidos` folder inside the app's data directory
+([where that is](COMO_CORRER.md#where-data-is-stored)).
 
-### Terminal
+### Command line
 
 ```sh
 cargo build --release -p pombo-correio
 
-./target/release/pombo receber                         # num aparelho
-./target/release/pombo dispositivos                    # no outro: quem está à espera
-./target/release/pombo enviar foto.jpg "Portátil"      # pelo nome
-./target/release/pombo enviar foto.jpg 192.168.0.20:53318   # ou pelo endereço
+./target/release/pombo receber                         # receive, on one device
+./target/release/pombo dispositivos                    # on the other: list who is waiting
+./target/release/pombo enviar photo.jpg "Laptop"       # send by name
+./target/release/pombo enviar photo.jpg 192.168.0.20:53318   # or by address
 ```
 
-Envia um ficheiro de cada vez; pastas não.
+It sends one file at a time; folders are not supported.
 
 ### Android
 
-Compilar, assinar e instalar: ver
-[COMO_CORRER.md](COMO_CORRER.md#android). A saber antes de usar:
+To build, sign and install it, see
+[COMO_CORRER.md](COMO_CORRER.md#android). Before you use it:
 
-- A app pede acesso às «fotos e vídeos». Sem ele o Android **apaga a
-  localização** das fotos e vídeos enviados; a app envia na mesma e avisa.
-- Os ficheiros recebidos ficam na pasta privada da app, que ainda não os sabe
-  abrir nem exportar. **Desinstalar apaga-os.**
-- Partilhar de outra app para o Pombo-Correio também envia, mais do que um
-  ficheiro de cada vez se for preciso.
-- Recebe em segundo plano, até a app ser fechada. Se um fabricante a restringir
-  para poupar bateria, deixa de receber.
-- Precisa de um Android System WebView atualizado (Chrome 85 ou mais recente);
-  com um mais antigo a janela fica em branco.
+- The app asks for access to "photos and videos". Without it Android **strips the
+  location** from the photos and videos you send; the app sends them anyway and
+  warns you.
+- Received files stay in the app's private folder, and the app cannot open or
+  export them yet. **Uninstalling deletes them.**
+- Sharing from another app to Pombo-Correio also sends, several files at once if
+  needed.
+- It receives in the background until the app is closed. If the manufacturer
+  restricts it to save battery, it stops receiving.
+- It needs an up-to-date Android System WebView (Chrome 85 or later); with an
+  older one the window stays blank.
 
-### Se não chega nada
+### If nothing arrives
 
-A firewall do aparelho que recebe tem de deixar entrar a porta 53318 (TCP) e a
-descoberta (5353 UDP): ver [COMO_CORRER.md](COMO_CORRER.md#firewall). No
-Windows, o antivírus pode bloquear o programa, que ainda não é assinado.
+The receiving device's firewall must let in port 53318 (TCP) and discovery
+(5353 UDP): see [COMO_CORRER.md](COMO_CORRER.md#firewall). On Windows, antivirus
+software may block the program, which is not signed yet.
 
-## O que está previsto
+## Roadmap
 
-Pela ordem do [PLANO.md](PLANO.md): inscrição e revogação de dispositivos por um
-administrador, um servidor próprio de passagem para funcionar fora de casa,
-envio por link ou QR para quem não tem a app (incluindo o iPhone), ferramentas
-de apoio à distância e, no fim, o acabamento visual. Nada disto existe ainda.
+In the order set out in [PLANO.md](PLANO.md): device enrolment and revocation by
+an administrator, a self-hosted relay so it works away from home, sending by link
+or QR code to people without the app (iPhone included), remote help tools and,
+last, visual polish. None of this exists yet.
 
-## Código
+## Code
 
-| Pasta | O que é |
+Code, comments and the internal development documents are in European Portuguese.
+
+| Folder | What it is |
 |---|---|
-| `core/` | Rust puro: protocolo, identidade, cifra e blocos |
-| `rede/` | descoberta, envio e receção |
-| `cli/` | o programa `pombo` |
-| `ui/` | a aplicação: Tauri 2 e Svelte 5; a ponte para a rede está em `ui/src-tauri/` |
-| `scripts/` | testes e ensaios entre aparelhos |
-| `design/` | maqueta da interface |
+| `core/` | pure Rust: protocol, identity, encryption and blocks |
+| `rede/` | discovery, sending and receiving |
+| `cli/` | the `pombo` command-line tool |
+| `ui/` | the app: Tauri 2 and Svelte 5; the bridge to the network code is in `ui/src-tauri/` |
+| `scripts/` | tests and trials between devices |
+| `design/` | interface mock-up |
 
 ```sh
-scripts/testar.sh   # tudo o que se prova numa só máquina
+scripts/testar.sh   # everything that can be proven on a single machine
 ```
 
-Mais em [COMO_CORRER.md](COMO_CORRER.md).
+More in [COMO_CORRER.md](COMO_CORRER.md).
+
+## Licence
+
+[BSD Zero Clause](LICENSE) (0BSD): use, copy, change and distribute it for any
+purpose, with no conditions, not even attribution. It comes with no warranty.
+Third-party dependencies and files keep their own licences.

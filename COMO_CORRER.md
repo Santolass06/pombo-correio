@@ -1,144 +1,144 @@
-# Como correr
+# How to run
 
-## O que é preciso
+Commands, folder names and program output are in Portuguese.
 
-Rust estável ([rustup](https://rustup.rs)). Para a aplicação gráfica, Node 24 e
-os [pré-requisitos do Tauri](https://v2.tauri.app/start/prerequisites/); em
-Ubuntu:
+## Requirements
+
+Stable Rust ([rustup](https://rustup.rs)). For the graphical app, Node 24 and the
+[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/); on Ubuntu:
 
 ```sh
 sudo apt-get install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev patchelf
 ```
 
-## Aplicação gráfica
+## Graphical app
 
-**Compila-se pela CLI do Tauri, nunca pelo `cargo` directamente.**
+**Build it with the Tauri CLI, never with `cargo` directly.**
 
 ```sh
 cd ui
-npm install          # só da primeira vez
-npm run app          # desenvolvimento, com recarga automática
-npm run app:build    # versão final
+npm install          # first time only
+npm run app          # development, with live reload
+npm run app:build    # release build
 ```
 
-O binário fica em `target/release/pombo-correio-app`, e os pacotes `.deb`,
-`.rpm` e `.AppImage` em `target/release/bundle/`.
+The binary ends up in `target/release/pombo-correio-app`, and the `.deb`, `.rpm`
+and `.AppImage` packages in `target/release/bundle/`.
 
-### Para usar a sério, corre a versão final
+### For real use, run the release build
 
-**`npm run app` compila em modo debug, e a criptografia em debug é dezenas de
-vezes mais lenta** — a transferência cai para ~2–5 MB/s em vez de ~90. Basta um
-dos lados estar em debug para arrastar os dois: quem cifra devagar deixa o outro
-à espera.
+**`npm run app` builds in debug mode, and cryptography in debug is tens of times
+slower**: transfers drop to ~2–5 MB/s instead of ~90. One side in debug is enough
+to slow both down, because the one encrypting slowly keeps the other waiting.
 
-Para uso real, em **todas** as máquinas:
+For real use, on **every** machine, from the repository root:
 
 ```sh
-npm run app:build
+(cd ui && npm run app:build)
 ./target/release/pombo-correio-app
 ```
 
-O `npm run app` (dev) serve para desenvolver a interface, com recarga
-automática; um perfil no `Cargo.toml` otimiza as dependências de criptografia
-mesmo em debug para o tornar tolerável, mas nunca iguala a versão final.
+`npm run app` (dev) is for working on the interface, with live reload; a profile
+in `Cargo.toml` optimises the cryptography dependencies even in debug to make it
+bearable, but it never matches the release build.
 
-### Porque não `cargo build`
+### Why not `cargo build`
 
-Um `cargo build -p pombo-correio-app` compila e corre — mas abre uma janela com
+`cargo build -p pombo-correio-app` compiles and runs, but opens a window saying
 **"Could not connect to localhost: Connection refused"**.
 
-O `cargo` não sabe nada sobre a interface. Não executa o `beforeBuildCommand`
-que gera o `dist/`, não embebe esses ficheiros no binário, e deixa lá o
-`devUrl` a apontar para o servidor de desenvolvimento do Vite — que não está a
-correr. A CLI do Tauri é que trata das três coisas.
+`cargo` knows nothing about the interface. It does not run the
+`beforeBuildCommand` that produces `dist/`, does not embed those files in the
+binary, and leaves `devUrl` pointing at the Vite development server, which is not
+running. The Tauri CLI takes care of all three.
 
-O sintoma engana porque **o resto da aplicação funciona à mesma**: fica à
-escuta, é descoberta na rede e recebe ficheiros correctamente. Só a janela é que
-está vazia. Um teste que só verifique que o processo não rebenta não apanha
-isto — tem de se confirmar que a interface desenha.
+The symptom is misleading because **the rest of the app still works**: it listens,
+is discovered on the network and receives files correctly. Only the window is
+empty. A test that merely checks that the process does not crash will not catch
+this: you have to confirm that the interface renders.
 
-## Linha de comandos
+## Command line
 
-Esta sim, compila-se com o `cargo`:
+This one is built with `cargo`:
 
 ```sh
 cargo build --release -p pombo-correio
 
-./target/release/pombo receber
-./target/release/pombo dispositivos
-./target/release/pombo enviar foto.jpg "Portátil"
-./target/release/pombo enviar foto.jpg 100.64.0.5:53318   # fora da rede local
-./target/release/pombo identidade
+./target/release/pombo receber                              # wait for files
+./target/release/pombo dispositivos                         # list devices waiting
+./target/release/pombo enviar photo.jpg "Laptop"            # send by name
+./target/release/pombo enviar photo.jpg 100.64.0.5:53318    # outside the local network
+./target/release/pombo identidade                           # this device's name and safety number
 ```
 
-`enviar` sai com 0 se o ficheiro chegou, 1 se falhou e 2 se foi cancelado.
+`enviar` exits with 0 if the file arrived, 1 if it failed and 2 if it was
+cancelled.
 
-Os dois lados têm de ter a mesma versão do formato de fio; se não tiverem, a
-recusa diz para atualizar a app mais antiga.
+Both sides need the same wire format version; otherwise the refusal tells you to
+update the older app.
 
-Usa `-p pombo-correio`: sem isso o `--release` arrasta a árvore de dependências
-do Tauri, que é enorme e demora minutos.
+Use `-p pombo-correio`: without it, `--release` also builds the Tauri dependency
+tree, which is huge and takes minutes.
 
 ## Firewall
 
-Para receber, o aparelho tem de deixar entrar a porta 53318 (TCP) e a
-descoberta (5353 UDP). Sem isso fica «à escuta» e ninguém lhe chega. Abre-as só
-para a rede de casa (troca a gama pela tua).
+To receive, the device must let in port 53318 (TCP) and discovery (5353 UDP).
+Without that it says it is listening but nobody can reach it. Open them to your
+home network only (replace the range with yours).
 
 ```sh
-# Linux com ufw
+# Linux with ufw
 sudo ufw allow from 192.168.0.0/24 to any port 53318 proto tcp
 sudo ufw allow from 192.168.0.0/24 to any port 5353 proto udp
 ```
 
 ```powershell
-# Windows, num PowerShell de administrador, com a rede marcada como privada
+# Windows, in an administrator PowerShell, with the network marked as private
 New-NetFirewallRule -DisplayName "Pombo-Correio" -Direction Inbound -Action Allow -Profile Private -Protocol TCP -LocalPort 53318
 New-NetFirewallRule -DisplayName "Pombo-Correio (descoberta)" -Direction Inbound -Action Allow -Profile Private -Protocol UDP -LocalPort 5353
 ```
 
-## Testes
+## Tests
 
 ```sh
-scripts/testar.sh            # tudo o que se prova nesta máquina
-scripts/testar.sh --rapido   # sem processos reais nem rede simulada
-scripts/testar.sh --mutacao  # demora; precisa de cargo-mutants
-scripts/testar.sh --fuzz 120 # precisa de cargo-fuzz e do Rust nightly
+scripts/testar.sh            # everything that can be proven on this machine
+scripts/testar.sh --rapido   # without real processes or the simulated network
+scripts/testar.sh --mutacao  # slow; needs cargo-mutants
+scripts/testar.sh --fuzz 120 # needs cargo-fuzz and Rust nightly
 ```
 
-| O quê | Onde |
+| What | Where |
 |---|---|
-| unidade e integração em Rust, incluindo falhas a meio | `cargo test --workspace` |
-| compatibilidade com o que já foi escrito e enviado | `rede/tests/compatibilidade.rs` |
-| propriedades para qualquer entrada | `core/tests/propriedades.rs` |
-| lógica da interface | `cd ui && npm test` |
-| processos reais, `kill -9`, retoma | `scripts/processos.sh` (ou `--remoto HOST IP`) |
-| atraso, perdas e cortes silenciosos (só Linux, simulados) | `scripts/rede-simulada.sh` |
-| fuzz do que chega da rede | `rede/fuzz/` |
-| Linux x64 e ARM64, Windows, macOS, compilação Android | `.github/workflows/testes.yml` |
+| Rust unit and integration tests, including failures halfway | `cargo test --workspace` |
+| compatibility with what has already been written and sent | `rede/tests/compatibilidade.rs` |
+| properties that hold for any input | `core/tests/propriedades.rs` |
+| interface logic | `cd ui && npm test` |
+| real processes, `kill -9`, resuming | `scripts/processos.sh` (or `--remoto HOST IP`) |
+| delay, loss and silent cuts (Linux only, simulated) | `scripts/rede-simulada.sh` |
+| fuzzing of what arrives from the network | `rede/fuzz/` |
+| Linux x64 and ARM64, Windows, macOS, Android build | `.github/workflows/testes.yml` |
 
-Entre aparelhos reais (o que cada um precisa está no topo do guião):
+Between real devices (each script lists what it needs at the top):
 
-| O quê | Guião |
+| What | Script |
 |---|---|
-| deste computador para um Android, por Wi-Fi, com cortes e retoma | `scripts/android.sh` |
-| de um Android para um computador, com fotos e vídeos com localização | `scripts/android-envia.sh` |
-| entre um Linux e um Windows, nos dois sentidos | `scripts/windows.sh` |
+| from this computer to an Android device over Wi-Fi, with cuts and resuming | `scripts/android.sh` |
+| from an Android device to a computer, with geotagged photos and videos | `scripts/android-envia.sh` |
+| between Linux and Windows, both ways | `scripts/windows.sh` |
 
 ## Android
 
-Compila-se num Linux com o [mise](https://mise.jdx.dev) (para o Java 17) e
-Python 3.
+Built on Linux, with [mise](https://mise.jdx.dev) (for Java 17) and Python 3.
 
 ```sh
-scripts/preparar-android.sh  # uma vez, num terminal: aceitas as licenças da Google
-scripts/apk.sh               # APK de release para ARM64, assinado
-scripts/apk.sh --teste       # variante de teste, que convive com a instalada
-~/Android/Sdk/platform-tools/adb install -r CAMINHO.apk   # o caminho é o que o apk.sh mostra
+scripts/preparar-android.sh  # once, in a terminal: you accept Google's licences
+scripts/apk.sh               # signed release APK for ARM64
+scripts/apk.sh --teste       # test variant, installable alongside the real one
+~/Android/Sdk/platform-tools/adb install -r PATH.apk   # apk.sh prints the path
 ```
 
-Sem chave de assinatura o APK não se instala. Cria-a uma vez (o `keytool` vem
-com o Java: `mise exec java@temurin-17 -- keytool …`):
+Without a signing key the APK cannot be installed. Create one once (`keytool`
+comes with Java: `mise exec java@temurin-17 -- keytool …`):
 
 ```sh
 mkdir -p ~/.config/pombo-correio
@@ -146,58 +146,61 @@ keytool -genkeypair -keystore ~/.config/pombo-correio/assinatura.jks \
   -alias pombo -keyalg RSA -keysize 4096 -validity 10000
 ```
 
-e descreve-a em `~/.config/pombo-correio/assinatura.properties` (outro sítio:
-variável `POMBO_ASSINATURA`):
+and describe it in `~/.config/pombo-correio/assinatura.properties` (to keep it
+elsewhere, set `POMBO_ASSINATURA`). The property names are fixed: `ficheiro` is
+the keystore path, `senha` its password and `alcunha` the key alias.
 
 ```properties
-ficheiro=/home/UTILIZADOR/.config/pombo-correio/assinatura.jks
-senha=A_SENHA
+ficheiro=/home/USER/.config/pombo-correio/assinatura.jks
+senha=THE_PASSWORD
 alcunha=pombo
 ```
 
-Os dois ficheiros ficam **fora do repositório**. **Guarda uma cópia dos dois fora
-deste computador:** sem eles, uma versão nova não atualiza a instalada, e é
-preciso desinstalar (a identidade e os ficheiros recebidos perdem-se).
+Both files stay **outside the repository**. **Keep a copy of both somewhere other
+than this computer:** without them a new version cannot update the installed one,
+and you have to uninstall (the identity and the received files are lost).
 
-## Métricas de diagnóstico
+## Diagnostic metrics
 
-Cada transferência regista o que fez em `<dados>/metricas/eventos.jsonl` — uma
-linha JSON por acontecimento. Serve para diagnosticar problemas entre
-dispositivos, que quem desenvolve não consegue observar de outra forma.
+Each transfer records what it did in `<data>/metricas/eventos.jsonl`, one JSON
+line per event. It is there to diagnose problems between devices, which the
+developer cannot observe otherwise.
 
-O acontecimento mais útil é o `rececao_fim` (e as amostras `rececao_amostra` a
-cada segundo), com o **tempo por fase**:
+The most useful event is `rececao_fim` (and the `rececao_amostra` samples every
+second), with the **time spent in each phase**:
 
 ```
 {"tipo":"rececao_fim","mb_por_s":99.4,"rede_ms":366,"decifra_ms":1146,"verifica_ms":197,"disco_ms":158,...}
 ```
 
-Como ler: a fase que domina é o gargalo.
-- `disco_ms` alto numa placa ARM → o cartão SD é o limite (troca por NVMe).
-- `rede_ms` alto → a ligação, ou o outro lado a enviar devagar.
-- `decifra_ms` alto → CPU (esperado que seja a maior fatia; só é problema se o
-  total for lento e as outras fases forem baixas).
+How to read it: the phase that dominates is the bottleneck.
 
-Para inspecionar, do lado que recebe:
+- High `disco_ms` (disk) on an ARM board → the SD card is the limit (switch to
+  NVMe).
+- High `rede_ms` (network) → the link, or the other side sending slowly.
+- High `decifra_ms` (decryption) → CPU. It is expected to be the largest share; it
+  is only a problem if the total is slow and the other phases are low.
+
+To inspect it, on the receiving side:
 
 ```sh
 tail -n 5 ~/.local/share/pt.pombo.correio/metricas/eventos.jsonl        # app
-tail -n 5 ~/.local/share/pombo/metricas/eventos.jsonl                   # CLI
+tail -n 5 ~/.local/share/pombo/metricas/eventos.jsonl                   # command line
 ```
 
-## Onde ficam os dados
+## Where data is stored
 
-| Sistema | Caminho |
+| System | Path |
 |---|---|
-| Linux | `~/.local/share/pombo` (CLI) · `~/.local/share/pt.pombo.correio` (app) |
+| Linux | `~/.local/share/pombo` (command line) · `~/.local/share/pt.pombo.correio` (app) |
 | Windows | `%APPDATA%\pombo` · `%APPDATA%\pt.pombo.correio` |
-| macOS | `~/.local/share/pombo` (CLI) · `~/Library/Application Support/pt.pombo.correio` (app) |
-| Android | `/data/data/pt.pombo.correio/` (privada; só a variante de teste se inspeciona, com `adb shell run-as`) |
+| macOS | `~/.local/share/pombo` (command line) · `~/Library/Application Support/pt.pombo.correio` (app) |
+| Android | `/data/data/pt.pombo.correio/` (private; only the test variant can be inspected, with `adb shell run-as`) |
 
-No terminal, `--dados PASTA` escolhe outra.
+On the command line, `--dados FOLDER` picks another one.
 
-Lá dentro: `identidade` (chaves privadas, `0600` em Unix), `conhecidos.json` e
-`recebidos/`.
+Inside: `identidade` (private keys, `0600` on Unix), `conhecidos.json` (known
+devices) and `recebidos/` (received files).
 
-Apagar a `identidade` cria um dispositivo novo aos olhos dos outros, e o número
-de segurança muda — os outros voltam a avisar que é um dispositivo desconhecido.
+Deleting `identidade` creates a new device as far as the others are concerned, and
+the safety number changes: they will warn again that it is an unknown device.
