@@ -39,7 +39,7 @@ cd ui && npm run check
 ## Workflow
 
 Sprints; commits por unidade coerente; tag `sprint-N` no fim. PLANO.md atualizado
-à medida. Implementação **local** (o remoto não tem rota para a LAN/placa ARM/Tailscale).
+à medida. Implementação **local** (o remoto não tem rota para os aparelhos de teste).
 Cada lógica não-trivial deixa **um teste que falha se ela partir**.
 
 **Quem faz:** implementação direta, sem subagentes nem delegação. A revisão é de
@@ -80,7 +80,7 @@ verificar e corrigir cada achado. Push só depois de perguntar.
   (`adb forward` ao socket `webview_devtools_remote_<pid>`, depois DevTools
   Protocol por WebSocket — o Node 22 tem `WebSocket` nativo).
 - **Android bloqueia ligações de entrada para apps sob restrição de bateria**
-  (Android de fabricante e afins): ping passa, porta da app dá timeout. Precisa de foreground
+  (algumas versões de fabricante): ping passa, porta da app dá timeout. Precisa de foreground
   service. Para testar à mão: `adb shell dumpsys deviceidle whitelist +<pkg>`.
 - **Android `app_data_dir()` é a raiz `/data/data/<pkg>/`**, não `files/`. Os
   recebidos ficam em `<raiz>/recebidos/`. Inspeciona com `adb shell run-as <pkg>`.
@@ -109,6 +109,12 @@ verificar e corrigir cada achado. Push só depois de perguntar.
   caixa de diálogo esquecida por cima (um "Abrir com") come o toque sem a
   `uiautomator` a mostrar. **Só o seletor SAF exige gesto real**; para o resto,
   carrega no botão pelo DOM via DevTools, que é determinista.
+
+## Nada pessoal no repositório
+
+O repositório é público. Em ficheiros, comentários, mensagens de commit e
+releases não entram nomes de pessoas, familiares, os seus aparelhos, a casa, a
+rede, endereços nem nomes de máquinas. Isso anota-se fora do repositório.
 
 ## Idioma
 

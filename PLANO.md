@@ -9,19 +9,21 @@ sem entregar conteúdo a serviços de terceiros.
 ## Contexto
 
 As plataformas a servir são Android, iOS, iPadOS, macOS, Windows e Linux
-(x86-64 e ARM64). Não há uma forma única de enviar um ficheiro entre todas. As
+(x86-64 e ARM64). O Quick Share depende de Bluetooth, que nem todos os
+computadores têm, e não há uma forma única de enviar um ficheiro entre todas. As
 alternativas de consumo recomprimem fotos e vídeos, o que é inaceitável.
 
-O alojamento é em servidores próprios e modestos, x86-64 ou ARM64.
+O alojamento é em servidores próprios e modestos, x86-64 ou ARM64, ambos com
+aceleração criptográfica por hardware.
 
 ### Requisitos
 
 - Todas as plataformas acima, incluindo Linux ARM64.
 - Pensada para uma **pessoa comum**, com um **modo fácil e de acessibilidade**
-  pensado para quem não se entende com tecnologia: alguém sem conhecimentos técnicos consegue usá-lo.
+  em que quem não tem conhecimentos técnicos a consegue usar.
 - Transferência **byte-exata**. Sem transcodificação, nunca.
 - Vários caminhos independentes, com degradação automática.
-- **Funcionar normalmente sem Tailscale**, em casa e fora dela.
+- **Funcionar normalmente sem Tailscale**, na rede local e fora dela.
 - O esforço fica nos dispositivos que transferem, não nos servidores.
 - **Só entra quem o administrador inscrever**, e ele pode revogar um dispositivo
   comprometido a partir de um painel.
@@ -35,13 +37,13 @@ O alojamento é em servidores próprios e modestos, x86-64 ou ARM64.
 
 | Questão | Decisão |
 |---|---|
-| Conta Apple Developer | **Não** . O iOS continua plataforma-alvo, pela app web. |
+| Conta Apple Developer | **Não**. O iOS continua plataforma-alvo, pela app web. |
 | Stack | Rust + Tauri v2 + interface web. Ver justificação abaixo. |
-| Exposição | Relay de casa acessível pela internet (domínio e TLS). Tailscale só como ferramenta de administração. |
+| Exposição | Relay em servidor próprio, acessível pela internet (domínio e TLS). Tailscale só como ferramenta de administração. |
 | Plataformas | Uma funcionalidade só fecha em **todas** as plataformas-alvo, ou com a impossibilidade escrita para cada uma. |
 | Pertença | Inscrição e revogação pelo administrador. Sem aceitar ficheiros de quem não é membro. |
 | Trabalho descartado | As ideias aproveitam-se; o código refaz-se de raiz. |
-| Onde se implementa | Máquina local na rede de casa. O ambiente web só planeia e revê. |
+| Onde se implementa | Máquina local, com os aparelhos de teste ao alcance. O ambiente web só planeia e revê. |
 | Segredos | **Nenhum no repositório, que é público:** chave de administrador, chave de assinatura Android, chaves de notificações. |
 
 ---
@@ -71,11 +73,11 @@ com a fundamentação e o histórico.
    o diff e devolve o relatório; cada achado verifica-se no código e corrige-se.
    O Opus serve de conselheiro. Push só depois de perguntar.
 6. **Implementação na máquina local, não no ambiente web/remoto.** O código dos
-   sprints é escrito, corrido, testado e commitado a partir de uma máquina na
-   rede de casa. O ambiente remoto é efémero, não tem rota para a LAN, o ARM64
-   nem o Tailscale, e é reciclado por inatividade — serve apenas para planear e
-   rever. Não é preferência: o critério do S3 (validar LAN, Tailscale e
-   x86-64↔ARM64 no ARM64) é impossível a partir do remoto.
+   sprints é escrito, corrido, testado e commitado numa máquina local. O
+   ambiente remoto é efémero, não tem rota para os aparelhos de teste e é
+   reciclado por inatividade — serve apenas para planear e rever. Não é
+   preferência: o critério do S3 (validar na rede local e entre x86-64 e ARM64)
+   é impossível a partir do remoto.
 7. Cada bocado de lógica não-trivial deixa **um teste que falha se a lógica
    partir**. Sem frameworks e sem suites por função.
 
@@ -158,17 +160,20 @@ verificar.
 
 Por ordem, do mais apertado ao mais folgado:
 
-1. **Upload de casa** nos caminhos pela internet (~50–500 Mbps).
-2. **Disco.** No ARM64, um cartão microSD faz ~50–100 MB/s e é o teto real; um
+1. **Upload do servidor** nos caminhos pela internet (~50–500 Mbps).
+2. **Disco.** Numa placa ARM, um cartão microSD faz ~50–100 MB/s e é o teto real; um
    NVMe pelo HAT PCIe passa dos 800 MB/s.
 3. **LAN gigabit** — 125 MB/s.
 4. **Cifra e hash** — BLAKE3 e ChaCha20 andam nos 500+ MB/s, 4 a 40× acima do
    fio. Nunca é o gargalo.
 
-A RAM não entra na lista: o que sobra vai para page cache do Linux.
+A RAM não entra na lista: o que sobra vai para page cache do Linux, que é
+melhor uso do que bufferizar em espaço de utilizador. Encher memória com
+ficheiros inteiros só tiraria cache ao sistema e serializaria ler → cifrar →
+enviar, em vez de os sobrepor.
 
 Nota sobre a escolha da cifra: com aceleração por hardware o AES-GCM bate o
-ChaCha20 nas duas máquinas de casa, mas ambos estão muito acima do débito da
+ChaCha20 nos servidores, mas ambos estão muito acima do débito da
 rede, por isso é indiferente. O desempate é o iOS — em WASM não há acesso às
 instruções AES, e aí o ChaCha20 ganha com folga. Daí XChaCha20-Poly1305.
 
@@ -259,9 +264,9 @@ mais bonita do que é.
 
 ### Relay como capacidade, não como dispositivo
 
-Hoje o relay são "os dois servidores de casa". A generalização certa: **qualquer
+Hoje o relay são servidores fixos. A generalização certa: **qualquer
 nó estável e alcançável anuncia a capacidade de relay**, e a rede escolhe quem
-está de pé. O servidor e a placa ARM são só os que mais provavelmente qualificam. Encaixa no
+está de pé. Os servidores sempre ligados são só os que mais provavelmente qualificam. Encaixa no
 desenho ativo-ativo que o S8 já tem — é a forma certa de o desenhar, não uma
 funcionalidade à parte.
 
@@ -284,7 +289,7 @@ uma superfície de ataque apetitosa; a assinatura Ed25519 que já temos resolve.
 ### Suporte remoto: ver o ecrã + voz
 
 Caso de uso concreto e valioso: **ver o ecrã de outra pessoa e falar com ela para
-o ajudar**. É um segundo produto, mas reutiliza a base de identidade,
+a ajudar**. É um segundo produto, mas reutiliza a base de identidade,
 emparelhamento e descoberta (`core/` e parte do `rede/`) — só a camada de
 transporte é que muda.
 
@@ -293,9 +298,9 @@ transporte é que muda.
 - **A voz é quase de borla** depois de haver vídeo: é mais uma faixa na mesma
   ligação. O instinto de juntar voice chat está certo.
 - **Vários a assistir funciona para números pequenos.** Um emissor para N
-  familiares são N ligações diretas; para uma família chega. Só dezenas de
-  espetadores exigiriam um servidor a redistribuir, que o servidor e a placa ARM não
-  aguentariam — mas não é o caso.
+  participantes são N ligações diretas; para poucos chega. Só dezenas de
+  espetadores exigiriam um servidor a redistribuir, que uma máquina modesta não
+aguentaria — mas não é o caso.
 - **O muro é o iPhone.** Uma PWA no iOS **não captura o próprio ecrã** — o Safari
   deixa *ver* um ecrã partilhado, não *partilhar* o dele. Ajudar com o Windows
   ou o Android de alguém: fácil. Ajudar com o *iPhone* dele: exige app iOS
@@ -324,7 +329,7 @@ parte para não entrar disfarçado de screen sharing.
 
 Registo de métricas em `<dados>/metricas/eventos.jsonl` (`rede/src/metricas.rs`),
 uma linha JSON por acontecimento. Existe porque validar entre dispositivos é
-difícil: quem desenvolve não vê a placa ARM nem a rede de casa. A peça central é o
+difícil: quem desenvolve não vê os outros aparelhos. A peça central é o
 **tempo por fase** da receção — `rede_ms`, `decifra_ms`, `verifica_ms`,
 `disco_ms` — que aponta o gargalo sem adivinhação. Ver `COMO_CORRER.md`.
 
@@ -332,15 +337,15 @@ Foi criado precisamente para o problema em aberto abaixo.
 
 ## Resolvido
 
-- **Velocidade a 2 MB/s entre a placa ARM e a máquina.** Era o tráfego a passar pelo
+- **Velocidade a 2 MB/s entre duas máquinas Linux.** Era o tráfego a passar pelo
   relay do Tailscale em vez da rede local. Cada dispositivo anuncia por mDNS o IP
   da LAN (`192.168.x`) **e** o do Tailscale (`100.x`), e `escolher_ip` ordenava
   por texto — `"100..."` vem antes de `"192..."`, por isso escolhia sempre o
-  Tailscale. Estando ambos na mesma casa, o tráfego saía e voltava pelo DERP do
+  Tailscale. Estando ambos na mesma rede, o tráfego saía e voltava pelo DERP do
   Tailscale (~2 MB/s) em vez dos ~100 MB/s da LAN. A pista decisiva foi ser
   **igual nos dois sentidos**: disco ou CPU seriam assimétricos, a rede não.
   Corrigido em `preferencia`: a gama CGNAT do Tailscale fica abaixo de qualquer
-  outro IPv4, mas continua a ser usada quando é o único caminho (fora de casa).
+  outro IPv4, mas continua a ser usada quando é o único caminho.
 
 ## Notas de comportamento
 
@@ -459,12 +464,11 @@ nenhuma app anterior, e di-lo com uma mensagem em vez de falhar a meio.
 ### Fase C — Inventário do material
 
 Para cada aparelho: sistema, arquitetura, como se acede e o que se pode provar
-nele. Incluir os de quem não se entende com tecnologia, o servidor sempre ligado, a rede de casa (há CGNAT?)
-e as contas necessárias. Repor o que falta para compilar (SDK Android, JDK 17) e
-criar a **chave de assinatura de release**, guardada fora do repositório e com
-cópia.
+nele. O inventário fica **fora do repositório**, que é público.
 
-O inventário fica fora do repositório.
+**Compilar para Android:** JDK 17, SDK e NDK.
+**Chave de assinatura:** fora do repositório e com cópia noutro sítio. Ver
+`COMO_CORRER.md`.
 
 ### Fase D — Validação entre dispositivos e sistemas
 
@@ -481,7 +485,7 @@ de cada aparelho: vivem na pasta privada da app e desinstalar apaga-os.
 **Fecha quando:** cada célula está «validada» ou «impossível hoje, porquê». Só
 então o S3, o S5 e o S6 voltam a ficar fechados.
 
-**Por abrir:** macOS (à espera de um macOS), janela do Windows → Linux (por
+**Por abrir:** macOS (à espera de um aparelho), janela do Windows → Linux (por
 testar), iPhone (S9). O S3, o S5 e o S6 fecham depois da revisão do diff.
 
 #### Resultados a 2026-11-30
@@ -490,7 +494,7 @@ testar), iPhone (S9). O S3, o S5 e o S6 fecham depois da revisão do diff.
 |---|---|---|
 | Linux ↔ Linux, LAN sem Tailscale | **validado** nos dois sentidos; de cá para lá com retoma, cortes de cada lado, parcial estragado, nomes, descoberta e envio pelo nome | `scripts/processos.sh --remoto` |
 | Linux → Android 16 (Wi-Fi) | **validado**: 200 MiB, vazio, nomes, ecrã apagado, app morta a meio, Wi-Fi desligado a meio, retoma | `scripts/android.sh` |
-| Android → Linux | **validado** um envio de 100 MB pelo seletor. Lento (0,46 MB/s), como um envio em bruto sem a app: é a ligação do tablet, causa por apurar | à mão |
+| Android → Linux | **validado** um envio de 100 MB pelo seletor. Lento (0,46 MB/s), como um envio em bruto sem a app: é a ligação do aparelho, causa por apurar | à mão |
 | Windows 11 (terminal) ↔ Linux, LAN | **validado** nos dois sentidos: descoberta, 600 MiB, nomes que o Windows recusa, vazio, nome repetido, cortes de cada lado, parcial estragado e retoma. O antivírus bloqueia o programa por assinar: foi preciso uma pasta excluída | `scripts/windows.sh` |
 | Windows 11 (janela) ↔ Linux | **validado**: a janela desenha-se e é utilizável; recebe 300 MB, vazio e nomes repetidos; cancelar do lado de quem recebe, com parcial guardado e retoma idêntica (6 GiB) | à mão |
 | Windows 11 (janela) → Android | **validado** um envio pequeno | à mão |
@@ -506,7 +510,7 @@ exato. Os vídeos MP4 também eram alterados.
 
 **Confirmado numa instalação de raiz** no tablet, com `scripts/android-envia.sh`
 (foto JPEG e vídeo MP4 com coordenadas, pelo seletor e pela folha de partilha da
-app «Ficheiros», a receber no servidor pela LAN):
+app «Ficheiros», a receber noutra máquina pela LAN):
 
 - permissão **recusada**: os quatro chegam alterados e a app mostra o alerta;
 - permissão **concedida**: os quatro chegam idênticos e sem alerta, em duas
@@ -534,7 +538,7 @@ Em aberto: a assinatura digital dos programas de Windows, para os antivírus nã
 os bloquearem; o envio a partir da janela do Windows para Linux.
 A interface precisa de acabamento visual (S16).
 
-### Auditoria de 2026-12-01 (revisão pedida pelo dono do projeto)
+### Auditoria de 2026-12-01
 
 Cada achado confirma-se aqui antes de se corrigir. O relatório fica fora do
 repositório. Os testes em Rust correram só em Linux x86-64; **o Windows e o
@@ -547,7 +551,7 @@ ensaiou.
 | Um parcial alterado entre a oferta e os blocos publica um ficheiro errado como sucesso | corrigido | `falhas.rs`, loopback |
 | Um nome acabado em `.parcial` apaga o ficheiro; ligação simbólica no parcial | corrigido | `falhas.rs`, loopback |
 | Android 11 rebenta ao arrancar (tipo do serviço) | corrigido | emulador: rebentava no 11; agora arranca e recebe no 11 e no 14. O 10, 12 e 13 não se ensaiaram |
-| Android 7 rebenta ao arrancar (Jackson 2.15 do Tauri; e o construtor da notificação) | arranque e receção corrigidos | emulador: rebentava no Jackson; agora arranca e recebe. No 14, seletor e envio provados com o Jackson 2.14 |
+| Android 7 rebenta ao arrancar (Jackson 2.15 do Tauri) | resolvido pelo mínimo | o mínimo passa a ser o 8, e o Jackson do Tauri fica como vem |
 | Cópias de segurança levavam a identidade; partilha `file://` podia enviá-la | corrigido | teste Rust; o filtro Kotlin só por leitura |
 | Identidade: escrita não atómica, permissões, ligações, corrida | corrigido | `core/tests/identidade.rs`, Linux |
 | Envio que falha depois da oferta fica «a passar» | corrigido | `falhas.rs` |
@@ -655,12 +659,15 @@ trabalhar melhor em rede, mas não elimina todas as restrições em segundo plan
 
 ### Decidido a 2026-11-30 (segunda ronda)
 
-1. **Sem conta Apple.**
-2. **O relay corre num servidor próprio.**
+1. **Sem conta Apple.** O mínimo no Android é o 8.
+2. **O relay corre num servidor próprio.** Um nó só: o R4 (dois nós) fica em
+   aberto. Fica aceite que os convidados veem o IP desse servidor.
 3. **Comandos remotos:** detalham-se no S13.
-4. **Administrador:** no computador do dono do projeto.
+4. **Administrador no computador do dono do projeto.** Em aberto: onde fica a
+   cópia da chave. Um só administrador num só computador é o risco da tabela
+   «Riscos».
 
-**Antes de cada sprint há uma sessão de detalhe com o dono do projeto.** As fases A a D
+**Antes de cada sprint há uma sessão de detalhe.** As fases A a D
 estão aprovadas para avançar já.
 
 ## Sprints
@@ -791,7 +798,7 @@ Selagem de blocos, envelope para o destinatário, identidade persistida.
   `ficheiro_de_identidade_fica_0600`.
 - **Formato da identidade em disco:** 32 bytes de assinatura, 32 de cifra, e o
   nome a seguir em bruto. Sem serializador nem cabeçalho — dois campos fixos e
-  um resto. Há teste com acentos, porque o nome real é "Telemóvel azul".
+  um resto. Há teste com acentos, porque os nomes de aparelhos os têm.
 - **API da `chacha20poly1305` 0.11 mudou.** `generate_nonce` e
   `XNonce::from_slice` deixaram de existir, e a `rand` 0.10 tirou o `OsRng` de
   `rand::rngs`. Resolvido chamando `getrandom::fill` diretamente: é o CSPRNG do
@@ -811,11 +818,11 @@ Selagem de blocos, envelope para o destinatário, identidade persistida.
 - [x] Retoma, com o identificador da transferência a ser a raiz de Merkle.
 - [x] Teste de integração com dois processos e um socket.
 - [x] Progresso ao vivo nos dois lados: percentagem, blocos e débito.
-- [x] **Validado em rede real, PC x86-64 → placa ARM64 ARM64.**
+- [x] **Validado em rede real, x86-64 → ARM64.**
 
 **Matriz validada em máquinas reais**
 
-| | Linux x86-64 | Linux ARM64 (ARM64) | Windows |
+| | Linux x86-64 | Linux ARM64 | Windows |
 |---|---|---|---|
 | envia | ✅ | ✅ | ✅ |
 | recebe | ✅ | ✅ | ✅ |
@@ -826,7 +833,7 @@ e nomes com espaços e com caracteres que o Windows recusa.
 
 **Medido**
 - Localhost: 400 MB a ~127 MB/s.
-- LAN, PC → ARM64: `1GB.txt` cortado e retomado no bloco 321 de 1024.
+- LAN, x86-64 → ARM64: `1GB.txt` cortado e retomado no bloco 321 de 1024.
 - LAN, Windows → PC: 164 MB a 112,9 MB/s.
 - Matar o recetor a meio: 160 de 1145 blocos preservados, retomado, idêntico.
 - Os 48 testes passam em ARM64 e em Windows sem alterações. A precaução de usar
@@ -877,7 +884,7 @@ linha a linha.
   O princípio que interessava mantém-se: **um pedido só, com o corpo em fluxo**,
   em vez de um pedido por bloco.
 - **Sem TLS nesta fase.** O conteúdo já vai selado ponta-a-ponta desde S2, o
-  Tailscale já cifra por WireGuard, e a LAN é a rede de casa. TLS aqui só
+  Tailscale já cifra por WireGuard, e a rede local é de confiança. TLS aqui só
   acrescentaria gestão de certificados sem tapar nenhum buraco real. Entra em
   S8, onde o relay fica exposto à internet e existe um certificado a sério.
 - **O manifesto passou a ir selado.** Consequência direta de dispensar o TLS:
@@ -1047,7 +1054,7 @@ guardar, os links no S9.
 
 ### S6 — Android ⚠️ por reverificar (Fase D)
 
-Testado num tablet, Android 16, ARM64, por USB (adb).
+Testado num tablet com Android 16, ARM64, por USB (adb).
 
 **Feito e provado**
 - [x] Compila para ARM64, instala e arranca no tablet.
@@ -1059,7 +1066,7 @@ Testado num tablet, Android 16, ARM64, por USB (adb).
       fase a funcionar. ~3,4 MB/s em debug (cripto lenta, como no desktop).
 
 **Descoberta que muda o desenho**
-- **O Android de alguns fabricantes bloqueia ligações de entrada para apps sob restrição de bateria.**
+- **Algumas versões do Android de fabricante bloqueiam ligações de entrada para apps sob restrição de bateria.**
   Sintoma: ping passa, porta fechada dá RST, mas a porta da app dá *timeout* —
   o SYN chega e é descartado localmente. Confirmado: tirar a app da restrição
   (`dumpsys deviceidle whitelist +`) fez a ligação externa passar (200 em 9 ms).
@@ -1086,7 +1093,7 @@ bateria → recebe um ficheiro byte-exato. `isForeground=true`, tipo `specialUse
 **Peça B — MulticastLock ✅ (no mesmo serviço)**
 
 Adquirido no `onCreate` do `RecetorService`, libertado no `onDestroy`. Provado:
-o PC passou a descobrir o tablet por mDNS (`dispositivo — 192.168.1.50`), que
+o PC passou a descobrir o tablet por mDNS (`dispositivo — <endereço na rede local>`), que
 antes não aparecia.
 
 **Peça C — enviar do Android ✅ validado pelo utilizador**
@@ -1217,7 +1224,7 @@ Plugins verificados a existir e atuais: `tauri-plugin-android-fs` v8.1.0 (URIs
 
 **Peça A — Foreground service (a fundação)**
 
-Porquê: sem ele, o Android de alguns fabricantes bloqueia as ligações de entrada (descoberta desta
+Porquê: sem ele, algumas versões do Android bloqueiam as ligações de entrada (descoberta desta
 fase) e a app não recebe com o ecrã desligado.
 
 - Plugin `tauri-plugin-background-service`: notificação persistente, `START_STICKY`
@@ -1230,8 +1237,8 @@ fase) e a app não recebe com o ecrã desligado.
 - Ciclo de vida: arranca quando a app abre, ou por um interruptor "receber em
   segundo plano" nas Definições. O servidor axum e o mDNS correm no processo da
   app, que o serviço mantém vivo. Para: ação na notificação / interruptor.
-- **Decisão a fechar — ligado por omissão?** Num tablet-hub de casa (ligado à
-  corrente), sim. Num telemóvel, o utilizador pode querer desligado. Proposta:
+- **Decisão a fechar — ligado por omissão?** Num tablet sempre ligado à
+  corrente, sim. Num telemóvel, o utilizador pode querer desligado. Proposta:
   interruptor nas Definições, ligado por omissão.
 - *O que cada lado observa:* serviço a correr → quem envia liga e funciona. Sem
   serviço → quem envia dá timeout → "o destino não está disponível, abre o
@@ -1348,7 +1355,7 @@ ninguém) · inscrição por QR/código · revogação · cópia da chave.
 
 ### S8 — Relay: funcionar sem Tailscale
 
-O relay entrega quando o destino está desligado ou fora de casa, distribui a
+O relay entrega quando o destino está desligado ou noutra rede, distribui a
 lista de membros e serve de sinalização aos sprints S13 e S14. Num ramo próprio,
 com o `main` sempre verde. Só membros depositam e levantam.
 
