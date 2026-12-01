@@ -8,17 +8,18 @@ import {
   type Transferencia,
 } from "../src/lib/transferencias.ts";
 
-const oferta = (id: string, retoma = 0): EventoDeTransferencia => ({
-  tipo: "oferta", id, de: "Portátil", numero_seguranca: "1 2 3", ficheiro: `${id}.bin`,
+// Por omissão cada identificador é um cartão: é o caso de uma receção.
+const oferta = (id: string, retoma = 0, chave = id, envio = false): EventoDeTransferencia => ({
+  tipo: "oferta", chave, id, envio, de: "Portátil", numero_seguranca: "1 2 3", ficheiro: `${id}.bin`,
   tamanho: 10, novo: false, nome_anterior: null, retoma, total: 4,
 });
-const progresso = (id: string): EventoDeTransferencia =>
-  ({ tipo: "progresso", id, feitos: 2, total: 4, bytes: 5, bytes_por_seg: 100 });
+const progresso = (chave: string): EventoDeTransferencia =>
+  ({ tipo: "progresso", chave, feitos: 2, total: 4, bytes: 5, bytes_por_seg: 100 });
 const finais: ((id: string) => EventoDeTransferencia)[] = [
-  (id) => ({ tipo: "recebido", id, caminho: "/x" }),
-  (id) => ({ tipo: "enviado", id }),
-  (id) => ({ tipo: "cancelado", id }),
-  (id) => ({ tipo: "falhou", id, erro: "caiu" }),
+  (chave) => ({ tipo: "recebido", chave, caminho: "/x" }),
+  (chave) => ({ tipo: "enviado", chave }),
+  (chave) => ({ tipo: "cancelado", chave }),
+  (chave) => ({ tipo: "falhou", chave, erro: "caiu" }),
 ];
 
 const correr = (eventos: EventoDeTransferencia[]) => {
@@ -56,8 +57,36 @@ test("repetir a oferta substitui o cartão em vez de o duplicar", () => {
   assert.match(lista[0].detalhe ?? "", /Retomada/);
 });
 
+test("o mesmo conteúdo a ir para dois destinos são dois cartões", () => {
+  const { lista } = correr([
+    oferta("a", 0, "envio-1", true),
+    oferta("a", 0, "envio-2", true),
+    progresso("envio-1"),
+    finais[2]("envio-2"),
+  ]);
+  assert.deepEqual(
+    lista.map((t) => [t.chave, t.estado, t.feitos]),
+    [["envio-2", "cancelado", 0], ["envio-1", "a_correr", 2]],
+  );
+});
+
+test("enviar e receber o mesmo conteúdo não se substituem", () => {
+  const { lista } = correr([oferta("a", 0, "rececao-a"), finais[0]("rececao-a"), oferta("a", 0, "envio-1", true)]);
+  assert.equal(lista.length, 2);
+});
+
+test("repetir um envio substitui o cartão acabado, e só esse", () => {
+  const { lista } = correr([
+    oferta("a", 0, "envio-1", true),
+    oferta("a", 0, "envio-2", true),
+    finais[3]("envio-1"),
+    oferta("a", 0, "envio-3", true),
+  ]);
+  assert.deepEqual(lista.map((t) => t.chave), ["envio-3", "envio-2"]);
+});
+
 test("uma falha sem transferência vai para o aviso e não mexe em cartões", () => {
-  const { lista, avisos } = correr([oferta("a"), { tipo: "falhou", id: "", erro: "sem destino" }]);
+  const { lista, avisos } = correr([oferta("a"), { tipo: "falhou", chave: "envio-9", erro: "sem destino" }]);
   assert.deepEqual(avisos, ["sem destino"]);
   assert.equal(lista[0].estado, "a_correr");
 });

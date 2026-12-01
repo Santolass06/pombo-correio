@@ -218,6 +218,7 @@ pub async fn enviar_fonte_com_prazos(
 
     ouvinte(Evento::Oferta {
         id: aceite.id.clone(),
+        sessao: aceite.sessao.clone(),
         de: eu.public(),
         ficheiro: nome.clone(),
         tamanho: manifesto.size,
@@ -250,10 +251,11 @@ pub async fn enviar_fonte_com_prazos(
         let cancelar = cancelar.clone();
         let base = base.clone();
         let id = aceite.id.clone();
+        let sessao = aceite.sessao.clone();
         tokio::spawn(async move {
             loop {
                 if cancelar.load(Relaxed) {
-                    crate::avisar_cancelamento(&base, &id).await;
+                    crate::avisar_cancelamento(&base, &id, &sessao).await;
                     return;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;

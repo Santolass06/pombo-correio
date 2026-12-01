@@ -26,6 +26,7 @@ use crate::{
     Cancelaveis, Evento, Metricas, Ouvinte, Prazos,
     conhecidos::Conhecidos,
     metricas::{Fases, cronometrar},
+    registo::Lado,
     protocolo::{Aceite, LIMITE_DA_OFERTA, Oferta, VERSAO},
 };
 
@@ -79,6 +80,8 @@ struct Estado {
 struct Reserva {
     estado: Arc<Estado>,
     id: String,
+    /// O sinal inscrito para esta transferência, quando já o há.
+    sinal: Option<crate::Cancelar>,
     entregue: bool,
 }
 
@@ -99,8 +102,10 @@ impl Reserva {
             }
             _ => {}
         }
-        mapa.insert(id.to_string(), Fase::AVerificar);
-        Ok(Self { estado: estado.clone(), id: id.to_string(), entregue: false })
+        if let Some(Fase::Pendente(antiga)) = mapa.insert(id.to_string(), Fase::AVerificar) {
+            estado.cancelaveis.retirar(&antiga.cancelar);
+        }
+        Ok(Self { estado: estado.clone(), id: id.to_string(), sinal: None, entregue: false })
     }
 
     /// Toma a oferta pendente desta sessão, para receber os blocos.
@@ -114,7 +119,12 @@ impl Reserva {
         match mapa.remove(id) {
             Some(Fase::Pendente(p)) if p.sessao == sessao => {
                 mapa.insert(id.to_string(), Fase::AReceber);
-                let reserva = Self { estado: estado.clone(), id: id.to_string(), entregue: false };
+                let reserva = Self {
+                    estado: estado.clone(),
+                    id: id.to_string(),
+                    sinal: Some(p.cancelar.clone()),
+                    entregue: false,
+                };
                 Ok((reserva, p))
             }
             Some(outra) => {
@@ -145,7 +155,9 @@ impl Drop for Reserva {
     fn drop(&mut self) {
         if !self.entregue {
             self.estado.em_curso.lock().unwrap().remove(&self.id);
-            self.estado.cancelaveis.lock().unwrap().remove(&self.id);
+            if let Some(sinal) = &self.sinal {
+                self.estado.cancelaveis.retirar(sinal);
+            }
         }
     }
 }
@@ -158,17 +170,18 @@ const CHEIO: &str = "há demasiadas transferências a decorrer — tenta daqui a
 /// Fecha uma oferta que não vai ser seguida de blocos, para o cartão não ficar
 /// à espera para sempre. Com `sessao`, só fecha essa.
 fn fechar_pendente(estado: &Estado, id: &str, sessao: Option<&str>) {
-    let cancelado = {
+    let sinal = {
         let mut mapa = estado.em_curso.lock().unwrap();
         let Some(Fase::Pendente(p)) = mapa.get(id) else { return };
         if sessao.is_some_and(|s| s != p.sessao) {
             return;
         }
-        let cancelado = p.cancelar.load(std::sync::atomic::Ordering::Relaxed);
+        let sinal = p.cancelar.clone();
         mapa.remove(id);
-        cancelado
+        sinal
     };
-    estado.cancelaveis.lock().unwrap().remove(id);
+    estado.cancelaveis.retirar(&sinal);
+    let cancelado = sinal.load(std::sync::atomic::Ordering::Relaxed);
     let id = id.to_string();
     (estado.ouvinte)(if cancelado {
         Evento::Cancelado { id }
@@ -482,7 +495,7 @@ async fn propor(
 
 /// A segunda metade da oferta, já com o identificador reservado.
 async fn preparar(
-    reserva: Reserva,
+    mut reserva: Reserva,
     oferta: Oferta,
     manifesto: Manifest,
     chave: TransferKey,
@@ -522,11 +535,15 @@ async fn preparar(
     let _ = registo.registar(&oferta.de);
     drop(registo);
 
+    // Se já cá está tudo não há sessão: não vai chegar nenhum `PUT`.
+    let sessao = if ja == total { String::new() } else { hex::encode(&oferta.assinatura[..16]) };
     let cancelar: crate::Cancelar = Default::default();
-    estado.cancelaveis.lock().unwrap().insert(id.clone(), cancelar.clone());
+    estado.cancelaveis.inscrever(Lado::Rececao, &id, &sessao, &cancelar);
+    reserva.sinal = Some(cancelar.clone());
 
     (estado.ouvinte)(Evento::Oferta {
         id: id.clone(),
+        sessao: sessao.clone(),
         de: oferta.de.clone(),
         ficheiro: manifesto.name.clone(),
         tamanho: manifesto.size,
@@ -543,7 +560,7 @@ async fn preparar(
         return match publicado {
             Ok(caminho) => {
                 (estado.ouvinte)(Evento::Recebido { id: id.clone(), caminho });
-                Ok(Aceite { versao: VERSAO, id, tenho: ja, sessao: String::new() })
+                Ok(Aceite { versao: VERSAO, id, tenho: ja, sessao })
             }
             Err(e) => {
                 (estado.ouvinte)(Evento::Falhou { id, erro: NAO_GRAVOU.into() });
@@ -552,7 +569,6 @@ async fn preparar(
         };
     }
 
-    let sessao = hex::encode(&oferta.assinatura[..16]);
     reserva.pendente(Proposta {
         sessao: sessao.clone(),
         tenho: ja,
@@ -573,17 +589,22 @@ struct Pedido {
     sessao: String,
 }
 
+#[derive(serde::Deserialize)]
+struct Aviso {
+    /// Ausente: vale para tudo o que tenha o identificador.
+    sessao: Option<String>,
+}
+
 /// Um dispositivo avisa que cancelou uma transferência. Aciona o sinal local
 /// correspondente — seja de um envio ou de uma receção — e o resto trata-se
 /// sozinho no ciclo respetivo. Uma oferta ainda sem blocos fecha-se logo.
 async fn cancelar_endpoint(
     State(estado): State<Arc<Estado>>,
     Path(id): Path<String>,
+    Query(Aviso { sessao }): Query<Aviso>,
 ) -> StatusCode {
-    if let Some(sinal) = estado.cancelaveis.lock().unwrap().get(&id) {
-        sinal.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    fechar_pendente(&estado, &id, None);
+    estado.cancelaveis.avisado(&id, sessao.as_deref());
+    fechar_pendente(&estado, &id, sessao.as_deref());
     StatusCode::OK
 }
 
@@ -636,7 +657,7 @@ async fn receber(
             // Só se quem envia tiver servidor (porta anunciada na oferta).
             if proposta.porta_resposta != 0 {
                 let base = format!("http://{}", std::net::SocketAddr::new(ip_emissor, proposta.porta_resposta));
-                crate::avisar_cancelamento(&base, &id).await;
+                crate::avisar_cancelamento(&base, &id, &proposta.sessao).await;
             }
             (estado.ouvinte)(Evento::Cancelado { id });
             Err((StatusCode::CONFLICT, "cancelado".into()))

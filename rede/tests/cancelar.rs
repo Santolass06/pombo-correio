@@ -171,6 +171,14 @@ async fn cancelar_no_recetor_para_quem_envia() {
 
     let dd = dir.0.join("recebidos");
     let cc = dir.0.join("conhecidos.json");
+    // Assim que a transferência aparece, aciona o cancelamento — é o que o
+    // botão da app faz, pelo identificador.
+    let botao = cancelaveis.clone();
+    let ouvinte: pombo_correio_rede::Ouvinte = Arc::new(move |e: Evento| {
+        if let Evento::Oferta { id, .. } = &e {
+            botao.cancelar_rececao(id);
+        }
+    });
     let canc_servidor = cancelaveis.clone();
     tokio::spawn(async move {
         let _ = receber::servir(
@@ -178,7 +186,7 @@ async fn cancelar_no_recetor_para_quem_envia() {
             dd,
             cc,
             porta,
-            pombo_correio_rede::silencio(),
+            ouvinte,
             canc_servidor,
             Metricas::desligada(),
         )
@@ -191,18 +199,6 @@ async fn cancelar_no_recetor_para_quem_envia() {
     let origem = dir.0.join("grande.bin");
     std::fs::write(&origem, vec![3u8; 200_000_000]).unwrap();
 
-    // Assim que a transferência aparecer no registo, aciona o cancelamento —
-    // é o que o botão da app faz, pelo identificador.
-    let vigia = cancelaveis.clone();
-    tokio::spawn(async move {
-        for _ in 0..2000 {
-            if let Some(sinal) = vigia.lock().unwrap().values().next() {
-                sinal.store(true, Relaxed);
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(2)).await;
-        }
-    });
 
     let addr = format!("127.0.0.1:{porta}").parse().unwrap();
     // O envio tem de TERMINAR — é o que falhava, ficava preso a comunicar.
@@ -243,8 +239,15 @@ async fn cancelar_reflete_nos_dois_lados_pelo_canal() {
     let dd_b = dir.0.join("b/recebidos");
     let cc_b = dir.0.join("b/conhecidos.json");
     let canc_b_srv = canc_b.clone();
+    // B cancela assim que vê a transferência.
+    let botao_b = canc_b.clone();
+    let ouvinte_b: pombo_correio_rede::Ouvinte = Arc::new(move |e: Evento| {
+        if let Evento::Oferta { id, .. } = &e {
+            botao_b.cancelar_rececao(id);
+        }
+    });
     tokio::spawn(async move {
-        let _ = receber::servir(b, dd_b, cc_b, porta_b, pombo_correio_rede::silencio(), canc_b_srv, Metricas::desligada()).await;
+        let _ = receber::servir(b, dd_b, cc_b, porta_b, ouvinte_b, canc_b_srv, Metricas::desligada()).await;
     });
 
     // Servidor de A (quem envia — mas também corre servidor, para poder ser
@@ -266,33 +269,10 @@ async fn cancelar_reflete_nos_dois_lados_pelo_canal() {
     let origem = dir.0.join("grande.bin");
     std::fs::write(&origem, vec![9u8; 200_000_000]).unwrap();
 
-    // Ouvinte de A que, como a app, regista o token do envio no registo de A
-    // assim que a transferência arranca — é o que o /cancelar vai acionar.
+    // Ouvinte de A que, como a app, inscreve o envio no registo de A.
     let reg_a = Arc::new(Registo::default());
     let token_a = Arc::new(AtomicBool::new(false));
-    let ouvinte_a: pombo_correio_rede::Ouvinte = {
-        let reg = reg_a.clone();
-        let canc = canc_a.clone();
-        let tok = token_a.clone();
-        Arc::new(move |e: Evento| {
-            if let Evento::Oferta { id, .. } = &e {
-                canc.lock().unwrap().insert(id.clone(), tok.clone());
-            }
-            reg.ouvinte()(e);
-        })
-    };
-
-    // B cancela assim que vê a transferência no seu registo.
-    let vigia = canc_b.clone();
-    tokio::spawn(async move {
-        for _ in 0..2000 {
-            if let Some(s) = vigia.lock().unwrap().values().next() {
-                s.store(true, Relaxed);
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(2)).await;
-        }
-    });
+    let ouvinte_a = canc_a.acompanhar_envio(token_a.clone(), reg_a.ouvinte());
 
     let addr_b = format!("127.0.0.1:{porta_b}").parse().unwrap();
     let a_id = Identity::generate("A-envio");

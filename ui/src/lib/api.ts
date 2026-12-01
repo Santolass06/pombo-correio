@@ -19,7 +19,10 @@ export type Evento =
   | { tipo: "a_escutar"; porta: number; anunciado: boolean }
   | {
       tipo: "oferta";
+      /** Identifica o cartão. O `id` é do conteúdo, e repete-se. */
+      chave: string;
       id: string;
+      envio: boolean;
       de: string;
       numero_seguranca: string;
       ficheiro: string;
@@ -32,16 +35,16 @@ export type Evento =
   | { tipo: "destino"; nome: string; numero_seguranca: string }
   | {
       tipo: "progresso";
-      id: string;
+      chave: string;
       feitos: number;
       total: number;
       bytes: number;
       bytes_por_seg: number;
     }
-  | { tipo: "recebido"; id: string; caminho: string }
-  | { tipo: "enviado"; id: string }
-  | { tipo: "cancelado"; id: string }
-  | { tipo: "falhou"; id: string; erro: string }
+  | { tipo: "recebido"; chave: string; caminho: string }
+  | { tipo: "enviado"; chave: string }
+  | { tipo: "cancelado"; chave: string }
+  | { tipo: "falhou"; chave: string; erro: string }
   | { tipo: "alerta"; texto: string };
 
 export const identidade = () => invoke<Eu>("identidade");
@@ -71,7 +74,7 @@ export const enviarPartilhados = (destino: Vizinho, ficheiros: Partilhado[]) =>
 /// caminho de envio certo sem mais um plugin de plataforma.
 export const eAndroid = () => /Android/i.test(navigator.userAgent);
 
-export const cancelar = (id: string) => invoke<void>("cancelar", { id });
+export const cancelar = (chave: string) => invoke<void>("cancelar", { chave });
 
 export const aoAcontecer = (f: (e: Evento) => void) =>
   listen<Evento>("pombo", (m) => f(m.payload));

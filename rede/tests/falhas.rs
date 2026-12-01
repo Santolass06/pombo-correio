@@ -83,8 +83,7 @@ impl Recetor {
             porta,
             Arc::new(move |e| {
                 if recusa && let Evento::Oferta { id, .. } = &e {
-                    let mapa = botao.lock().unwrap();
-                    mapa[id].store(true, std::sync::atomic::Ordering::Relaxed);
+                    botao.cancelar_rececao(id);
                 }
                 guarda.lock().unwrap().push(e)
             }),

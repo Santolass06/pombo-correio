@@ -6,7 +6,9 @@
 import type { Evento } from "./api";
 
 export type Transferencia = {
+  chave: string;
   id: string;
+  envio: boolean;
   ficheiro: string;
   tamanho: number;
   feitos: number;
@@ -30,10 +32,10 @@ export function aplicar(
   e: EventoDeTransferencia,
 ): { transferencias: Transferencia[]; aviso?: string } {
   if (e.tipo === "oferta") {
-    // Um envio e a receção correspondente partilham identificador — é a raiz
-    // de Merkle do ficheiro — por isso substitui-se em vez de acumular.
     const nova: Transferencia = {
+      chave: e.chave,
       id: e.id,
+      envio: e.envio,
       ficheiro: e.ficheiro,
       tamanho: e.tamanho,
       feitos: e.retoma,
@@ -43,11 +45,15 @@ export function aplicar(
       detalhe: e.retoma > 0 ? "Retomada — o progresso anterior foi mantido" : undefined,
       porVerificar: e.novo ? { de: e.de, numero: e.numero_seguranca } : undefined,
     };
-    return { transferencias: [nova, ...lista.filter((t) => t.id !== e.id)] };
+    // Repetir substitui o cartão já acabado do mesmo conteúdo e sentido; um a
+    // decorrer é outra transferência, e fica.
+    const repetido = (t: Transferencia) =>
+      t.chave === e.chave || (t.id === e.id && t.envio === e.envio && t.estado !== "a_correr");
+    return { transferencias: [nova, ...lista.filter((t) => !repetido(t))] };
   }
 
   const transferencias = lista.map((t): Transferencia => {
-    if (t.id !== e.id) return t;
+    if (t.chave !== e.chave) return t;
     switch (e.tipo) {
       case "progresso":
         return { ...t, feitos: e.feitos, velocidade: e.bytes_por_seg };
@@ -64,7 +70,7 @@ export function aplicar(
 
   // Uma falha antes de existir transferência — destino inalcançável, por
   // exemplo — não tem a que se colar, e mostra-se à parte.
-  if (e.tipo === "falhou" && !lista.some((t) => t.id === e.id)) {
+  if (e.tipo === "falhou" && !lista.some((t) => t.chave === e.chave)) {
     return { transferencias, aviso: e.erro };
   }
   return { transferencias };

@@ -22,10 +22,11 @@ const PORTA: u16 = 53318;
 
 struct Estado {
     eu: Identity,
-    /// Sinais de cancelamento de tudo o que está a decorrer, por identificador
-    /// de transferência — envios e receções. Partilhado com o servidor de
-    /// receção, para que o mesmo botão cancele os dois casos.
+    /// Sinais de cancelamento de tudo o que está a decorrer. Partilhado com o
+    /// servidor de receção, que é quem ouve os avisos do outro lado.
     cancelaveis: Cancelaveis,
+    /// O sinal de cada envio a decorrer, pela chave do cartão.
+    envios: std::sync::Mutex<std::collections::HashMap<String, Cancelar>>,
     /// Registo de métricas, partilhado com o servidor e com cada envio.
     metricas: Metricas,
 }
@@ -163,7 +164,12 @@ fn despachar(
     tauri::async_runtime::spawn(async move {
         for fonte in fontes {
             let cancelar: Cancelar = Default::default();
-            let ouvinte = ouvinte_de_envio(app.clone(), cancelar.clone());
+            let chave = chave_de_envio();
+            let estado = app.state::<Estado>();
+            estado.envios.lock().unwrap().insert(chave.clone(), cancelar.clone());
+            let ouvinte = estado
+                .cancelaveis
+                .acompanhar_envio(cancelar.clone(), ouvinte_de_envio(app.clone(), chave.clone()));
             // A app corre servidor na PORTA, por isso quem recebe pode avisá-la
             // de um cancelamento por esse endereço.
             if let Err(e) =
@@ -174,6 +180,7 @@ fn despachar(
                 // `enviar` fecha a transferência por evento.
                 ouvinte(Evento::Falhou { id: String::new(), erro: e.to_string() });
             }
+            app.state::<Estado>().envios.lock().unwrap().remove(&chave);
         }
     });
 }
@@ -190,21 +197,20 @@ async fn enviar_ficheiro(
     Ok(())
 }
 
-/// Ouvinte de um envio: reencaminha para a WebView e gere o registo de
-/// cancelamento — só aqui se conhece o sinal e o identificador ao mesmo tempo.
-fn ouvinte_de_envio(app: tauri::AppHandle, cancelar: Cancelar) -> pombo_correio_rede::Ouvinte {
+/// Chave do cartão de um envio. Cada um tem a sua: o identificador de
+/// transferência não distingue o mesmo ficheiro a ir para dois destinos.
+fn chave_de_envio() -> String {
+    static PROXIMO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    format!("envio-{}", PROXIMO.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Há no máximo uma receção por identificador, por isso ele basta para a chave.
+const PREFIXO_RECECAO: &str = "rececao-";
+
+/// Ouvinte de um envio: reencaminha para a WebView, com a chave dele.
+fn ouvinte_de_envio(app: tauri::AppHandle, chave: String) -> pombo_correio_rede::Ouvinte {
     Arc::new(move |e: Evento| {
-        let estado = app.state::<Estado>();
-        match &e {
-            Evento::Oferta { id, .. } => {
-                estado.cancelaveis.lock().unwrap().insert(id.clone(), cancelar.clone());
-            }
-            Evento::Enviado { id } | Evento::Cancelado { id } | Evento::Falhou { id, .. } => {
-                estado.cancelaveis.lock().unwrap().remove(id);
-            }
-            _ => {}
-        }
-        let _ = app.emit(CANAL, ParaInterface::from(e));
+        let _ = app.emit(CANAL, para_interface(e, Some(&chave)));
     })
 }
 
@@ -392,9 +398,11 @@ async fn enviar_partilhados(
 /// Manda parar um envio a decorrer. Silencioso se já terminou — a interface
 /// pode carregar em cancelar mesmo no instante em que a transferência acaba.
 #[tauri::command]
-fn cancelar(estado: tauri::State<'_, Estado>, id: String) {
-    if let Some(sinal) = estado.cancelaveis.lock().unwrap().get(&id) {
+fn cancelar(estado: tauri::State<'_, Estado>, chave: String) {
+    if let Some(sinal) = estado.envios.lock().unwrap().get(&chave) {
         sinal.store(true, std::sync::atomic::Ordering::Relaxed);
+    } else if let Some(id) = chave.strip_prefix(PREFIXO_RECECAO) {
+        estado.cancelaveis.cancelar_rececao(id);
     }
 }
 
@@ -403,7 +411,7 @@ fn ouvinte_para(app: tauri::AppHandle) -> pombo_correio_rede::Ouvinte {
     Arc::new(move |e: Evento| {
         // Perder um acontecimento não pode derrubar uma transferência: se a
         // janela já fechou, não há para onde o enviar, e isso é normal.
-        let _ = app.emit(CANAL, ParaInterface::from(e));
+        let _ = app.emit(CANAL, para_interface(e, None));
     })
 }
 
@@ -420,7 +428,9 @@ enum ParaInterface {
 
     #[serde(rename = "oferta")]
     Oferta {
+        chave: String,
         id: String,
+        envio: bool,
         de: String,
         numero_seguranca: String,
         ficheiro: String,
@@ -439,7 +449,7 @@ enum ParaInterface {
 
     #[serde(rename = "progresso")]
     Progresso {
-        id: String,
+        chave: String,
         feitos: u32,
         total: u32,
         bytes: u64,
@@ -447,16 +457,16 @@ enum ParaInterface {
     },
 
     #[serde(rename = "recebido")]
-    Recebido { id: String, caminho: String },
+    Recebido { chave: String, caminho: String },
 
     #[serde(rename = "enviado")]
-    Enviado { id: String },
+    Enviado { chave: String },
 
     #[serde(rename = "cancelado")]
-    Cancelado { id: String },
+    Cancelado { chave: String },
 
     #[serde(rename = "falhou")]
-    Falhou { id: String, erro: String },
+    Falhou { chave: String, erro: String },
 
     /// Fica à vista até a pessoa o fechar. Só o Android o emite.
     #[serde(rename = "alerta")]
@@ -464,55 +474,56 @@ enum ParaInterface {
     Alerta { texto: String },
 }
 
-impl From<Evento> for ParaInterface {
-    fn from(e: Evento) -> Self {
-        match e {
-            Evento::AEscutar { porta, anunciado } => Self::AEscutar { porta, anunciado },
-            Evento::Oferta {
-                id,
-                de,
-                ficheiro,
-                tamanho,
-                novo,
-                nome_anterior,
-                retoma,
-                total,
-            } => Self::Oferta {
-                id,
-                numero_seguranca: de.safety_number(),
-                de: de.label,
-                ficheiro,
-                tamanho,
-                novo,
-                nome_anterior,
-                retoma,
-                total,
-            },
-            Evento::Destino { quem } => Self::Destino {
-                numero_seguranca: quem.safety_number(),
-                nome: quem.label,
-            },
-            Evento::Progresso {
-                id,
-                feitos,
-                total,
-                bytes,
-                bytes_por_seg,
-            } => Self::Progresso {
-                id,
-                feitos,
-                total,
-                bytes,
-                bytes_por_seg,
-            },
-            Evento::Recebido { id, caminho } => Self::Recebido {
-                id,
-                caminho: caminho.display().to_string(),
-            },
-            Evento::Enviado { id } => Self::Enviado { id },
-            Evento::Cancelado { id } => Self::Cancelado { id },
-            Evento::Falhou { id, erro } => Self::Falhou { id, erro },
-        }
+/// `envio` é a chave do cartão quando o acontecimento é de um envio; os outros
+/// vêm do servidor de receção.
+fn para_interface(e: Evento, envio: Option<&str>) -> ParaInterface {
+    let chave = |id: &str| match envio {
+        Some(chave) => chave.to_string(),
+        None => format!("{PREFIXO_RECECAO}{id}"),
+    };
+    match e {
+        Evento::AEscutar { porta, anunciado } => ParaInterface::AEscutar { porta, anunciado },
+        Evento::Oferta {
+            id,
+            sessao: _,
+            de,
+            ficheiro,
+            tamanho,
+            novo,
+            nome_anterior,
+            retoma,
+            total,
+        } => ParaInterface::Oferta {
+            chave: chave(&id),
+            id,
+            envio: envio.is_some(),
+            numero_seguranca: de.safety_number(),
+            de: de.label,
+            ficheiro,
+            tamanho,
+            novo,
+            nome_anterior,
+            retoma,
+            total,
+        },
+        Evento::Destino { quem } => ParaInterface::Destino {
+            numero_seguranca: quem.safety_number(),
+            nome: quem.label,
+        },
+        Evento::Progresso { id, feitos, total, bytes, bytes_por_seg } => ParaInterface::Progresso {
+            chave: chave(&id),
+            feitos,
+            total,
+            bytes,
+            bytes_por_seg,
+        },
+        Evento::Recebido { id, caminho } => ParaInterface::Recebido {
+            chave: chave(&id),
+            caminho: caminho.display().to_string(),
+        },
+        Evento::Enviado { id } => ParaInterface::Enviado { chave: chave(&id) },
+        Evento::Cancelado { id } => ParaInterface::Cancelado { chave: chave(&id) },
+        Evento::Falhou { id, erro } => ParaInterface::Falhou { chave: chave(&id), erro },
     }
 }
 
@@ -598,6 +609,7 @@ pub fn run() {
             app.manage(Estado {
                 eu,
                 cancelaveis,
+                envios: Default::default(),
                 metricas,
             });
             Ok(())
@@ -627,6 +639,19 @@ mod testes {
             assert!(alerta_de_localizacao(false, &nomes(&[afetado])).is_none(), "{afetado}");
         }
         assert!(alerta_de_localizacao(true, &nomes(&["nota.pdf", "jpg", "mp4.zip"])).is_none());
+    }
+
+    #[test]
+    fn cada_cartao_tem_a_sua_chave() {
+        let chave = |e: ParaInterface| serde_json::to_value(e).unwrap()["chave"].clone();
+        let fim = || Evento::Enviado { id: "abc".into() };
+        let (um, outro) = (chave_de_envio(), chave_de_envio());
+        assert_ne!(um, outro);
+        assert_eq!(chave(para_interface(fim(), Some(&um))), um.as_str());
+        // A receção do mesmo conteúdo não se confunde com um envio, e o botão
+        // sabe que é uma.
+        assert_eq!(chave(para_interface(fim(), None)), format!("{PREFIXO_RECECAO}abc").as_str());
+        assert!(!um.starts_with(PREFIXO_RECECAO));
     }
 
     #[test]

@@ -13,8 +13,10 @@ pub mod enviar;
 pub mod metricas;
 pub mod protocolo;
 pub mod receber;
+mod registo;
 
 pub use metricas::Metricas;
+pub use registo::Cancelaveis;
 
 use std::{sync::Arc, time::Duration};
 
@@ -67,6 +69,9 @@ pub enum Evento {
     /// Chegou uma proposta de transferência.
     Oferta {
         id: String,
+        /// Distingue esta transferência de outra do mesmo conteúdo. Vazia quando
+        /// já não há blocos a mandar.
+        sessao: String,
         de: PublicIdentity,
         ficheiro: String,
         tamanho: u64,
@@ -163,15 +168,6 @@ pub fn sem_cancelamento() -> Cancelar {
     Default::default()
 }
 
-/// Registo dos sinais de cancelamento, por identificador de transferência.
-///
-/// Partilhado entre quem serve (que insere um sinal quando uma transferência
-/// começa) e quem manda cancelar (que o aciona pelo identificador). Serve tanto
-/// envios como receções — a mesma máquina nunca é as duas pontas da mesma
-/// transferência, por isso um identificador é só de uma.
-pub type Cancelaveis =
-    std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Cancelar>>>;
-
 /// Porta em que todos os dispositivos escutam. Fora dos intervalos reservados e
 /// fácil de decorar.
 pub const PORTA_PADRAO: u16 = 53318;
@@ -185,9 +181,12 @@ pub const PORTA_PADRAO: u16 = 53318;
 ///
 /// É best-effort: se o outro lado não tiver servidor (o CLI a enviar, por
 /// exemplo) ou já tiver desligado, não há nada a fazer e não é erro.
-pub(crate) async fn avisar_cancelamento(base: &str, id: &str) {
+///
+/// Leva a sessão, para o outro lado parar só esta transferência e não outra do
+/// mesmo conteúdo.
+pub(crate) async fn avisar_cancelamento(base: &str, id: &str, sessao: &str) {
     let cliente = reqwest::Client::new();
-    let url = format!("{base}/cancelar/{id}");
+    let url = format!("{base}/cancelar/{id}?sessao={sessao}");
     // Tenta mais do que uma vez: o aviso tem de chegar antes de o outro lado
     // desistir do fluxo cortado, e um único POST pode falhar ou atrasar-se se o
     // servidor do outro lado estiver ocupado a receber. Best-effort — se nenhuma

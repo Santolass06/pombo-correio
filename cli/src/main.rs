@@ -114,6 +114,7 @@ fn ouvinte_terminal() -> Ouvinte {
 
         Evento::Oferta {
             id,
+            sessao: _,
             de,
             ficheiro,
             tamanho,

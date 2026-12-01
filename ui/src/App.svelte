@@ -249,7 +249,7 @@
       </div>
     {:else}
       <div class="lista">
-        {#each transferencias as t (t.id)}
+        {#each transferencias as t (t.chave)}
           <div class="card elev-sm">
             <div class="linha">
               <div class="cresce">
@@ -285,7 +285,7 @@
                 <div class="card-meta text-muted cresce">
                   {percentagem(t)}% · {t.feitos}/{t.total} blocos{debito(t) ? ` · ${debito(t)}` : ""}
                 </div>
-                <button class="btn btn-ghost" onclick={() => cancelar(t.id)}>Cancelar</button>
+                <button class="btn btn-ghost" onclick={() => cancelar(t.chave)}>Cancelar</button>
               </div>
             {/if}
 
