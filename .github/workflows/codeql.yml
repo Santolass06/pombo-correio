@@ -1,0 +1,62 @@
+# Análise de segurança do código (CodeQL). Como os testes, corre só a pedido, uma
+# vez no fim de cada sprint:
+#   gh workflow run codeql --ref main
+#
+# Substitui a configuração automática do GitHub, que corre a cada envio e não
+# consegue compilar o Kotlin da app. A automática tem de estar desligada, senão o
+# GitHub recusa estes resultados.
+name: codeql
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  sem-compilar:
+    strategy:
+      fail-fast: false
+      matrix:
+        linguagem: [actions, javascript-typescript, rust]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.linguagem }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.linguagem }}
+
+  kotlin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: rustup update --no-self-update stable && rustup default stable && rustup target add aarch64-linux-android
+      - run: npm ci
+        working-directory: ui
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: java-kotlin
+          build-mode: manual
+      # Sem o processo do Gradle em segundo plano nem resultados guardados: a
+      # análise só vê o Kotlin que for mesmo compilado à frente dela.
+      - run: NDK_HOME="$ANDROID_NDK_LATEST_HOME" npx tauri android build --debug --apk --target aarch64
+        working-directory: ui
+        env:
+          GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.caching=false
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:java-kotlin
