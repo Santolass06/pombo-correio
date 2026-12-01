@@ -574,23 +574,21 @@ Android.
 Estado por identificador:
 
 - **Corrigidos:** receber-1, 2, 6; enviar-1, 6; exploits-4; UI-TAURI-2; CORE-2,
-  3, 6; CORE-1 (dependências); android-1, 2, 3; infra-docs-01; descoberta-12, 15.
+  3, 6; CORE-1 (dependências); android-1, 2, 3; infra-docs-01; descoberta-12, 15;
+  receber-5 (em Unix), enviar-9, UI-TAURI-3.
 - **Em parte:** android-5 (recusa `file://`; ainda se apaga uma partilha
   pendente com outro pedido); CORE-4 (texto; o desenho decide-se no S8); CORE-8
-  (só o terminal).
+  (só o terminal); UI-TAURI-4 (política de conteúdos; os caminhos e endereços que
+  a janela pede continuam por conferir); exploits-5 (cada transferência cancela-se
+  à parte; o identificador continua a ser o do conteúdo, para o S7).
 - **Não se confirma:** descoberta-04.
 - **Destino confirmado (abaixo):** exploits-2, enviar-4, descoberta-01, 02,
   UI-TAURI-5.
-- **S7:** exploits-1, 3, 5; enviar-3; android-10; UI-TAURI-1.
-- **Adiados, por verificar:** receber-3, 4, 5, 7, 8, 9, 10; enviar-2 (hoje
-  ninguém larga o envio a meio), 5, 7, 8, 9, 10, 11; CORE-5, 7, 9, 10, 11, 12,
-  13; android-4, 6, 7, 8, 9; infra-docs-02 a 16; descoberta-03, 05 a 11, 13, 14,
-  16; UI-TAURI-3, 4 (CSP, e caminhos e endereços arbitrários), 6 a 17.
-
-Por corrigir, antes do S7: dois envios do mesmo conteúdo partilham o cartão e o
-cancelamento; o estado «à escuta» pode perder-se antes de a janela o ouvir;
-política de conteúdos (CSP) na janela; cada oferta relê o parcial inteiro; o
-nome do macOS no terminal.
+- **S7:** exploits-1, 3; enviar-3; android-10; UI-TAURI-1.
+- **Adiados, por verificar:** receber-3, 4, 7, 8, 9, 10; enviar-2 (hoje ninguém
+  larga o envio a meio), 5, 7, 8, 10, 11; CORE-5, 7, 9, 10, 11, 12, 13;
+  android-4, 6, 7, 8, 9; infra-docs-02 a 16; descoberta-03, 05 a 11, 13, 14, 16;
+  UI-TAURI-6 a 17.
 
 Para o S7: ofertas e cancelamentos sem autenticação; o aceite do destino não é
 conferido (um destino falso diz que já tem tudo); o identificador é a raiz do
@@ -626,6 +624,22 @@ mudou, e só se guarda quando o parcial não mudou durante a própria verificaç
 No Windows continua a reler sempre: sem essa segunda hora, um programa que reponha
 a de alteração passaria despercebido, e a publicação não volta a conferir.
 - *Falhas:* a app reinicia → perde a lembrança e relê.
+
+**Provado a 2026-12-01.** Os testes das correções 1 a 4 foram vistos falhar sem
+elas; o do nome no macOS só tem onde falhar na integração contínua.
+
+| Onde | O quê |
+|---|---|
+| Linux, uma só máquina | `scripts/testar.sh` completo |
+| Janela em release, Linux (WebKitGTK) | estado «à escuta» depois de recarregar; porta ocupada à vista; barra de progresso; a política só bloqueou um guião injetado de propósito |
+| Android 14, emulador (Chromium) | a mesma política: só o guião injetado |
+| Android 16, tablet, por Wi-Fi | a política e o estado, como acima; cancelar a receção pelo botão, repetir e retomar até ficar idêntico; `scripts/android.sh` completo |
+
+Por provar: os cartões de **envio** na app a correr (só em testes); o nome no macOS
+(teste na integração contínua, nunca num aparelho); Windows com estas mudanças.
+Visto no tablet: quando quem recebe cancela um envio feito pelo terminal, este pode
+dizer «a ligação ao destino terminou» em vez de «Cancelado» (o terminal não tem
+servidor para ser avisado).
 
 #### Destino confirmado (primeiro ponto do S7)
 
