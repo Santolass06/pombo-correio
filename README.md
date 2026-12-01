@@ -60,7 +60,8 @@ What is **not** protected yet:
 - Each device's private key is stored in an unencrypted file (on Linux and macOS,
   readable only by its owner).
 
-Do not expose the port to the internet.
+Do not expose the port to the internet. To report a vulnerability, see
+[SECURITY.md](SECURITY.md).
 
 ## Getting started
 
