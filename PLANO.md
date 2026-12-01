@@ -118,6 +118,9 @@ com a fundamentação e o histórico.
 
 ## Arquitetura
 
+Descreve o alvo: o relay, os links e a pertença ainda não existem. O que a versão
+atual faz está no `README.md`.
+
 ### Um só formato de fio
 
 A simplificação central, e a que mais trabalho poupa: **os transportes não
@@ -213,10 +216,12 @@ interfaces para o mesmo produto.
 
 ```
 core/     Rust. Protocolo, identidade, cifra, blocos. Compila nativo; wasm32 previsto (S9).
+rede/     Rust. Descoberta, envio e receção; comunica por Evento.
+cli/      O programa `pombo`.
 ui/       TypeScript + Svelte. UMA interface, quatro consumidores:
-          Tauri desktop · Tauri Android · PWA iOS · página de download.
-app/      Invólucro Tauri v2: Windows, macOS, Linux x64+arm64, Android.
-relay/    Rust (axum + tokio). Binários estáticos musl amd64 e arm64.
+          Tauri desktop · Tauri Android · PWA iOS (S9) · página de download.
+          O invólucro Tauri v2 está em ui/src-tauri/.
+relay/    Por criar (S8). Rust (axum + tokio), binários musl amd64 e arm64.
 ```
 
 O `core/` compilado para WASM faz o iPhone correr exatamente a mesma lógica de
