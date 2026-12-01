@@ -571,7 +571,7 @@ ensaiou.
 | Envio que falha depois da oferta fica «a passar» | corrigido | `falhas.rs` |
 | Ofertas pendentes sem limite | corrigido (32) | `falhas.rs` |
 | Caracteres de controlo no terminal | corrigido | teste de unidade |
-| Dependências com falhas conhecidas | atualizadas; ficam `quick-xml` (via Tauri) e avisos sem correção | `cargo audit` |
+| Dependências com falhas conhecidas | atualizadas (também a 2026-12-01: `vite`, `devalue`, `postcss`, `source-map-js`, `serde_with`); ficam `quick-xml` e `glib` (via Tauri; o `glib` só no Linux, sem correção possível enquanto o Tauri usar o GTK 3) e avisos sem correção | `cargo audit`; alertas do Dependabot |
 | «Sigilo futuro» do envelope | texto corrigido; decidir antes do S8 | — |
 | Firewall bloqueia a receção | documentado em `COMO_CORRER.md` | — |
 | Endereço do Docker ganha ao da rede local | não se confirma: o `mdns-sd` só anuncia, em cada interface, os endereços dela | leitura da biblioteca |
