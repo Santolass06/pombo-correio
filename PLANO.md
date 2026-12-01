@@ -576,8 +576,7 @@ Estado por identificador:
 - **Corrigidos:** receber-1, 2, 6; enviar-1, 6; exploits-4; UI-TAURI-2; CORE-2,
   3, 6; CORE-1 (dependências); android-1, 2, 3; infra-docs-01; descoberta-12, 15;
   receber-5 (em Unix), UI-TAURI-3.
-- **Corrigidos, prova por confirmar:** enviar-9 (integração contínua de macOS);
-  a parte de exploits-5 entre máquinas.
+- **Corrigidos, prova por confirmar:** enviar-9 (integração contínua de macOS).
 - **Em parte:** android-5 (recusa `file://`; ainda se apaga uma partilha
   pendente com outro pedido); CORE-4 (texto; o desenho decide-se no S8); CORE-8
   (só o terminal); UI-TAURI-4 (política de conteúdos; os caminhos e endereços que
@@ -636,13 +635,15 @@ elas; o do nome no macOS só tem onde falhar na integração contínua.
 | Janela em release, Linux (WebKitGTK) | estado «à escuta» depois de recarregar; porta ocupada à vista; barra de progresso; a política só bloqueou um guião injetado de propósito |
 | Android 14, emulador (Chromium) | a mesma política: só o guião injetado |
 | Android 16, tablet, por Wi-Fi | a política e o estado, como acima; cancelar a receção pelo botão, repetir e retomar até ficar idêntico; `scripts/android.sh` completo |
+| Android 16, tablet → Linux, por Wi-Fi | `scripts/android-envia.sh`; o mesmo ficheiro de 1,5 GB para dois destinos ao mesmo tempo, dois cartões; cancelar um: esse destino recebe o aviso, o outro acaba idêntico; repetir retoma e fica idêntico |
 
-Por provar, e a correção 1 só fecha com isso: o aviso `?sessao=` entre duas
-máquinas e os cartões de **envio** na app a correr (hoje só em loopback). E ainda: o nome no macOS
-(teste na integração contínua, nunca num aparelho); Windows com estas mudanças.
+Por provar: o aviso no sentido contrário (quem recebe cancela na app e avisa a app
+de quem envia) entre duas máquinas; o nome no macOS (teste na integração contínua,
+nunca num aparelho); Windows com estas mudanças.
 Visto no tablet: quando quem recebe cancela um envio feito pelo terminal, este pode
 dizer «a ligação ao destino terminou» em vez de «Cancelado» (o terminal não tem
-servidor para ser avisado).
+servidor para ser avisado). Visto também: enquanto a app resume um ficheiro grande,
+antes de o oferecer, não mostra cartão nenhum.
 
 #### Destino confirmado (primeiro ponto do S7)
 

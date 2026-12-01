@@ -111,6 +111,7 @@ impl Recetor {
     }
 
     /// Quantas vezes o recetor releu um parcial com blocos bons.
+    #[cfg(unix)]
     fn verificacoes(&self) -> usize {
         std::fs::read_to_string(self.raiz.join("metricas/eventos.jsonl"))
             .unwrap_or_default()
@@ -181,6 +182,7 @@ impl Recetor {
     }
 
     /// Faz uma oferta e devolve quantos blocos o recetor diz que já tem.
+    #[cfg(unix)]
     async fn tenho(&self, nome: &str, dados: &[u8]) -> u32 {
         let (alvo, _) = self.propor(nome, dados).await;
         let de = alvo.split("de=").nth(1).unwrap();
