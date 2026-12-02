@@ -258,9 +258,8 @@ cifra e blocos que o Linux.
   arbitrários a apps de terceiros nem tem Web Bluetooth, e onde funciona dá
   ~1–2 Mbit/s. A LAN já cobre "estamos os dois em casa". A partilha rápida dos
   telemóveis só usa Bluetooth para *descobrir* e passa os bytes por Wi-Fi Direct
-  (e foi nessa passagem que lhe acharam falhas). Fica em ideia o Bluetooth só
-  para descoberta e emparelhamento no Android, depois do S8 (revisto a
-  2026-12-02).
+  (e foi nessa passagem que lhe acharam falhas). O Bluetooth para *encontrar e
+  emparelhar* fica em «Ideias por implementar» («Perto de mim»).
 - **BitTorrent.** O seu valor é *muitos seeders para um ficheiro popular*; em
   casa a fonte é sempre uma. As partes úteis — blocos, retoma, integridade,
   ligações múltiplas — estão dentro do protocolo via Merkle BLAKE3, sem arrastar
@@ -278,6 +277,43 @@ cifra e blocos que o Linux.
 Não são sprints. São direções discutidas e consideradas fazíveis, guardadas
 para não se perderem — com as armadilhas já marcadas, para a ideia não voltar
 mais bonita do que é.
+
+### Perto de mim: encontrar e emparelhar por Bluetooth (proposto a 2026-12-02)
+
+Como a partilha rápida dos telemóveis (Quick Share, AirDrop): ver quem está ao
+pé, mesmo sem rede em comum, e enviar com um toque. O Bluetooth só **encontra e
+emparelha**; os bytes vão pelos caminhos que já existem: a rede local se houver,
+senão o relay, como um **link de uso único** (o do S9) entregue por Bluetooth em
+vez de por mensagem. Assim não se herda a passagem para Wi-Fi Direct, onde
+apareceram as falhas do Quick Share (CVE-2024-38271).
+
+O que se aproveita do Quick Share e do Samsung Quick Share:
+
+- **Visibilidade por níveis:** os aparelhos da família veem-se sempre; para os
+  outros, «visível para todos durante 10 minutos», que volta sozinho ao
+  anterior.
+- **Entre os próprios aparelhos não se pergunta:** na família, recebe-se sem
+  pergunta (já é assim no S7).
+- **QR para quem não pode usar Bluetooth:** o Quick Share envia para iPhone por QR
+  com o ficheiro cifrado na nuvem até 24 h. Aqui, o QR do S9 pelo relay.
+- **Link com prazo e limites** (o da Samsung dura 2 dias): já está no S9.
+- Não se aproveita: a ligação ao AirDrop (protocolo fechado da Apple) nem a
+  «partilha privada» da Samsung, que ela própria está a retirar.
+
+Por plataforma (a confirmar com ensaio, como tudo em «Limites por plataforma»):
+
+| | Anunciar | Procurar |
+|---|---|---|
+| Android | sim (permissões de Bluetooth do Android 12+) | sim |
+| Linux | sim, BlueZ (crate `bluer`) | sim |
+| macOS | sim em primeiro plano; em segundo plano o anúncio só é legível por aparelhos Apple | sim |
+| Windows | API de anúncio existe; dados próprios por confirmar | sim |
+| iPhone (app web) | **não**: o Safari não tem Web Bluetooth | **não**: usa o QR |
+
+Riscos: anúncios por Bluetooth deixam seguir um aparelho de perto (por isso
+identificadores que mudam e só no modo visível); emparelhar à distância de um
+quarto não prova quem é (mostra-se o número, como no S7). Depende do S9 (link de
+uso único) e da camada local do S7. Sprint por decidir.
 
 ### Relay como capacidade, não como dispositivo
 
@@ -604,10 +640,8 @@ Estado por identificador:
 - **Destino confirmado (abaixo):** exploits-2, enviar-4, descoberta-01, 02,
   UI-TAURI-5.
 - **S7:** exploits-1, 3; enviar-3; android-10; UI-TAURI-1.
-- **Adiados, por verificar:** receber-3, 4, 7, 8, 9, 10; enviar-2 (hoje ninguém
-  larga o envio a meio), 5, 7, 8, 10, 11; CORE-5, 7, 9, 10, 11, 12, 13;
-  android-4, 6, 7, 8, 9; infra-docs-02 a 16; descoberta-03, 05 a 11, 13, 14, 16;
-  UI-TAURI-6 a 17.
+- **Adiados:** revistos a 2026-12-02; o destino de cada um está em «S7 —
+  Pertença e administração», «Achados da auditoria: onde ficam».
 
 Para o S7: ofertas e cancelamentos sem autenticação; o aceite do destino não é
 conferido (um destino falso diz que já tem tudo); o identificador é a raiz do
@@ -740,11 +774,11 @@ Numeração nova. Os números S6.1 e S9 a S14 do trabalho descartado, e os do ra
 | S9 | Navegador: convidados por link/QR e iPhone | S7-R5 e S8 | S8 |
 | S10 | Dia-a-dia | S11 | S7 |
 | S11 | Clipboard | S10 | S7; relay no S8 |
-| S12 | Família: simplicidade e atualizações; app em inglês | S12 | S9 |
+| S12 | Família: simplicidade e atualizações | S12 | S9 |
 | S13 | Apoio à distância | S14 (K1, K2, K6) | S7, S8 |
 | S14 | Ecrã partilhado e voz | S13 | S7, S8 |
 | S15 | Extras opcionais | S14 (K3, K4, K5) | S8 |
-| S16 | Aspeto final: visual e animações | novo | todos os anteriores que se façam |
+| S16 | Aspeto final: visual e animações; app em português e inglês | novo | todos os anteriores que se façam |
 
 A correção de falhas do antigo S6.1 passou para a Fase A.
 
@@ -756,9 +790,11 @@ Abrange a janela, o terminal e a notificação do Android; o português continua
   quem envia mostra tal como chega, e passam a **código de erro**, antes de os
   vetores de compatibilidade ficarem fixos (primeira instalação a sério). Os
   textos juntam-se num só sítio, para os ecrãs novos nascerem traduzíveis.
-- **Depois do S7, antes do S12:** tradução e escolha entre português e inglês, que
-  por omissão segue a língua do aparelho. Momento exato por decidir; com o
-  catálogo feito, custa pouco.
+- **S16 (aspeto final):** tradução e escolha entre português e inglês, que por
+  omissão segue a língua do aparelho. Fica no fim porque é quando os ecrãs
+  existem todos e já não mudam: traduzir antes obrigava a traduzir duas vezes.
+  Até lá o catálogo do S7 mantém os ecrãs prontos a traduzir. Decidido a
+  2026-12-02.
 
 ### Limites por plataforma
 
@@ -1461,6 +1497,16 @@ guardam-se **para sempre** depois de vistas e nunca expiram com a lista. Só a
   legíveis, com controlo de erros; formato a fixar), confirma que ficou guardada
   pedindo parte dele, e apaga-a do aparelho. Nomeia e retira administradores.
   Usa-se só para recuperar.
+  - **Também em ficheiro, mas sempre cifrado** com uma palavra-passe (a app
+    sugere uma gerada, 5 a 6 palavras ao acaso, e recusa as fracas); nunca em
+    claro. Quem roubar o ficheiro pode tentar adivinhá-la com tempo e sem
+    limite, daí a exigência. A app recomenda guardá-lo numa pen fora do
+    computador e avisa contra pastas sincronizadas com a nuvem (não o consegue
+    impedir). Recuperar: abrir o ficheiro e escrever a palavra-passe, o mesmo
+    que escrever o código do papel.
+  - Esta palavra-passe não é a «da família» recusada abaixo: só protege o teu
+    ficheiro e só tu a sabes. Esquecê-la torna o ficheiro inútil, por isso o
+    papel continua recomendado como segunda cópia.
 - **Administradores, de 1 a 3.** Cada um assina com uma chave de administração
   própria, gerada no seu aparelho e separada da identidade do aparelho.
   Inscrevem e revogam membros. A app sugere, sem obrigar, um segundo
@@ -1470,10 +1516,9 @@ guardam-se **para sempre** depois de vistas e nunca expiram com a lista. Só a
 
 **Retirar um administrador:**
 
-- Por outro administrador: pedido assinado, com **espera de 48 a 72 h** (valor
-  exato fixado no código, com teste). Todos os administradores são avisados e o
-  visado pode cancelar. Trava um administrador desonesto e um aparelho de
-  administração roubado.
+- Por outro administrador: pedido assinado, com **espera de 48 h** (com teste).
+  Todos os administradores são avisados e o visado pode cancelar. Trava um
+  administrador desonesto e um aparelho de administração roubado.
 - Pela raiz: **na hora**, sem espera. É o caminho para um telemóvel roubado ou um
   computador avariado: num aparelho novo, com o código em papel, retira-se o
   administrador perdido e nomeia-se o aparelho novo.
@@ -1546,6 +1591,7 @@ convidado, e a app sugere ao administrador revogar a antiga.
   junção completa, nunca a meio (a junção aplica-se de uma vez).
 - Um administrador e a raiz perdem-se juntos: a família recria-se e os aparelhos
   voltam a emparelhar. Quem roubar o papel é raiz: guarda-se como um passaporte.
+  O ficheiro roubado só vale com a palavra-passe.
 - Relógio do aparelho muito errado: não afeta a validade (conta-se por duração);
   só o registo mostra horas erradas.
 
@@ -1572,11 +1618,53 @@ compatibilidade fixam-se nessa altura.
 - **S9:** convite à família por link ou código, e ficheiro por link para quem não
   tem a app.
 
-#### Ainda na sessão de detalhe
+#### Achados da auditoria: onde ficam (revisto a 2026-12-02)
 
-Rever os achados da auditoria adiados para o S7 (exploits-1, 3; enviar-3;
-android-10; UI-TAURI-1 e os não verificados) e o alerta do glib, antes de
-codificar.
+Conferidos contra o código da `main` (`a1247f0`). Os pormenores ficam no
+relatório, fora do repositório.
+
+- **Já resolvidos pela Fase A:** UI-TAURI-1 (cada cartão tem chave própria);
+  exploits-1 e 5 no essencial (cancelar exige a sessão da transferência). Falta
+  assinar o cancelamento, que é peça do S7.
+- **Resolvem-se com o desenho do S7:** exploits-3 (aceitação na receção);
+  receber-3 e 4 (a oferta pendente à espera da decisão tem de fechar bem, por
+  código); descoberta-9, UI-TAURI-12 e 15 (o «já vi este aparelho» passa a ser
+  a confiança local, registada só depois de aceite); enviar-3 (validar o
+  `Aceite`); enviar-11 (o e2e do terminal cobre as recusas por código);
+  android-10 (texto claro e cancelamento: o cancelamento assinado no S7, o TLS
+  no S8).
+- **Antes de os vetores ficarem fixos (fim do S7):** CORE-5 (validar a
+  identidade ao ler), CORE-7 (recusar chaves X25519 de ordem baixa), CORE-11
+  (`verify_strict`), CORE-9 (limites do manifesto no `core`), CORE-12 (vetores
+  com mais de um bloco), CORE-10 (apagar
+  segredos da memória; pesa mais agora, com a chave da raiz e as de
+  administração).
+- **Gravação em disco, junto com a nova confiança local:** descoberta-7 e 8 (o
+  ficheiro de conhecidos dá lugar ao da confiança, gravado como a identidade:
+  escrita atómica, com limite); receber-7 e 8.
+- **Arrumações pequenas, num ramo à parte no S7:** descoberta-3 e infra-docs-6
+  (a `rede/` ainda escreve no terminal); descoberta-16 (limitar o comprimento do
+  nome); enviar-8, descoberta-13 e infra-docs-5 (uma só constante de porta);
+  enviar-7 (barra do terminal); android-4 (tirar o FileProvider, que não se usa);
+  descoberta-11 (métricas `0600`); descoberta-14 (nome e pasta no macOS:
+  conferir se o enviar-9 já o cobriu).
+- **No fim do S7, com a integração contínua:** infra-docs-2 (formato,
+  `shellcheck`, auditoria de dependências), 3 (ações fixas por commit), 4 (versão
+  mínima do Rust), 16 (soma de verificação do Gradle); android-9 (lint por nível
+  de API).
+- **S10 (dia-a-dia):** UI-TAURI-6, 7, 8, 9, 10, 13, 14, 16, 17; enviar-2 (sobe de
+  gravidade quando houver fila e vários destinos), 5, 10; receber-9 e 10;
+  descoberta-10; android-6 (pedir notificações).
+- **S16:** UI-TAURI-11 (acessibilidade e língua).
+- **Dívida de validação:** android-8 (a ensaiar em Android anterior ao 16).
+- **Aceites:** android-7 (decisão do S6); CORE-13 (sem gerador aleatório, parar
+  é o certo); descoberta-5, 6 (IPv6 de ligação local e nome repetido, raros em
+  casa; revêem-se se aparecerem); infra-docs-7, 8, 10, 11, 15 (scripts de
+  ensaio: corrigem-se quando se lhes mexer). Já feitos: infra-docs-12, 13; o 14
+  e o 9 conferem-se ao tocar no PLANO e no Android.
+- **Alerta do glib** (Dependabot): só no Linux, via GTK 3 do Tauri, sem
+  correção enquanto o Tauri não passar ao GTK 4; o nosso código não usa a
+  parte afetada. Fica aberto e revê-se em cada sprint.
 
 #### Peças
 
@@ -1586,7 +1674,8 @@ codificar.
 - [ ] Lista: formato, assinaturas, junção, validade por duração, revogações
       permanentes; verificação no `core`/`rede`, também na rede local.
 - [ ] Cancelamento assinado.
-- [ ] Raiz em papel: gerar, confirmar, apagar, recuperar.
+- [ ] Raiz em papel: gerar, confirmar, apagar, recuperar; ficheiro cifrado com
+      palavra-passe (gerar, exportar, importar).
 - [ ] Administradores: nomear, retirar com espera, cancelar, último protegido.
 - [ ] Painel de administração na app (não no relay: um relay comprometido não
       pode inscrever ninguém) e registo de ações.
@@ -1728,7 +1817,7 @@ segurança de fotos.
 
 A interface funciona mas não é bonita. Redesenho visual e animações (respeitando
 «reduzir movimento») nos dois modos, em todas as plataformas, com revisão de
-acessibilidade. Fica para o fim, quando existirem os ecrãs todos; as mudanças são
+acessibilidade. Tradução para inglês e escolha da língua (ver «App em inglês»). Fica para o fim, quando existirem os ecrãs todos; as mudanças são
 sobretudo estéticas. Escolhe-se o visual em maquetes, na sessão de detalhe.
 
 ---
