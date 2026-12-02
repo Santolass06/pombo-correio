@@ -25,7 +25,7 @@ use pombo_correio_core::{
 };
 use pombo_correio_rede::{
     Evento, FonteCaminho, Metricas, Prazos, enviar, receber, sem_cancelamento,
-    protocolo::{Aceite, Oferta, VERSAO},
+    protocolo::{Aceite, Cancelamento, Lado, Oferta, VERSAO, assinar_cancelamento},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -199,11 +199,14 @@ impl Recetor {
     /// Faz só a oferta e devolve o caminho do `PUT` e os blocos já selados, para
     /// o teste o controlar à mão.
     async fn propor(&self, nome: &str, dados: &[u8]) -> (String, Vec<Vec<u8>>) {
-        let eu = Identity::generate("emissor");
+        self.propor_de(&Identity::generate("emissor"), nome, dados).await
+    }
+
+    async fn propor_de(&self, eu: &Identity, nome: &str, dados: &[u8]) -> (String, Vec<Vec<u8>>) {
         let manifesto = Manifest::from_bytes(nome, dados);
         let chave = TransferKey::generate();
         let selado = seal_manifest(&chave, &serde_json::to_vec(&manifesto).unwrap());
-        let resposta = self.oferecer(&oferta(&eu, &chave, &self.publica, selado)).await;
+        let resposta = self.oferecer(&oferta(eu, &chave, &self.publica, selado)).await;
         let aceite: Aceite = resposta.json().await.unwrap();
         let blocos = dados
             .chunks(BLOCO)
@@ -540,16 +543,39 @@ async fn oferta_sem_blocos_expira() {
     assert_eq!(&resposta, b"HTTP/1.1 400");
 }
 
+/// Manda um aviso de cancelamento; devolve o estado HTTP.
+async fn avisar(r: &Recetor, id: &str, sessao: &str, aviso: Option<&Cancelamento>) -> u16 {
+    let pedido = reqwest::Client::new().post(format!("http://127.0.0.1:{}/cancelar/{id}?sessao={sessao}", r.porta));
+    let pedido = match aviso {
+        Some(a) => pedido.json(a),
+        None => pedido,
+    };
+    pedido.send().await.unwrap().status().as_u16()
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn cancelar_uma_oferta_pendente_fecha_o_cartao() {
+async fn so_quem_enviou_cancela_a_oferta_e_assinando() {
     let r = Recetor::novo("pendente").await;
-    let (alvo, _) = r.propor("f.bin", &dados(100, 14)).await;
+    let emissor = Identity::generate("emissor");
+    let (alvo, _) = r.propor_de(&emissor, "f.bin", &dados(100, 14)).await;
     let id = alvo.split('/').next().unwrap();
-    reqwest::Client::new()
-        .post(format!("http://127.0.0.1:{}/cancelar/{id}", r.porta))
-        .send()
-        .await
-        .unwrap();
+    let sessao = alvo.split("sessao=").nth(1).unwrap();
+
+    // Sem assinatura, ou assinado por quem viu o identificador e a sessão.
+    assert_ne!(avisar(&r, id, sessao, None).await, 200);
+    let intruso = assinar_cancelamento(&Identity::generate("intruso"), Lado::Envio, id, sessao);
+    assert_eq!(avisar(&r, id, sessao, Some(&intruso)).await, 403);
+    // Um aviso de quem recebe não serve como se viesse de quem envia.
+    let ao_contrario = assinar_cancelamento(&emissor, Lado::Rececao, id, sessao);
+    assert_eq!(avisar(&r, id, sessao, Some(&ao_contrario)).await, 403);
+    // De quem enviou, mas para outra sessão: não há nada a parar.
+    let outra = assinar_cancelamento(&emissor, Lado::Envio, id, "00");
+    assert_eq!(avisar(&r, id, "00", Some(&outra)).await, 200);
+    sleep(Duration::from_millis(100)).await;
+    assert!(!r.eventos.lock().unwrap().iter().any(cancelado), "um aviso falso fechou a oferta");
+
+    let certo = assinar_cancelamento(&emissor, Lado::Envio, id, sessao);
+    assert_eq!(avisar(&r, id, sessao, Some(&certo)).await, 200);
     assert!(r.espera(cancelado, 5).await);
 }
 

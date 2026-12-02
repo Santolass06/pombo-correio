@@ -64,7 +64,10 @@ What is **not** protected yet:
   no member list yet, so a stolen device cannot be revoked other than by hand.
 - Transport is plain HTTP. Someone watching the network sees device names, public
   keys and the amount of data transferred.
-- Cancellation notices are not authenticated.
+- Cancellation notices are signed by the device that cancels and checked against
+  the other side of that transfer, so a third device cannot stop it. A version
+  from before signed notices is not understood: the other side only sees the
+  connection drop.
 - Each device's private key is stored in an unencrypted file (on Linux and macOS,
   readable only by its owner).
 

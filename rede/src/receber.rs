@@ -26,7 +26,8 @@ use crate::{
     Cancelaveis, Evento, Metricas, Ouvinte, Prazos,
     aceites::Entrada,
     metricas::{Fases, cronometrar},
-    registo::Lado,
+    protocolo::{Cancelamento, Lado, assinar_cancelamento},
+    registo::Avisado,
     protocolo::{Aceite, LIMITE_DA_OFERTA, Oferta, Recusa, Recusado, VERSAO},
     textos,
 };
@@ -653,7 +654,8 @@ async fn preparar(
     // Se já cá está tudo não há sessão: não vai chegar nenhum `PUT`.
     let sessao = if ja == total { String::new() } else { hex::encode(&oferta.assinatura[..16]) };
     let cancelar: crate::Cancelar = Default::default();
-    estado.cancelaveis.inscrever(Lado::Rececao, &id, &sessao, &cancelar);
+    // Quem envia é quem pode mandar parar: a identidade que assinou a oferta.
+    estado.cancelaveis.inscrever(Lado::Rececao, &id, &sessao, &oferta.de, &cancelar);
     reserva.sinal = Some(cancelar.clone());
 
     (estado.ouvinte)(Evento::Oferta {
@@ -707,21 +709,26 @@ struct Pedido {
 
 #[derive(serde::Deserialize)]
 struct Aviso {
-    /// Ausente: vale para tudo o que tenha o identificador.
-    sessao: Option<String>,
+    sessao: String,
 }
 
-/// Um dispositivo avisa que cancelou uma transferência. Aciona o sinal local
-/// correspondente — seja de um envio ou de uma receção — e o resto trata-se
-/// sozinho no ciclo respetivo. Uma oferta ainda sem blocos fecha-se logo.
+/// O outro lado de uma transferência avisa que a cancelou. Só vale assinado por
+/// ele, e para esta sessão: aciona o sinal local — de um envio ou de uma
+/// receção — e o resto trata-se sozinho no ciclo respetivo. Uma oferta ainda
+/// sem blocos fecha-se logo.
 async fn cancelar_endpoint(
     State(estado): State<Arc<Estado>>,
     Path(id): Path<String>,
     Query(Aviso { sessao }): Query<Aviso>,
-) -> StatusCode {
-    estado.cancelaveis.avisado(&id, sessao.as_deref());
-    fechar_pendente(&estado, &id, sessao.as_deref());
-    StatusCode::OK
+    Json(aviso): Json<Cancelamento>,
+) -> Result<StatusCode, Recusada> {
+    match estado.cancelaveis.avisado(&id, &sessao, &aviso) {
+        Avisado::Parou => fechar_pendente(&estado, &id, Some(&sessao)),
+        Avisado::NaoConfere => return Err(recusa(Recusa::AssinaturaInvalida)),
+        // Já acabou: não há nada a parar.
+        Avisado::Ninguem => {}
+    }
+    Ok(StatusCode::OK)
 }
 
 async fn blocos(
@@ -773,7 +780,8 @@ async fn receber(
             // Só se quem envia tiver servidor (porta anunciada na oferta).
             if proposta.porta_resposta != 0 {
                 let base = format!("http://{}", std::net::SocketAddr::new(ip_emissor, proposta.porta_resposta));
-                crate::avisar_cancelamento(&base, &id, &proposta.sessao).await;
+                let aviso = assinar_cancelamento(&estado.eu, Lado::Rececao, &id, &proposta.sessao);
+                crate::avisar_cancelamento(&base, &id, &proposta.sessao, &aviso).await;
             }
             (estado.ouvinte)(Evento::Cancelado { id });
             Err(recusa(Recusa::Cancelado))

@@ -23,7 +23,7 @@ use pombo_correio_core::{
 };
 use pombo_correio_rede::{
     Cancelaveis, Cancelar, Evento, Metricas, enviar, receber,
-    protocolo::{Aceite, Oferta, VERSAO},
+    protocolo::{Aceite, Lado, Oferta, VERSAO, assinar_cancelamento},
 };
 use tokio::{sync::Notify, task::JoinHandle, time::sleep};
 
@@ -109,12 +109,16 @@ impl App {
         Envio { sinal, eventos, tarefa }
     }
 
-    async fn avisar(&self, id: &str, sessao: &str) {
-        reqwest::Client::new()
+    /// Um aviso de cancelamento a esta app, assinado por `quem`, do `lado` dele.
+    async fn avisar(&self, quem: &Identity, lado: Lado, id: &str, sessao: &str) {
+        let estado = reqwest::Client::new()
             .post(format!("http://127.0.0.1:{}/cancelar/{id}?sessao={sessao}", self.porta))
+            .json(&assinar_cancelamento(quem, lado, id, sessao))
             .send()
             .await
-            .unwrap();
+            .unwrap()
+            .status();
+        assert!(estado.is_success(), "aviso recusado: {estado}");
     }
 }
 
@@ -141,8 +145,9 @@ async fn espera(eventos: &Mutex<Vec<Evento>>, quer: impl Fn(&Evento) -> bool) ->
 }
 
 /// Um destino que aceita a oferta e fica com o envio pendurado até ser largado.
-async fn destino_preso(sessao: &'static str) -> (u16, Arc<Notify>) {
-    let publica = Identity::generate("preso").public();
+async fn destino_preso(sessao: &'static str) -> (u16, Arc<Notify>, Identity) {
+    let eu = Identity::generate("preso");
+    let publica = eu.public();
     let largar = Arc::new(Notify::new());
     let gatilho = largar.clone();
     let id = hex::encode(Manifest::from_bytes("origem.bin", DADOS).root);
@@ -166,7 +171,7 @@ async fn destino_preso(sessao: &'static str) -> (u16, Arc<Notify>) {
     let escuta = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let porta = escuta.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(escuta, rotas).await });
-    (porta, largar)
+    (porta, largar, eu)
 }
 
 fn oferta_oferecida(e: &Evento) -> bool {
@@ -177,7 +182,7 @@ fn oferta_oferecida(e: &Evento) -> bool {
 async fn cancelar_num_destino_nao_para_o_envio_para_outro() {
     let a = App::nova("a-dois", false).await;
     let b = App::nova("b-dois", true).await;
-    let (porta_c, largar_c) = destino_preso("5e55c0").await;
+    let (porta_c, largar_c, _) = destino_preso("5e55c0").await;
 
     let para_c = a.enviar_para(porta_c);
     assert!(espera(&para_c.eventos, oferta_oferecida).await);
@@ -194,23 +199,35 @@ async fn cancelar_num_destino_nao_para_o_envio_para_outro() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn o_aviso_chega_ao_envio_certo() {
     let a = App::nova("a-aviso", false).await;
-    let (porta_b, _largar_b) = destino_preso("5e55b0").await;
-    let (porta_c, largar_c) = destino_preso("5e55c0").await;
+    let (porta_b, _largar_b, b) = destino_preso("5e55b0").await;
+    let (porta_c, largar_c, _) = destino_preso("5e55c0").await;
     let para_b = a.enviar_para(porta_b);
     assert!(espera(&para_b.eventos, oferta_oferecida).await);
     let para_c = a.enviar_para(porta_c);
     assert!(espera(&para_c.eventos, oferta_oferecida).await);
 
     let id = hex::encode(Manifest::from_bytes("origem.bin", DADOS).root);
-    a.avisar(&id, "5e55b0").await;
+    // Quem viu o identificador e a sessão no tráfego não para o envio.
+    let falso = reqwest::Client::new()
+        .post(format!("http://127.0.0.1:{}/cancelar/{id}?sessao=5e55b0", a.porta))
+        .json(&assinar_cancelamento(&Identity::generate("intruso"), Lado::Rececao, &id, "5e55b0"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(falso.status().as_u16(), 403);
+    sleep(Duration::from_millis(100)).await;
+    assert!(!para_b.sinal.load(Relaxed), "um aviso de um intruso parou o envio");
+
+    a.avisar(&b, Lado::Rececao, &id, "5e55b0").await;
     assert_eq!(para_b.acaba().await, enviar::Desfecho::Cancelado);
     assert!(!para_c.sinal.load(Relaxed));
     largar_c.notify_one();
     assert_eq!(para_c.acaba().await, enviar::Desfecho::Enviado);
 }
 
-/// Uma oferta feita à mão a `app`: devolve a resposta e os blocos selados.
-async fn oferecer(app: &App) -> (Aceite, Vec<u8>) {
+/// Uma oferta feita à mão a `app`: devolve a resposta, os blocos selados e quem
+/// a fez.
+async fn oferecer(app: &App) -> (Aceite, Vec<u8>, Identity) {
     let eu = Identity::generate("terceiro");
     let manifesto = Manifest::from_bytes("origem.bin", DADOS);
     let chave = TransferKey::generate();
@@ -232,7 +249,7 @@ async fn oferecer(app: &App) -> (Aceite, Vec<u8>) {
         .json()
         .await
         .unwrap();
-    (aceite, seal_chunk(&chave, 0, DADOS))
+    (aceite, seal_chunk(&chave, 0, DADOS), eu)
 }
 
 async fn mandar(app: &App, aceite: &Aceite, blocos: Vec<u8>) -> u16 {
@@ -253,8 +270,8 @@ async fn mandar(app: &App, aceite: &Aceite, blocos: Vec<u8>) -> u16 {
 async fn enviar_e_receber_o_mesmo_conteudo_cancelam_se_a_parte() {
     // Cancelar a receção não para o envio.
     let a = App::nova("a-botao", false).await;
-    let (porta_c, largar_c) = destino_preso("5e55c0").await;
-    let (aceite, blocos) = oferecer(&a).await;
+    let (porta_c, largar_c, _) = destino_preso("5e55c0").await;
+    let (aceite, blocos, _) = oferecer(&a).await;
     let para_c = a.enviar_para(porta_c);
     assert!(espera(&para_c.eventos, oferta_oferecida).await);
     a.registo.cancelar_rececao(&aceite.id);
@@ -265,11 +282,11 @@ async fn enviar_e_receber_o_mesmo_conteudo_cancelam_se_a_parte() {
 
     // Parar o envio não para a receção, e acabar o envio não a tira do registo.
     let b = App::nova("a-aviso2", false).await;
-    let (porta_c, _largar) = destino_preso("5e55c0").await;
-    let (aceite, blocos) = oferecer(&b).await;
+    let (porta_c, _largar, c) = destino_preso("5e55c0").await;
+    let (aceite, blocos, _) = oferecer(&b).await;
     let para_c = b.enviar_para(porta_c);
     assert!(espera(&para_c.eventos, oferta_oferecida).await);
-    b.avisar(&aceite.id, "5e55c0").await;
+    b.avisar(&c, Lado::Rececao, &aceite.id, "5e55c0").await;
     assert_eq!(para_c.acaba().await, enviar::Desfecho::Cancelado);
     assert_eq!(mandar(&b, &aceite, blocos).await, 200);
     assert!(espera(&b.eventos, |e| matches!(e, Evento::Recebido { .. })).await);
@@ -278,11 +295,11 @@ async fn enviar_e_receber_o_mesmo_conteudo_cancelam_se_a_parte() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn o_aviso_de_uma_oferta_substituida_nao_fecha_a_nova() {
     let a = App::nova("a-subst", false).await;
-    let (antiga, _) = oferecer(&a).await;
-    let (nova, blocos) = oferecer(&a).await;
+    let (antiga, _, quem_antiga) = oferecer(&a).await;
+    let (nova, blocos, _) = oferecer(&a).await;
     assert_ne!(antiga.sessao, nova.sessao);
 
-    a.avisar(&antiga.id, &antiga.sessao).await;
+    a.avisar(&quem_antiga, Lado::Envio, &antiga.id, &antiga.sessao).await;
     assert_eq!(mandar(&a, &nova, blocos).await, 200);
     assert!(espera(&a.eventos, |e| matches!(e, Evento::Recebido { .. })).await);
 }

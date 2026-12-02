@@ -123,3 +123,79 @@ mod sig {
             .map_err(|_| serde::de::Error::custom("assinatura não tem 64 bytes"))
     }
 }
+
+/// Os dois lados de uma transferência.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lado {
+    Envio,
+    Rececao,
+}
+
+impl Lado {
+    pub fn outro(self) -> Self {
+        match self {
+            Lado::Envio => Lado::Rececao,
+            Lado::Rececao => Lado::Envio,
+        }
+    }
+}
+
+/// O que quem cancela assina: o lado de onde vem o aviso, a transferência e a
+/// sessão. Com o lado, um aviso de um sentido não serve no outro.
+fn aviso_de_cancelamento(de: Lado, id: &str, sessao: &str) -> Vec<u8> {
+    let mut m = b"pombo-cancelar-v1\0".to_vec();
+    m.push(match de {
+        Lado::Envio => b'e',
+        Lado::Rececao => b'r',
+    });
+    m.extend_from_slice(id.as_bytes());
+    m.push(0);
+    m.extend_from_slice(sessao.as_bytes());
+    m
+}
+
+/// Assina o aviso de que `eu`, deste `lado`, cancela esta transferência.
+pub fn assinar_cancelamento(eu: &pombo_correio_core::identity::Identity, de: Lado, id: &str, sessao: &str) -> Cancelamento {
+    Cancelamento { assinatura: hex::encode(eu.sign(&aviso_de_cancelamento(de, id, sessao))) }
+}
+
+/// O corpo de `POST /cancelar/{id}?sessao=…`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Cancelamento {
+    /// Ed25519, em hexadecimal.
+    pub assinatura: String,
+}
+
+impl Cancelamento {
+    /// Se foi `par`, do lado `de`, quem assinou o cancelamento desta
+    /// transferência.
+    pub fn confere(&self, par: &PublicIdentity, de: Lado, id: &str, sessao: &str) -> bool {
+        let Ok(Ok(assinatura)) = hex::decode(&self.assinatura).map(<[u8; 64]>::try_from) else {
+            return false;
+        };
+        par.verify(&aviso_de_cancelamento(de, id, sessao), &assinatura).is_ok()
+    }
+}
+
+#[cfg(test)]
+mod testes_cancelamento {
+    use super::*;
+    use pombo_correio_core::identity::Identity;
+
+    #[test]
+    fn so_confere_quem_assinou_esta_transferencia_deste_lado() {
+        let (eu, outro) = (Identity::generate("emissor"), Identity::generate("outro"));
+        let aviso = assinar_cancelamento(&eu, Lado::Envio, "raiz", "5e55");
+        assert!(aviso.confere(&eu.public(), Lado::Envio, "raiz", "5e55"));
+        // Outro aparelho, outra transferência, outra sessão, o outro sentido.
+        assert!(!aviso.confere(&outro.public(), Lado::Envio, "raiz", "5e55"));
+        assert!(!aviso.confere(&eu.public(), Lado::Envio, "outra", "5e55"));
+        assert!(!aviso.confere(&eu.public(), Lado::Envio, "raiz", "5e56"));
+        assert!(!aviso.confere(&eu.public(), Lado::Rececao, "raiz", "5e55"));
+        // As fronteiras entre campos contam: «ab»+«c» não é «a»+«bc».
+        let junto = assinar_cancelamento(&eu, Lado::Envio, "ab", "c");
+        assert!(!junto.confere(&eu.public(), Lado::Envio, "a", "bc"));
+        // Lixo não rebenta.
+        assert!(!Cancelamento { assinatura: "zz".into() }.confere(&eu.public(), Lado::Envio, "raiz", "5e55"));
+    }
+}

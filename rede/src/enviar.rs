@@ -371,10 +371,12 @@ pub async fn enviar_fonte_com_prazos(
         let base = base.clone();
         let id = aceite.id.clone();
         let sessao = aceite.sessao.clone();
+        // Assinado já: a identidade não vai para dentro da tarefa.
+        let aviso = crate::protocolo::assinar_cancelamento(eu, crate::protocolo::Lado::Envio, &id, &sessao);
         tokio::spawn(async move {
             loop {
                 if cancelar.load(Relaxed) {
-                    crate::avisar_cancelamento(&base, &id, &sessao).await;
+                    crate::avisar_cancelamento(&base, &id, &sessao, &aviso).await;
                     return;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;

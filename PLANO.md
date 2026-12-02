@@ -1699,6 +1699,55 @@ convidado, e a app sugere ao administrador revogar a antiga.
 identidade» só é cumprida se o aparelho ainda correr a app verdadeira; num
 aparelho comprometido não há garantia. A proteção real é os outros recusarem.
 
+#### Cancelamento assinado (desenho, 2026-12-02, ramo `cancelamento-assinado`)
+
+*Hoje.* `POST /cancelar/{id}?sessao=…` para quem conhecer o identificador e a
+sessão; ambos passam em claro (nos URL e na assinatura da oferta, de onde a
+sessão sai). Sem sessão, vale para tudo o que tenha o identificador. Qualquer
+um na rede que veja o tráfego pode parar uma transferência alheia.
+
+*Agora.* O aviso leva no corpo uma assinatura Ed25519 de quem cancela, com a
+chave da sua identidade, sobre `"pombo-cancelar-v1\0" ‖ lado ‖ id ‖ 0 ‖ sessão`
+(`lado`: quem cancela, quem envia ou quem recebe). A sessão passa a ser
+obrigatória. Cada lado já sabe quem é o outro: quem recebe tem a identidade de
+quem envia (vem na oferta, assinada); quem envia tem a do destino (é para ela
+que cifrou). O registo dos canceláveis guarda essa identidade com cada
+transferência e confere o aviso contra ela, e só contra ela.
+
+*Caminho feliz.* Quem cancela para do seu lado, assina e avisa; o outro lado
+confere, para, e mostra «cancelado» (como hoje).
+
+*Falhas:*
+- aviso sem assinatura, estragado, ou assinado por outro aparelho (quem viu o
+  identificador e a sessão no tráfego): 403 `assinatura_invalida`, e nada para;
+- aviso repetido por quem o apanhou: só vale para essa mesma transferência, que
+  já parou — a sessão nasce da assinatura de cada oferta e não se repete;
+- aviso para uma transferência que já acabou, ou que não existe: 200 e nada
+  muda (como hoje);
+- aviso de uma versão anterior, sem assinatura: recusado; o outro lado só vê a
+  ligação cortada («caiu» em vez de «cancelado»). A reinstalação do fim do S7
+  acaba com essa mistura.
+
+*O que cada lado observa:* quem cancela, «cancelado» logo; o outro, «cancelado»
+se o aviso chegar e conferir, senão a ligação cortada, como numa falha de rede.
+
+*Pré-mortem:* se a ligação morrer a meio do aviso, quem cancelou já parou; o
+outro conclui «caiu» pelo corte do fluxo ou pelo prazo, como hoje. Assinar não
+muda isto: só tira a terceiros o poder de cancelar.
+
+*Fica de fora:* o aviso de quem recebe a um emissor que ainda não tem a
+transferência inscrita (corrida já conhecida, antes deste ramo); o TLS (S8).
+
+**Como ficou.** `protocolo::{Lado, Cancelamento, assinar_cancelamento}`; o
+registo dos canceláveis guarda o outro lado de cada transferência (quem recebe:
+a identidade da oferta; quem envia: a do `Evento::Destino`) e confere o aviso
+contra ela. O endpoint responde 403 a um aviso que não confere e 200 quando já
+não há nada a parar; a sessão é obrigatória. Testes: o aviso só confere para o
+mesmo aparelho, transferência, sessão e sentido; a oferta pendente não fecha
+sem assinatura, com a de um intruso, nem com a do sentido contrário; um envio
+não para com o aviso de um intruso; e os cancelamentos verdadeiros, nos dois
+sentidos, continuam a chegar como «cancelado». Verificado em loopback.
+
 #### Recusas por código e textos num só sítio
 
 As recusas de quem recebe passam a **código de erro** no fio (hoje são texto que
@@ -1782,8 +1831,8 @@ Conferidos contra o código da `main` (`a1247f0`). Os pormenores ficam no
 relatório, fora do repositório.
 
 - **Já resolvidos pela Fase A:** UI-TAURI-1 (cada cartão tem chave própria);
-  exploits-1 e 5 no essencial (cancelar exige a sessão da transferência). Falta
-  assinar o cancelamento, que é peça do S7.
+  exploits-1 e 5 (cancelar exige a sessão da transferência e, desde o ramo
+  `cancelamento-assinado`, a assinatura do outro lado).
 - **Resolvem-se com o desenho do S7:** exploits-3 (aceitação na receção);
   receber-3 e 4 (a oferta pendente à espera da decisão tem de fechar bem, por
   código); descoberta-9, UI-TAURI-12 e 15 (o «já vi este aparelho» passa a ser
@@ -1884,7 +1933,7 @@ relatório, fora do repositório.
 - [x] Recusas por código; catálogo de textos.
 - [x] Lista: formato, assinaturas, junção, validade por duração, revogações
       permanentes; verificação no `core`/`rede`, também na rede local.
-- [ ] Cancelamento assinado.
+- [x] Cancelamento assinado.
 - [ ] Raiz em papel: gerar, confirmar, apagar, recuperar; ficheiro cifrado com
       palavra-passe (gerar, exportar, importar).
 - [ ] Administradores: nomear, retirar com espera, cancelar, último protegido.

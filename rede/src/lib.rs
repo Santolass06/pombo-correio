@@ -189,8 +189,9 @@ pub const PORTA_PADRAO: u16 = 53318;
 /// exemplo) ou já tiver desligado, não há nada a fazer e não é erro.
 ///
 /// Leva a sessão, para o outro lado parar só esta transferência e não outra do
-/// mesmo conteúdo.
-pub(crate) async fn avisar_cancelamento(base: &str, id: &str, sessao: &str) {
+/// mesmo conteúdo, e a assinatura de quem cancela, sem a qual o outro lado não
+/// para.
+pub(crate) async fn avisar_cancelamento(base: &str, id: &str, sessao: &str, aviso: &protocolo::Cancelamento) {
     let cliente = reqwest::Client::new();
     let url = format!("{base}/cancelar/{id}?sessao={sessao}");
     // Tenta mais do que uma vez: o aviso tem de chegar antes de o outro lado
@@ -200,6 +201,7 @@ pub(crate) async fn avisar_cancelamento(base: &str, id: &str, sessao: &str) {
     for _ in 0..3 {
         if cliente
             .post(&url)
+            .json(aviso)
             .timeout(std::time::Duration::from_secs(2))
             .send()
             .await
