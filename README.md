@@ -125,8 +125,9 @@ software may block the program, which is not signed yet.
 
 ## Roadmap
 
-In the order set out in [PLANO.md](PLANO.md): device enrolment and revocation by
-an administrator, a self-hosted relay so it works away from home, sending by link
+In the order set out in [PLANO.md](PLANO.md): trust between devices (accepting
+each other locally, or a family managed by administrators who enrol and revoke
+devices), a self-hosted relay so it works away from home, sending by link
 or QR code to people without the app (iPhone included), remote help tools and,
 last, visual polish. None of this exists yet.
 

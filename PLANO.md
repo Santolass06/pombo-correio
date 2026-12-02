@@ -25,8 +25,9 @@ aceleração criptográfica por hardware.
 - Vários caminhos independentes, com degradação automática.
 - **Funcionar normalmente sem Tailscale**, na rede local e fora dela.
 - O esforço fica nos dispositivos que transferem, não nos servidores.
-- **Só entra quem o administrador inscrever**, e ele pode revogar um dispositivo
-  comprometido a partir de um painel.
+- **Dois modos de confiança:** na rede local, cada aparelho aceita quem quer,
+  sem administrador; numa família, administradores inscrevem e revogam à
+  distância, e um aparelho comprometido revogado deixa de ser aceite por todos.
 - **Convidados sem a app** enviam e recebem ficheiros por link ou QR, da forma
   mais privada possível para o dono.
 - Ferramentas de apoio à família: encontrar o telemóvel, comandos remotos, ver o
@@ -41,10 +42,10 @@ aceleração criptográfica por hardware.
 | Stack | Rust + Tauri v2 + interface web. Ver justificação abaixo. |
 | Exposição | Relay em servidor próprio, acessível pela internet (domínio e TLS). Tailscale só como ferramenta de administração. |
 | Plataformas | Uma funcionalidade só fecha em **todas** as plataformas-alvo, ou com a impossibilidade escrita para cada uma. |
-| Pertença | Inscrição e revogação pelo administrador. Sem aceitar ficheiros de quem não é membro. |
+| Pertença | Duas camadas (S7): aceitação local entre aparelhos, e família com inscrição e revogação por administradores. Sem receber de quem não foi aceite nem é membro. |
 | Trabalho descartado | As ideias aproveitam-se; o código refaz-se de raiz. |
 | Onde se implementa | Máquina local, com os aparelhos de teste ao alcance. O ambiente web só planeia e revê. |
-| Segredos | **Nenhum no repositório, que é público:** chave de administrador, chave de assinatura Android, chaves de notificações. |
+| Segredos | **Nenhum no repositório, que é público:** chaves de raiz e de administração, chave de assinatura Android, chaves de notificações. |
 
 ---
 
@@ -193,7 +194,8 @@ instruções AES, e aí o ChaCha20 ganha com folga. Daí XChaCha20-Poly1305.
   Separados de propósito — reutilizar a mesma chave para assinatura e acordo de
   chaves é possível mas frágil, e a conversão Ed25519→X25519 abre um flanco
   desnecessário quando gerar dois pares custa microssegundos.
-- Pertença assinada pelo administrador (ver «Pertença e administração»).
+- Pertença em duas camadas: aceitação local e lista assinada pelos
+  administradores (ver «S7 — Pertença e administração»).
 - Chave aleatória por transferência, embrulhada para a chave pública de cada
   destinatário. **O relay só vê texto cifrado.** Isto importa precisamente
   porque o relay está exposto à internet: comprometê-lo não expõe ficheiro
@@ -252,10 +254,13 @@ cifra e blocos que o Linux.
 
 ### O que ficou deliberadamente de fora
 
-- **Bluetooth.** O iOS não expõe transferência de ficheiros arbitrários a apps
-  de terceiros, e onde funciona dá ~1–2 Mbit/s. Manutenção em cinco plataformas
-  para cobrir "zero rede partilhada", que em casa não acontece. A LAN já cobre
-  "estamos os dois em casa".
+- **Bluetooth como transporte.** O iOS não expõe transferência de ficheiros
+  arbitrários a apps de terceiros nem tem Web Bluetooth, e onde funciona dá
+  ~1–2 Mbit/s. A LAN já cobre "estamos os dois em casa". A partilha rápida dos
+  telemóveis só usa Bluetooth para *descobrir* e passa os bytes por Wi-Fi Direct
+  (e foi nessa passagem que lhe acharam falhas). Fica em ideia o Bluetooth só
+  para descoberta e emparelhamento no Android, depois do S8 (revisto a
+  2026-12-02).
 - **BitTorrent.** O seu valor é *muitos seeders para um ficheiro popular*; em
   casa a fonte é sempre uma. As partes úteis — blocos, retoma, integridade,
   ligações múltiplas — estão dentro do protocolo via Merkle BLAKE3, sem arrastar
@@ -720,8 +725,8 @@ fica com o ficheiro.
   confirmação fica e o envio repete-se.
 - Reinstalar (a troca de chave de assinatura depois do S7) muda as identidades:
   cai no aviso de aparelho mudado.
-- Não protege quem confirme sem comparar, nem trava quem envia para nós: isso é
-  a lista de membros do S7, que substitui esta.
+- Não protege quem confirme sem comparar. Quem envia para nós trava-se com a
+  aceitação na receção; as duas juntas são a camada local do S7.
 
 ### Sprints seguintes
 
@@ -751,8 +756,9 @@ Abrange a janela, o terminal e a notificação do Android; o português continua
   quem envia mostra tal como chega, e passam a **código de erro**, antes de os
   vetores de compatibilidade ficarem fixos (primeira instalação a sério). Os
   textos juntam-se num só sítio, para os ecrãs novos nascerem traduzíveis.
-- **S12 ou mais tarde:** tradução e escolha da língua, que por omissão segue a do
-  aparelho.
+- **Depois do S7, antes do S12:** tradução e escolha entre português e inglês, que
+  por omissão segue a língua do aparelho. Momento exato por decidir; com o
+  catálogo feito, custa pouco.
 
 ### Limites por plataforma
 
@@ -778,9 +784,8 @@ trabalhar melhor em rede, mas não elimina todas as restrições em segundo plan
 2. **O relay corre num servidor próprio.** Um nó só: o R4 (dois nós) fica em
    aberto. Fica aceite que os convidados veem o IP desse servidor.
 3. **Comandos remotos:** detalham-se no S13.
-4. **Administrador no computador do dono do projeto.** Em aberto: onde fica a
-   cópia da chave. Um só administrador num só computador é o risco da tabela
-   «Riscos».
+4. **Administração:** resolvida no detalhe do S7 (2026-12-02): raiz em papel, de 1
+   a 3 administradores, retirada com espera.
 
 **Antes de cada sprint há uma sessão de detalhe.** As fases A a D
 estão aprovadas para avançar já.
@@ -1424,58 +1429,174 @@ Prioridade menor.
 
 ### S7 — Pertença e administração
 
-Proposta de desenho, a rever antes de codificar.
+Desenho decidido na sessão de detalhe de 2026-12-02. Substitui a proposta
+anterior (um só administrador com uma lista que manda em tudo).
 
 **Primeiro ponto.** «Destino confirmado» (em «Auditoria de 2026-12-01»): fecha o
-envio para um impostor antes de existir a lista de membros, que depois o substitui.
+envio para um impostor. Já não é provisório: é metade da camada local abaixo.
 
-**Quem.** *Administrador*: tem uma chave Ed25519 só para administrar, separada
-da identidade do aparelho. *Membros*: aparelhos inscritos. *Relay* (S8).
-*Convidados* (S9): não são membros.
+#### Duas camadas
 
-**Lista de membros.** `{versão, validade, [impressão, nome, permissões]}`,
-assinada pelo administrador. A versão só cresce.
+1. **Local, sem administrador (o padrão).** Como a partilha rápida dos
+   telemóveis: dois aparelhos confiam um no outro quando se aceitam, frente a
+   frente ou por telefone, comparando o número de segurança. Quem envia confirma
+   o destino («Destino confirmado»); quem recebe pergunta na primeira receção
+   «aceitar este aparelho?», com o número à vista. Funciona na rede local, sem
+   relay e sem família criada. No terminal, a receção de um desconhecido recusa
+   e mostra o número; aceita-se com `--aceitar "<número>"`.
+2. **Família, gerida.** Uma lista de membros assinada pelos administradores.
+   Quem está na lista é aceite por todos os membros sem aceitação local. É o que
+   permite gerir à distância e, com o relay (S8), usá-lo fora de casa.
 
-**Inscrição.** O aparelho novo mostra um QR ou código com a sua identidade; o
-administrador aprova, assina a versão seguinte e entrega-a ao aparelho, junto
-com a chave pública de administração, que o aparelho fixa nesse momento.
+**A revogação ganha sempre.** Uma revogação assinada por um administrador
+sobrepõe-se à aceitação local: um telemóvel roubado e revogado deixa de ser
+aceite também por quem o tinha aceitado à mão. As impressões revogadas
+guardam-se **para sempre** depois de vistas e nunca expiram com a lista. Só a
+**concessão** expira.
 
-**Verificação, também na rede local.** Cada lado só fala com quem está na lista:
-quem recebe verifica o remetente, e **quem envia verifica o destino** (hoje cifra
-para quem responder naquele endereço). Em cada contacto trocam a versão e adotam
-a mais recente com assinatura válida. O cancelamento passa a ser assinado.
+#### Papéis
 
-**Revogação.** Nova versão sem o aparelho.
+- **Raiz.** Uma chave Ed25519 que **só existe em papel**. Ao criar a família, a
+  app gera-a, mostra-a como código para imprimir ou escrever (32 bytes em grupos
+  legíveis, com controlo de erros; formato a fixar), confirma que ficou guardada
+  pedindo parte dele, e apaga-a do aparelho. Nomeia e retira administradores.
+  Usa-se só para recuperar.
+- **Administradores, de 1 a 3.** Cada um assina com uma chave de administração
+  própria, gerada no seu aparelho e separada da identidade do aparelho.
+  Inscrevem e revogam membros. A app sugere, sem obrigar, um segundo
+  administrador.
+- **Membros.** Aparelhos inscritos.
+- **Convidados** (S9): não são membros.
 
-*O que cada lado observa:* o administrador vê «revogado; N de M aparelhos já
-receberam»; os outros passam a recusar; o revogado recebe uma recusa clara.
+**Retirar um administrador:**
 
-*Pré-mortem:*
-- O revogado está offline: não interessa, quem o recusa são os outros.
-- Dois membros só na rede local ainda sem a lista nova: **continuam a aceitar o
-  revogado**. Mitiga-se com validade na lista, renovada pelo relay; ao expirar,
-  a lista conta como expirada. Prazo por decidir: curto protege mais, longo
-  tolera mais tempo sem renovação.
-- Até ao S8 não há relay: a renovação faz-se pela app do administrador, na rede
-  local.
-- **Por decidir, o que acontece ao expirar:** *fechar* (seguro, mas com o
-  administrador ausente a família fica sem app) ou *degradar* (só ficheiros entre
-  membros já vistos, sem comandos remotos nem ecrã).
-- Perder a chave de administração: ninguém consegue inscrever nem revogar.
-  Cópia cifrada e, de preferência, um segundo administrador.
+- Por outro administrador: pedido assinado, com **espera de 48 a 72 h** (valor
+  exato fixado no código, com teste). Todos os administradores são avisados e o
+  visado pode cancelar. Trava um administrador desonesto e um aparelho de
+  administração roubado.
+- Pela raiz: **na hora**, sem espera. É o caminho para um telemóvel roubado ou um
+  computador avariado: num aparelho novo, com o código em papel, retira-se o
+  administrador perdido e nomeia-se o aparelho novo.
+- **O último administrador nunca se retira** (o Tailscale passou a impedir o
+  mesmo depois de um cliente ficar com a rede congelada).
+- Não há palavra-passe da família: todos os administradores a saberiam (não
+  trava nenhum deles) e qualquer coisa derivada dela guardada no relay deixava
+  quem o comprometesse adivinhá-la com tempo e tornar-se administrador.
+
+#### A lista
+
+Conteúdo: identificador da família, chave pública da raiz, administradores
+(nomeados pela raiz), membros (impressão completa, nome, permissões),
+revogações, validade e o registo de ações (abaixo). Cada alteração é assinada
+por quem a faz.
+
+- **Junta-se, não se substitui.** Dois administradores podem alterar ao mesmo
+  tempo. Ficar com a versão mais alta perderia uma das alterações; por isso as
+  listas juntam-se: concessões somam-se, revogações somam-se e a revogação ganha
+  à concessão do mesmo aparelho. Juntar é comutativo e idempotente (teste com as
+  duas ordens).
+- **Validade escolhida pelos administradores, dentro da lista assinada:** 30, 90
+  (por omissão) ou 365 dias, ou «nunca». Nunca é definição de cada aparelho:
+  um aparelho roubado punha-se em «nunca». «Nunca» mostra o aviso de que a
+  revogação passa a depender de os outros aparelhos se ligarem.
+- **Conta-se a partir de quando o aparelho a recebeu**, não por datas. Assim nem
+  o relógio de quem assina nem uma hora errada no aparelho contam; só um salto
+  para trás contaria, e o aparelho guarda o maior instante que já viu e nunca
+  desconta (no Android há ainda o tempo desde o arranque).
+- **Renova-se sozinha:** cada contacto com um membro com a lista em dia (e, no S8,
+  com o relay) recomeça a contagem. Quem raramente abre a app não precisa de o fazer.
+- **Ao expirar:** os membros que só eram aceites pela lista deixam de o ser; a
+  aceitação local continua; as revogações continuam. Não há escolha entre fechar
+  e degradar: degrada-se por desenho.
+- **Registo de ações:** quem inscreveu, revogou, nomeou ou retirou quem, e quando
+  (pelo relógio de quem assina, só para mostrar). Visível a todos os
+  administradores; torna visível um administrador desonesto.
+
+#### Entrar na família
+
+No S7, em pessoa ou por telefone: o aparelho novo mostra um QR ou o número; o
+administrador confirma, assina a inscrição e entrega a lista, que o aparelho
+passa a seguir (fixa nesse momento a chave da raiz). O convite à distância por
+link ou código é do S9.
+
+**Reinstalar a app cria uma identidade nova.** O aparelho volta a ser
+convidado, e a app sugere ao administrador revogar a antiga.
+
+#### O que cada lado observa
+
+- **Quem envia** a um desconhecido não abre transferência nenhuma: vê o número
+  para comparar.
+- **Quem recebe** de um desconhecido vê «aceitar este aparelho?» com o número; de
+  um membro, recebe sem pergunta; de um revogado, recusa sempre.
+- **O revogado** recebe uma recusa por código («revogado»), que mostra como
+  texto na sua língua.
+- **O administrador** vê «revogado; N de M aparelhos já sabem».
+- **Quem entra** vê o pedido, o número e um botão; os textos destes ecrãs escrevem-se
+  antes do código.
+- **Lista prestes a expirar:** aviso aos administradores 30 dias antes.
+
+#### Pré-mortem
+
+- O revogado está desligado: não interessa, quem o recusa são os outros.
+- Dois membros só na rede local, sem a lista nova: aceitam o revogado até a
+  revogação lhes chegar por qualquer membro que a tenha. A validade limita a
+  concessão; a aceitação local feita antes da revogação também cai quando ela
+  chega.
+- A ligação cai a meio da troca de listas: cada lado fica com a sua ou com a
+  junção completa, nunca a meio (a junção aplica-se de uma vez).
+- Um administrador e a raiz perdem-se juntos: a família recria-se e os aparelhos
+  voltam a emparelhar. Quem roubar o papel é raiz: guarda-se como um passaporte.
+- Relógio do aparelho muito errado: não afeta a validade (conta-se por duração);
+  só o registo mostra horas erradas.
 
 **O que a revogação não faz.** Não apaga ficheiros já recebidos. A ordem «apaga a
 identidade» só é cumprida se o aparelho ainda correr a app verdadeira; num
 aparelho comprometido não há garantia. A proteção real é os outros recusarem.
 
-**Peças:** lista e verificação no `core`/`rede` · painel de administração (na app
-do administrador, não no relay: um relay comprometido não deve poder inscrever
-ninguém) · inscrição por QR/código · revogação · cópia da chave.
+#### Recusas por código e textos num só sítio
+
+As recusas de quem recebe passam a **código de erro** no fio (hoje são texto que
+quem envia mostra tal como chega), antes de os vetores de compatibilidade
+ficarem fixos. Os textos da app e do terminal juntam-se num catálogo, para os
+ecrãs novos nascerem traduzíveis (ver «App em inglês»).
+
+#### Transição
+
+Os aparelhos em uso real ficam como estão até ao fim do S7; depois há **uma
+única** reinstalação (identidades novas, assinatura nova) e os vetores de
+compatibilidade fixam-se nessa altura.
+
+#### Fica para depois
+
+- **S8:** a lista distribuída e renovada pelo relay; o relay só serve membros.
+- **S9:** convite à família por link ou código, e ficheiro por link para quem não
+  tem a app.
+
+#### Ainda na sessão de detalhe
+
+Rever os achados da auditoria adiados para o S7 (exploits-1, 3; enviar-3;
+android-10; UI-TAURI-1 e os não verificados) e o alerta do glib, antes de
+codificar.
+
+#### Peças
+
+- [ ] Destino confirmado (desenho em «Auditoria de 2026-12-01»).
+- [ ] Aceitação na receção, na app e no terminal.
+- [ ] Recusas por código; catálogo de textos.
+- [ ] Lista: formato, assinaturas, junção, validade por duração, revogações
+      permanentes; verificação no `core`/`rede`, também na rede local.
+- [ ] Cancelamento assinado.
+- [ ] Raiz em papel: gerar, confirmar, apagar, recuperar.
+- [ ] Administradores: nomear, retirar com espera, cancelar, último protegido.
+- [ ] Painel de administração na app (não no relay: um relay comprometido não
+      pode inscrever ninguém) e registo de ações.
+- [ ] Inscrição por QR ou número; troca de listas em cada contacto.
 
 ### S8 — Relay: funcionar sem Tailscale
 
 O relay entrega quando o destino está desligado ou noutra rede, distribui a
-lista de membros e serve de sinalização aos sprints S13 e S14. Num ramo próprio,
+lista de membros (cada contacto renova-a, ver S7) e serve de sinalização aos
+sprints S13 e S14. Num ramo próprio,
 com o `main` sempre verde. Só membros depositam e levantam.
 
 **Condições para dispensar o Tailscale:** domínio (ou DDNS), certificado TLS,
@@ -1551,12 +1672,18 @@ provada.
 - [ ] **Receber de um convidado:** um link teu com a tua chave pública; o browser
       cifra para ti antes de enviar.
 - [ ] QR para os dois sentidos.
+- [ ] **Convite à família à distância** por link ou código curto (estilo
+      TeamViewer): uso único, dura **no máximo 3 h**, e quem convida confirma o
+      número do aparelho que entra antes de assinar. Um código curto nunca é
+      chave de cifra (forçava-se offline); só serve através de um PAKE (CPace),
+      com um palpite por tentativa e limite de tentativas no relay.
 - [ ] App web no iPhone: instalação, notificações, envio pela app Ficheiros
       (contorna a conversão HEIC→JPEG).
 
 **Privacidade:** a chave vai depois do `#`, que o browser não envia ao servidor.
-Só pelo relay, nunca pela rede local; uso único, prazo, limite de tamanho e de
-débito; PIN opcional enviado por outro canal. **Limites:** o relay vê tamanhos,
+Só pelo relay, nunca pela rede local; só membros criam links (o Firefox Send
+fechou em 2020 por abuso de envios sem autenticação); uso único, prazo, limite de
+descargas, de tamanho e de débito; PIN opcional enviado por outro canal. **Limites:** o relay vê tamanhos,
 horas e IPs; o convidado vê o domínio e o IP do servidor; quem controlar o
 servidor pode servir código adulterado à página. O canal por onde envias o link
 (mensagens) vê a chave, daí o PIN.
@@ -1630,6 +1757,7 @@ sobretudo estéticas. Escolhe-se o visual em maquetes, na sessão de detalhe.
 | Tauri no Android é mais recente que no desktop | S6 isolado, com plugins já validados. Falha cedo e visivelmente. |
 | Upload de casa é o gargalo com ambos os lados remotos | Aceite por agora. WebRTC se doer. |
 | iOS pode despejar o armazenamento da PWA | Nada de estado crítico só no iOS; identidade recuperável por reemparelhamento. |
-| Perder a chave de administração | Cópia cifrada e segundo administrador (S7). |
-| Um aparelho revogado ainda é aceite na rede local por quem não recebeu a lista nova | Validade na lista; renovação pela app do administrador e depois pelo relay (S7, S8). |
+| Perder os aparelhos de administração | Raiz em papel nomeia um novo; segundo administrador sugerido (S7). Perder também o papel obriga a recriar a família. |
+| Roubo do papel da raiz | Quem o tiver é raiz: guarda-se como um passaporte (S7). |
+| Um aparelho revogado ainda é aceite na rede local por quem não recebeu a revogação | A revogação passa em cada contacto entre membros e ganha à aceitação local; a validade limita as concessões (S7); o relay distribui (S8). |
 | O IP de casa fica visível aos convidados se o relay correr em casa | Decisão em aberto: casa ou servidor alugado (S8, S9). |
