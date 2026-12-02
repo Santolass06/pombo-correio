@@ -58,13 +58,21 @@ pub(crate) fn gravar_inteiro(caminho: &Path, bytes: &[u8]) -> std::io::Result<()
 }
 
 /// Lê um registo. Em falta, ilegível, ligação simbólica ou maior do que
-/// [`LIMITE`]: `None`, que quem chama trata como vazio.
+/// [`LIMITE`]: `None`, que quem chama trata como vazio. Em Unix, um registo de
+/// uma versão antiga, legível por todos, fica só para o dono (como a
+/// identidade ao carregar).
 pub(crate) fn ler(caminho: &Path) -> Option<Vec<u8>> {
     if ligacao(caminho) {
         return None;
     }
+    let ficheiro = std::fs::File::open(caminho).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = ficheiro.set_permissions(std::fs::Permissions::from_mode(0o600));
+    }
     let mut bytes = Vec::new();
-    std::fs::File::open(caminho).ok()?.take(LIMITE + 1).read_to_end(&mut bytes).ok()?;
+    ficheiro.take(LIMITE + 1).read_to_end(&mut bytes).ok()?;
     (bytes.len() as u64 <= LIMITE).then_some(bytes)
 }
 
@@ -132,6 +140,19 @@ mod tests {
         let mut registo = Registo::new();
         assert!(acrescentar(Some(&f), &mut registo, "a".into(), "A".into()).is_err());
         assert!(registo.is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn um_registo_antigo_legivel_por_todos_fica_so_para_o_dono() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = pasta("antigo");
+        let f = d.join("r.json");
+        std::fs::write(&f, b"{}").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(ler(&f).unwrap(), b"{}");
+        assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
         let _ = std::fs::remove_dir_all(&d);
     }
 

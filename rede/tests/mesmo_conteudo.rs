@@ -177,7 +177,7 @@ fn oferta_oferecida(e: &Evento) -> bool {
 async fn cancelar_num_destino_nao_para_o_envio_para_outro() {
     let a = App::nova("a-dois", false).await;
     let b = App::nova("b-dois", true).await;
-    let (porta_c, largar_c) = destino_preso("sessao-c").await;
+    let (porta_c, largar_c) = destino_preso("5e55c0").await;
 
     let para_c = a.enviar_para(porta_c);
     assert!(espera(&para_c.eventos, oferta_oferecida).await);
@@ -194,15 +194,15 @@ async fn cancelar_num_destino_nao_para_o_envio_para_outro() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn o_aviso_chega_ao_envio_certo() {
     let a = App::nova("a-aviso", false).await;
-    let (porta_b, _largar_b) = destino_preso("sessao-b").await;
-    let (porta_c, largar_c) = destino_preso("sessao-c").await;
+    let (porta_b, _largar_b) = destino_preso("5e55b0").await;
+    let (porta_c, largar_c) = destino_preso("5e55c0").await;
     let para_b = a.enviar_para(porta_b);
     assert!(espera(&para_b.eventos, oferta_oferecida).await);
     let para_c = a.enviar_para(porta_c);
     assert!(espera(&para_c.eventos, oferta_oferecida).await);
 
     let id = hex::encode(Manifest::from_bytes("origem.bin", DADOS).root);
-    a.avisar(&id, "sessao-b").await;
+    a.avisar(&id, "5e55b0").await;
     assert_eq!(para_b.acaba().await, enviar::Desfecho::Cancelado);
     assert!(!para_c.sinal.load(Relaxed));
     largar_c.notify_one();
@@ -253,7 +253,7 @@ async fn mandar(app: &App, aceite: &Aceite, blocos: Vec<u8>) -> u16 {
 async fn enviar_e_receber_o_mesmo_conteudo_cancelam_se_a_parte() {
     // Cancelar a receção não para o envio.
     let a = App::nova("a-botao", false).await;
-    let (porta_c, largar_c) = destino_preso("sessao-c").await;
+    let (porta_c, largar_c) = destino_preso("5e55c0").await;
     let (aceite, blocos) = oferecer(&a).await;
     let para_c = a.enviar_para(porta_c);
     assert!(espera(&para_c.eventos, oferta_oferecida).await);
@@ -265,11 +265,11 @@ async fn enviar_e_receber_o_mesmo_conteudo_cancelam_se_a_parte() {
 
     // Parar o envio não para a receção, e acabar o envio não a tira do registo.
     let b = App::nova("a-aviso2", false).await;
-    let (porta_c, _largar) = destino_preso("sessao-c").await;
+    let (porta_c, _largar) = destino_preso("5e55c0").await;
     let (aceite, blocos) = oferecer(&b).await;
     let para_c = b.enviar_para(porta_c);
     assert!(espera(&para_c.eventos, oferta_oferecida).await);
-    b.avisar(&aceite.id, "sessao-c").await;
+    b.avisar(&aceite.id, "5e55c0").await;
     assert_eq!(para_c.acaba().await, enviar::Desfecho::Cancelado);
     assert_eq!(mandar(&b, &aceite, blocos).await, 200);
     assert!(espera(&b.eventos, |e| matches!(e, Evento::Recebido { .. })).await);

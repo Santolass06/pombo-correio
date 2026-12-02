@@ -46,6 +46,10 @@ struct Estado {
     pedidos: Pedidos,
 }
 
+/// Mais pedidos de aceitação à espera do que isto, e os seguintes ignoram-se até
+/// a pessoa decidir alguns: um aparelho estranho na rede não enche a janela.
+const MAXIMO_DE_PEDIDOS: usize = 32;
+
 /// Pela impressão digital em hexadecimal: um pedido por aparelho, por muito que
 /// ele insista. Guarda-se o aviso dado à janela, para o repetir se ela
 /// recarregar.
@@ -94,13 +98,13 @@ impl Motivo<'_> {
         match self {
             Motivo::Confirmar(p) => ParaInterface::PorConfirmar {
                 chave: chave.into(),
-                nome: p.quem.label.clone(),
+                nome: mostravel(&p.quem.label),
                 numero_seguranca: p.quem.safety_number(),
                 mudou: p.mudou,
             },
             Motivo::Aceitacao(p) => ParaInterface::AEsperaDeAceitacao {
                 chave: chave.into(),
-                nome: p.destino.label.clone(),
+                nome: mostravel(&p.destino.label),
                 meu_numero: eu.safety_number(),
             },
         }
@@ -364,8 +368,12 @@ async fn enviar_ficheiro(
 /// recarregar) perderam-se.
 #[tauri::command]
 fn pendencias(estado: tauri::State<'_, Estado>) -> Vec<ParaInterface> {
-    let mut todas: Vec<ParaInterface> = estado.esperas.lock().unwrap().avisos().collect();
-    todas.extend(estado.pedidos.lock().unwrap().values().map(|(_, aviso)| aviso.clone()));
+    todas_as_pendencias(&estado.esperas.lock().unwrap(), &estado.pedidos)
+}
+
+fn todas_as_pendencias(esperas: &Esperas, pedidos: &Pedidos) -> Vec<ParaInterface> {
+    let mut todas: Vec<ParaInterface> = esperas.avisos().collect();
+    todas.extend(pedidos.lock().unwrap().values().map(|(_, aviso)| aviso.clone()));
     todas
 }
 
@@ -387,10 +395,18 @@ fn retomar_envio(app: tauri::AppHandle, chave: String, numero: Option<String>) -
 /// tem de repetir.
 #[tauri::command]
 fn aceitar_aparelho(estado: tauri::State<'_, Estado>, impressao: String) -> Result<(), String> {
-    let Some((quem, _)) = estado.pedidos.lock().unwrap().remove(&impressao) else {
+    aceitar_pedido(&estado.pedidos, &estado.aceites, &impressao)
+}
+
+/// O pedido só sai depois de a aceitação ficar gravada: se a gravação falhar,
+/// continua à espera, e a janela pode voltar a tentar.
+fn aceitar_pedido(pedidos: &Pedidos, aceites: &Aceites, impressao: &str) -> Result<(), String> {
+    let Some((quem, _)) = pedidos.lock().unwrap().get(impressao).cloned() else {
         return Err("este pedido já não está à espera".into());
     };
-    estado.aceites.aceitar(&quem).map_err(|e| format!("{e:#}"))
+    aceites.aceitar(&quem).map_err(|e| format!("{e:#}"))?;
+    pedidos.lock().unwrap().remove(impressao);
+    Ok(())
 }
 
 /// Não aceita, por agora. Se o aparelho voltar a tentar, volta a perguntar.
@@ -616,20 +632,39 @@ fn cancelar(estado: tauri::State<'_, Estado>, chave: String) {
 
 /// Os acontecimentos do servidor de receção, prontos para a janela. O estado
 /// fica guardado antes de seguir, para quem perguntar depois.
-fn do_recetor(guardado: &EstadoDaRececao, pedidos: &Pedidos, e: Evento) -> ParaInterface {
+/// O aviso a dar à janela; `None` se o acontecimento não merece um.
+fn do_recetor(guardado: &EstadoDaRececao, pedidos: &Pedidos, e: Evento) -> Option<ParaInterface> {
     match e {
         Evento::AEscutar { porta, anunciado } => {
-            anotar(guardado, Rececao::AEscuta { porta, anunciado })
+            Some(anotar(guardado, Rececao::AEscuta { porta, anunciado }))
         }
         Evento::PorAceitar { ref de, .. } => {
             let impressao = pombo_correio_rede::aceites::impressao(de);
+            let mut pedidos = pedidos.lock().unwrap();
+            if pedidos.len() >= MAXIMO_DE_PEDIDOS && !pedidos.contains_key(&impressao) {
+                return None;
+            }
             let quem = de.clone();
             let aviso = para_interface(e, None);
-            pedidos.lock().unwrap().insert(impressao, (quem, aviso.clone()));
-            aviso
+            pedidos.insert(impressao, (quem, aviso.clone()));
+            Some(aviso)
         }
-        e => para_interface(e, None),
+        e => Some(para_interface(e, None)),
     }
+}
+
+/// Maior nome (de aparelho ou de ficheiro) que se mostra.
+const MAIOR_NOME: usize = 120;
+
+/// Um nome vindo da rede, pronto a mostrar: sem caracteres de controlo nem
+/// marcas de direção (que o fariam parecer outro, como no terminal) e com
+/// limite, para um nome enorme não arrastar a janela.
+fn mostravel(nome: &str) -> String {
+    let limpo = pombo_correio_rede::legivel(nome);
+    if limpo.chars().count() <= MAIOR_NOME {
+        return limpo;
+    }
+    limpo.chars().take(MAIOR_NOME - 1).chain(std::iter::once('…')).collect()
 }
 
 /// Os acontecimentos, na forma que a interface consome.
@@ -744,23 +779,23 @@ fn para_interface(e: Evento, envio: Option<&str>) -> ParaInterface {
             id,
             envio: envio.is_some(),
             numero_seguranca: de.safety_number(),
-            de: de.label,
-            ficheiro,
+            de: mostravel(&de.label),
+            ficheiro: mostravel(&ficheiro),
             tamanho,
-            nome_anterior,
+            nome_anterior: nome_anterior.as_deref().map(mostravel),
             retoma,
             total,
         },
         Evento::PorAceitar { de, ficheiro, tamanho } => ParaInterface::Pedido {
             impressao: pombo_correio_rede::aceites::impressao(&de),
             numero_seguranca: de.safety_number(),
-            nome: de.label,
-            ficheiro,
+            nome: mostravel(&de.label),
+            ficheiro: mostravel(&ficheiro),
             tamanho,
         },
         Evento::Destino { quem } => ParaInterface::Destino {
             numero_seguranca: quem.safety_number(),
-            nome: quem.label,
+            nome: mostravel(&quem.label),
         },
         Evento::Progresso { id, feitos, total, bytes, bytes_por_seg } => ParaInterface::Progresso {
             chave: chave(&id),
@@ -825,7 +860,9 @@ pub fn run() {
             // Perder um acontecimento não pode derrubar uma transferência: se a
             // janela já fechou, não há para onde o enviar, e isso é normal.
             let ouvinte: pombo_correio_rede::Ouvinte = Arc::new(move |e| {
-                let _ = janela.emit(CANAL, do_recetor(&guardado, &anotados, e));
+                if let Some(aviso) = do_recetor(&guardado, &anotados, e) {
+                    let _ = janela.emit(CANAL, aviso);
+                }
             });
             let (guardado, janela) = (rececao.clone(), app.handle().clone());
             let recetor = copiar(&eu);
@@ -1021,7 +1058,7 @@ mod testes {
         let pedidos: Pedidos = Default::default();
         let quem = Identity::generate("Telemóvel").public();
         let pedido = || Evento::PorAceitar { de: quem.clone(), ficheiro: "f.jpg".into(), tamanho: 5 };
-        let aviso = do_recetor(&Default::default(), &pedidos, pedido());
+        let aviso = do_recetor(&Default::default(), &pedidos, pedido()).unwrap();
         drop(do_recetor(&Default::default(), &pedidos, pedido()));
         assert_eq!(pedidos.lock().unwrap().len(), 1);
         let impressao = pombo_correio_rede::aceites::impressao(&quem);
@@ -1030,6 +1067,79 @@ mod testes {
         // O aviso guardado é o que se deu, para o repetir se a janela recarregar.
         assert_eq!(serde_json::to_value(&repetir).unwrap(), serde_json::to_value(&aviso).unwrap());
         assert_eq!(serde_json::to_value(aviso).unwrap()["impressao"], impressao.as_str());
+    }
+
+    fn pedido_de(quem: &PublicIdentity) -> Evento {
+        Evento::PorAceitar { de: quem.clone(), ficheiro: "f.jpg".into(), tamanho: 5 }
+    }
+
+    #[test]
+    fn os_pedidos_tem_teto_e_quem_ja_esta_continua() {
+        let pedidos: Pedidos = Default::default();
+        let primeiro = Identity::generate("0").public();
+        assert!(do_recetor(&Default::default(), &pedidos, pedido_de(&primeiro)).is_some());
+        for i in 1..MAXIMO_DE_PEDIDOS {
+            let quem = Identity::generate(i.to_string()).public();
+            assert!(do_recetor(&Default::default(), &pedidos, pedido_de(&quem)).is_some());
+        }
+        let mais_um = Identity::generate("a mais").public();
+        assert!(do_recetor(&Default::default(), &pedidos, pedido_de(&mais_um)).is_none());
+        assert_eq!(pedidos.lock().unwrap().len(), MAXIMO_DE_PEDIDOS);
+        // Quem já pediu volta a aparecer (a janela pode ter recarregado).
+        assert!(do_recetor(&Default::default(), &pedidos, pedido_de(&primeiro)).is_some());
+    }
+
+    #[test]
+    fn se_a_aceitacao_nao_gravar_o_pedido_continua_a_espera() {
+        let dir = std::env::temp_dir().join(format!("pombo-aceitar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // Uma pasta no lugar do ficheiro: a gravação falha.
+        let caminho = dir.join("aceites.json");
+        std::fs::create_dir_all(caminho.join("dentro")).unwrap();
+        let pedidos: Pedidos = Default::default();
+        let quem = Identity::generate("Telemóvel").public();
+        drop(do_recetor(&Default::default(), &pedidos, pedido_de(&quem)));
+        let impressao = pombo_correio_rede::aceites::impressao(&quem);
+
+        assert!(aceitar_pedido(&pedidos, &Aceites::carregar(caminho), &impressao).is_err());
+        assert!(pedidos.lock().unwrap().contains_key(&impressao));
+
+        let aceites = Aceites::em_memoria();
+        aceitar_pedido(&pedidos, &aceites, &impressao).unwrap();
+        assert!(pedidos.lock().unwrap().is_empty());
+        assert!(matches!(aceites.entrada(&quem).unwrap(), pombo_correio_rede::aceites::Entrada::Aceite { .. }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn as_pendencias_juntam_envios_a_espera_e_pedidos() {
+        let eu = Identity::generate("Portátil").public();
+        let mut esperas = Esperas::default();
+        let tablet = Identity::generate("Tablet").public();
+        let motivo = PorConfirmar { quem: tablet, mudou: false };
+        drop(esperas.guardar(&Motivo::Confirmar(&motivo), &eu, ficheiros(&["a"]), endereco()));
+        let pedidos: Pedidos = Default::default();
+        drop(do_recetor(&Default::default(), &pedidos, pedido_de(&Identity::generate("PC").public())));
+        let tipos: Vec<_> = todas_as_pendencias(&esperas, &pedidos)
+            .iter()
+            .map(|a| serde_json::to_value(a).unwrap()["tipo"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(tipos, ["por_confirmar", "pedido"]);
+    }
+
+    #[test]
+    fn os_nomes_da_rede_mostram_se_limpos_e_com_limite() {
+        // Uma marca de direção faria «exe.png» parecer «gnp.exe».
+        assert_eq!(mostravel("foto\u{202e}gnp.exe"), "foto?gnp.exe");
+        assert_eq!(mostravel("a\nb"), "a?b");
+        let longo = mostravel(&"x".repeat(10_000));
+        assert_eq!(longo.chars().count(), MAIOR_NOME);
+        assert!(longo.ends_with('…'));
+        // O que chega ao cartão de aceitação já vem limpo.
+        let mut quem = Identity::generate("x").public();
+        quem.label = "PC\u{1b}[2J".into();
+        let aviso = do_recetor(&Default::default(), &Default::default(), pedido_de(&quem)).unwrap();
+        assert_eq!(serde_json::to_value(aviso).unwrap()["nome"], "PC?[2J");
     }
 
     #[test]

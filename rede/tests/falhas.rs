@@ -640,7 +640,7 @@ async fn porta_fechada_explica_se_em_portugues() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cancelar_com_o_destino_encravado_nao_fica_a_espera_do_prazo() {
-    let addr = destino_que_encrava().await;
+    let addr = destino_que_encrava(64 * BLOCO).await;
     let origem = Path::new(env!("CARGO_TARGET_TMPDIR")).join("falhas-encravado.bin");
     std::fs::write(&origem, vec![1u8; 64 * BLOCO]).unwrap();
     let cancelar = sem_cancelamento();
@@ -711,16 +711,17 @@ async fn destino_mudo_nao_prende_quem_envia() {
     assert!(acabou, "quem envia ficou preso");
 }
 
-/// Um destino que aceita a oferta e depois ignora os blocos.
-async fn destino_que_encrava() -> std::net::SocketAddr {
+/// Um destino que aceita a oferta e depois ignora os blocos. Aceita com a raiz
+/// certa — a de um ficheiro de `tamanho` bytes a 1, o que os testes enviam —,
+/// senão quem envia recusa o `Aceite` antes de mandar o que quer que seja.
+async fn destino_que_encrava(tamanho: usize) -> std::net::SocketAddr {
     let publica = Identity::generate("encravado").public();
+    let id = hex::encode(Manifest::from_bytes("f", &vec![1u8; tamanho]).root);
     let app = Router::new()
         .route("/identidade", get(move || async move { Json(publica) }))
         .route(
             "/transferencia",
-            post(|| async {
-                Json(Aceite { versao: VERSAO, id: "x".into(), tenho: 0, sessao: "s".into() })
-            })
+            post(move || async move { Json(Aceite { versao: VERSAO, id, tenho: 0, sessao: "ab".into() }) })
             .layer(DefaultBodyLimit::disable()),
         )
         .route(
@@ -741,7 +742,7 @@ async fn destino_que_para_de_ler_ou_de_responder_acaba_em_falhou() {
     // Pequeno: sai tudo e a resposta não vem. Grande: encrava a meio.
     for (nome, tamanho) in [("sem-resposta", 100), ("sem-ler", 64 * BLOCO)] {
         let inicio = std::time::Instant::now();
-        let (acabou, vistos) = envio_curto(nome, destino_que_encrava().await, tamanho).await;
+        let (acabou, vistos) = envio_curto(nome, destino_que_encrava(tamanho).await, tamanho).await;
         assert!(acabou, "{nome}: quem envia ficou preso");
         // Quem envia aguenta o dobro do prazo de quem recebe (aqui 500 ms), para
         // a explicação do outro lado chegar primeiro.

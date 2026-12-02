@@ -49,9 +49,65 @@ fn ler_recusa(corpo: &str) -> (Option<Recusa>, String) {
     }
 }
 
+/// A proposta foi recusada por o destino ainda não aceitar este aparelho: pelo
+/// código, ou pelo 401 sem código de uma app de antes dos códigos.
+fn e_por_aceitar(estado: u16, codigo: Option<Recusa>) -> bool {
+    codigo == Some(Recusa::PorAceitar) || (codigo.is_none() && estado == 401)
+}
+
+/// Um `Aceite` tem de bater certo com o que se ofereceu: a mesma raiz, não
+/// mais blocos do que o ficheiro tem, e uma sessão que possa ir num URL. Senão
+/// é um destino que mente ou uma resposta forjada, e dizer «enviado» seria
+/// falso. Fica de fora o «já tenho tudo» legítimo, que só um recibo assinado
+/// distingue de uma mentira (enviar-3).
+fn conferir_aceite(aceite: &Aceite, manifesto: &Manifest) -> Result<()> {
+    if aceite.versao != VERSAO {
+        bail!(textos::para_quem_envia(Recusa::VersaoDiferente));
+    }
+    let sessao_boa = aceite.sessao.len() <= 64 && aceite.sessao.chars().all(|c| c.is_ascii_hexdigit());
+    if aceite.id != hex::encode(manifesto.root) || aceite.tenho > manifesto.expected_chunks() || !sessao_boa {
+        bail!(textos::ACEITE_INVALIDO);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod testes_recusa {
     use super::*;
+
+    #[test]
+    fn um_401_sem_codigo_e_por_aceitar_como_nas_apps_antigas() {
+        // Com o código novo, com o texto da versão anterior, sem corpo nenhum.
+        assert!(e_por_aceitar(401, Some(Recusa::PorAceitar)));
+        assert!(e_por_aceitar(401, ler_recusa("o destino ainda não aceitou este aparelho").0));
+        assert!(e_por_aceitar(401, ler_recusa("").0));
+        // Outro código manda, mesmo com 401; e outro estado sem código não é.
+        assert!(!e_por_aceitar(401, Some(Recusa::Revogado)));
+        assert!(!e_por_aceitar(403, None));
+    }
+
+    #[test]
+    fn um_aceite_que_nao_bate_com_a_oferta_e_recusado() {
+        let manifesto = Manifest::from_reader("f", std::io::Cursor::new(vec![1u8; 3 << 20])).unwrap();
+        let bom = Aceite {
+            versao: VERSAO,
+            id: hex::encode(manifesto.root),
+            tenho: 1,
+            sessao: "ab".repeat(16),
+        };
+        conferir_aceite(&bom, &manifesto).unwrap();
+        // «Já tenho tudo» passa (sem recibo, não se distingue de uma mentira).
+        let total = manifesto.expected_chunks();
+        conferir_aceite(&Aceite { tenho: total, sessao: String::new(), ..bom.clone() }, &manifesto).unwrap();
+        for mau in [
+            Aceite { tenho: total + 1, ..bom.clone() },
+            Aceite { id: "nao-e-a-raiz".into(), ..bom.clone() },
+            Aceite { sessao: "../../x".into(), ..bom.clone() },
+            Aceite { versao: VERSAO + 1, ..bom.clone() },
+        ] {
+            assert!(conferir_aceite(&mau, &manifesto).is_err(), "passou: {mau:?}");
+        }
+    }
 
     #[test]
     fn mostra_o_texto_do_codigo_e_aguenta_apps_antigas_e_novas() {
@@ -260,15 +316,15 @@ pub async fn enviar_fonte_com_prazos(
         .map_err(|e| anyhow::anyhow!(amigavel(&e)))?;
 
     if !resposta.status().is_success() {
-        return match recusa_de(resposta).await {
-            (Some(Recusa::PorAceitar), _) => Err(PorAceitar { destino: deles }.into()),
-            (_, texto) => bail!("{texto}"),
-        };
+        let estado = resposta.status().as_u16();
+        let (codigo, texto) = recusa_de(resposta).await;
+        if e_por_aceitar(estado, codigo) {
+            return Err(PorAceitar { destino: deles }.into());
+        }
+        bail!("{texto}");
     }
     let aceite: Aceite = resposta.json().await?;
-    if aceite.versao != VERSAO {
-        bail!(textos::para_quem_envia(Recusa::VersaoDiferente));
-    }
+    conferir_aceite(&aceite, &manifesto)?;
 
     let total = manifesto.expected_chunks();
     // Abre-se a fonte de novo (handle fresco) e envolve-se no I/O assíncrono.

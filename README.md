@@ -20,9 +20,10 @@ tool speak European Portuguese.
 - Cancels from either side, keeping what has already arrived.
 - Does not duplicate a file that is already there; a different file with the same
   name is saved as `name (1)`.
-- Nothing moves between two devices until each has compared the other's safety
-  number: the sender confirms the destination, and the receiver accepts the
-  sender the first time it tries.
+- No file contents move between two devices until each has compared the other's
+  safety number: the sender confirms the destination, and the receiver accepts
+  the sender the first time it tries. Before that acceptance, the receiver does
+  see the name and size of the file being offered, so it knows what is asked.
 - Comes as a **graphical app** and a **command-line tool** (`pombo`), sharing the
   same transfer logic.
 

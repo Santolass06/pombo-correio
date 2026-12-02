@@ -1707,10 +1707,11 @@ ficarem fixos. Os textos da app e do terminal juntam-se num catálogo, para os
 ecrãs novos nascerem traduzíveis (ver «App em inglês»).
 
 **Como ficou (2026-12-02, ramo `recusas-por-codigo`).**
-- Uma recusa é `{"codigo": "...", "detalhe": "..."}`. O código é o `enum`
-  `protocolo::Recusa` (16 códigos, nomes no fio presos por teste); o `detalhe`
-  é só para registos. O estado HTTP continua a acompanhar o código, para quem
-  não leia o corpo.
+- Uma recusa é `{"codigo": "..."}`, o `enum` `protocolo::Recusa` (nomes no fio
+  presos por teste). O pormenor da falha não viaja (podia levar caminhos
+  locais): fica nas métricas de quem recusa. O estado HTTP continua a
+  acompanhar o código, para quem não leia o corpo, e também está preso por
+  teste: o 401 é o «por aceitar» de uma app de antes dos códigos.
 - `rede/src/textos.rs` tem os textos de cada código para quem recebe e para quem
   envia (as frases diferem: «não consegui gravar» / «o destino não conseguiu
   gravar»), e as falhas de ligação de quem envia. As falhas a meio da receção
@@ -1739,6 +1740,30 @@ Corrigido:
   identidade primeiro.
 - A espera da ponte ganhou testes (`Esperas`).
 
+**Revisão de `recusas-por-codigo` (2026-12-02), corrigida no ramo
+`lista-assinada`.** Um agente reviu `ea66059`; sem bloqueador de segurança.
+Corrigido:
+- Um 401 sem código (texto da versão anterior, ou corpo vazio) volta a ser
+  «por aceitar», com o código de saída 4 e o cartão de espera.
+- O `Aceite` confere a raiz, que não diz ter mais blocos do que o ficheiro e
+  que a sessão pode ir num URL; senão não se envia nada e não se diz
+  «enviado». O «já tenho tudo» legítimo continua sem prova (enviar-3, acima).
+- O `detalhe` das recusas deixou de viajar (levava caminhos locais); fica nas
+  métricas de quem recusa, e a falha de gravar uma aceitação dá um evento local.
+- Aceitar um aparelho na janela só tira o pedido depois de gravado.
+- Os nomes que chegam da rede vão para a janela limpos e com limite.
+- No máximo 32 pedidos de aceitação à espera na janela.
+- Um registo antigo legível por todos fica `0600` ao ler.
+- README e COMO_CORRER deixaram de prometer demais (o nome e o tamanho da
+  oferta veem-se antes de aceitar; o aviso de mudança só com o mesmo nome).
+- Testes: estado HTTP de cada código, 401 antigo, `Aceite` inválido, e na ponte
+  o teto, a aceitação que não grava, as pendências e os nomes.
+
+Ficou por fazer: o trabalho de abrir e validar a oferta de um aparelho por
+aceitar acontece antes da recusa (é preciso para mostrar o ficheiro no
+cartão); o teto na janela limita a memória, não esse trabalho. Junta-se à
+limitação por endereço, nas arrumações.
+
 #### Transição
 
 Os aparelhos em uso real ficam como estão até ao fim do S7; depois há **uma
@@ -1763,7 +1788,8 @@ relatório, fora do repositório.
   receber-3 e 4 (a oferta pendente à espera da decisão tem de fechar bem, por
   código); descoberta-9, UI-TAURI-12 e 15 (o «já vi este aparelho» passa a ser
   a confiança local, registada só depois de aceite); enviar-3 (validar o
-  `Aceite`); enviar-11 (o e2e do terminal cobre as recusas por código);
+  `Aceite`: a raiz, o número de blocos e a sessão já se conferem; falta o
+  recibo assinado que distinga «já tenho tudo» de uma mentira); enviar-11 (o e2e do terminal cobre as recusas por código);
   android-10 (texto claro e cancelamento: o cancelamento assinado no S7, o TLS
   no S8).
 - **Antes de os vetores ficarem fixos (fim do S7):** CORE-5 (validar a

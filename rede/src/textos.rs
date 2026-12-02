@@ -67,6 +67,8 @@ impl std::error::Error for Recusa {}
 pub const SEM_LIGACAO: &str = "não consegui ligar-me ao destino — está aberto e na mesma rede?";
 pub const DEMOROU: &str = "o destino demorou demasiado a responder";
 pub const LIGACAO_TERMINOU: &str = "a ligação ao destino terminou — podes tentar enviar de novo";
+pub const ACEITE_INVALIDO: &str =
+    "o destino respondeu com uma aceitação que não confere com o ficheiro — não se enviou nada";
 pub const PAROU: &str = "o destino deixou de responder — podes tentar enviar de novo";
 
 #[cfg(test)]

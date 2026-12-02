@@ -216,4 +216,6 @@ older version is no longer used.
 
 Deleting `identidade` creates a new device as far as the others are concerned, and
 the safety number changes: it has to be accepted again before it can send, and
-whoever sends to it is told that it changed and has to confirm again.
+whoever sends to it has to confirm it again. The sender is warned that it
+*changed* only if it kept the same name; under a new name it looks like any new
+device.

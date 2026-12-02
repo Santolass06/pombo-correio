@@ -40,7 +40,7 @@ pub struct Oferta {
 }
 
 /// Resposta a uma oferta.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Aceite {
     #[serde(default)]
     pub versao: u32,
@@ -100,13 +100,12 @@ pub enum Recusa {
     Desconhecido,
 }
 
-/// O corpo de uma resposta de recusa.
+/// O corpo de uma resposta de recusa: só o código. O pormenor fica em quem
+/// recusa (pode ter caminhos e erros locais); um campo a mais, de uma versão
+/// antiga ou nova, ignora-se.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Recusado {
     pub codigo: Recusa,
-    /// Para registos, nunca para mostrar: não vem traduzido.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub detalhe: String,
 }
 
 /// O `serde` não trata arrays de 64 por omissão; passa por Vec na fronteira.

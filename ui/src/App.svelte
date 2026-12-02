@@ -200,13 +200,15 @@
     }
   }
 
+  // O cartão só sai depois de a decisão ficar feita: se a aceitação não gravar,
+  // fica à vista para se tentar outra vez.
   async function responder(impressao: string, aceita: boolean) {
-    pedidos = pedidos.filter((x) => x.impressao !== impressao);
     try {
       if (aceita) {
         await aceitarAparelho(impressao);
         aviso = textos.pedido.aceite;
       } else await recusarAparelho(impressao);
+      pedidos = pedidos.filter((x) => x.impressao !== impressao);
     } catch (erro) {
       aviso = String(erro);
     }

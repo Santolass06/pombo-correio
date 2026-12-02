@@ -39,7 +39,9 @@ pub type Porteiro = Arc<dyn Fn(&PublicIdentity) -> Result<Entrada> + Send + Sync
 /// corresponde. O estado serve só quem não lê o corpo (uma app antiga).
 type Recusada = (StatusCode, Json<Recusado>);
 
-fn recusa(codigo: Recusa, detalhe: impl Into<String>) -> Recusada {
+/// Só o código viaja: o pormenor de uma falha pode ter caminhos e erros deste
+/// aparelho, que não são da conta de quem envia.
+fn recusa(codigo: Recusa) -> Recusada {
     let estado = match codigo {
         Recusa::VersaoDiferente => StatusCode::UPGRADE_REQUIRED,
         Recusa::AssinaturaInvalida | Recusa::NaoEParaMim | Recusa::Revogado => StatusCode::FORBIDDEN,
@@ -57,7 +59,7 @@ fn recusa(codigo: Recusa, detalhe: impl Into<String>) -> Recusada {
         | Recusa::Calou
         | Recusa::Desconhecido => StatusCode::BAD_REQUEST,
     };
-    (estado, Json(Recusado { codigo, detalhe: detalhe.into() }))
+    (estado, Json(Recusado { codigo }))
 }
 
 /// O código de uma falha de receção, posto por `context` ou `bail!`; sem
@@ -135,12 +137,12 @@ impl Reserva {
         let mut mapa = estado.em_curso.lock().unwrap();
         match mapa.get(id) {
             Some(Fase::AVerificar | Fase::AReceber) => {
-                return Err(recusa(Recusa::Ocupado, ""));
+                return Err(recusa(Recusa::Ocupado));
             }
             // Cada oferta guarda o manifesto em memória, e qualquer um na rede
             // pode fazê-las.
             None if mapa.len() >= MAXIMO_EM_CURSO => {
-                return Err(recusa(Recusa::Cheio, ""));
+                return Err(recusa(Recusa::Cheio));
             }
             _ => {}
         }
@@ -156,7 +158,7 @@ impl Reserva {
         id: &str,
         sessao: &str,
     ) -> Result<(Self, Box<Proposta>), Recusada> {
-        let ocupado = || recusa(Recusa::Ocupado, "");
+        let ocupado = || recusa(Recusa::Ocupado);
         let mut mapa = estado.em_curso.lock().unwrap();
         match mapa.remove(id) {
             Some(Fase::Pendente(p)) if p.sessao == sessao => {
@@ -173,7 +175,7 @@ impl Reserva {
                 mapa.insert(id.to_string(), outra);
                 Err(ocupado())
             }
-            None => Err(recusa(Recusa::Desconhecida, "")),
+            None => Err(recusa(Recusa::Desconhecida)),
         }
     }
 
@@ -550,7 +552,7 @@ async fn propor(
     Json(oferta): Json<Oferta>,
 ) -> Result<Json<Aceite>, Recusada> {
     if oferta.versao != VERSAO {
-        return Err(recusa(Recusa::VersaoDiferente, format!("versão {}", oferta.versao)));
+        return Err(recusa(Recusa::VersaoDiferente));
     }
 
     // Autenticar antes de abrir seja o que for: a assinatura prova que o
@@ -558,22 +560,22 @@ async fn propor(
     oferta
         .de
         .verify(&oferta.manifesto_selado, &oferta.assinatura)
-        .map_err(|_| recusa(Recusa::AssinaturaInvalida, ""))?;
+        .map_err(|_| recusa(Recusa::AssinaturaInvalida))?;
 
     let chave = oferta
         .envelope
         .open(&estado.eu)
-        .map_err(|_| recusa(Recusa::NaoEParaMim, ""))?;
+        .map_err(|_| recusa(Recusa::NaoEParaMim))?;
 
     let bruto = open_manifest(&chave, &oferta.manifesto_selado)
-        .map_err(|_| recusa(Recusa::ManifestoInvalido, "não abre"))?;
+        .map_err(|_| recusa(Recusa::ManifestoInvalido))?;
     let manifesto: Manifest = serde_json::from_slice(&bruto)
-        .map_err(|_| recusa(Recusa::ManifestoInvalido, "ilegível"))?;
+        .map_err(|_| recusa(Recusa::ManifestoInvalido))?;
 
     // Validar antes de alocar o que quer que seja com base nele.
     manifesto
         .validate()
-        .map_err(|e| recusa(Recusa::ManifestoInvalido, e.to_string()))?;
+        .map_err(|_| recusa(Recusa::ManifestoInvalido))?;
 
     // Antes de reservar ou ler o que quer que seja: de um aparelho por aceitar
     // não fica nada à espera, só o pedido na janela.
@@ -585,11 +587,16 @@ async fn propor(
                 ficheiro: manifesto.name.clone(),
                 tamanho: manifesto.size,
             });
-            return Err(recusa(Recusa::PorAceitar, ""));
+            return Err(recusa(Recusa::PorAceitar));
         }
         // Sem pergunta nem cartão: a família já decidiu.
-        Ok(Entrada::Revogado) => return Err(recusa(Recusa::Revogado, "")),
-        Err(e) => return Err(recusa(Recusa::Interno, format!("{e:#}"))),
+        Ok(Entrada::Revogado) => return Err(recusa(Recusa::Revogado)),
+        Err(e) => {
+            // Por exemplo, não conseguiu gravar a aceitação: quem envia só
+            // sabe que falhou deste lado; o pormenor fica aqui.
+            (estado.ouvinte)(Evento::Falhou { id: hex::encode(manifesto.root), erro: format!("{e:#}") });
+            return Err(recusa(Recusa::Interno));
+        }
     };
 
     let id = hex::encode(manifesto.root);
@@ -599,7 +606,7 @@ async fn propor(
     // desistir entretanto, a reserva só se larga quando o trabalho acabar.
     tokio::spawn(preparar(reserva, oferta, manifesto, chave, nome_anterior))
         .await
-        .map_err(|e| recusa(Recusa::Interno, e.to_string()))?
+        .map_err(|_| recusa(Recusa::Interno))?
         .map(Json)
 }
 
@@ -625,7 +632,8 @@ async fn preparar(
     .map_err(std::io::Error::other)
     .and_then(|r| r)
     .map_err(|e| {
-        recusa(Recusa::Interno, format!("não consegui verificar o que já tinha chegado: {e}"))
+        estado.metricas.registar("rececao_falhou", serde_json::json!({ "id": id, "erro": format!("não consegui verificar o que já tinha chegado: {e}") }));
+        recusa(Recusa::Interno)
     })?;
     let Parcial { bons: ja, marca, lido, lembrar } = achado;
     {
@@ -669,9 +677,10 @@ async fn preparar(
                 Ok(Aceite { versao: VERSAO, id, tenho: ja, sessao })
             }
             Err(e) => {
+                estado.metricas.registar("rececao_falhou", serde_json::json!({ "id": id, "erro": e.to_string() }));
                 let erro = textos::para_quem_recebe(Recusa::NaoGravou).to_string();
                 (estado.ouvinte)(Evento::Falhou { id, erro });
-                Err(recusa(Recusa::NaoGravou, e.to_string()))
+                Err(recusa(Recusa::NaoGravou))
             }
         };
     }
@@ -727,7 +736,7 @@ async fn blocos(
     // receção tem de chegar na mesma ao seu fim e dizê-lo.
     tokio::spawn(receber(reserva, proposta, de, quem_envia.ip(), corpo))
         .await
-        .map_err(|e| recusa(Recusa::Interno, e.to_string()))?
+        .map_err(|_| recusa(Recusa::Interno))?
 }
 
 /// Como acabou uma receção que não falhou.
@@ -767,13 +776,13 @@ async fn receber(
                 crate::avisar_cancelamento(&base, &id, &proposta.sessao).await;
             }
             (estado.ouvinte)(Evento::Cancelado { id });
-            Err(recusa(Recusa::Cancelado, ""))
+            Err(recusa(Recusa::Cancelado))
         }
         Err(e) => {
             estado.metricas.registar("rececao_falhou", serde_json::json!({ "id": id, "erro": format!("{e:#}") }));
             let codigo = codigo_de(&e);
             (estado.ouvinte)(Evento::Falhou { id, erro: textos::para_quem_recebe(codigo).into() });
-            Err(recusa(codigo, format!("{e:#}")))
+            Err(recusa(codigo))
         }
     }
 }
@@ -1018,6 +1027,36 @@ pub async fn servir_com_prazos(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// O estado HTTP é o que uma app de antes dos códigos lê (o 401 é o «por
+    /// aceitar» dela): não pode mudar. E o corpo leva só o código.
+    #[test]
+    fn cada_codigo_tem_o_seu_estado_e_o_corpo_so_leva_o_codigo() {
+        let tabela = [
+            (Recusa::VersaoDiferente, 426),
+            (Recusa::AssinaturaInvalida, 403),
+            (Recusa::NaoEParaMim, 403),
+            (Recusa::Revogado, 403),
+            (Recusa::PorAceitar, 401),
+            (Recusa::Ocupado, 423),
+            (Recusa::Cheio, 503),
+            (Recusa::Cancelado, 409),
+            (Recusa::NaoGravou, 500),
+            (Recusa::Interno, 500),
+            (Recusa::ManifestoInvalido, 400),
+            (Recusa::Desconhecida, 400),
+            (Recusa::Mudou, 400),
+            (Recusa::NaoConfere, 400),
+            (Recusa::ForaDeOrdem, 400),
+            (Recusa::Caiu, 400),
+            (Recusa::Calou, 400),
+        ];
+        for (codigo, estado) in tabela {
+            let (s, Json(corpo)) = recusa(codigo);
+            assert_eq!(s.as_u16(), estado, "{codigo:?}");
+            assert_eq!(serde_json::to_value(&corpo).unwrap(), serde_json::json!({ "codigo": codigo }));
+        }
+    }
 
     #[test]
     fn o_codigo_sobrevive_a_contexto_por_cima_e_por_baixo() {
