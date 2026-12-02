@@ -53,8 +53,10 @@ What is **not** protected yet:
 
 - **The destination is only as safe as the comparison.** The first time you send
   to a device, nothing leaves until you confirm that its safety number matches
-  the one it shows; a device that changes keys is flagged and asked again. If
-  you confirm without comparing, a device posing as another one gets the file.
+  the one it shows. A device with a new key is always asked again, and flagged
+  as changed when it keeps the name of one already confirmed (a new key under a
+  new name looks like any new device). If you confirm without comparing, a
+  device posing as another one gets the file.
 - **Acceptance is only as safe as the comparison.** A device that has not been
   accepted is refused and the receiver is asked; if they accept without
   comparing the number, a device posing as another one can send files. There is

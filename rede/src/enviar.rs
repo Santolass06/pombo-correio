@@ -209,11 +209,6 @@ pub async fn enviar_fonte_com_prazos(
     // exige, por isso não é preciso tratá-lo à parte.
     let base = format!("http://{destino}");
 
-    let nome = fonte.nome();
-
-    let aberto = fonte.abrir().context("não consegui abrir o ficheiro a enviar")?;
-    let manifesto = Manifest::from_reader(&nome, aberto)?;
-
     // Sem prazo total: um ficheiro grande demora o que demorar. Os prazos são
     // por fase.
     let cliente = reqwest::Client::builder()
@@ -236,6 +231,12 @@ pub async fn enviar_fonte_com_prazos(
     // que o pedido da identidade.
     porteiro(&deles)?;
     ouvinte(Evento::Destino { quem: deles.clone() });
+
+    // Só agora se lê o ficheiro inteiro para o manifesto, que não depende do
+    // destino: num ficheiro grande, ler antes atrasava o pedido de confirmação.
+    let nome = fonte.nome();
+    let aberto = fonte.abrir().context("não consegui abrir o ficheiro a enviar")?;
+    let manifesto = Manifest::from_reader(&nome, aberto)?;
 
     let chave = TransferKey::generate();
     let manifesto_selado = seal_manifest(&chave, &serde_json::to_vec(&manifesto)?);

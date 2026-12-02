@@ -1,18 +1,52 @@
-//! Escritas em disco que não podem ficar a meio.
+//! Os registos de confiança em disco (`destinos.json`, `aceites.json`): gravados
+//! como a identidade — de uma só vez, só para o dono, sem seguir ligações
+//! simbólicas — e lidos com limite.
 
-use std::{io::Write, path::Path};
+use std::{
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
+
+/// Maior registo que se lê. Um aparelho por linha de umas cem letras dá para
+/// milhares de aparelhos; um ficheiro maior é lixo ou um ataque, e lê-se como
+/// vazio (volta a perguntar, nunca deixa passar).
+pub(crate) const LIMITE: u64 = 1 << 20;
+
+fn ao_lado(caminho: &Path) -> PathBuf {
+    let mut novo = caminho.as_os_str().to_owned();
+    novo.push(".novo");
+    novo.into()
+}
+
+fn ligacao(caminho: &Path) -> bool {
+    std::fs::symlink_metadata(caminho).is_ok_and(|m| m.is_symlink())
+}
 
 /// Grava `bytes` em `caminho` de uma só vez: escreve ao lado, sincroniza e
-/// troca. Uma escrita interrompida deixa o ficheiro antigo intacto, em vez de um
-/// registo cortado que, ao ler, se perdia inteiro.
+/// troca. Uma escrita interrompida deixa o ficheiro antigo intacto. Em Unix o
+/// ficheiro nasce `0600`. Recusa uma ligação simbólica no lugar do registo; a
+/// do lado, que alguém tenha posto, apaga-se (apagar uma ligação não toca no
+/// ficheiro para onde aponta) e o ficheiro novo só se cria se não existir.
 pub(crate) fn gravar_inteiro(caminho: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if ligacao(caminho) {
+        return Err(std::io::Error::other("o registo é uma ligação simbólica"));
+    }
     if let Some(dir) = caminho.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let mut novo = caminho.as_os_str().to_owned();
-    novo.push(".novo");
-    let novo = std::path::PathBuf::from(novo);
-    let escrito = std::fs::File::create(&novo).and_then(|mut f| {
+    let novo = ao_lado(caminho);
+    match std::fs::remove_file(&novo) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut opcoes = std::fs::OpenOptions::new();
+    opcoes.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opcoes.mode(0o600);
+    }
+    let escrito = opcoes.open(&novo).and_then(|mut f| {
         f.write_all(bytes)?;
         f.sync_all()
     });
@@ -21,4 +55,115 @@ pub(crate) fn gravar_inteiro(caminho: &Path, bytes: &[u8]) -> std::io::Result<()
         return Err(e);
     }
     Ok(())
+}
+
+/// Lê um registo. Em falta, ilegível, ligação simbólica ou maior do que
+/// [`LIMITE`]: `None`, que quem chama trata como vazio.
+pub(crate) fn ler(caminho: &Path) -> Option<Vec<u8>> {
+    if ligacao(caminho) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(caminho).ok()?.take(LIMITE + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= LIMITE).then_some(bytes)
+}
+
+/// Um registo de impressão digital → nome, como o guardam `destinos.json` e
+/// `aceites.json`.
+pub(crate) type Registo = std::collections::HashMap<String, String>;
+
+/// Lê um registo; qualquer problema dá um vazio.
+pub(crate) fn ler_registo(caminho: &Path) -> Registo {
+    ler(caminho).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// Acrescenta `chave → nome` ao registo, gravando **primeiro** e só depois
+/// mudando a memória: se a gravação falhar, a memória fica como o disco, e o
+/// aparelho volta a ser perguntado em vez de passar só nesta sessão.
+pub(crate) fn acrescentar(
+    caminho: Option<&Path>,
+    registo: &mut Registo,
+    chave: String,
+    nome: String,
+) -> anyhow::Result<()> {
+    use anyhow::Context;
+    let mut novo = registo.clone();
+    novo.insert(chave, nome);
+    if let Some(caminho) = caminho {
+        gravar_inteiro(caminho, &serde_json::to_vec_pretty(&novo)?)
+            .with_context(|| format!("não consegui gravar {}", caminho.display()))?;
+    }
+    *registo = novo;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pasta(nome: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("pombo-disco-{nome}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn grava_so_para_o_dono_e_le_de_volta() {
+        let d = pasta("dono");
+        let f = d.join("r.json");
+        gravar_inteiro(&f, b"{}").unwrap();
+        gravar_inteiro(&f, b"{\"a\":1}").unwrap();
+        assert_eq!(ler(&f).unwrap(), b"{\"a\":1}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn se_a_gravacao_falhar_a_memoria_fica_como_estava() {
+        let d = pasta("falha");
+        // Uma pasta no lugar do ficheiro: a troca final falha.
+        let f = d.join("r.json");
+        std::fs::create_dir_all(f.join("dentro")).unwrap();
+        let mut registo = Registo::new();
+        assert!(acrescentar(Some(&f), &mut registo, "a".into(), "A".into()).is_err());
+        assert!(registo.is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn grande_demais_le_se_como_nada() {
+        let d = pasta("grande");
+        let f = d.join("r.json");
+        std::fs::write(&f, vec![b' '; LIMITE as usize + 1]).unwrap();
+        assert!(ler(&f).is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nao_segue_ligacoes_simbolicas() {
+        let d = pasta("ligacao");
+        let alvo = d.join("alvo");
+        std::fs::write(&alvo, b"intacto").unwrap();
+
+        // Uma ligação posta no lugar do ficheiro do lado: apaga-se, e o alvo
+        // fica como estava.
+        let f = d.join("r.json");
+        std::os::unix::fs::symlink(&alvo, ao_lado(&f)).unwrap();
+        gravar_inteiro(&f, b"{}").unwrap();
+        assert_eq!(std::fs::read(&alvo).unwrap(), b"intacto");
+
+        // No lugar do próprio registo: recusa gravar e lê-se como nada.
+        let g = d.join("g.json");
+        std::os::unix::fs::symlink(&alvo, &g).unwrap();
+        assert!(gravar_inteiro(&g, b"{}").is_err());
+        assert!(ler(&g).is_none());
+        assert_eq!(std::fs::read(&alvo).unwrap(), b"intacto");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

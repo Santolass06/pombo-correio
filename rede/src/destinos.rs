@@ -12,9 +12,9 @@
 //! cifrar (ver [`crate::enviar`]). Pedi-la à parte e enviar depois deixaria
 //! trocar a identidade pelo meio.
 
-use std::{collections::HashMap, path::PathBuf, sync::Mutex};
+use std::{path::PathBuf, sync::Mutex};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use pombo_correio_core::identity::PublicIdentity;
 
 /// O envio parou antes de abrir transferência nenhuma: falta comparar o número
@@ -51,17 +51,14 @@ pub struct Destinos {
     /// `None`: só em memória, para testes.
     caminho: Option<PathBuf>,
     /// Impressão digital em hexadecimal → nome com que foi confirmado.
-    mapa: Mutex<HashMap<String, String>>,
+    mapa: Mutex<crate::disco::Registo>,
 }
 
 impl Destinos {
     /// Lê a lista. Um ficheiro em falta ou ilegível é uma lista vazia: o pior
     /// que acontece é voltar a pedir a confirmação, nunca enviar sem ela.
     pub fn carregar(caminho: PathBuf) -> Self {
-        let mapa = std::fs::read(&caminho)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let mapa = crate::disco::ler_registo(&caminho);
         Self { caminho: Some(caminho), mapa: Mutex::new(mapa) }
     }
 
@@ -87,12 +84,7 @@ impl Destinos {
             let mudou = mapa.values().any(|nome| *nome == quem.label);
             return Err(PorConfirmar { quem: quem.clone(), mudou }.into());
         }
-        mapa.insert(chave, quem.label.clone());
-        if let Some(caminho) = &self.caminho {
-            crate::disco::gravar_inteiro(caminho, &serde_json::to_vec_pretty(&*mapa)?)
-                .with_context(|| format!("não consegui gravar {}", caminho.display()))?;
-        }
-        Ok(())
+        crate::disco::acrescentar(self.caminho.as_deref(), &mut mapa, chave, quem.label.clone())
     }
 }
 

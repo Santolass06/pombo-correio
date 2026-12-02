@@ -38,10 +38,8 @@ struct Estado {
     rececao: EstadoDaRececao,
     /// Para quem já se confirmou o número de segurança.
     destinos: Arc<Destinos>,
-    /// Envios parados à espera de que se compare o número do destino, pela
-    /// chave que a janela recebeu. Ficam com os ficheiros já escolhidos: no
-    /// Android não se volta a abrir o seletor.
-    pendentes: std::sync::Mutex<std::collections::HashMap<String, Pendente>>,
+    /// Envios parados à espera de uma pessoa.
+    esperas: std::sync::Mutex<Esperas>,
     /// De quem este aparelho recebe.
     aceites: Arc<Aceites>,
     /// Aparelhos que quiseram enviar e esperam que a pessoa decida.
@@ -49,12 +47,99 @@ struct Estado {
 }
 
 /// Pela impressão digital em hexadecimal: um pedido por aparelho, por muito que
-/// ele insista.
-type Pedidos = Arc<std::sync::Mutex<std::collections::HashMap<String, PublicIdentity>>>;
+/// ele insista. Guarda-se o aviso dado à janela, para o repetir se ela
+/// recarregar.
+type Pedidos = Arc<std::sync::Mutex<std::collections::HashMap<String, (PublicIdentity, ParaInterface)>>>;
 
-struct Pendente {
+/// Envios parados à espera de uma pessoa — de quem envia comparar o número do
+/// destino, ou de o destino aceitar este aparelho —, **um por destino**: dois
+/// envios para o mesmo destino desconhecido dão um só cartão, e confirmá-lo
+/// retoma os dois. Ficam com os ficheiros já escolhidos (no Android não se volta
+/// a abrir o seletor) e com o aviso dado à janela, para o repetir se ela
+/// recarregar.
+#[derive(Default)]
+struct Esperas {
+    /// Impressão digital do destino → espera.
+    por_destino: std::collections::HashMap<String, Espera>,
+}
+
+struct Espera {
+    chave: String,
     fontes: Vec<Box<dyn pombo_correio_rede::Fonte>>,
     endereco: std::net::SocketAddr,
+    aviso: ParaInterface,
+}
+
+/// Porque é que um envio parou à espera de uma pessoa.
+enum Motivo<'a> {
+    Confirmar(&'a PorConfirmar),
+    Aceitacao(&'a PorAceitar),
+}
+
+impl Motivo<'_> {
+    fn de<'e>(e: &'e (dyn std::error::Error + Send + Sync + 'static)) -> Option<Motivo<'e>> {
+        e.downcast_ref::<PorConfirmar>()
+            .map(Motivo::Confirmar)
+            .or_else(|| e.downcast_ref::<PorAceitar>().map(Motivo::Aceitacao))
+    }
+
+    fn destino(&self) -> &PublicIdentity {
+        match self {
+            Motivo::Confirmar(p) => &p.quem,
+            Motivo::Aceitacao(p) => &p.destino,
+        }
+    }
+
+    fn aviso(&self, chave: &str, eu: &PublicIdentity) -> ParaInterface {
+        match self {
+            Motivo::Confirmar(p) => ParaInterface::PorConfirmar {
+                chave: chave.into(),
+                nome: p.quem.label.clone(),
+                numero_seguranca: p.quem.safety_number(),
+                mudou: p.mudou,
+            },
+            Motivo::Aceitacao(p) => ParaInterface::AEsperaDeAceitacao {
+                chave: chave.into(),
+                nome: p.destino.label.clone(),
+                meu_numero: eu.safety_number(),
+            },
+        }
+    }
+}
+
+impl Esperas {
+    /// Põe `fontes` à espera, juntas às que já esperassem pelo mesmo destino.
+    /// Devolve o aviso a dar à janela: o motivo pode ter mudado (comparado o
+    /// número, falta agora ser aceite), mas a chave fica a mesma.
+    fn guardar(
+        &mut self,
+        motivo: &Motivo,
+        eu: &PublicIdentity,
+        fontes: Vec<Box<dyn pombo_correio_rede::Fonte>>,
+        endereco: std::net::SocketAddr,
+    ) -> ParaInterface {
+        let impressao = pombo_correio_rede::aceites::impressao(motivo.destino());
+        let espera = self.por_destino.entry(impressao.clone()).or_insert_with(|| Espera {
+            chave: format!("espera-{impressao}"),
+            fontes: Vec::new(),
+            endereco,
+            aviso: ParaInterface::Rececao(Rececao::AArrancar),
+        });
+        espera.fontes.extend(fontes);
+        espera.endereco = endereco;
+        espera.aviso = motivo.aviso(&espera.chave, eu);
+        espera.aviso.clone()
+    }
+
+    /// Tira a espera desta chave, com todos os ficheiros.
+    fn tirar(&mut self, chave: &str) -> Option<Espera> {
+        let impressao = self.por_destino.iter().find(|(_, e)| e.chave == chave)?.0.clone();
+        self.por_destino.remove(&impressao)
+    }
+
+    fn avisos(&self) -> impl Iterator<Item = ParaInterface> + '_ {
+        self.por_destino.values().map(|e| e.aviso.clone())
+    }
 }
 
 /// Como está a receção. Guarda-se, e não só se anuncia: o servidor arranca com a
@@ -244,11 +329,11 @@ fn despachar(
             .await;
             app.state::<Estado>().envios.lock().unwrap().remove(&chave);
             match &envio {
-                Err(e) if let Some(aviso) = a_espera(&chave, e.as_ref(), &eu) => {
+                Err(e) if let Some(motivo) = Motivo::de(e.as_ref()) => {
                     // Este e os que vinham a seguir esperam pela pessoa.
                     let fontes = std::iter::once(fonte).chain(fila).collect();
                     let estado = app.state::<Estado>();
-                    estado.pendentes.lock().unwrap().insert(chave.clone(), Pendente { fontes, endereco });
+                    let aviso = estado.esperas.lock().unwrap().guardar(&motivo, &eu.public(), fontes, endereco);
                     let _ = app.emit(CANAL, aviso);
                     return;
                 }
@@ -274,22 +359,14 @@ async fn enviar_ficheiro(
     Ok(())
 }
 
-/// Se o envio parou à espera de uma pessoa — de quem envia comparar o número do
-/// destino, ou de o destino aceitar este aparelho —, o aviso a dar à janela.
-fn a_espera(chave: &str, e: &(dyn std::error::Error + Send + Sync + 'static), eu: &Identity) -> Option<ParaInterface> {
-    if let Some(p) = e.downcast_ref::<PorConfirmar>() {
-        return Some(ParaInterface::PorConfirmar {
-            chave: chave.into(),
-            nome: p.quem.label.clone(),
-            numero_seguranca: p.quem.safety_number(),
-            mudou: p.mudou,
-        });
-    }
-    e.downcast_ref::<PorAceitar>().map(|p| ParaInterface::AEsperaDeAceitacao {
-        chave: chave.into(),
-        nome: p.destino.label.clone(),
-        meu_numero: eu.public().safety_number(),
-    })
+/// Tudo o que espera por uma pessoa: envios e pedidos de aceitação. A janela
+/// pergunta ao arrancar, porque os avisos dados antes de ela ouvir (ou antes de
+/// recarregar) perderam-se.
+#[tauri::command]
+fn pendencias(estado: tauri::State<'_, Estado>) -> Vec<ParaInterface> {
+    let mut todas: Vec<ParaInterface> = estado.esperas.lock().unwrap().avisos().collect();
+    todas.extend(estado.pedidos.lock().unwrap().values().map(|(_, aviso)| aviso.clone()));
+    todas
 }
 
 /// Retoma um envio que estava à espera. `numero`: o do destino, que a pessoa
@@ -298,8 +375,8 @@ fn a_espera(chave: &str, e: &(dyn std::error::Error + Send + Sync + 'static), eu
 /// entretanto aceitou este aparelho, espera-se).
 #[tauri::command]
 fn retomar_envio(app: tauri::AppHandle, chave: String, numero: Option<String>) -> Result<(), String> {
-    let pendente = app.state::<Estado>().pendentes.lock().unwrap().remove(&chave);
-    let Some(Pendente { fontes, endereco }) = pendente else {
+    let espera = app.state::<Estado>().esperas.lock().unwrap().tirar(&chave);
+    let Some(Espera { fontes, endereco, .. }) = espera else {
         return Err("este envio já não está à espera".into());
     };
     despachar(&app, fontes, endereco, numero);
@@ -310,7 +387,7 @@ fn retomar_envio(app: tauri::AppHandle, chave: String, numero: Option<String>) -
 /// tem de repetir.
 #[tauri::command]
 fn aceitar_aparelho(estado: tauri::State<'_, Estado>, impressao: String) -> Result<(), String> {
-    let Some(quem) = estado.pedidos.lock().unwrap().remove(&impressao) else {
+    let Some((quem, _)) = estado.pedidos.lock().unwrap().remove(&impressao) else {
         return Err("este pedido já não está à espera".into());
     };
     estado.aceites.aceitar(&quem).map_err(|e| format!("{e:#}"))
@@ -322,10 +399,10 @@ fn recusar_aparelho(estado: tauri::State<'_, Estado>, impressao: String) {
     estado.pedidos.lock().unwrap().remove(&impressao);
 }
 
-/// Desiste de um envio que esperava pela comparação.
+/// Desiste de um envio que esperava por uma pessoa, com todos os ficheiros.
 #[tauri::command]
 fn desistir_do_envio(estado: tauri::State<'_, Estado>, chave: String) {
-    estado.pendentes.lock().unwrap().remove(&chave);
+    estado.esperas.lock().unwrap().tirar(&chave);
 }
 
 /// Chave do cartão de um envio. Cada um tem a sua: o identificador de
@@ -545,8 +622,11 @@ fn do_recetor(guardado: &EstadoDaRececao, pedidos: &Pedidos, e: Evento) -> ParaI
             anotar(guardado, Rececao::AEscuta { porta, anunciado })
         }
         Evento::PorAceitar { ref de, .. } => {
-            pedidos.lock().unwrap().insert(pombo_correio_rede::aceites::impressao(de), de.clone());
-            para_interface(e, None)
+            let impressao = pombo_correio_rede::aceites::impressao(de);
+            let quem = de.clone();
+            let aviso = para_interface(e, None);
+            pedidos.lock().unwrap().insert(impressao, (quem, aviso.clone()));
+            aviso
         }
         e => para_interface(e, None),
     }
@@ -783,7 +863,7 @@ pub fn run() {
                 metricas,
                 rececao,
                 destinos: Arc::new(Destinos::carregar(dados.join("destinos.json"))),
-                pendentes: Default::default(),
+                esperas: Default::default(),
                 aceites,
                 pedidos,
             });
@@ -799,6 +879,7 @@ pub fn run() {
             enviar_partilhados,
             cancelar,
             retomar_envio,
+            pendencias,
             desistir_do_envio,
             aceitar_aparelho,
             recusar_aparelho
@@ -860,17 +941,26 @@ mod testes {
         );
     }
 
+    fn ficheiros(nomes: &[&str]) -> Vec<Box<dyn pombo_correio_rede::Fonte>> {
+        nomes.iter().map(|n| Box::new(pombo_correio_rede::FonteCaminho(n.into())) as Box<dyn pombo_correio_rede::Fonte>).collect()
+    }
+
+    fn endereco() -> std::net::SocketAddr {
+        ([127, 0, 0, 1], 1).into()
+    }
+
     #[test]
-    fn os_envios_a_espera_dizem_de_quem_e_o_numero() {
-        let eu = Identity::generate("Portátil");
+    fn o_motivo_vem_do_erro_do_envio_e_diz_de_quem_e_o_numero() {
+        let eu = Identity::generate("Portátil").public();
         let quem = Identity::generate("Tablet").public();
-        let p: Erro = Box::new(PorConfirmar { quem: quem.clone(), mudou: true });
+        let erro: Erro = Box::new(PorConfirmar { quem: quem.clone(), mudou: true });
+        let motivo = Motivo::de(erro.as_ref()).unwrap();
         // É esta forma que a janela lê, e o número que devolve ao confirmar.
         assert_eq!(
-            serde_json::to_value(a_espera("envio-7", p.as_ref(), &eu).unwrap()).unwrap(),
+            serde_json::to_value(motivo.aviso("espera-x", &eu)).unwrap(),
             serde_json::json!({
                 "tipo": "por_confirmar",
-                "chave": "envio-7",
+                "chave": "espera-x",
                 "nome": "Tablet",
                 "numero_seguranca": quem.safety_number(),
                 "mudou": true,
@@ -878,18 +968,51 @@ mod testes {
         );
         // À espera de ser aceite: mostra-se o número **deste** aparelho, que é o
         // que o outro lado tem à frente para comparar.
-        let p: Erro = Box::new(PorAceitar { destino: quem });
+        let erro: Erro = Box::new(PorAceitar { destino: quem });
         assert_eq!(
-            serde_json::to_value(a_espera("envio-8", p.as_ref(), &eu).unwrap()).unwrap(),
+            serde_json::to_value(Motivo::de(erro.as_ref()).unwrap().aviso("espera-x", &eu)).unwrap(),
             serde_json::json!({
                 "tipo": "a_espera_de_aceitacao",
-                "chave": "envio-8",
+                "chave": "espera-x",
                 "nome": "Tablet",
-                "meu_numero": eu.public().safety_number(),
+                "meu_numero": eu.safety_number(),
             })
         );
         let outro: Erro = "a ligação caiu".into();
-        assert!(a_espera("envio-9", outro.as_ref(), &eu).is_none());
+        assert!(Motivo::de(outro.as_ref()).is_none());
+    }
+
+    #[test]
+    fn dois_envios_para_o_mesmo_destino_dao_uma_espera_e_saem_juntos() {
+        let eu = Identity::generate("Portátil").public();
+        let tablet = Identity::generate("Tablet").public();
+        let confirmar = PorConfirmar { quem: tablet.clone(), mudou: false };
+        let mut esperas = Esperas::default();
+
+        let um = esperas.guardar(&Motivo::Confirmar(&confirmar), &eu, ficheiros(&["a"]), endereco());
+        let dois = esperas.guardar(&Motivo::Confirmar(&confirmar), &eu, ficheiros(&["b", "c"]), endereco());
+        let chave = |a: &ParaInterface| serde_json::to_value(a).unwrap()["chave"].as_str().unwrap().to_string();
+        assert_eq!(chave(&um), chave(&dois), "o mesmo destino deu dois cartões");
+        assert_eq!(esperas.avisos().count(), 1);
+
+        // Outro destino é outra espera.
+        let pc = PorConfirmar { quem: Identity::generate("PC").public(), mudou: false };
+        let outro = esperas.guardar(&Motivo::Confirmar(&pc), &eu, ficheiros(&["d"]), endereco());
+        assert_ne!(chave(&outro), chave(&um));
+        assert_eq!(esperas.avisos().count(), 2);
+
+        // Comparado o número, falta ser aceite: o mesmo cartão muda de motivo.
+        let aceitar = PorAceitar { destino: tablet };
+        let tres = esperas.guardar(&Motivo::Aceitacao(&aceitar), &eu, Vec::new(), endereco());
+        assert_eq!(chave(&tres), chave(&um));
+        assert_eq!(serde_json::to_value(&tres).unwrap()["tipo"], "a_espera_de_aceitacao");
+
+        // Retomar leva todos os ficheiros desse destino, e só uma vez.
+        let espera = esperas.tirar(&chave(&um)).unwrap();
+        let nomes: Vec<String> = espera.fontes.iter().map(|f| f.nome()).collect();
+        assert_eq!(nomes, ["a", "b", "c"]);
+        assert!(esperas.tirar(&chave(&um)).is_none());
+        assert_eq!(esperas.avisos().count(), 1);
     }
 
     #[test]
@@ -901,7 +1024,10 @@ mod testes {
         drop(do_recetor(&Default::default(), &pedidos, pedido()));
         assert_eq!(pedidos.lock().unwrap().len(), 1);
         let impressao = pombo_correio_rede::aceites::impressao(&quem);
-        assert_eq!(pedidos.lock().unwrap().get(&impressao), Some(&quem));
+        let (guardado, repetir) = pedidos.lock().unwrap().get(&impressao).cloned().unwrap();
+        assert_eq!(guardado, quem);
+        // O aviso guardado é o que se deu, para o repetir se a janela recarregar.
+        assert_eq!(serde_json::to_value(&repetir).unwrap(), serde_json::to_value(&aviso).unwrap());
         assert_eq!(serde_json::to_value(aviso).unwrap()["impressao"], impressao.as_str());
     }
 

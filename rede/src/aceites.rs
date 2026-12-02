@@ -7,9 +7,9 @@
 //! do aparelho; a impressão só muda se o aparelho for outro, que é precisamente
 //! o caso que interessa apanhar.
 
-use std::{collections::HashMap, path::PathBuf, sync::Mutex};
+use std::{path::PathBuf, sync::Mutex};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use pombo_correio_core::identity::PublicIdentity;
 
 /// O que quem recebe faz a uma oferta de `quem`.
@@ -35,7 +35,7 @@ pub struct Aceites {
     /// `None`: só em memória.
     caminho: Option<PathBuf>,
     /// Impressão digital em hexadecimal → nome com que foi aceite.
-    mapa: Mutex<HashMap<String, String>>,
+    mapa: Mutex<crate::disco::Registo>,
     /// Números aceites de antemão (no terminal, `--aceitar`), ainda sem
     /// identidade: valem para a primeira que tiver esse número, e aí ficam.
     numeros: Mutex<Vec<String>>,
@@ -45,10 +45,7 @@ impl Aceites {
     /// Lê o registo. Em falta ou ilegível é vazio: o pior que acontece é voltar
     /// a perguntar, nunca aceitar sem perguntar.
     pub fn carregar(caminho: PathBuf) -> Self {
-        let mapa = std::fs::read(&caminho)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let mapa = crate::disco::ler_registo(&caminho);
         Self { caminho: Some(caminho), mapa: Mutex::new(mapa), numeros: Default::default() }
     }
 
@@ -69,14 +66,11 @@ impl Aceites {
             return Ok(Entrada::Aceite { nome_anterior });
         }
         let numero = algarismos(&quem.safety_number());
-        let previsto = {
-            let mut numeros = self.numeros.lock().unwrap();
-            let antes = numeros.len();
-            numeros.retain(|n| *n != numero);
-            numeros.len() != antes
-        };
-        if previsto {
+        // O número só se gasta depois de gravada a aceitação: se a gravação
+        // falhar, continua à espera dessa identidade.
+        if self.numeros.lock().unwrap().contains(&numero) {
             self.aceitar(quem)?;
+            self.numeros.lock().unwrap().retain(|n| *n != numero);
             return Ok(Entrada::Aceite { nome_anterior: None });
         }
         Ok(Entrada::PorAceitar)
@@ -85,12 +79,7 @@ impl Aceites {
     /// Grava `quem` como aceite.
     pub fn aceitar(&self, quem: &PublicIdentity) -> Result<()> {
         let mut mapa = self.mapa.lock().unwrap();
-        mapa.insert(impressao(quem), quem.label.clone());
-        if let Some(caminho) = &self.caminho {
-            crate::disco::gravar_inteiro(caminho, &serde_json::to_vec_pretty(&*mapa)?)
-                .with_context(|| format!("não consegui gravar {}", caminho.display()))?;
-        }
-        Ok(())
+        crate::disco::acrescentar(self.caminho.as_deref(), &mut mapa, impressao(quem), quem.label.clone())
     }
 }
 

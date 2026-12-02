@@ -127,3 +127,39 @@ async fn outro_aparelho_com_o_mesmo_nome_nao_herda_a_confirmacao() {
     por_confirmar(enviar_para(&impostor, &origem, &destinos, Some(&numero)).await);
     assert!(impostor.intocado());
 }
+
+/// Conta as vezes que o ficheiro foi aberto.
+struct Contada(PathBuf, Arc<std::sync::atomic::AtomicUsize>);
+
+impl pombo_correio_rede::Fonte for Contada {
+    fn nome(&self) -> String {
+        "contada.bin".into()
+    }
+    fn abrir(&self) -> std::io::Result<std::fs::File> {
+        self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        std::fs::File::open(&self.0)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn o_ficheiro_so_se_le_depois_de_o_destino_passar() {
+    let r = Recetor::novo("leitura", "Tablet").await;
+    let origem = r.raiz.join("origem.bin");
+    std::fs::write(&origem, [7u8; 1000]).unwrap();
+    let aberturas: Arc<std::sync::atomic::AtomicUsize> = Default::default();
+    let destinos = Destinos::em_memoria();
+    let envio = enviar::enviar_fonte(
+        &Identity::generate("emissor"),
+        &Contada(origem, aberturas.clone()),
+        ([127, 0, 0, 1], r.porta).into(),
+        pombo_correio_rede::silencio(),
+        sem_cancelamento(),
+        &Metricas::desligada(),
+        0,
+        &|quem| destinos.conferir(quem, None),
+    )
+    .await;
+    por_confirmar(envio);
+    // Num ficheiro grande, lê-lo antes atrasava o cartão de confirmação.
+    assert_eq!(aberturas.load(std::sync::atomic::Ordering::Relaxed), 0);
+}

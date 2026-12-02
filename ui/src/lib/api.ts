@@ -109,6 +109,10 @@ export const cancelar = (chave: string) => invoke<void>("cancelar", { chave });
 export const retomarEnvio = (chave: string, numero: string | null) =>
   invoke<void>("retomar_envio", { chave, numero });
 
+/// O que espera por uma pessoa (envios e pedidos), para os avisos dados antes
+/// de a janela ouvir, ou antes de recarregar.
+export const pendencias = () => invoke<Evento[]>("pendencias");
+
 export const aceitarAparelho = (impressao: string) =>
   invoke<void>("aceitar_aparelho", { impressao });
 

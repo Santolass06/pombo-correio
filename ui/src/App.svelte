@@ -16,6 +16,7 @@
     estadoDaRececao,
     identidade,
     partilhaPendente,
+    pendencias,
     tamanhoLegivel,
     type Eu,
     type Evento,
@@ -59,6 +60,8 @@
       parar.fn = off;
       const agora = await estadoDaRececao();
       rececao = juntar(rececao, agora);
+      // Os cartões à espera de uma pessoa sobrevivem a recarregar a janela.
+      for (const p of await pendencias()) trata(p);
       eu = await identidade();
       procurar();
       verPartilha();
@@ -114,13 +117,13 @@
       return;
     }
 
-    if (e.tipo === "por_confirmar") {
-      porConfirmar = [...porConfirmar.filter((p) => p.chave !== e.chave), e];
-      return;
-    }
-
-    if (e.tipo === "a_espera_de_aceitacao") {
-      aEspera = [...aEspera.filter((p) => p.chave !== e.chave), e];
+    // Um envio à espera tem um cartão só, por destino; o motivo pode mudar
+    // (comparado o número, falta ser aceite), e o cartão novo substitui o antigo.
+    if (e.tipo === "por_confirmar" || e.tipo === "a_espera_de_aceitacao") {
+      porConfirmar = porConfirmar.filter((p) => p.chave !== e.chave);
+      aEspera = aEspera.filter((p) => p.chave !== e.chave);
+      if (e.tipo === "por_confirmar") porConfirmar = [...porConfirmar, e];
+      else aEspera = [...aEspera, e];
       return;
     }
 

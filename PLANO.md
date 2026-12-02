@@ -1641,6 +1641,24 @@ ecrãs novos nascerem traduzíveis (ver «App em inglês»).
   antigos ficam no componente até ao S16.
 - A recusa «por aceitar» passou do 401 sozinho para o código `por_aceitar`.
 
+**Revisão do «Destino confirmado» (2026-12-02), corrigida no ramo
+`recusas-por-codigo`.** Um agente reviu `acdc610`; sem bloqueador de segurança.
+Corrigido:
+- Os cartões à espera (confirmar destino, à espera de aceitação, pedidos de
+  aceitação) perdiam-se se a janela recarregasse: a ponte guarda o aviso de
+  cada um e a janela pede-os ao arrancar (`pendencias`).
+- Dois envios para o mesmo destino desconhecido davam dois cartões, e confirmar
+  um deixava o outro preso: as esperas agrupam-se por destino e saem juntas.
+- Os registos mudavam a memória antes de gravar: se a gravação falhasse, o
+  aparelho passava só nessa sessão. Agora grava-se primeiro.
+- `destinos.json` nascia `0644` e a gravação seguia ligações simbólicas: ver a
+  linha da gravação em disco, acima.
+- O README prometia o aviso de mudança de chave em todos os casos; só aparece
+  quando o nome se mantém (a comparação é sempre pedida).
+- O ficheiro era lido por inteiro antes de pedir a confirmação; agora pede-se a
+  identidade primeiro.
+- A espera da ponte ganhou testes (`Esperas`).
+
 #### Transição
 
 Os aparelhos em uso real ficam como estão até ao fim do S7; depois há **uma
@@ -1674,9 +1692,10 @@ relatório, fora do repositório.
   com mais de um bloco), CORE-10 (apagar
   segredos da memória; pesa mais agora, com a chave da raiz e as de
   administração).
-- **Gravação em disco, junto com a nova confiança local:** descoberta-7 e 8 (o
-  ficheiro de conhecidos dá lugar ao da confiança, gravado como a identidade:
-  escrita atómica, com limite); receber-7 e 8.
+- **Gravação em disco, junto com a nova confiança local:** descoberta-7 e 8
+  **feitos** a 2026-12-02 (o `conhecidos.json` deu lugar a `destinos.json` e
+  `aceites.json`, gravados como a identidade: de uma só vez, `0600`, sem seguir
+  ligações simbólicas, lidos com limite de 1 MiB); receber-7 e 8 por fazer.
 - **Arrumações pequenas, num ramo à parte no S7:** descoberta-3 e infra-docs-6
   (a `rede/` ainda escreve no terminal); descoberta-16 (limitar o comprimento do
   nome); enviar-8, descoberta-13 e infra-docs-5 (uma só constante de porta);
