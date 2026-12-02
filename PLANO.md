@@ -313,7 +313,8 @@ Por plataforma (a confirmar com ensaio, como tudo em «Limites por plataforma»)
 Riscos: anúncios por Bluetooth deixam seguir um aparelho de perto (por isso
 identificadores que mudam e só no modo visível); emparelhar à distância de um
 quarto não prova quem é (mostra-se o número, como no S7). Depende do S9 (link de
-uso único) e da camada local do S7. Sprint por decidir.
+uso único) e da camada local do S7. Entra **logo a seguir ao S9**, como S9b
+(decidido a 2026-12-02): reaproveita quase todo o link.
 
 ### Relay como capacidade, não como dispositivo
 
@@ -772,6 +773,7 @@ Numeração nova. Os números S6.1 e S9 a S14 do trabalho descartado, e os do ra
 | S7 | Pertença e administração; recusas por código e textos num só sítio | S9 (confiança), refeita | Fases A–D |
 | S8 | Relay: funcionar sem Tailscale | S7 | S7 |
 | S9 | Navegador: convidados por link/QR e iPhone | S7-R5 e S8 | S8 |
+| S9b | Perto de mim: encontrar e emparelhar por Bluetooth (ver «Ideias por implementar») | novo | S7, S9 |
 | S10 | Dia-a-dia | S11 | S7 |
 | S11 | Clipboard | S10 | S7; relay no S8 |
 | S12 | Família: simplicidade e atualizações | S12 | S9 |
