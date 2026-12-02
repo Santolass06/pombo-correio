@@ -62,7 +62,9 @@ arranca() {
   la "mkdir -p '$R'
       nohup '$PR' --dados '$R/dados' receber --porta $PORTA --aceitar '$NUM_E' >>'$R/log' 2>&1 </dev/null &
       echo \$! >'$R/pid'
-      for _ in \$(seq 100); do ss -ltn | grep -q ':$PORTA ' && exit 0; sleep 0.05; done
+      # Até 30 s: num recetor novo, gravar a identidade espera pelo disco, e
+      # logo a seguir a compilar (centenas de MB por gravar) já se viu passar 5 s.
+      for _ in \$(seq 600); do ss -ltn | grep -q ':$PORTA ' && exit 0; sleep 0.05; done
       exit 1" || { echo "o recetor não arrancou"; exit 2; }
 }
 mata() { la "kill -9 \$(cat '$R/pid') 2>/dev/null; while kill -0 \$(cat '$R/pid') 2>/dev/null; do sleep 0.05; done"; }

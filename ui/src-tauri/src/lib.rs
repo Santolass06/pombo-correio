@@ -830,7 +830,8 @@ pub fn run() {
             let (guardado, janela) = (rececao.clone(), app.handle().clone());
             let recetor = copiar(&eu);
             let destino = dados.join("recebidos");
-            let aceites = Arc::new(Aceites::carregar(dados.join("aceites.json")));
+            let familia = Arc::new(pombo_correio_rede::familia::Familia::carregar(dados.join("familia.json")));
+            let aceites = Arc::new(Aceites::carregar(dados.join("aceites.json")).com_familia(familia.clone()));
             let decide = aceites.clone();
             // O mesmo registo serve as receções e os envios, para o botão de
             // cancelar funcionar nos dois lados.
@@ -862,7 +863,7 @@ pub fn run() {
                 envios: Default::default(),
                 metricas,
                 rececao,
-                destinos: Arc::new(Destinos::carregar(dados.join("destinos.json"))),
+                destinos: Arc::new(Destinos::carregar(dados.join("destinos.json")).com_familia(familia)),
                 esperas: Default::default(),
                 aceites,
                 pedidos,

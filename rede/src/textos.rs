@@ -25,6 +25,7 @@ pub fn para_quem_recebe(r: Recusa) -> &'static str {
         Recusa::Caiu => "a ligação a quem enviava caiu — podes pedir de novo",
         Recusa::Calou => "quem enviava deixou de responder — podes pedir de novo",
         Recusa::Interno => "falhou do lado deste aparelho",
+        Recusa::Revogado => "um aparelho revogado pela família quis enviar",
         Recusa::Desconhecido => "recusado",
     }
 }
@@ -48,6 +49,7 @@ pub fn para_quem_envia(r: Recusa) -> &'static str {
         Recusa::Caiu => "a ligação ao destino caiu — podes tentar enviar de novo",
         Recusa::Calou => "o destino deu o envio por parado — podes tentar enviar de novo",
         Recusa::Interno => "falhou do lado do destino",
+        Recusa::Revogado => "este aparelho foi revogado pela família do destino",
         Recusa::Desconhecido => "o destino recusou por um motivo que esta versão não conhece — atualiza a app",
     }
 }
@@ -91,6 +93,7 @@ mod tests {
             (Recusa::Caiu, "caiu"),
             (Recusa::Calou, "calou"),
             (Recusa::Interno, "interno"),
+            (Recusa::Revogado, "revogado"),
         ];
         for (r, nome) in todos {
             assert_eq!(serde_json::to_value(r).unwrap(), nome);

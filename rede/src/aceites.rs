@@ -7,10 +7,15 @@
 //! do aparelho; a impressão só muda se o aparelho for outro, que é precisamente
 //! o caso que interessa apanhar.
 
-use std::{path::PathBuf, sync::Mutex};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use anyhow::Result;
-use pombo_correio_core::identity::PublicIdentity;
+use pombo_correio_core::{familia::Pertenca, identity::PublicIdentity};
+
+use crate::familia::Familia;
 
 /// O que quem recebe faz a uma oferta de `quem`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +24,8 @@ pub enum Entrada {
     Aceite { nome_anterior: Option<String> },
     /// Ainda ninguém o aceitou: recusa-se, e a pessoa decide.
     PorAceitar,
+    /// A família revogou-o: recusa-se sempre, mesmo que aceite à mão.
+    Revogado,
 }
 
 /// A impressão digital completa em hexadecimal: a chave dos registos, e o que
@@ -39,6 +46,8 @@ pub struct Aceites {
     /// Números aceites de antemão (no terminal, `--aceitar`), ainda sem
     /// identidade: valem para a primeira que tiver esse número, e aí ficam.
     numeros: Mutex<Vec<String>>,
+    /// A lista da família: os membros entram sem pergunta, os revogados nunca.
+    familia: Arc<Familia>,
 }
 
 impl Aceites {
@@ -46,11 +55,21 @@ impl Aceites {
     /// a perguntar, nunca aceitar sem perguntar.
     pub fn carregar(caminho: PathBuf) -> Self {
         let mapa = crate::disco::ler_registo(&caminho);
-        Self { caminho: Some(caminho), mapa: Mutex::new(mapa), numeros: Default::default() }
+        Self { caminho: Some(caminho), mapa: Mutex::new(mapa), ..Self::em_memoria() }
     }
 
     pub fn em_memoria() -> Self {
-        Self { caminho: None, mapa: Default::default(), numeros: Default::default() }
+        Self {
+            caminho: None,
+            mapa: Default::default(),
+            numeros: Default::default(),
+            familia: Arc::new(Familia::nenhuma()),
+        }
+    }
+
+    /// Passa a ouvir a lista da família.
+    pub fn com_familia(self, familia: Arc<Familia>) -> Self {
+        Self { familia, ..self }
     }
 
     /// Aceita de antemão o aparelho cujo número de segurança é `numero`.
@@ -60,10 +79,18 @@ impl Aceites {
 
     /// Decide sobre uma oferta de `quem`.
     pub fn entrada(&self, quem: &PublicIdentity) -> Result<Entrada> {
+        // A revogação ganha sempre, à aceitação local incluída.
+        let pertenca = self.familia.pertenca(quem);
+        if pertenca == Pertenca::Revogado {
+            return Ok(Entrada::Revogado);
+        }
         let chave = impressao(quem);
         if let Some(nome) = self.mapa.lock().unwrap().get(&chave) {
             let nome_anterior = (*nome != quem.label).then(|| nome.clone());
             return Ok(Entrada::Aceite { nome_anterior });
+        }
+        if let Pertenca::Membro { .. } = pertenca {
+            return Ok(Entrada::Aceite { nome_anterior: None });
         }
         let numero = algarismos(&quem.safety_number());
         // O número só se gasta depois de gravada a aceitação: se a gravação

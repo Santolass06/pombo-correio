@@ -12,10 +12,15 @@
 //! cifrar (ver [`crate::enviar`]). Pedi-la à parte e enviar depois deixaria
 //! trocar a identidade pelo meio.
 
-use std::{path::PathBuf, sync::Mutex};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use anyhow::Result;
-use pombo_correio_core::identity::PublicIdentity;
+use pombo_correio_core::{familia::Pertenca, identity::PublicIdentity};
+
+use crate::familia::Familia;
 
 /// O envio parou antes de abrir transferência nenhuma: falta comparar o número
 /// de segurança do destino.
@@ -41,6 +46,21 @@ impl std::fmt::Display for PorConfirmar {
 
 impl std::error::Error for PorConfirmar {}
 
+/// O envio parou antes de abrir transferência nenhuma: a família revogou o
+/// destino. Confirmado à mão ou não, não se cifra para ele.
+#[derive(Debug, Clone)]
+pub struct Revogado {
+    pub quem: PublicIdentity,
+}
+
+impl std::fmt::Display for Revogado {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "«{}» foi revogado pela família; não se envia para ele", self.quem.label)
+    }
+}
+
+impl std::error::Error for Revogado {}
+
 /// Só os algarismos contam: o número pode chegar com espaços, hífenes ou sem
 /// nada pelo meio, conforme quem o escreveu.
 fn algarismos(numero: &str) -> String {
@@ -52,6 +72,8 @@ pub struct Destinos {
     caminho: Option<PathBuf>,
     /// Impressão digital em hexadecimal → nome com que foi confirmado.
     mapa: Mutex<crate::disco::Registo>,
+    /// A lista da família: os membros passam sem comparação, os revogados nunca.
+    familia: Arc<Familia>,
 }
 
 impl Destinos {
@@ -59,12 +81,17 @@ impl Destinos {
     /// que acontece é voltar a pedir a confirmação, nunca enviar sem ela.
     pub fn carregar(caminho: PathBuf) -> Self {
         let mapa = crate::disco::ler_registo(&caminho);
-        Self { caminho: Some(caminho), mapa: Mutex::new(mapa) }
+        Self { caminho: Some(caminho), mapa: Mutex::new(mapa), ..Self::em_memoria() }
     }
 
     /// Uma lista que não fica em disco.
     pub fn em_memoria() -> Self {
-        Self { caminho: None, mapa: Default::default() }
+        Self { caminho: None, mapa: Default::default(), familia: Arc::new(Familia::nenhuma()) }
+    }
+
+    /// Passa a ouvir a lista da família.
+    pub fn com_familia(self, familia: Arc<Familia>) -> Self {
+        Self { familia, ..self }
     }
 
     /// Deixa seguir o envio para `quem` se já foi confirmado, ou se `confirmar`
@@ -74,6 +101,12 @@ impl Destinos {
     /// se tira com `downcast_ref`). Um aparelho conhecido com outra chave nunca
     /// se substitui sozinho: só com o número novo confirmado.
     pub fn conferir(&self, quem: &PublicIdentity, confirmar: Option<&str>) -> Result<()> {
+        match self.familia.pertenca(quem) {
+            Pertenca::Revogado => return Err(Revogado { quem: quem.clone() }.into()),
+            // O administrador comparou o número ao inscrevê-lo.
+            Pertenca::Membro { .. } => return Ok(()),
+            Pertenca::Fora => {}
+        }
         let chave = hex::encode(quem.fingerprint());
         let mut mapa = self.mapa.lock().unwrap();
         if mapa.contains_key(&chave) {

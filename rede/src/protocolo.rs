@@ -93,6 +93,8 @@ pub enum Recusa {
     Calou,
     /// Outra falha de quem recebe.
     Interno,
+    /// Quem envia foi revogado pela família de quem recebe.
+    Revogado,
     /// Um código que esta versão não conhece: veio de uma mais nova.
     #[serde(other)]
     Desconhecido,

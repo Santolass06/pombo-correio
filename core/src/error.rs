@@ -20,6 +20,9 @@ pub enum Error {
     #[error("manifesto inválido: {0}")]
     BadManifest(String),
 
+    #[error("lista da família: {0}")]
+    Familia(String),
+
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }

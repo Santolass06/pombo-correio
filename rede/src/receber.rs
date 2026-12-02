@@ -42,7 +42,7 @@ type Recusada = (StatusCode, Json<Recusado>);
 fn recusa(codigo: Recusa, detalhe: impl Into<String>) -> Recusada {
     let estado = match codigo {
         Recusa::VersaoDiferente => StatusCode::UPGRADE_REQUIRED,
-        Recusa::AssinaturaInvalida | Recusa::NaoEParaMim => StatusCode::FORBIDDEN,
+        Recusa::AssinaturaInvalida | Recusa::NaoEParaMim | Recusa::Revogado => StatusCode::FORBIDDEN,
         Recusa::PorAceitar => StatusCode::UNAUTHORIZED,
         Recusa::Ocupado => StatusCode::LOCKED,
         Recusa::Cheio => StatusCode::SERVICE_UNAVAILABLE,
@@ -587,6 +587,8 @@ async fn propor(
             });
             return Err(recusa(Recusa::PorAceitar, ""));
         }
+        // Sem pergunta nem cartão: a família já decidiu.
+        Ok(Entrada::Revogado) => return Err(recusa(Recusa::Revogado, "")),
         Err(e) => return Err(recusa(Recusa::Interno, format!("{e:#}"))),
     };
 

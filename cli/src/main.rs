@@ -8,6 +8,7 @@ use pombo_correio_core::identity::Identity;
 use pombo_correio_rede::{
     Evento, Metricas, Ouvinte, descoberta, enviar, legivel, nome,
     aceites::Aceites,
+    familia::Familia,
     destinos::{Destinos, PorConfirmar},
     enviar::{Desfecho, PorAceitar},
     receber, sem_cancelamento,
@@ -204,7 +205,8 @@ async fn main() -> Result<()> {
             println!("  Número de segurança: {}", eu.public().safety_number());
             println!("  A guardar em {}", dados.join("recebidos").display());
 
-            let aceites = Arc::new(Aceites::carregar(dados.join("aceites.json")));
+            let familia = Arc::new(Familia::carregar(dados.join("familia.json")));
+            let aceites = Arc::new(Aceites::carregar(dados.join("aceites.json")).com_familia(familia));
             for numero in &aceitar {
                 aceites.aceitar_numero(numero);
             }
@@ -227,7 +229,8 @@ async fn main() -> Result<()> {
             let metricas = Metricas::no_diretorio(&dados);
             // Porta 0: o CLI a enviar não corre servidor, por isso quem recebe
             // não o pode avisar de um cancelamento — mas o Ctrl+C basta.
-            let destinos = Destinos::carregar(dados.join("destinos.json"));
+            let familia = Arc::new(Familia::carregar(dados.join("familia.json")));
+            let destinos = Destinos::carregar(dados.join("destinos.json")).com_familia(familia);
             let porteiro = |quem: &_| destinos.conferir(quem, confirmar.as_deref());
             let envio =
                 enviar::enviar(&eu, &ficheiro, endereco, ouvinte, sem_cancelamento(), &metricas, 0, &porteiro)

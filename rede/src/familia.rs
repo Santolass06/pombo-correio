@@ -1,0 +1,305 @@
+//! A lista da família neste aparelho: a que segue, desde quando vale, e o que
+//! diz de cada aparelho.
+//!
+//! A lista em si (atos assinados, junção) está no `core`. Aqui conta-se a
+//! validade, **no aparelho e por duração**: guarda-se quando a lista foi
+//! recebida ou renovada e o maior instante já visto. O «agora» é o maior dos
+//! dois, por isso um relógio posto para trás não estica a validade; posto para
+//! a frente, encurta-a, que é o lado seguro.
+//!
+//! Expirada, a lista deixa de fazer membros; as revogações continuam. Nenhum
+//! ato se apaga: as revogações vistas ficam para sempre.
+
+use std::{
+    path::PathBuf,
+    sync::Mutex,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::{Context, Result, bail};
+use pombo_correio_core::{
+    familia::{Lista, Pertenca, Rigor, Transporte},
+    identity::PublicIdentity,
+};
+use serde::{Deserialize, Serialize};
+
+const DIA: u64 = 24 * 60 * 60;
+/// De quanto em quanto se grava o maior instante visto só por se ter olhado
+/// para a lista. Um relógio atrasado depois de um arranque ganha no máximo isto.
+const GRAVAR_VISTO: u64 = 60 * 60;
+
+/// Como fica em disco.
+#[derive(Default, Clone, Serialize, Deserialize)]
+struct Guardado {
+    lista: Option<Transporte>,
+    /// Segundos desde 1970, pelo relógio deste aparelho, em que a lista foi
+    /// recebida ou renovada.
+    renovada: u64,
+    /// O maior instante que este aparelho já viu.
+    maior_visto: u64,
+}
+
+struct Estado {
+    lista: Option<Lista>,
+    renovada: u64,
+    maior_visto: u64,
+    /// O `maior_visto` que está em disco.
+    visto_gravado: u64,
+}
+
+impl Estado {
+    fn guardado(&self) -> Guardado {
+        Guardado {
+            lista: self.lista.as_ref().map(Lista::exportar),
+            renovada: self.renovada,
+            maior_visto: self.maior_visto,
+        }
+    }
+
+    /// O instante que conta: nunca anda para trás.
+    fn agora(&mut self, sistema: u64) -> u64 {
+        self.maior_visto = self.maior_visto.max(sistema);
+        self.maior_visto
+    }
+
+    fn em_dia(&self, agora: u64) -> bool {
+        let Some(lista) = &self.lista else { return false };
+        match lista.dias_de_validade() {
+            None => true,
+            Some(dias) => agora.saturating_sub(self.renovada) <= u64::from(dias) * DIA,
+        }
+    }
+}
+
+fn relogio() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+pub struct Familia {
+    /// `None`: só em memória.
+    caminho: Option<PathBuf>,
+    estado: Mutex<Estado>,
+}
+
+impl Familia {
+    /// Lê a lista. Em falta ou ilegível: sem família. Dos atos, ficam os que
+    /// valerem — um ficheiro tocado não leva as revogações todas consigo.
+    pub fn carregar(caminho: PathBuf) -> Self {
+        let g: Guardado = crate::disco::ler(&caminho)
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let lista = g.lista.and_then(|t| Lista::importar(t, Rigor::OQueValer).ok());
+        let estado = Estado { lista, renovada: g.renovada, maior_visto: g.maior_visto, visto_gravado: g.maior_visto };
+        Self { caminho: Some(caminho), estado: Mutex::new(estado) }
+    }
+
+    /// Sem família e sem disco: o que usam os testes e quem ainda não entrou.
+    pub fn nenhuma() -> Self {
+        let estado = Estado { lista: None, renovada: 0, maior_visto: 0, visto_gravado: 0 };
+        Self { caminho: None, estado: Mutex::new(estado) }
+    }
+
+    /// Grava `novo` e só depois o põe em memória: se a gravação falhar, fica
+    /// tudo como estava.
+    fn trocar(&self, estado: &mut Estado, novo: Estado) -> Result<()> {
+        if let Some(caminho) = &self.caminho {
+            let bytes = serde_json::to_vec_pretty(&novo.guardado())?;
+            crate::disco::gravar_inteiro(caminho, &bytes)
+                .with_context(|| format!("não consegui gravar {}", caminho.display()))?;
+        }
+        *estado = Estado { visto_gravado: novo.maior_visto, ..novo };
+        Ok(())
+    }
+
+    /// O que a lista diz de `quem`, agora.
+    pub fn pertenca(&self, quem: &PublicIdentity) -> Pertenca {
+        self.pertenca_em(quem, relogio())
+    }
+
+    fn pertenca_em(&self, quem: &PublicIdentity, sistema: u64) -> Pertenca {
+        let mut estado = self.estado.lock().unwrap();
+        let agora = estado.agora(sistema);
+        if agora >= estado.visto_gravado + GRAVAR_VISTO && estado.lista.is_some() {
+            // Só protege contra um relógio atrasado depois de reabrir; se a
+            // gravação falhar, a memória já tem o valor e segue-se.
+            let novo = Estado { lista: estado.lista.clone(), ..*estado };
+            let _ = self.trocar(&mut estado, novo);
+        }
+        let Some(lista) = &estado.lista else { return Pertenca::Fora };
+        match lista.pertenca(&quem.fingerprint()) {
+            Pertenca::Membro { .. } if !estado.em_dia(agora) => Pertenca::Fora,
+            p => p,
+        }
+    }
+
+    /// Passa a seguir `lista`. Sem família ainda, fixa a raiz e a contagem
+    /// começa agora; com a mesma raiz, junta e renova. Outra raiz recusa-se: a
+    /// família só se troca saindo dela.
+    pub fn seguir(&self, lista: Lista) -> Result<()> {
+        self.seguir_em(lista, relogio())
+    }
+
+    fn seguir_em(&self, lista: Lista, sistema: u64) -> Result<()> {
+        let mut estado = self.estado.lock().unwrap();
+        let agora = estado.agora(sistema);
+        let junta = match &estado.lista {
+            None => lista,
+            Some(atual) => {
+                let mut junta = atual.clone();
+                junta.juntar(&lista)?;
+                junta
+            }
+        };
+        let novo = Estado { lista: Some(junta), renovada: agora, ..*estado };
+        self.trocar(&mut estado, novo)
+    }
+
+    /// Junta `lista` à que se segue, sem renovar: o que chega de um aparelho
+    /// cuja lista não se sabe se está em dia. Devolve quantos atos eram novos.
+    pub fn juntar(&self, lista: &Lista) -> Result<usize> {
+        let mut estado = self.estado.lock().unwrap();
+        let Some(atual) = &estado.lista else { bail!("este aparelho não está em nenhuma família") };
+        let mut junta = atual.clone();
+        let novos = junta.juntar(lista)?;
+        if novos > 0 {
+            let novo = Estado { lista: Some(junta), ..*estado };
+            self.trocar(&mut estado, novo)?;
+        }
+        Ok(novos)
+    }
+
+    /// A contagem recomeça: houve contacto com um membro com a lista em dia.
+    pub fn renovar(&self) -> Result<()> {
+        self.renovar_em(relogio())
+    }
+
+    fn renovar_em(&self, sistema: u64) -> Result<()> {
+        let mut estado = self.estado.lock().unwrap();
+        if estado.lista.is_none() {
+            bail!("este aparelho não está em nenhuma família");
+        }
+        let agora = estado.agora(sistema);
+        let novo = Estado { lista: estado.lista.clone(), renovada: agora, ..*estado };
+        self.trocar(&mut estado, novo)
+    }
+
+    /// A lista que se segue.
+    pub fn lista(&self) -> Option<Lista> {
+        self.estado.lock().unwrap().lista.clone()
+    }
+
+    /// Quanto falta para a lista expirar: `None` sem família ou se nunca
+    /// expira; zero se já expirou.
+    pub fn resta(&self) -> Option<Duration> {
+        let mut estado = self.estado.lock().unwrap();
+        let agora = estado.agora(relogio());
+        let dias = estado.lista.as_ref()?.dias_de_validade()?;
+        let fim = estado.renovada + u64::from(dias) * DIA;
+        Some(Duration::from_secs(fim.saturating_sub(agora)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pombo_correio_core::{
+        familia::{Acao, ChaveDeFamilia},
+        identity::Identity,
+    };
+
+    struct Montagem {
+        admin: ChaveDeFamilia,
+        lista: Lista,
+        tablet: PublicIdentity,
+    }
+
+    /// Uma família com um administrador e o tablet inscrito.
+    fn montagem() -> Montagem {
+        let raiz = ChaveDeFamilia::gerar();
+        let admin = ChaveDeFamilia::gerar();
+        let tablet = Identity::generate("Tablet").public();
+        let mut lista = Lista::nova(raiz.publica());
+        lista.assinar(&raiz, Acao::Nomear { admin: admin.publica(), nome: "A".into() }, 0).unwrap();
+        lista
+            .assinar(&admin, Acao::Inscrever { impressao: tablet.fingerprint(), nome: "Tablet".into() }, 0)
+            .unwrap();
+        Montagem { admin, lista, tablet }
+    }
+
+    const T0: u64 = 1_800_000_000;
+
+    #[test]
+    fn expira_por_duracao_e_o_relogio_para_tras_nao_estica() {
+        let m = montagem();
+        let f = Familia::nenhuma();
+        f.seguir_em(m.lista, T0).unwrap();
+        let membro = |t| matches!(f.pertenca_em(&m.tablet, t), Pertenca::Membro { .. });
+
+        assert!(membro(T0 + 90 * DIA));
+        assert!(!membro(T0 + 90 * DIA + 1));
+        // Já se viu um instante depois do fim: atrasar o relógio não ressuscita.
+        assert!(!membro(T0));
+        // Renovar recomeça a contagem a partir do maior instante visto.
+        f.renovar_em(T0).unwrap();
+        assert!(membro(T0 + 180 * DIA));
+    }
+
+    #[test]
+    fn expirada_os_revogados_continuam_revogados() {
+        let mut m = montagem();
+        m.lista
+            .assinar(&m.admin, Acao::Revogar { impressao: m.tablet.fingerprint(), nome: "Tablet".into() }, 0)
+            .unwrap();
+        let f = Familia::nenhuma();
+        f.seguir_em(m.lista, T0).unwrap();
+        assert_eq!(f.pertenca_em(&m.tablet, T0 + 1000 * DIA), Pertenca::Revogado);
+    }
+
+    #[test]
+    fn nunca_nao_expira_e_sem_familia_ninguem_e_membro() {
+        let mut m = montagem();
+        m.lista.assinar(&m.admin, Acao::Validade { dias: None }, 0).unwrap();
+        let f = Familia::nenhuma();
+        assert_eq!(f.pertenca_em(&m.tablet, T0), Pertenca::Fora);
+        f.seguir_em(m.lista, T0).unwrap();
+        assert!(matches!(f.pertenca_em(&m.tablet, T0 + 5000 * DIA), Pertenca::Membro { .. }));
+    }
+
+    #[test]
+    fn outra_familia_recusa_se_e_juntar_nao_renova() {
+        let m = montagem();
+        let f = Familia::nenhuma();
+        f.seguir_em(m.lista.clone(), T0).unwrap();
+        assert!(f.seguir_em(montagem().lista, T0).is_err());
+
+        let mut mais = m.lista.clone();
+        mais.assinar(&m.admin, Acao::Inscrever { impressao: [5; 32], nome: "x".into() }, 0).unwrap();
+        assert_eq!(f.juntar(&mais).unwrap(), 1);
+        assert_eq!(f.juntar(&mais).unwrap(), 0);
+        // A contagem continua a ser a de T0.
+        assert!(!matches!(f.pertenca_em(&m.tablet, T0 + 91 * DIA), Pertenca::Membro { .. }));
+    }
+
+    #[test]
+    fn sobrevive_a_reabrir_com_a_contagem_e_o_maior_instante() {
+        let dir = std::env::temp_dir().join(format!("pombo-familia-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let caminho = dir.join("familia.json");
+        let m = montagem();
+        let f = Familia::carregar(caminho.clone());
+        f.seguir_em(m.lista, T0).unwrap();
+        // Visto um instante muito à frente (grava-se, passada a margem).
+        assert_eq!(f.pertenca_em(&m.tablet, T0 + 100 * DIA), Pertenca::Fora);
+        drop(f);
+
+        let f = Familia::carregar(caminho.clone());
+        // O relógio voltou atrás com o aparelho desligado: continua expirada.
+        assert_eq!(f.pertenca_em(&m.tablet, T0 + DIA), Pertenca::Fora);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&caminho).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

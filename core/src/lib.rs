@@ -8,6 +8,7 @@
 pub mod chunk;
 pub mod crypto;
 pub mod error;
+pub mod familia;
 pub mod identity;
 
 pub use error::{Error, Result};
