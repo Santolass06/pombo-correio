@@ -495,10 +495,10 @@ a desinstalar, e a identidade perde-se). **Antes disso, exportar os recebidos**
 de cada aparelho: vivem na pasta privada da app e desinstalar apaga-os.
 
 **Fecha quando:** cada célula está «validada» ou «impossível hoje, porquê». Só
-então o S3, o S5 e o S6 voltam a ficar fechados.
+então o S3, o S5 e o S6 voltam a ficar fechados. **Fechada a 2026-12-01**: ver
+«Fecho do S3, S5 e S6».
 
-**Por abrir:** macOS (à espera de um aparelho), janela do Windows → Linux (por
-testar), iPhone (S9). O S3, o S5 e o S6 fecham depois da revisão do diff.
+**Por abrir:** nada; o que ficou por verificar está em «Fecho do S3, S5 e S6».
 
 #### Resultados a 2026-11-30
 
@@ -659,17 +659,33 @@ dizer «a ligação ao destino terminou» em vez de «Cancelado» (o terminal n�
 servidor para ser avisado). Visto também: enquanto a app resume um ficheiro grande,
 antes de o oferecer, não mostra cartão nenhum.
 
-#### Fecho do S3, S5 e S6 (aberto a 2026-12-01)
+#### Fecho do S3, S5 e S6 (fechado a 2026-12-01)
 
-Por esta ordem: validar nos aparelhos, rever tudo, corrigir os achados, correr
-`testes` e `codeql` uma vez, e só então marcar os sprints como fechados e pôr as
-tags. As etiquetas `sprint-3` e `sprint-6` já existem, em commits antigos: não se
-movem sem decisão.
+**Fechados a 2026-12-01 no commit `1321d9c`.** Nesse commit correram `testes`
+(Linux x64 e ARM64, Windows, macOS e Android: o job do Android teve de ser repetido
+porque o Maven Central respondeu «demasiados pedidos», e passou à segunda) e
+`codeql` (Actions, JavaScript e TypeScript, Rust e Kotlin), tudo verde.
+
+Decisões do dono do projeto, a 2026-12-01:
+- A revisão geral do diff foi dispensada: a da auditoria chegou. Passa a haver uma
+  revisão por sprint.
+- Avançar sem verificar a janela do Windows → Linux.
+- As etiquetas `sprint-3` e `sprint-6` ficam onde estão, em commits antigos. O
+  commit de fecho é este; só se cria a `sprint-5`, nele.
+
+**Dívida de validação**, a tratar quando houver aparelho:
+- macOS num aparelho, e Linux ARM64 num aparelho;
+- iPhone e iPad (S9);
+- a janela do Windows → Linux com as correções de 2026-12-01;
+- o corte do Wi-Fi do tablet com o código atual (validado a 2026-11-30, por cabo);
+- Android anterior ao 16 (só emulador no 11 e no 14), e um vídeo com «acesso
+  limitado»;
+- a descoberta entre as duas máquinas Linux (o ensaio foi pela internet).
 
 | Célula | Como se fecha | Estado |
 |---|---|---|
 | Linux ↔ Linux entre máquinas, com o código atual | `scripts/processos.sh --remoto`, mais um guião temporário no sentido contrário | **validado** a 2026-12-01 nos dois sentidos, com o terminal compilado numa segunda máquina a partir de `6d8079e`: 30 MiB, recetor e emissor mortos a meio com retoma, parcial estragado, dois envios em simultâneo, nome repetido, porta fechada. Foi pela internet (Tailscale, cerca de 2 MB/s) e **sem testar a descoberta** |
-| Linux → Android 16, com a interface atual | `scripts/android.sh` (`SEM_CORTE_WIFI=1` com o `adb` por Wi-Fi) | **validado, menos o corte do Wi-Fi** (2026-12-01, `adb` por Wi-Fi): com a app compilada numa segunda máquina a partir de `6d8079e` e assinada aqui (mesmo certificado da instalada), descoberta, 60 MiB, vazio, nome repetido, ecrã apagado, app morta a meio e retoma. Por fazer: o corte do Wi-Fi do tablet, por cabo |
+| Linux → Android 16, com a interface atual | `scripts/android.sh` (`SEM_CORTE_WIFI=1` com o `adb` por Wi-Fi) | **validado, menos o corte do Wi-Fi** (2026-12-01, `adb` por Wi-Fi): com a app compilada numa segunda máquina a partir de `6d8079e` e assinada aqui (mesmo certificado da instalada), descoberta, 60 MiB, vazio, nome repetido, ecrã apagado, app morta a meio e retoma. O corte do Wi-Fi do tablet não se repetiu com o código atual (ver «Dívida de validação») |
 | Android 16 → Linux, com a interface atual | `scripts/android-envia.sh` | **validado** a 2026-12-01, por Wi-Fi, com a mesma app: foto e vídeo, pelo seletor e pela folha de partilha, idênticos e com a localização. Uma tentativa anterior falhou porque o tablet deixou de ver o computador na rede durante cerca de vinte minutos; a seguinte passou sem mudar nada na app, por isso se assume um problema da rede |
 | Cancelar na app que recebe avisa a app que envia, entre máquinas | app Linux envia, cancela-se no tablet | **validado** a 2026-12-01, por Wi-Fi: 150 MB, cancelado no tablet a meio; a app que enviava passou a «Cancelado» |
 | Android: fotos com «acesso limitado» e partilha a partir da galeria | à mão no tablet | **validado** a 2026-12-01 no Android 16, com uma foto com coordenadas inventadas e o acesso limitado ligado: três envios (um pela partilha da galeria, outro pelo seletor da app) chegaram idênticos, com a localização e sem alerta |
@@ -773,10 +789,10 @@ estão aprovadas para avançar já.
 
 - [x] **S1 — Primitivas do núcleo**
 - [x] **S2 — Cifra e identidade em disco**
-- [ ] **S3 — Transferência sobre HTTP** (corrigido em loopback; fecha na Fase D)
+- [x] **S3 — Transferência sobre HTTP** (fechado a 2026-12-01, em `1321d9c`)
 - [x] **S4 — Descoberta e dispositivos conhecidos** (o QR passou para o S7 e o S9)
-- [ ] **S5 — Interface e desktop** (falhas corrigidas em loopback; Windows e tag na Fase D)
-- [x] **S6 — Android** (por reverificar: Fase D)
+- [x] **S5 — Interface e desktop** (fechado a 2026-12-01, em `1321d9c`; ver «Fecho do S3, S5 e S6»)
+- [x] **S6 — Android** (fechado a 2026-12-01, em `1321d9c`)
 - [ ] S7 a S16 — ver «Rumo»
 
 ### Verificação de 2026-11-30
@@ -904,7 +920,7 @@ Selagem de blocos, envelope para o destinatário, identidade persistida.
   sistema sem camadas pelo meio, e deixa de haver acoplamento entre as versões
   da `rand` e da `aead`.
 
-### S3 — Transferência sobre HTTP ⚠️ corrigido em loopback (ver «Verificação de 2026-11-30»)
+### S3 — Transferência sobre HTTP ✅ fechado a 2026-12-01 (ver «Fecho do S3, S5 e S6»)
 
 `cli/src/protocolo.rs` · `cli/src/receber.rs` · `cli/src/enviar.rs` ·
 `cli/src/progresso.rs` · `cli/src/main.rs` · `cli/tests/e2e.rs`
@@ -1073,7 +1089,7 @@ Acabaram-se os endereços escritos à mão na rede local.
 - **Um ficheiro de conhecidos corrompido não impede receber.** Perde-se a
   memória de quem já cá passou, o que é um incómodo e não uma falha.
 
-### S5 — Interface e desktop ⚠️ a fechar (ver «Fecho do S3, S5 e S6»)
+### S5 — Interface e desktop ✅ fechado a 2026-12-01 (ver «Fecho do S3, S5 e S6»)
 
 Aplicação gráfica a funcionar em Linux. Recebe e envia, com progresso ao vivo.
 
@@ -1152,7 +1168,7 @@ QR, dispositivos de confiança, prazo dos links, modo simples. Ficaram de fora e
 vez de aparecerem sem função — o histórico e o QR entram quando houver onde os
 guardar, os links no S9.
 
-### S6 — Android ⚠️ a fechar (ver «Fecho do S3, S5 e S6»)
+### S6 — Android ✅ fechado a 2026-12-01 (ver «Fecho do S3, S5 e S6»)
 
 Testado num tablet com Android 16, ARM64, por USB (adb).
 

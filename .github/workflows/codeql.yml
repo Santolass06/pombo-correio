@@ -1,6 +1,6 @@
 # Análise de segurança do código (CodeQL). Como os testes, corre só a pedido, uma
 # vez no fim de cada sprint:
-#   gh workflow run codeql --ref main
+#   gh workflow run codeql.yml --ref main
 #
 # Substitui a configuração automática do GitHub, que corre a cada envio e não
 # consegue compilar o Kotlin da app. A automática tem de estar desligada, senão o

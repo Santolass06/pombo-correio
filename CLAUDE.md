@@ -45,9 +45,10 @@ Cada lógica não-trivial deixa **um teste que falha se ela partir**.
 **Ramos e testes:** cada funcionalidade no seu ramo, junta à `main` à medida que
 fica pronta. Antes de juntar, **testar localmente o melhor possível**:
 `scripts/testar.sh` e os aparelhos à mão. A integração contínua custa tempo e tem
-limites: corre **só no fim do sprint**, à mão
-(`gh workflow run testes --ref main` e `gh workflow run codeql --ref main`), e tem
-de passar antes da tag. Não a disparar por pequenas alterações.
+limites: corre **só no fim do sprint**, à mão, e tem de passar antes da tag:
+`gh workflow run testes --ref main` e `gh workflow run codeql.yml --ref main` (com
+o `.yml`: o nome sozinho colide com a análise do próprio GitHub). Não a disparar
+por pequenas alterações.
 
 **Quem faz:** implementação direta, sem subagentes nem delegação. A revisão é de
 um agente que o dono do projeto corre no fim, sobre o diff; o relatório volta para se
