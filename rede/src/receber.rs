@@ -27,15 +27,48 @@ use crate::{
     aceites::Entrada,
     metricas::{Fases, cronometrar},
     registo::Lado,
-    protocolo::{Aceite, LIMITE_DA_OFERTA, Oferta, VERSAO},
+    protocolo::{Aceite, LIMITE_DA_OFERTA, Oferta, Recusa, Recusado, VERSAO},
+    textos,
 };
 
 /// Decide se uma oferta de um aparelho passa. Em produção é
 /// [`crate::aceites::Aceites::entrada`].
 pub type Porteiro = Arc<dyn Fn(&PublicIdentity) -> Result<Entrada> + Send + Sync>;
 
-/// A resposta a quem ainda não foi aceite. Quem envia reconhece-a pelo 401.
-pub const POR_ACEITAR: &str = "o destino ainda não aceitou este aparelho";
+/// Uma recusa, pronta a responder: o código no corpo e o estado HTTP que lhe
+/// corresponde. O estado serve só quem não lê o corpo (uma app antiga).
+type Recusada = (StatusCode, Json<Recusado>);
+
+fn recusa(codigo: Recusa, detalhe: impl Into<String>) -> Recusada {
+    let estado = match codigo {
+        Recusa::VersaoDiferente => StatusCode::UPGRADE_REQUIRED,
+        Recusa::AssinaturaInvalida | Recusa::NaoEParaMim => StatusCode::FORBIDDEN,
+        Recusa::PorAceitar => StatusCode::UNAUTHORIZED,
+        Recusa::Ocupado => StatusCode::LOCKED,
+        Recusa::Cheio => StatusCode::SERVICE_UNAVAILABLE,
+        Recusa::Cancelado => StatusCode::CONFLICT,
+        Recusa::NaoGravou | Recusa::Interno => StatusCode::INTERNAL_SERVER_ERROR,
+        Recusa::ManifestoInvalido
+        | Recusa::Desconhecida
+        | Recusa::Mudou
+        | Recusa::NaoConfere
+        | Recusa::ForaDeOrdem
+        | Recusa::Caiu
+        | Recusa::Calou
+        | Recusa::Desconhecido => StatusCode::BAD_REQUEST,
+    };
+    (estado, Json(Recusado { codigo, detalhe: detalhe.into() }))
+}
+
+/// O código de uma falha de receção, posto por `context` ou `bail!`; sem
+/// nenhum, é interno. O `downcast_ref` do próprio erro é o que alcança um
+/// contexto (a cadeia só mostra os erros, embrulhados).
+fn codigo_de(e: &anyhow::Error) -> Recusa {
+    e.downcast_ref::<Recusa>()
+        .or_else(|| e.chain().find_map(|c| c.downcast_ref::<Recusa>()))
+        .copied()
+        .unwrap_or(Recusa::Interno)
+}
 
 /// Em que ponto está uma receção. Há no máximo uma por identificador.
 enum Fase {
@@ -98,16 +131,16 @@ impl Reserva {
     /// Recusa se alguém está a trabalhar neste identificador, ou se já há
     /// demasiados. Uma oferta ainda pendente é substituída: ganha a mais
     /// recente.
-    fn para_oferta(estado: &Arc<Estado>, id: &str) -> Result<Self, (StatusCode, String)> {
+    fn para_oferta(estado: &Arc<Estado>, id: &str) -> Result<Self, Recusada> {
         let mut mapa = estado.em_curso.lock().unwrap();
         match mapa.get(id) {
             Some(Fase::AVerificar | Fase::AReceber) => {
-                return Err((StatusCode::LOCKED, OCUPADO.to_string()));
+                return Err(recusa(Recusa::Ocupado, ""));
             }
             // Cada oferta guarda o manifesto em memória, e qualquer um na rede
             // pode fazê-las.
             None if mapa.len() >= MAXIMO_EM_CURSO => {
-                return Err((StatusCode::SERVICE_UNAVAILABLE, CHEIO.to_string()));
+                return Err(recusa(Recusa::Cheio, ""));
             }
             _ => {}
         }
@@ -122,8 +155,8 @@ impl Reserva {
         estado: &Arc<Estado>,
         id: &str,
         sessao: &str,
-    ) -> Result<(Self, Box<Proposta>), (StatusCode, String)> {
-        let ocupado = || (StatusCode::LOCKED, OCUPADO.to_string());
+    ) -> Result<(Self, Box<Proposta>), Recusada> {
+        let ocupado = || recusa(Recusa::Ocupado, "");
         let mut mapa = estado.em_curso.lock().unwrap();
         match mapa.remove(id) {
             Some(Fase::Pendente(p)) if p.sessao == sessao => {
@@ -140,7 +173,7 @@ impl Reserva {
                 mapa.insert(id.to_string(), outra);
                 Err(ocupado())
             }
-            None => Err((StatusCode::BAD_REQUEST, "transferência desconhecida".into())),
+            None => Err(recusa(Recusa::Desconhecida, "")),
         }
     }
 
@@ -171,10 +204,8 @@ impl Drop for Reserva {
     }
 }
 
-const OCUPADO: &str = "este ficheiro já está a ser recebido noutra ligação — tenta daqui a pouco";
 /// Transferências abertas ao mesmo tempo, entre ofertas à espera e receções.
 const MAXIMO_EM_CURSO: usize = 32;
-const CHEIO: &str = "há demasiadas transferências a decorrer — tenta daqui a pouco";
 
 /// Fecha uma oferta que não vai ser seguida de blocos, para o cartão não ficar
 /// à espera para sempre. Com `sessao`, só fecha essa.
@@ -517,14 +548,9 @@ async fn identidade(State(e): State<Arc<Estado>>) -> Json<pombo_correio_core::id
 async fn propor(
     State(estado): State<Arc<Estado>>,
     Json(oferta): Json<Oferta>,
-) -> Result<Json<Aceite>, (StatusCode, String)> {
-    let erro = |c: StatusCode, m: &str| (c, m.to_string());
-
+) -> Result<Json<Aceite>, Recusada> {
     if oferta.versao != VERSAO {
-        return Err(erro(
-            StatusCode::UPGRADE_REQUIRED,
-            "as duas apps são de versões diferentes — atualiza a mais antiga",
-        ));
+        return Err(recusa(Recusa::VersaoDiferente, format!("versão {}", oferta.versao)));
     }
 
     // Autenticar antes de abrir seja o que for: a assinatura prova que o
@@ -532,22 +558,22 @@ async fn propor(
     oferta
         .de
         .verify(&oferta.manifesto_selado, &oferta.assinatura)
-        .map_err(|_| erro(StatusCode::FORBIDDEN, "assinatura inválida"))?;
+        .map_err(|_| recusa(Recusa::AssinaturaInvalida, ""))?;
 
     let chave = oferta
         .envelope
         .open(&estado.eu)
-        .map_err(|_| erro(StatusCode::FORBIDDEN, "o envelope não é para mim"))?;
+        .map_err(|_| recusa(Recusa::NaoEParaMim, ""))?;
 
     let bruto = open_manifest(&chave, &oferta.manifesto_selado)
-        .map_err(|_| erro(StatusCode::BAD_REQUEST, "manifesto não abre"))?;
+        .map_err(|_| recusa(Recusa::ManifestoInvalido, "não abre"))?;
     let manifesto: Manifest = serde_json::from_slice(&bruto)
-        .map_err(|_| erro(StatusCode::BAD_REQUEST, "manifesto ilegível"))?;
+        .map_err(|_| recusa(Recusa::ManifestoInvalido, "ilegível"))?;
 
     // Validar antes de alocar o que quer que seja com base nele.
     manifesto
         .validate()
-        .map_err(|e| erro(StatusCode::BAD_REQUEST, &e.to_string()))?;
+        .map_err(|e| recusa(Recusa::ManifestoInvalido, e.to_string()))?;
 
     // Antes de reservar ou ler o que quer que seja: de um aparelho por aceitar
     // não fica nada à espera, só o pedido na janela.
@@ -559,9 +585,9 @@ async fn propor(
                 ficheiro: manifesto.name.clone(),
                 tamanho: manifesto.size,
             });
-            return Err(erro(StatusCode::UNAUTHORIZED, POR_ACEITAR));
+            return Err(recusa(Recusa::PorAceitar, ""));
         }
-        Err(e) => return Err(erro(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}"))),
+        Err(e) => return Err(recusa(Recusa::Interno, format!("{e:#}"))),
     };
 
     let id = hex::encode(manifesto.root);
@@ -571,7 +597,7 @@ async fn propor(
     // desistir entretanto, a reserva só se larga quando o trabalho acabar.
     tokio::spawn(preparar(reserva, oferta, manifesto, chave, nome_anterior))
         .await
-        .map_err(|e| erro(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+        .map_err(|e| recusa(Recusa::Interno, e.to_string()))?
         .map(Json)
 }
 
@@ -582,7 +608,7 @@ async fn preparar(
     manifesto: Manifest,
     chave: TransferKey,
     nome_anterior: Option<String>,
-) -> Result<Aceite, (StatusCode, String)> {
+) -> Result<Aceite, Recusada> {
     let estado = reserva.estado.clone();
     let id = reserva.id.clone();
     let total = manifesto.expected_chunks();
@@ -597,10 +623,7 @@ async fn preparar(
     .map_err(std::io::Error::other)
     .and_then(|r| r)
     .map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("não consegui verificar o que já tinha chegado: {e}"),
-        )
+        recusa(Recusa::Interno, format!("não consegui verificar o que já tinha chegado: {e}"))
     })?;
     let Parcial { bons: ja, marca, lido, lembrar } = achado;
     {
@@ -644,8 +667,9 @@ async fn preparar(
                 Ok(Aceite { versao: VERSAO, id, tenho: ja, sessao })
             }
             Err(e) => {
-                (estado.ouvinte)(Evento::Falhou { id, erro: NAO_GRAVOU.into() });
-                Err((StatusCode::INTERNAL_SERVER_ERROR, format!("{NAO_GRAVOU}: {e}")))
+                let erro = textos::para_quem_recebe(Recusa::NaoGravou).to_string();
+                (estado.ouvinte)(Evento::Falhou { id, erro });
+                Err(recusa(Recusa::NaoGravou, e.to_string()))
             }
         };
     }
@@ -695,13 +719,13 @@ async fn blocos(
     Query(Pedido { de, sessao }): Query<Pedido>,
     ConnectInfo(quem_envia): ConnectInfo<std::net::SocketAddr>,
     corpo: Body,
-) -> Result<&'static str, (StatusCode, String)> {
+) -> Result<&'static str, Recusada> {
     let (reserva, proposta) = Reserva::para_blocos(&estado, &id, &sessao)?;
     // Numa tarefa própria: se a ligação cair, o hyper larga este pedido, e a
     // receção tem de chegar na mesma ao seu fim e dizê-lo.
     tokio::spawn(receber(reserva, proposta, de, quem_envia.ip(), corpo))
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| recusa(Recusa::Interno, e.to_string()))?
 }
 
 /// Como acabou uma receção que não falhou.
@@ -718,7 +742,7 @@ async fn receber(
     de: u32,
     ip_emissor: std::net::IpAddr,
     corpo: Body,
-) -> Result<&'static str, (StatusCode, String)> {
+) -> Result<&'static str, Recusada> {
     let estado = reserva.estado.clone();
     let id = reserva.id.clone();
     let fim = receber_blocos(&estado, &id, &proposta, de, corpo).await;
@@ -741,21 +765,17 @@ async fn receber(
                 crate::avisar_cancelamento(&base, &id, &proposta.sessao).await;
             }
             (estado.ouvinte)(Evento::Cancelado { id });
-            Err((StatusCode::CONFLICT, "cancelado".into()))
+            Err(recusa(Recusa::Cancelado, ""))
         }
         Err(e) => {
             estado.metricas.registar("rececao_falhou", serde_json::json!({ "id": id, "erro": format!("{e:#}") }));
-            (estado.ouvinte)(Evento::Falhou { id, erro: e.to_string() });
-            Err((StatusCode::BAD_REQUEST, e.to_string()))
+            let codigo = codigo_de(&e);
+            (estado.ouvinte)(Evento::Falhou { id, erro: textos::para_quem_recebe(codigo).into() });
+            Err(recusa(codigo, format!("{e:#}")))
         }
     }
 }
 
-const CAIU: &str = "a ligação a quem enviava caiu — podes pedir de novo";
-const CALOU: &str = "quem enviava deixou de responder — podes pedir de novo";
-const NAO_CONFERE: &str = "chegou um bloco que não confere — tenta enviar de novo";
-const NAO_GRAVOU: &str = "não consegui gravar o ficheiro";
-const MUDOU: &str = "o que já tinha chegado foi alterado ou apagado — envia de novo";
 
 async fn receber_blocos(
     estado: &Estado,
@@ -767,7 +787,7 @@ async fn receber_blocos(
     let Proposta { tenho: ja, marca, manifesto, chave, cancelar, .. } = proposta;
 
     if de != *ja {
-        bail!("pediu para começar no bloco {de} mas tenho {ja}");
+        return Err(anyhow::Error::new(Recusa::ForaDeOrdem).context(format!("pediu o bloco {de}, tenho {ja}")));
     }
 
     // A oferta verificou o que estava em disco e prometeu `ja` blocos. Se isso
@@ -775,8 +795,8 @@ async fn receber_blocos(
     // publicaria um ficheiro errado. Quem envia volta a oferecer, e o que houver
     // é verificado de novo.
     let caminho = parcial(estado, id);
-    if Marca::ler(&caminho).context(NAO_GRAVOU)? != *marca {
-        bail!(MUDOU);
+    if Marca::ler(&caminho).context(Recusa::NaoGravou)? != *marca {
+        bail!(Recusa::Mudou);
     }
     // Nunca se recria o que existia, nem se abre o que apareceu entretanto.
     let mut ficheiro = tokio::fs::OpenOptions::new()
@@ -784,10 +804,10 @@ async fn receber_blocos(
         .create_new(marca.is_none())
         .open(&caminho)
         .await
-        .context(NAO_GRAVOU)?;
+        .context(Recusa::NaoGravou)?;
     // No sítio do bloco `de`, e não no fim que o ficheiro tiver.
     let inicio = (de as u64 * manifesto.chunk_size as u64).min(manifesto.size);
-    ficheiro.seek(std::io::SeekFrom::Start(inicio)).await.context(NAO_GRAVOU)?;
+    ficheiro.seek(std::io::SeekFrom::Start(inicio)).await.context(Recusa::NaoGravou)?;
 
     let total = manifesto.expected_chunks();
     let mut indice = de;
@@ -832,7 +852,7 @@ async fn receber_blocos(
             // Em fatias curtas, para o cancelamento não esperar pelo prazo.
             let fatia = Duration::from_millis(100).min(estado.prazos.inatividade);
             match tokio::time::timeout(fatia, fluxo.next()).await {
-                Err(_) if ultimo_pedaco.elapsed() >= estado.prazos.inatividade => bail!(CALOU),
+                Err(_) if ultimo_pedaco.elapsed() >= estado.prazos.inatividade => bail!(Recusa::Calou),
                 Err(_) => {}
                 Ok(Some(Ok(pedaco))) => {
                     sobra.extend_from_slice(&pedaco);
@@ -849,7 +869,7 @@ async fn receber_blocos(
                         }
                         tokio::time::sleep(Duration::from_millis(100)).await;
                     }
-                    bail!(CAIU);
+                    bail!(Recusa::Caiu);
                 }
             }
         }
@@ -857,12 +877,12 @@ async fn receber_blocos(
 
         let selado: Vec<u8> = sobra.drain(..esperado).collect();
         let claro = cronometrar(&mut fases.decifra, || open_chunk(chave, indice, &selado))
-            .context(NAO_CONFERE)?;
+            .context(Recusa::NaoConfere)?;
         cronometrar(&mut fases.verifica, || manifesto.verify_chunk(indice, &claro))
-            .context(NAO_CONFERE)?;
+            .context(Recusa::NaoConfere)?;
 
         let t_disco = std::time::Instant::now();
-        ficheiro.write_all(&claro).await.context(NAO_GRAVOU)?;
+        ficheiro.write_all(&claro).await.context(Recusa::NaoGravou)?;
         fases.disco += t_disco.elapsed();
 
         indice += 1;
@@ -893,8 +913,8 @@ async fn receber_blocos(
         }
     }
 
-    ficheiro.flush().await.context(NAO_GRAVOU)?;
-    let escrito = Marca::de(&ficheiro.metadata().await.context(NAO_GRAVOU)?);
+    ficheiro.flush().await.context(Recusa::NaoGravou)?;
+    let escrito = Marca::de(&ficheiro.metadata().await.context(Recusa::NaoGravou)?);
     drop(ficheiro);
 
     // Saiu do ciclo sem chegar ao fim: foi cancelamento.
@@ -904,12 +924,12 @@ async fn receber_blocos(
 
     // O que se vai publicar é o que está no caminho: tem de ser o ficheiro onde
     // se escreveu, inteiro.
-    let no_disco = Marca::ler(&caminho).context(NAO_GRAVOU)?;
+    let no_disco = Marca::ler(&caminho).context(Recusa::NaoGravou)?;
     if !no_disco.is_some_and(|m| m.ficheiro == escrito.ficheiro && m.tamanho == manifesto.size) {
-        bail!(MUDOU);
+        bail!(Recusa::Mudou);
     }
 
-    let final_ = publicar(estado, id, manifesto).await.context(NAO_GRAVOU)?;
+    let final_ = publicar(estado, id, manifesto).await.context(Recusa::NaoGravou)?;
 
     let s = comeco.elapsed().as_secs_f64();
     let mut resumo = fases.json();
@@ -996,6 +1016,15 @@ pub async fn servir_com_prazos(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn o_codigo_sobrevive_a_contexto_por_cima_e_por_baixo() {
+        let io = || Err::<(), _>(std::io::Error::other("disco cheio"));
+        assert_eq!(codigo_de(&io().context(Recusa::NaoGravou).unwrap_err()), Recusa::NaoGravou);
+        let fora = anyhow::Error::new(Recusa::ForaDeOrdem).context("pediu o bloco 3");
+        assert_eq!(codigo_de(&fora), Recusa::ForaDeOrdem);
+        assert_eq!(codigo_de(&anyhow::anyhow!("outra coisa")), Recusa::Interno);
+    }
 
     #[test]
     fn nome_fica_reduzido_ao_ultimo_componente() {

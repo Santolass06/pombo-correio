@@ -329,7 +329,9 @@ async fn oferta_de_outra_versao_e_recusada_sem_criar_cartao() {
         o.versao = versao;
         let resposta = r.oferecer(&o).await;
         assert_eq!(resposta.status(), 426);
-        assert!(resposta.text().await.unwrap().contains("atualiza"));
+        // Recusa por código, para cada lado a mostrar na sua língua.
+        let corpo: pombo_correio_rede::protocolo::Recusado = resposta.json().await.unwrap();
+        assert_eq!(corpo.codigo, pombo_correio_rede::protocolo::Recusa::VersaoDiferente);
     }
     let eventos = r.eventos.lock().unwrap();
     assert!(!eventos.iter().any(|e| matches!(e, Evento::Oferta { .. })));

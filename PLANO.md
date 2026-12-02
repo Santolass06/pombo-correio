@@ -1626,6 +1626,21 @@ quem envia mostra tal como chega), antes de os vetores de compatibilidade
 ficarem fixos. Os textos da app e do terminal juntam-se num catálogo, para os
 ecrãs novos nascerem traduzíveis (ver «App em inglês»).
 
+**Como ficou (2026-12-02, ramo `recusas-por-codigo`).**
+- Uma recusa é `{"codigo": "...", "detalhe": "..."}`. O código é o `enum`
+  `protocolo::Recusa` (16 códigos, nomes no fio presos por teste); o `detalhe`
+  é só para registos. O estado HTTP continua a acompanhar o código, para quem
+  não leia o corpo.
+- `rede/src/textos.rs` tem os textos de cada código para quem recebe e para quem
+  envia (as frases diferem: «não consegui gravar» / «o destino não conseguiu
+  gravar»), e as falhas de ligação de quem envia. As falhas a meio da receção
+  levam o código no erro (`context`/`bail!`), e é ele que escolhe o texto.
+- Um código desconhecido (app mais nova) dá um texto genérico que pede para
+  atualizar; uma resposta só com texto (app antiga) mostra-se limpa, como antes.
+- `ui/src/lib/textos.ts` tem os textos dos cartões novos do S7; os dos ecrãs
+  antigos ficam no componente até ao S16.
+- A recusa «por aceitar» passou do 401 sozinho para o código `por_aceitar`.
+
 #### Transição
 
 Os aparelhos em uso real ficam como estão até ao fim do S7; depois há **uma
@@ -1741,7 +1756,7 @@ relatório, fora do repositório.
       máquinas por fazer).
 - [x] Aceitação na receção, na app e no terminal (validação entre máquinas
       por fazer).
-- [ ] Recusas por código; catálogo de textos.
+- [x] Recusas por código; catálogo de textos.
 - [ ] Lista: formato, assinaturas, junção, validade por duração, revogações
       permanentes; verificação no `core`/`rede`, também na rede local.
 - [ ] Cancelamento assinado.

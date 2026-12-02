@@ -226,6 +226,6 @@ fn disco_cheio_no_destino_sai_com_codigo_de_erro() {
 
     let saida = enviar(&emissor.0, &origem, porta, &recetor.0);
     let texto = String::from_utf8_lossy(&saida.stdout);
-    assert!(texto.contains("não consegui gravar"), "não falhou por falta de espaço: {texto}");
+    assert!(texto.contains("não conseguiu gravar"), "não falhou por falta de espaço: {texto}");
     assert_eq!(saida.status.code(), Some(1), "um script daria o envio por bom");
 }

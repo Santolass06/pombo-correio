@@ -15,7 +15,8 @@ use std::{
 
 use crate::{
     Cancelar, Evento, Ouvinte, Prazos,
-    protocolo::{Aceite, Oferta, VERSAO},
+    protocolo::{Aceite, Oferta, Recusa, Recusado, VERSAO},
+    textos,
 };
 
 /// Traduz um erro de rede numa frase que alguém sem conhecimentos técnicos
@@ -23,14 +24,44 @@ use crate::{
 /// diz nada a quem só quer saber se o ficheiro chegou.
 fn amigavel(e: &reqwest::Error) -> String {
     if e.is_connect() {
-        "não consegui ligar-me ao destino — está aberto e na mesma rede?".into()
+        textos::SEM_LIGACAO.into()
     } else if e.is_timeout() {
-        "o destino demorou demasiado a responder".into()
+        textos::DEMOROU.into()
     } else {
         // A meio de um upload, a ligação a cair pode ser rede ou o outro lado a
         // cancelar — não há como distinguir por HTTP. A mensagem é neutra e
         // convida a retomar, que é seguro: o parcial ficou do outro lado.
-        "a ligação ao destino terminou — podes tentar enviar de novo".into()
+        textos::LIGACAO_TERMINOU.into()
+    }
+}
+
+/// O que o destino respondeu numa recusa: o código, se o trouxer; uma app antiga
+/// só manda texto, e então é ele que se mostra.
+async fn recusa_de(resposta: reqwest::Response) -> (Option<Recusa>, String) {
+    ler_recusa(&resposta.text().await.unwrap_or_default())
+}
+
+fn ler_recusa(corpo: &str) -> (Option<Recusa>, String) {
+    match serde_json::from_str::<Recusado>(corpo) {
+        Ok(r) => (Some(r.codigo), textos::para_quem_envia(r.codigo).into()),
+        Err(_) if corpo.trim().is_empty() => (None, textos::para_quem_envia(Recusa::Desconhecido).into()),
+        Err(_) => (None, crate::legivel(corpo)),
+    }
+}
+
+#[cfg(test)]
+mod testes_recusa {
+    use super::*;
+
+    #[test]
+    fn mostra_o_texto_do_codigo_e_aguenta_apps_antigas_e_novas() {
+        let (c, t) = ler_recusa(r#"{"codigo":"ocupado","detalhe":"x"}"#);
+        assert_eq!((c, t.as_str()), (Some(Recusa::Ocupado), textos::para_quem_envia(Recusa::Ocupado)));
+        // Mais nova: código que esta não conhece.
+        assert_eq!(ler_recusa(r#"{"codigo":"de_amanha"}"#).0, Some(Recusa::Desconhecido));
+        // Mais antiga: só texto, que se mostra limpo.
+        assert_eq!(ler_recusa("assinatura inválida\u{1b}[2J"), (None, "assinatura inválida?[2J".into()));
+        assert_eq!(ler_recusa("").1, textos::para_quem_envia(Recusa::Desconhecido));
     }
 }
 
@@ -227,15 +258,15 @@ pub async fn enviar_fonte_com_prazos(
         .await
         .map_err(|e| anyhow::anyhow!(amigavel(&e)))?;
 
-    if resposta.status() == reqwest::StatusCode::UNAUTHORIZED {
-        return Err(PorAceitar { destino: deles }.into());
-    }
     if !resposta.status().is_success() {
-        bail!("recusado: {}", crate::legivel(&resposta.text().await.unwrap_or_default()));
+        return match recusa_de(resposta).await {
+            (Some(Recusa::PorAceitar), _) => Err(PorAceitar { destino: deles }.into()),
+            (_, texto) => bail!("{texto}"),
+        };
     }
     let aceite: Aceite = resposta.json().await?;
     if aceite.versao != VERSAO {
-        bail!("o destino tem uma versão diferente da app — atualiza a mais antiga");
+        bail!(textos::para_quem_envia(Recusa::VersaoDiferente));
     }
 
     let total = manifesto.expected_chunks();
@@ -395,7 +426,7 @@ pub async fn enviar_fonte_com_prazos(
     };
     let Some(envio) = envio else {
         metricas.registar("envio_falhou", serde_json::json!({ "id": aceite.id, "erro": "sem andamento" }));
-        return falhou(aceite.id, "o destino deixou de responder — podes tentar enviar de novo".into());
+        return falhou(aceite.id, textos::PAROU.into());
     };
     match envio {
         Err(e) => {
@@ -410,7 +441,7 @@ pub async fn enviar_fonte_com_prazos(
             Ok(Desfecho::Cancelado)
         }
         Ok(r) if !r.status().is_success() => {
-            let erro = r.text().await.unwrap_or_else(|_| "o destino recusou".into());
+            let (_, erro) = recusa_de(r).await;
             metricas.registar("envio_falhou", serde_json::json!({ "id": aceite.id, "erro": erro }));
             falhou(aceite.id, erro)
         }

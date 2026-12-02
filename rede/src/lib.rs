@@ -16,6 +16,7 @@ pub mod metricas;
 pub mod nome;
 pub mod protocolo;
 pub mod receber;
+pub mod textos;
 mod registo;
 
 pub use metricas::Metricas;

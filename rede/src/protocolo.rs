@@ -55,6 +55,58 @@ pub struct Aceite {
     pub sessao: String,
 }
 
+/// Porque é que quem recebe recusou. Viaja como código, e não como texto, para
+/// cada lado o mostrar na sua língua (ver [`crate::textos`]).
+///
+/// Os nomes no fio são para sempre: um código novo acrescenta-se; um antigo
+/// nunca muda de nome nem de sentido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Recusa {
+    /// Os dois lados falam versões diferentes do formato.
+    VersaoDiferente,
+    AssinaturaInvalida,
+    /// O envelope não abre com a chave de quem recebe.
+    NaoEParaMim,
+    ManifestoInvalido,
+    /// Quem recebe ainda não aceitou quem envia.
+    PorAceitar,
+    /// O mesmo ficheiro já está a ser recebido noutra ligação.
+    Ocupado,
+    /// Demasiadas transferências a decorrer.
+    Cheio,
+    /// Blocos para uma transferência que não está à espera deles.
+    Desconhecida,
+    /// Quem recebe cancelou.
+    Cancelado,
+    /// Quem recebe não conseguiu gravar.
+    NaoGravou,
+    /// O que já tinha chegado mudou entretanto em disco.
+    Mudou,
+    /// Chegou um bloco que não confere.
+    NaoConfere,
+    /// Os blocos não começaram onde quem recebe esperava.
+    ForaDeOrdem,
+    /// A ligação caiu a meio.
+    Caiu,
+    /// Quem envia deixou de mandar.
+    Calou,
+    /// Outra falha de quem recebe.
+    Interno,
+    /// Um código que esta versão não conhece: veio de uma mais nova.
+    #[serde(other)]
+    Desconhecido,
+}
+
+/// O corpo de uma resposta de recusa.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Recusado {
+    pub codigo: Recusa,
+    /// Para registos, nunca para mostrar: não vem traduzido.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detalhe: String,
+}
+
 /// O `serde` não trata arrays de 64 por omissão; passa por Vec na fronteira.
 mod sig {
     use serde::{Deserialize, Deserializer, Serializer};

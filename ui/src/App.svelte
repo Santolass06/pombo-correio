@@ -23,6 +23,7 @@
     type Vizinho,
   } from "./lib/api";
   import { juntar, type Rececao } from "./lib/rececao";
+  import { textos } from "./lib/textos";
   import { aplicar, type Transferencia } from "./lib/transferencias";
 
   let eu = $state<Eu | null>(null);
@@ -201,7 +202,7 @@
     try {
       if (aceita) {
         await aceitarAparelho(impressao);
-        aviso = "Aceite. Pede para enviarem de novo.";
+        aviso = textos.pedido.aceite;
       } else await recusarAparelho(impressao);
     } catch (erro) {
       aviso = String(erro);
@@ -263,56 +264,43 @@
   {#each porConfirmar as p (p.chave)}
     <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
       {#if p.mudou}
-        <strong>Atenção: «{p.nome}» mudou</strong>
-        <p class="text-muted" style="margin:var(--space-1) 0">
-          Este nome já tinha sido confirmado com outro número. Ou a app foi reinstalada
-          nesse aparelho, ou outro aparelho está a fazer-se passar por ele. Não envies sem
-          comparar.
-        </p>
+        <strong>{textos.confirmar.mudouTitulo(p.nome)}</strong>
+        <p class="text-muted" style="margin:var(--space-1) 0">{textos.confirmar.mudouCorpo}</p>
       {:else}
-        <strong>Confirmar «{p.nome}»</strong>
-        <p class="text-muted" style="margin:var(--space-1) 0">
-          Ainda nada foi enviado. Compara este número com o que aparece nas Definições do
-          outro aparelho, frente a frente ou ao telefone:
-        </p>
+        <strong>{textos.confirmar.titulo(p.nome)}</strong>
+        <p class="text-muted" style="margin:var(--space-1) 0">{textos.confirmar.corpo}</p>
       {/if}
       <div class="numero-seguranca">{p.numero_seguranca}</div>
       <div class="linha" style="margin-top: var(--space-3)">
         <span class="cresce"></span>
-        <button class="btn btn-ghost" onclick={() => decidir(p.chave, false)}>Não enviar</button>
-        <button class="btn btn-primary" onclick={() => decidir(p.chave, true)}>São iguais — enviar</button>
+        <button class="btn btn-ghost" onclick={() => decidir(p.chave, false)}>{textos.confirmar.nao}</button>
+        <button class="btn btn-primary" onclick={() => decidir(p.chave, true)}>{textos.confirmar.sim}</button>
       </div>
     </div>
   {/each}
 
   {#each pedidos as p (p.impressao)}
     <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
-      <strong>«{p.nome}» quer enviar-te «{p.ficheiro}» ({tamanhoLegivel(p.tamanho)})</strong>
-      <p class="text-muted" style="margin:var(--space-1) 0">
-        Aceitar este aparelho? Nada foi recebido. Compara este número com o que aparece no
-        outro aparelho, frente a frente ou ao telefone:
-      </p>
+      <strong>{textos.pedido.titulo(p.nome, p.ficheiro, tamanhoLegivel(p.tamanho))}</strong>
+      <p class="text-muted" style="margin:var(--space-1) 0">{textos.pedido.corpo}</p>
       <div class="numero-seguranca">{p.numero_seguranca}</div>
       <div class="linha" style="margin-top: var(--space-3)">
         <span class="cresce"></span>
-        <button class="btn btn-ghost" onclick={() => responder(p.impressao, false)}>Agora não</button>
-        <button class="btn btn-primary" onclick={() => responder(p.impressao, true)}>Aceitar</button>
+        <button class="btn btn-ghost" onclick={() => responder(p.impressao, false)}>{textos.pedido.nao}</button>
+        <button class="btn btn-primary" onclick={() => responder(p.impressao, true)}>{textos.pedido.sim}</button>
       </div>
     </div>
   {/each}
 
   {#each aEspera as p (p.chave)}
     <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
-      <strong>À espera de que «{p.nome}» aceite este aparelho</strong>
-      <p class="text-muted" style="margin:var(--space-1) 0">
-        Ainda nada foi enviado. Do outro lado aparece um pedido com este número, que deve ser
-        igual:
-      </p>
+      <strong>{textos.aEspera.titulo(p.nome)}</strong>
+      <p class="text-muted" style="margin:var(--space-1) 0">{textos.aEspera.corpo}</p>
       <div class="numero-seguranca">{p.meu_numero}</div>
       <div class="linha" style="margin-top: var(--space-3)">
         <span class="cresce"></span>
-        <button class="btn btn-ghost" onclick={() => tentarDeNovo(p.chave, false)}>Desistir</button>
-        <button class="btn btn-primary" onclick={() => tentarDeNovo(p.chave, true)}>Já aceitou — tentar de novo</button>
+        <button class="btn btn-ghost" onclick={() => tentarDeNovo(p.chave, false)}>{textos.aEspera.nao}</button>
+        <button class="btn btn-primary" onclick={() => tentarDeNovo(p.chave, true)}>{textos.aEspera.sim}</button>
       </div>
     </div>
   {/each}
