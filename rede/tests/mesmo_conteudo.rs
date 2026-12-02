@@ -96,6 +96,7 @@ impl App {
                 s,
                 &Metricas::desligada(),
                 porta_resposta,
+                &|_| Ok(()),
             )
             .await
             .unwrap()

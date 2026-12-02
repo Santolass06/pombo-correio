@@ -9,6 +9,8 @@
 
 pub mod conhecidos;
 pub mod descoberta;
+pub mod destinos;
+mod disco;
 pub mod enviar;
 pub mod metricas;
 pub mod nome;

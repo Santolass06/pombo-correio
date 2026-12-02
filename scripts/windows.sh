@@ -73,7 +73,7 @@ arranca() {
   return 1
 }
 mata() { ps_ "$parar" >/dev/null; wait $RPID 2>/dev/null; sleep 1; }
-envia() { "$BINARIO" --dados "$D/e" enviar "$D/$1" "$IP:$PORTA" >"$D/envio.log" 2>&1; }
+envia() { "$BINARIO" --dados "$D/e" enviar "$D/$1" "$IP:$PORTA" ${CONFIRMAR:+--confirmar "$CONFIRMAR"} >"$D/envio.log" 2>&1; }
 resumo_la() { ps_ "(Get-FileHash -LiteralPath \"\$p\\r\\recebidos\\$1\" -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash" | tr 'A-F' 'a-f'; }
 compara() {
   local aqui
@@ -91,6 +91,8 @@ GRANDE=$((MIB * 1048576))
 # Se este computador não chegar ao Windows, o outro sentido prova-se na mesma.
 linux_para_windows() {
 arranca || return
+# O número que o recetor mostra: é o que uma pessoa compararia.
+CONFIRMAR=$(ps_ "& $PROGRAMA --dados (Join-Path $BASE '$PASTA\\r') identidade" | sed -n 's/^N.*mero de seguran.*: //p')
 "$BINARIO" --dados "$D/e" dispositivos >"$D/lista" 2>&1
 grep -q "$IP:$PORTA" "$D/lista" && certo "descoberto: $(grep "$IP:$PORTA" "$D/lista" | sed 's/^ *//')" || errado "o Windows não apareceu na descoberta"
 cria grande.bin $GRANDE
@@ -120,7 +122,7 @@ compara grande.bin
 ps_ "Remove-Item \"\$p\\r\\recebidos\\grande.bin\"" >/dev/null
 
 echo "== emissor morto a meio"
-"$BINARIO" --dados "$D/e" enviar "$D/grande.bin" "$IP:$PORTA" >"$D/envio.log" 2>&1 & EPID=$!
+"$BINARIO" --dados "$D/e" enviar "$D/grande.bin" "$IP:$PORTA" ${CONFIRMAR:+--confirmar "$CONFIRMAR"} >"$D/envio.log" 2>&1 & EPID=$!
 espera_la $((GRANDE / 4)) "\$null" || errado "não chegou a meio"
 kill -9 $EPID 2>/dev/null; wait $EPID 2>/dev/null; rc=$?
 [ $rc = 137 ] || errado "o emissor já tinha acabado ($rc)"
@@ -136,8 +138,9 @@ linux_para_windows
 echo "== Windows → Linux"
 "$BINARIO" --dados "$D/aqui" receber --porta "$PORTA" >"$D/aqui.log" 2>&1 & LPID=$!
 for _ in $(seq 50); do ss -ltn | grep -q ":$PORTA " && break; sleep 0.1; done
+NUMERO_AQUI=$("$BINARIO" --dados "$D/aqui" identidade | sed -n 's/^Número de segurança: //p')
 soma=$(ps_ "\$b=New-Object byte[] (200MB); (New-Object Random).NextBytes(\$b); [IO.File]::WriteAllBytes(\"\$p\\do-windows.bin\",\$b); (Get-FileHash \"\$p\\do-windows.bin\" -Algorithm SHA256).Hash" | tr 'A-F' 'a-f')
-rc=$(ps_ "\$t=Measure-Command { & $PROGRAMA --dados \"\$p\\e\" enviar \"\$p\\do-windows.bin\" $MEU_IP:$PORTA | Out-Null }; \"\$LASTEXITCODE \$([math]::Round(200MB/1e6/\$t.TotalSeconds))\"")
+rc=$(ps_ "\$t=Measure-Command { & $PROGRAMA --dados \"\$p\\e\" enviar \"\$p\\do-windows.bin\" $MEU_IP:$PORTA --confirmar '$NUMERO_AQUI' | Out-Null }; \"\$LASTEXITCODE \$([math]::Round(200MB/1e6/\$t.TotalSeconds))\"")
 [ "${rc%% *}" = 0 ] && certo "envio de 200 MiB a ${rc##* } MB/s" || errado "o Windows saiu com ${rc%% *}"
 [ "$soma" = "$(sha256sum <"$D/aqui/recebidos/do-windows.bin" 2>/dev/null | cut -d' ' -f1)" ] && certo "idêntico: do-windows.bin" || errado "diferente ou em falta: do-windows.bin"
 ps_ "& $PROGRAMA --dados \"\$p\\e\" dispositivos" >"$D/lista-la"

@@ -46,6 +46,11 @@ pub enum Desfecho {
     Falhou,
 }
 
+/// Decide se se pode cifrar para a identidade que o destino apresentou. Em
+/// produção é [`crate::destinos::Destinos::conferir`]; um `Err` para o envio
+/// antes de sair o que quer que seja.
+pub type Porteiro<'a> = &'a (dyn Fn(&PublicIdentity) -> Result<()> + Sync);
+
 /// Quando é que o envio andou pela última vez.
 struct Pulso {
     ultimo: Instant,
@@ -109,6 +114,7 @@ async fn ler_bloco<R: AsyncReadExt + Unpin>(r: &mut R, buf: &mut [u8]) -> std::i
 ///
 /// Fino invólucro sobre [`enviar_fonte`]: só embrulha o caminho numa
 /// [`crate::FonteCaminho`]. Existe para os chamadores de sempre não mudarem.
+#[allow(clippy::too_many_arguments)]
 pub async fn enviar(
     eu: &Identity,
     ficheiro: &std::path::Path,
@@ -117,13 +123,15 @@ pub async fn enviar(
     cancelar: Cancelar,
     metricas: &crate::Metricas,
     porta_resposta: u16,
+    porteiro: Porteiro<'_>,
 ) -> Result<Desfecho> {
     let fonte = crate::FonteCaminho(ficheiro.to_owned());
-    enviar_fonte(eu, &fonte, destino, ouvinte, cancelar, metricas, porta_resposta).await
+    enviar_fonte(eu, &fonte, destino, ouvinte, cancelar, metricas, porta_resposta, porteiro).await
 }
 
 /// Envia o que quer que uma [`crate::Fonte`] descreva — no Android, um URI
 /// `content://`; no desktop, um caminho.
+#[allow(clippy::too_many_arguments)]
 pub async fn enviar_fonte(
     eu: &Identity,
     fonte: &dyn crate::Fonte,
@@ -132,9 +140,10 @@ pub async fn enviar_fonte(
     cancelar: Cancelar,
     metricas: &crate::Metricas,
     porta_resposta: u16,
+    porteiro: Porteiro<'_>,
 ) -> Result<Desfecho> {
     let prazos = Prazos::default();
-    enviar_fonte_com_prazos(eu, fonte, destino, ouvinte, cancelar, metricas, porta_resposta, prazos).await
+    enviar_fonte_com_prazos(eu, fonte, destino, ouvinte, cancelar, metricas, porta_resposta, porteiro, prazos).await
 }
 
 /// Como [`enviar_fonte`], com os prazos escolhidos por quem chama.
@@ -147,6 +156,7 @@ pub async fn enviar_fonte_com_prazos(
     cancelar: Cancelar,
     metricas: &crate::Metricas,
     porta_resposta: u16,
+    porteiro: Porteiro<'_>,
     prazos: Prazos,
 ) -> Result<Desfecho> {
     // O `Display` de um endereço IPv6 já traz os parênteses retos que o URL
@@ -175,6 +185,10 @@ pub async fn enviar_fonte_com_prazos(
         .json()
         .await?;
 
+    // Antes de selar o que quer que seja, e sobre esta mesma identidade: é para
+    // ela que a chave vai embrulhada. Recusado aqui, o destino não viu mais do
+    // que o pedido da identidade.
+    porteiro(&deles)?;
     ouvinte(Evento::Destino { quem: deles.clone() });
 
     let chave = TransferKey::generate();

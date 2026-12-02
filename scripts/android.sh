@@ -54,7 +54,7 @@ arranca() {
 }
 
 cria() { head -c "$2" /dev/urandom >"$D/$1"; enviados+=("$1"); }
-envia() { "$BINARIO" --dados "$D/e" enviar "$D/$1" "$IP:53318" >"$D/envio.log" 2>&1; }
+envia() { "$BINARIO" --dados "$D/e" enviar "$D/$1" "$IP:53318" ${CONFIRMAR:+--confirmar "$CONFIRMAR"} >"$D/envio.log" 2>&1; }
 compara() {
   local aqui la
   aqui=$(sha256sum <"$D/$1" | cut -d' ' -f1)
@@ -63,7 +63,7 @@ compara() {
 }
 parcial() { local n; n=$(na_app 'stat -c %s recebidos/*.parcial 2>/dev/null'); echo "${n:-0}"; }
 envia_ate() {
-  "$BINARIO" --dados "$D/e" enviar "$D/$1" "$IP:53318" >"$D/envio.log" 2>&1 &
+  "$BINARIO" --dados "$D/e" enviar "$D/$1" "$IP:53318" ${CONFIRMAR:+--confirmar "$CONFIRMAR"} >"$D/envio.log" 2>&1 &
   EPID=$!
   while kill -0 $EPID 2>/dev/null && [ "$(parcial)" -lt "$2" ]; do sleep 0.05; done
   kill -0 $EPID 2>/dev/null || errado "o envio acabou antes do corte: nada se testou"
@@ -73,6 +73,11 @@ metrica() { na_app 'cat metricas/eventos.jsonl 2>/dev/null' | grep -c "\"$1\""; 
 para_as_outras
 "$ADB" shell input keyevent KEYCODE_WAKEUP
 arranca
+# A app mostra o número nas Definições, fora do alcance do guião. Um envio
+# sem ele não manda nada e diz qual é; o guião aceita-o, porque o que aqui
+# se ensaia é a transferência, não a comparação.
+CONFIRMAR=$("$BINARIO" --dados "$D/e" enviar "$0" "$IP:53318" | sed -n 's/.*--confirmar "\(.*\)"/\1/p')
+[ -n "$CONFIRMAR" ] || { echo "a app não deu o número de segurança"; exit 2; }
 GRANDE=$((MIB * 1048576))
 
 echo "== descoberta"

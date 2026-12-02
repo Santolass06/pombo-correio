@@ -71,8 +71,12 @@ cargo build --release -p pombo-correio
 ./target/release/pombo identidade                           # this device's name and safety number
 ```
 
-`enviar` exits with 0 if the file arrived, 1 if it failed and 2 if it was
-cancelled.
+The first send to a device sends nothing: it prints the destination's safety
+number. Compare it with what that device shows and repeat with
+`--confirmar "<number>"`; from then on it is remembered.
+
+`enviar` exits with 0 if the file arrived, 1 if it failed, 2 if it was
+cancelled and 3 if the destination still has to be confirmed.
 
 Both sides need the same wire format version; otherwise the refusal tells you to
 update the older app.
@@ -199,8 +203,10 @@ tail -n 5 ~/.local/share/pombo/metricas/eventos.jsonl                   # comman
 
 On the command line, `--dados FOLDER` picks another one.
 
-Inside: `identidade` (private keys, `0600` on Unix), `conhecidos.json` (known
-devices) and `recebidos/` (received files).
+Inside: `identidade` (private keys, `0600` on Unix), `conhecidos.json` (devices
+that have sent here), `destinos.json` (destinations whose safety number was
+confirmed) and `recebidos/` (received files).
 
 Deleting `identidade` creates a new device as far as the others are concerned, and
-the safety number changes: they will warn again that it is an unknown device.
+the safety number changes: they will warn again that it is an unknown device,
+and whoever sends to it is told that it changed and has to confirm again.

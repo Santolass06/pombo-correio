@@ -52,8 +52,10 @@ repoe() { qdisc "${CONDICOES[@]}"; }
 ip netns exec outro "$BINARIO" --dados "$D/r" receber --porta 53911 >"$D/r.log" 2>&1 &
 RPID=$!
 for _ in $(seq 100); do ip netns exec outro ss -ltn | grep -q ':53911 ' && break; sleep 0.1; done
+# O número que o recetor mostra: é o que uma pessoa compararia.
+CONFIRMAR=$("$BINARIO" --dados "$D/r" identidade | sed -n 's/^Número de segurança: //p')
 
-envia() { "$BINARIO" --dados "$D/e" enviar "$D/$1" 10.9.9.2:53911 >"$D/envio.log" 2>&1; }
+envia() { "$BINARIO" --dados "$D/e" enviar "$D/$1" 10.9.9.2:53911 ${CONFIRMAR:+--confirmar "$CONFIRMAR"} >"$D/envio.log" 2>&1; }
 parcial() { stat -c %s "$D"/r/recebidos/*.parcial 2>/dev/null || echo 0; }
 compara() { cmp -s "$D/$1" "$D/r/recebidos/$1" && certo "idêntico: $1" || errado "diferente ou em falta: $1"; }
 falhas_do_recetor() { grep -c 'Falhou' "$D/r.log"; }
@@ -86,7 +88,7 @@ compara curto.bin
 echo "== corte longo e silencioso: os dois lados desistem, e retoma"
 head -c 150000000 /dev/urandom >"$D/longo.bin"
 antes=$(falhas_do_recetor)
-"$BINARIO" --dados "$D/e" enviar "$D/longo.bin" 10.9.9.2:53911 >"$D/envio.log" 2>&1 &
+"$BINARIO" --dados "$D/e" enviar "$D/longo.bin" 10.9.9.2:53911 ${CONFIRMAR:+--confirmar "$CONFIRMAR"} >"$D/envio.log" 2>&1 &
 EPID=$!
 espera_parcial 50000000
 corta

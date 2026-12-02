@@ -142,6 +142,7 @@ impl Recetor {
             sem_cancelamento(),
             &Metricas::desligada(),
             0,
+            &|_| Ok(()),
         )
         .await
     }
@@ -162,6 +163,7 @@ impl Recetor {
             sem_cancelamento(),
             &Metricas::desligada(),
             0,
+            &|_| Ok(()),
         )
         .await
         .unwrap();
@@ -670,6 +672,7 @@ async fn cancelar_com_o_destino_encravado_nao_fica_a_espera_do_prazo() {
         cancelar,
         &metricas,
         0,
+        &|_| Ok(()),
         Prazos { resposta: Duration::from_secs(1), ..Default::default() },
     );
     let desfecho = timeout(Duration::from_secs(10), envio).await;
@@ -694,6 +697,7 @@ async fn envio_curto(nome: &str, addr: std::net::SocketAddr, tamanho: usize) -> 
         sem_cancelamento(),
         &metricas,
         0,
+        &|_| Ok(()),
         Prazos {
             resposta: Duration::from_secs(1),
             inatividade: Duration::from_millis(500),
@@ -894,6 +898,7 @@ async fn ficheiro_que_desaparece_antes_de_sair_nao_deixa_o_envio_aberto() {
         sem_cancelamento(),
         &Metricas::desligada(),
         0,
+        &|_| Ok(()),
     )
     .await;
     assert!(desfecho.is_err());

@@ -10,7 +10,11 @@
 use std::sync::Arc;
 
 use pombo_correio_core::identity::Identity;
-use pombo_correio_rede::{Cancelar, Cancelaveis, Evento, Metricas, descoberta, enviar, nome, receber};
+use pombo_correio_rede::{
+    Cancelar, Cancelaveis, Evento, Metricas, descoberta,
+    destinos::{Destinos, PorConfirmar},
+    enviar, nome, receber,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
 
@@ -30,6 +34,17 @@ struct Estado {
     /// Registo de métricas, partilhado com o servidor e com cada envio.
     metricas: Metricas,
     rececao: EstadoDaRececao,
+    /// Para quem já se confirmou o número de segurança.
+    destinos: Arc<Destinos>,
+    /// Envios parados à espera de que se compare o número do destino, pela
+    /// chave que a janela recebeu. Ficam com os ficheiros já escolhidos: no
+    /// Android não se volta a abrir o seletor.
+    pendentes: std::sync::Mutex<std::collections::HashMap<String, Pendente>>,
+}
+
+struct Pendente {
+    fontes: Vec<Box<dyn pombo_correio_rede::Fonte>>,
+    endereco: std::net::SocketAddr,
 }
 
 /// Como está a receção. Guarda-se, e não só se anuncia: o servidor arranca com a
@@ -165,13 +180,20 @@ fn alerta_de_localizacao(sem_permissao: bool, nomes: &[String]) -> Option<String
 /// **Um de cada vez, de propósito:** em paralelo dividiriam a mesma rede e
 /// acabariam todos mais tarde. Cada um leva o seu sinal de cancelamento, para o
 /// botão de um não parar os outros.
+///
+/// Se o destino ainda não foi confirmado, nada sai: o envio fica pendente e a
+/// janela recebe o número para comparar. `confirmar` é o número que a pessoa
+/// disse ser igual; confere-se dentro do envio, com a identidade que o destino
+/// apresentar então.
 fn despachar(
     app: &tauri::AppHandle,
     fontes: Vec<Box<dyn pombo_correio_rede::Fonte>>,
     endereco: std::net::SocketAddr,
+    confirmar: Option<String>,
 ) {
     let eu = copiar(&app.state::<Estado>().eu);
     let metricas = app.state::<Estado>().metricas.clone();
+    let destinos = app.state::<Estado>().destinos.clone();
     let app = app.clone();
 
     #[cfg(target_os = "android")]
@@ -187,7 +209,9 @@ fn despachar(
     }
 
     tauri::async_runtime::spawn(async move {
-        for fonte in fontes {
+        let porteiro = |quem: &_| destinos.conferir(quem, confirmar.as_deref());
+        let mut fila = fontes.into_iter();
+        while let Some(fonte) = fila.next() {
             let cancelar: Cancelar = Default::default();
             let chave = chave_de_envio();
             let estado = app.state::<Estado>();
@@ -197,15 +221,33 @@ fn despachar(
                 .acompanhar_envio(cancelar.clone(), ouvinte_de_envio(app.clone(), chave.clone()));
             // A app corre servidor na PORTA, por isso quem recebe pode avisá-la
             // de um cancelamento por esse endereço.
-            if let Err(e) =
-                enviar::enviar_fonte(&eu, fonte.as_ref(), endereco, ouvinte.clone(), cancelar, &metricas, PORTA).await
-            {
+            let envio = enviar::enviar_fonte(
+                &eu,
+                fonte.as_ref(),
+                endereco,
+                ouvinte.clone(),
+                cancelar,
+                &metricas,
+                PORTA,
+                &porteiro,
+            )
+            .await;
+            app.state::<Estado>().envios.lock().unwrap().remove(&chave);
+            match &envio {
+                Err(e) if let Some(p) = e.downcast_ref::<PorConfirmar>() => {
+                    // Este e os que vinham a seguir esperam pela comparação.
+                    let fontes = std::iter::once(fonte).chain(fila).collect();
+                    let estado = app.state::<Estado>();
+                    estado.pendentes.lock().unwrap().insert(chave.clone(), Pendente { fontes, endereco });
+                    let _ = app.emit(CANAL, por_confirmar(chave, p));
+                    return;
+                }
                 // Só chega aqui um erro anterior ao envio propriamente dito —
                 // ligar ou abrir a origem. A partir do aceite, o próprio
                 // `enviar` fecha a transferência por evento.
-                ouvinte(Evento::Falhou { id: String::new(), erro: e.to_string() });
+                Err(e) => ouvinte(Evento::Falhou { id: String::new(), erro: e.to_string() }),
+                Ok(_) => {}
             }
-            app.state::<Estado>().envios.lock().unwrap().remove(&chave);
         }
     });
 }
@@ -218,8 +260,37 @@ async fn enviar_ficheiro(
     destino: Vizinho,
 ) -> Result<(), String> {
     let endereco = endereco_de(&app, &destino).await?;
-    despachar(&app, vec![Box::new(pombo_correio_rede::FonteCaminho(ficheiro))], endereco);
+    despachar(&app, vec![Box::new(pombo_correio_rede::FonteCaminho(ficheiro))], endereco, None);
     Ok(())
+}
+
+/// O aviso à janela de que um envio espera pela comparação do número.
+fn por_confirmar(chave: String, p: &PorConfirmar) -> ParaInterface {
+    ParaInterface::PorConfirmar {
+        chave,
+        nome: p.quem.label.clone(),
+        numero_seguranca: p.quem.safety_number(),
+        mudou: p.mudou,
+    }
+}
+
+/// A pessoa comparou e diz que `numero` é igual ao que o destino mostra. O
+/// envio retoma com esse número, que ainda tem de bater com a identidade que o
+/// destino apresentar agora.
+#[tauri::command]
+fn confirmar_destino(app: tauri::AppHandle, chave: String, numero: String) -> Result<(), String> {
+    let pendente = app.state::<Estado>().pendentes.lock().unwrap().remove(&chave);
+    let Some(Pendente { fontes, endereco }) = pendente else {
+        return Err("este envio já não está à espera".into());
+    };
+    despachar(&app, fontes, endereco, Some(numero));
+    Ok(())
+}
+
+/// Desiste de um envio que esperava pela comparação.
+#[tauri::command]
+fn desistir_do_envio(estado: tauri::State<'_, Estado>, chave: String) {
+    estado.pendentes.lock().unwrap().remove(&chave);
 }
 
 /// Chave do cartão de um envio. Cada um tem a sua: o identificador de
@@ -307,7 +378,7 @@ async fn enviar_android(app: tauri::AppHandle, destino: Vizinho) -> Result<(), S
             return Ok(()); // cancelado, sem erro
         };
 
-        despachar(&app, vec![Box::new(FonteAndroid { app: app.clone(), uri, nome })], endereco);
+        despachar(&app, vec![Box::new(FonteAndroid { app: app.clone(), uri, nome })], endereco, None);
         Ok(())
     }
 }
@@ -415,7 +486,7 @@ async fn enviar_partilhados(
                 }) as Box<dyn pombo_correio_rede::Fonte>
             })
             .collect();
-        despachar(&app, fontes, endereco);
+        despachar(&app, fontes, endereco, None);
         Ok(())
     }
 }
@@ -466,6 +537,16 @@ enum ParaInterface {
         nome_anterior: Option<String>,
         retoma: u32,
         total: u32,
+    },
+
+    /// Um envio parou antes de sair: falta comparar o número do destino.
+    #[serde(rename = "por_confirmar")]
+    PorConfirmar {
+        chave: String,
+        nome: String,
+        numero_seguranca: String,
+        /// Já se confirmou um aparelho com este nome, mas com outra chave.
+        mudou: bool,
     },
 
     #[serde(rename = "destino")]
@@ -637,6 +718,8 @@ pub fn run() {
                 envios: Default::default(),
                 metricas,
                 rececao,
+                destinos: Arc::new(Destinos::carregar(dados.join("destinos.json"))),
+                pendentes: Default::default(),
             });
             Ok(())
         })
@@ -648,7 +731,9 @@ pub fn run() {
             enviar_android,
             partilha_pendente,
             enviar_partilhados,
-            cancelar
+            cancelar,
+            confirmar_destino,
+            desistir_do_envio
         ])
         .run(tauri::generate_context!())
         .expect("a aplicação não arrancou");
@@ -701,6 +786,23 @@ mod testes {
         assert_eq!(
             serde_json::to_value(aviso).unwrap(),
             serde_json::json!({ "tipo": "rececao", "estado": "falhou", "erro": "porta ocupada" })
+        );
+    }
+
+    #[test]
+    fn o_pedido_de_confirmacao_leva_o_numero_desta_identidade() {
+        let quem = Identity::generate("Tablet").public();
+        let p = PorConfirmar { quem: quem.clone(), mudou: true };
+        // É esta forma que a janela lê, e o número que devolve ao confirmar.
+        assert_eq!(
+            serde_json::to_value(por_confirmar("envio-7".into(), &p)).unwrap(),
+            serde_json::json!({
+                "tipo": "por_confirmar",
+                "chave": "envio-7",
+                "nome": "Tablet",
+                "numero_seguranca": quem.safety_number(),
+                "mudou": true,
+            })
         );
     }
 

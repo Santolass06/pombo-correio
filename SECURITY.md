@@ -20,6 +20,5 @@ There are no releases yet. Only the latest commit on `main` receives fixes.
 ## Known limitations
 
 The gaps listed under [Security](README.md#security) in the README are already
-known, including that the sender does not confirm the destination and that the
-receiver accepts files from anyone on the network. A report is still welcome if
+known, including that the receiver accepts files from anyone on the network. A report is still welcome if
 you found that one of them reaches further than described there.

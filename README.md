@@ -20,7 +20,8 @@ tool speak European Portuguese.
 - Cancels from either side, keeping what has already arrived.
 - Does not duplicate a file that is already there; a different file with the same
   name is saved as `name (1)`.
-- Shows a safety number the first time it receives from a device.
+- Shows a safety number the first time it receives from a device, and sends
+  nothing to a new destination until you have compared its safety number.
 - Comes as a **graphical app** and a **command-line tool** (`pombo`), sharing the
   same transfer logic.
 
@@ -49,9 +50,10 @@ Content is encrypted (XChaCha20-Poly1305, with a new key for each offer, sealed
 to the destination's key) and the manifest is signed by the sender (Ed25519).
 What is **not** protected yet:
 
-- **The sender does not confirm the destination.** A device on the same network
-  posing as another one receives the file and can open it. This is the next
-  planned fix.
+- **The destination is only as safe as the comparison.** The first time you send
+  to a device, nothing leaves until you confirm that its safety number matches
+  the one it shows; a device that changes keys is flagged and asked again. If
+  you confirm without comparing, a device posing as another one gets the file.
 - **The receiver accepts files from anyone.** There is no member list and no
   prompt before saving: whoever reaches port 53318 can send files.
 - Transport is plain HTTP. Someone watching the network sees device names, public
@@ -97,6 +99,10 @@ cargo build --release -p pombo-correio
 ./target/release/pombo enviar photo.jpg "Laptop"       # send by name
 ./target/release/pombo enviar photo.jpg 192.168.0.20:53318   # or by address
 ```
+
+The first send to a device stops and prints its safety number. Compare it with
+the one that device shows (`pombo identidade`, or Settings in the app) and, if it
+matches, repeat with `--confirmar "<number>"`.
 
 It sends one file at a time; folders are not supported.
 

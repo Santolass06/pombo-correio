@@ -75,12 +75,12 @@ compara() {
   [ "$aqui" = "$la_" ] && certo "idêntico: $1" || errado "diferente ou em falta: $1"
 }
 
-envia() { "$BINARIO" --dados "$D/e" enviar "$D/$1" "$ENDERECO:$PORTA" >"$D/envio.log" 2>&1; }
+envia() { "$BINARIO" --dados "$D/e" enviar "$D/$1" "$ENDERECO:$PORTA" ${CONFIRMAR:+--confirmar "$CONFIRMAR"} >"$D/envio.log" 2>&1; }
 
 # Envia em segundo plano e espera até o parcial passar de $2 bytes. `EPID` é o
 # próprio emissor (não uma subshell), para o `kill -9` lhe acertar.
 envia_ate() {
-  "$BINARIO" --dados "$D/e" enviar "$D/$1" "$ENDERECO:$PORTA" >"$D/envio.log" 2>&1 &
+  "$BINARIO" --dados "$D/e" enviar "$D/$1" "$ENDERECO:$PORTA" ${CONFIRMAR:+--confirmar "$CONFIRMAR"} >"$D/envio.log" 2>&1 &
   EPID=$!
   while kill -0 $EPID 2>/dev/null && [ "$(parcial)" -lt "$2" ]; do sleep 0.01; done
 }
@@ -88,6 +88,8 @@ envia_ate() {
 GRANDE=$((MIB * 1048576))
 head -c $GRANDE /dev/urandom >"$D/grande.bin"
 arranca
+# O número que o recetor mostra: é o que uma pessoa compararia.
+CONFIRMAR=$(la "'$PR' --dados '$R/dados' identidade" | sed -n 's/^Número de segurança: //p')
 
 echo "== envio simples ($MIB MiB)"
 t0=$(date +%s.%N)
@@ -146,14 +148,14 @@ envia "um ficheiro.bin"
   && certo "o segundo ficou como «(1)» e o primeiro intacto" || errado "mesmo nome"
 
 echo "== códigos de saída"
-"$BINARIO" --dados "$D/e" enviar "$D/grande.bin" "$ENDERECO:1" >/dev/null 2>&1; rc=$?
+"$BINARIO" --dados "$D/e" enviar "$D/grande.bin" "$ENDERECO:1" ${CONFIRMAR:+--confirmar "$CONFIRMAR"} >/dev/null 2>&1; rc=$?
 [ $rc = 1 ] && certo "porta fechada: 1" || errado "porta fechada: $rc"
 
 if [ -z "${SEM_DESCOBERTA:-}" ]; then
   echo "== descoberta na rede local e envio por nome"
   NOME=$(la 'cat /etc/hostname')
   head -c 1000000 /dev/urandom >"$D/por-nome.bin"
-  "$BINARIO" --dados "$D/e" enviar "$D/por-nome.bin" "$NOME" >"$D/envio.log" 2>&1; rc=$?
+  "$BINARIO" --dados "$D/e" enviar "$D/por-nome.bin" "$NOME" ${CONFIRMAR:+--confirmar "$CONFIRMAR"} >"$D/envio.log" 2>&1; rc=$?
   [ $rc = 0 ] && compara por-nome.bin || errado "envio por nome: $(tail -n1 "$D/envio.log")"
   la "'$PR' --dados '$R/dados' dispositivos" | grep -q ":$PORTA" && errado "listou-se a si próprio" || certo "não se lista a si próprio"
 fi

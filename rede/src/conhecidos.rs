@@ -44,10 +44,7 @@ impl Conhecidos {
         self.mapa
             .insert(hex::encode(quem.fingerprint()), quem.label.clone());
 
-        if let Some(dir) = self.caminho.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(&self.caminho, serde_json::to_vec_pretty(&self.mapa)?)
+        crate::disco::gravar_inteiro(&self.caminho, &serde_json::to_vec_pretty(&self.mapa)?)
             .with_context(|| format!("não consegui gravar {}", self.caminho.display()))
     }
 }

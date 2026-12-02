@@ -24,7 +24,7 @@ export type Transferencia = {
 /** Os acontecimentos que dizem respeito a uma transferência. */
 export type EventoDeTransferencia = Exclude<
   Evento,
-  { tipo: "rececao" } | { tipo: "destino" } | { tipo: "alerta" }
+  { tipo: "rececao" } | { tipo: "destino" } | { tipo: "alerta" } | { tipo: "por_confirmar" }
 >;
 
 export function aplicar(

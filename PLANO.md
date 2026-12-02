@@ -738,7 +738,7 @@ Decisões do dono do projeto, a 2026-12-01:
 #### Destino confirmado (primeiro ponto do S7)
 
 Decidido a 2026-12-01: não se faz à parte, antes dos sprints; é a primeira coisa
-do S7. Até lá a versão atual continua sem verificar o destino.
+do S7. Feito no ramo `destino-confirmado` (ver «Como ficou», no fim desta secção).
 
 Hoje quem envia cifra para a chave que o endereço devolver: quem responder lá
 fica com o ficheiro.
@@ -762,6 +762,24 @@ fica com o ficheiro.
   cai no aviso de aparelho mudado.
 - Não protege quem confirme sem comparar. Quem envia para nós trava-se com a
   aceitação na receção; as duas juntas são a camada local do S7.
+
+**Como ficou (2026-12-02).**
+- A lista é `destinos.json`, ao lado de `conhecidos.json`, gravada por inteiro
+  (escreve ao lado e troca); `conhecidos.json` passou a gravar-se da mesma
+  maneira. Ilegível conta como vazia: volta a pedir, nunca deixa passar.
+- O envio recebe um «porteiro» que decide sobre a identidade acabada de pedir,
+  antes de selar a chave. Recusado, devolve `PorConfirmar` (identidade e se o
+  nome já era de outra chave) e o destino não vê oferta nenhuma.
+- A janela mostra um cartão com o número e «São iguais — enviar» / «Não enviar»;
+  os ficheiros escolhidos ficam à espera do lado do Rust (no Android não se volta
+  a abrir o seletor). O número volta ao Rust e confere-se com a identidade que o
+  destino apresentar no novo envio, não com a que mostrou antes.
+- No terminal sai com o código 3 e mostra o número e a linha a repetir.
+- Os guiões de ensaio leem o número do próprio recetor (`pombo identidade`); o
+  do Android, que não o consegue ler da app, aceita o que o endereço responde.
+- Provado em loopback: testes de `rede` (destino novo, número errado, impostor
+  com o mesmo nome; vistos falhar sem a verificação), do terminal e da ponte, e
+  `scripts/testar.sh` completo. Por validar: a janela e o envio entre máquinas.
 
 ### Sprints seguintes
 
@@ -1670,7 +1688,8 @@ relatório, fora do repositório.
 
 #### Peças
 
-- [ ] Destino confirmado (desenho em «Auditoria de 2026-12-01»).
+- [x] Destino confirmado (desenho em «Auditoria de 2026-12-01»; validação entre
+      máquinas por fazer).
 - [ ] Aceitação na receção, na app e no terminal.
 - [ ] Recusas por código; catálogo de textos.
 - [ ] Lista: formato, assinaturas, junção, validade por duração, revogações

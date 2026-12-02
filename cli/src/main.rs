@@ -7,6 +7,7 @@ use clap::{Parser, Subcommand};
 use pombo_correio_core::identity::Identity;
 use pombo_correio_rede::{
     Evento, Metricas, Ouvinte, descoberta, enviar, legivel, nome,
+    destinos::{Destinos, PorConfirmar},
     enviar::Desfecho,
     receber, sem_cancelamento,
 };
@@ -40,6 +41,10 @@ enum Comando {
         /// Nome do dispositivo na rede local, ou endereço como
         /// `192.168.1.50:53318` para fora dela.
         destino: String,
+        /// Número de segurança do destino, depois de o comparar com o que o
+        /// outro aparelho mostra. Só é preciso da primeira vez.
+        #[arg(long)]
+        confirmar: Option<String>,
     },
     /// Lista os dispositivos à espera na rede local.
     Dispositivos,
@@ -154,6 +159,23 @@ fn ouvinte_terminal() -> Ouvinte {
     })
 }
 
+/// Nada saiu: diz que número comparar e como repetir.
+fn explicar_confirmacao(p: &PorConfirmar, tentou: bool) {
+    let nome = legivel(&p.quem.label);
+    let numero = p.quem.safety_number();
+    if p.mudou {
+        println!("ATENÇÃO: \"{nome}\" já foi confirmado, mas com outra chave.");
+        println!("  Ou a app foi reinstalada nesse aparelho, ou outro aparelho se faz passar por ele.");
+    } else if tentou {
+        println!("O número indicado não é o deste destino.");
+    } else {
+        println!("Ainda não confirmaste \"{nome}\". Nada foi enviado.");
+    }
+    println!("  Compara este número com o que o destino mostra (pombo identidade, ou Definições na app):");
+    println!("    {numero}");
+    println!("  Se for igual, repete com: --confirmar \"{numero}\"");
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -180,16 +202,25 @@ async fn main() -> Result<()> {
             .await
         }
 
-        Comando::Enviar { ficheiro, destino } => {
+        Comando::Enviar { ficheiro, destino, confirmar } => {
             let fp = descoberta::impressao_curta(&eu.public());
             let endereco = descoberta::resolver(&destino, PORTA, Some(&fp))?;
             println!("A preparar {}...", ficheiro.display());
             let metricas = Metricas::no_diretorio(&dados);
             // Porta 0: o CLI a enviar não corre servidor, por isso quem recebe
             // não o pode avisar de um cancelamento — mas o Ctrl+C basta.
-            let desfecho =
-                enviar::enviar(&eu, &ficheiro, endereco, ouvinte, sem_cancelamento(), &metricas, 0)
-                    .await?;
+            let destinos = Destinos::carregar(dados.join("destinos.json"));
+            let porteiro = |quem: &_| destinos.conferir(quem, confirmar.as_deref());
+            let envio =
+                enviar::enviar(&eu, &ficheiro, endereco, ouvinte, sem_cancelamento(), &metricas, 0, &porteiro)
+                    .await;
+            if let Err(e) = &envio
+                && let Some(p) = e.downcast_ref::<PorConfirmar>()
+            {
+                explicar_confirmacao(p, confirmar.is_some());
+                std::process::exit(3);
+            }
+            let desfecho = envio?;
             // A mensagem já saiu pelo evento; falta o código, para os scripts.
             match desfecho {
                 Desfecho::Enviado => Ok(()),

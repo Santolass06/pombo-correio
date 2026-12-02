@@ -4,6 +4,8 @@
   import {
     aoAcontecer,
     cancelar,
+    confirmarDestino,
+    desistirDoEnvio,
     dispositivos,
     eAndroid,
     enviarAndroid,
@@ -31,6 +33,8 @@
   let aviso = $state("");
   /** Fica até a pessoa o fechar: os avisos passageiros não lhe passam por cima. */
   let alerta = $state("");
+  /** Envios parados até se comparar o número de segurança do destino. */
+  let porConfirmar = $state<Extract<Evento, { tipo: "por_confirmar" }>[]>([]);
   /** Ficheiros que outra app partilhou para cá e ainda não têm destino. */
   let partilha = $state<Partilhado[]>([]);
 
@@ -103,6 +107,11 @@
       return;
     }
 
+    if (e.tipo === "por_confirmar") {
+      porConfirmar = [...porConfirmar.filter((p) => p.chave !== e.chave), e];
+      return;
+    }
+
     if (e.tipo === "destino") {
       aviso = `A falar com ${e.nome}`;
       return;
@@ -144,6 +153,18 @@
       const escolhido = await open({ multiple: false, title: "O que queres enviar?" });
       if (typeof escolhido !== "string") return;
       await enviarFicheiro(escolhido, destino);
+    } catch (erro) {
+      aviso = String(erro);
+    }
+  }
+
+  async function decidir(chave: string, iguais: boolean) {
+    const p = porConfirmar.find((x) => x.chave === chave);
+    porConfirmar = porConfirmar.filter((x) => x.chave !== chave);
+    if (!p) return;
+    try {
+      if (iguais) await confirmarDestino(chave, p.numero_seguranca);
+      else await desistirDoEnvio(chave);
     } catch (erro) {
       aviso = String(erro);
     }
@@ -200,6 +221,31 @@
       <button class="btn btn-ghost" onclick={() => (alerta = "")}>Fechar</button>
     </div>
   {/if}
+
+  {#each porConfirmar as p (p.chave)}
+    <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
+      {#if p.mudou}
+        <strong>Atenção: «{p.nome}» mudou</strong>
+        <p class="text-muted" style="margin:var(--space-1) 0">
+          Este nome já tinha sido confirmado com outro número. Ou a app foi reinstalada
+          nesse aparelho, ou outro aparelho está a fazer-se passar por ele. Não envies sem
+          comparar.
+        </p>
+      {:else}
+        <strong>Confirmar «{p.nome}»</strong>
+        <p class="text-muted" style="margin:var(--space-1) 0">
+          Ainda nada foi enviado. Compara este número com o que aparece nas Definições do
+          outro aparelho, frente a frente ou ao telefone:
+        </p>
+      {/if}
+      <div class="numero-seguranca">{p.numero_seguranca}</div>
+      <div class="linha" style="margin-top: var(--space-3)">
+        <span class="cresce"></span>
+        <button class="btn btn-ghost" onclick={() => decidir(p.chave, false)}>Não enviar</button>
+        <button class="btn btn-primary" onclick={() => decidir(p.chave, true)}>São iguais — enviar</button>
+      </div>
+    </div>
+  {/each}
 
   {#if aviso}
     <div class="card elev-sm linha" style="margin-bottom: var(--space-4)">

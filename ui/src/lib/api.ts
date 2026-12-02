@@ -35,6 +35,15 @@ export type Evento =
     }
   | { tipo: "destino"; nome: string; numero_seguranca: string }
   | {
+      /** Um envio parou antes de sair: falta comparar o número do destino. */
+      tipo: "por_confirmar";
+      chave: string;
+      nome: string;
+      numero_seguranca: string;
+      /** Já se confirmou um aparelho com este nome, mas com outra chave. */
+      mudou: boolean;
+    }
+  | {
       tipo: "progresso";
       chave: string;
       feitos: number;
@@ -77,6 +86,13 @@ export const enviarPartilhados = (destino: Vizinho, ficheiros: Partilhado[]) =>
 export const eAndroid = () => /Android/i.test(navigator.userAgent);
 
 export const cancelar = (chave: string) => invoke<void>("cancelar", { chave });
+
+/// O número vai de volta: o Rust confere-o com a identidade que o destino
+/// apresentar no novo envio, e não com a que mostrou antes.
+export const confirmarDestino = (chave: string, numero: string) =>
+  invoke<void>("confirmar_destino", { chave, numero });
+
+export const desistirDoEnvio = (chave: string) => invoke<void>("desistir_do_envio", { chave });
 
 export const aoAcontecer = (f: (e: Evento) => void) =>
   listen<Evento>("pombo", (m) => f(m.payload));

@@ -75,7 +75,23 @@ fn arrancar(mut comando: std::process::Command, dados: &std::path::Path) -> (Pro
     (Processo(filho), porta)
 }
 
-fn enviar(dados: &std::path::Path, ficheiro: &std::path::Path, porta: u16) -> std::process::Output {
+/// O número de segurança que o aparelho com estes dados mostra.
+fn numero_de(dados: &std::path::Path) -> String {
+    let saida = std::process::Command::new(env!("CARGO_BIN_EXE_pombo"))
+        .args(["--dados", dados.to_str().unwrap(), "identidade"])
+        .output()
+        .expect("correr pombo identidade");
+    let texto = String::from_utf8(saida.stdout).unwrap();
+    let (_, numero) = texto.split_once("Número de segurança: ").expect("sem número");
+    numero.trim().to_string()
+}
+
+/// Envia como quem já comparou o número do recetor.
+fn enviar(dados: &std::path::Path, ficheiro: &std::path::Path, porta: u16, recetor: &std::path::Path) -> std::process::Output {
+    enviar_com(dados, ficheiro, porta, &["--confirmar", &numero_de(recetor)])
+}
+
+fn enviar_com(dados: &std::path::Path, ficheiro: &std::path::Path, porta: u16, extra: &[&str]) -> std::process::Output {
     std::process::Command::new(env!("CARGO_BIN_EXE_pombo"))
         .args([
             "--dados",
@@ -84,8 +100,30 @@ fn enviar(dados: &std::path::Path, ficheiro: &std::path::Path, porta: u16) -> st
             ficheiro.to_str().unwrap(),
             &format!("127.0.0.1:{porta}"),
         ])
+        .args(extra)
         .output()
         .expect("correr o emissor")
+}
+
+#[test]
+fn destino_por_confirmar_nao_recebe_e_o_codigo_diz_porque() {
+    let emissor = Temp::novo("emissor4");
+    let recetor = Temp::novo("recetor4");
+    let origem = emissor.join("nota.txt");
+    std::fs::write(&origem, b"segredo").unwrap();
+    let (_guarda, porta) = arrancar_recetor(&recetor.0);
+    let numero = numero_de(&recetor.0);
+
+    let saida = enviar_com(&emissor.0, &origem, porta, &[]);
+    assert_eq!(saida.status.code(), Some(3));
+    let texto = String::from_utf8_lossy(&saida.stdout);
+    assert!(texto.contains(&format!("--confirmar \"{numero}\"")), "não mostrou como confirmar: {texto}");
+    assert!(!recetor.join("recebidos/nota.txt").exists());
+
+    assert!(enviar(&emissor.0, &origem, porta, &recetor.0).status.success());
+    // Fica confirmado: a seguir já não é preciso.
+    assert!(enviar_com(&emissor.0, &origem, porta, &[]).status.success());
+    assert_eq!(std::fs::read(recetor.join("recebidos/nota.txt")).unwrap(), b"segredo");
 }
 
 #[test]
@@ -105,7 +143,7 @@ fn ficheiro_atravessa_a_rede_byte_a_byte() {
         .unwrap();
 
     let (_guarda, porta) = arrancar_recetor(&recetor.0);
-    let saida = enviar(&emissor.0, &origem, porta);
+    let saida = enviar(&emissor.0, &origem, porta, &recetor.0);
     assert!(
         saida.status.success(),
         "envio falhou: {}",
@@ -128,8 +166,8 @@ fn reenviar_o_mesmo_ficheiro_nao_o_duplica() {
     std::fs::write(&origem, b"conteudo pequeno").unwrap();
 
     let (_guarda, porta) = arrancar_recetor(&recetor.0);
-    assert!(enviar(&emissor.0, &origem, porta).status.success());
-    assert!(enviar(&emissor.0, &origem, porta).status.success());
+    assert!(enviar(&emissor.0, &origem, porta, &recetor.0).status.success());
+    assert!(enviar(&emissor.0, &origem, porta, &recetor.0).status.success());
 
     assert_eq!(
         std::fs::read(recetor.join("recebidos/nota.txt")).unwrap(),
@@ -155,7 +193,7 @@ fn disco_cheio_no_destino_sai_com_codigo_de_erro() {
     limitado.args(["-c", r#"ulimit -f 2048; trap '' XFSZ; exec "$0" "$@""#, env!("CARGO_BIN_EXE_pombo")]);
     let (_guarda, porta) = arrancar(limitado, &recetor.0);
 
-    let saida = enviar(&emissor.0, &origem, porta);
+    let saida = enviar(&emissor.0, &origem, porta, &recetor.0);
     let texto = String::from_utf8_lossy(&saida.stdout);
     assert!(texto.contains("não consegui gravar"), "não falhou por falta de espaço: {texto}");
     assert_eq!(saida.status.code(), Some(1), "um script daria o envio por bom");
