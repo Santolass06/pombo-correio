@@ -7,7 +7,7 @@
 //! Por isso esta camada **não escreve no terminal**. Comunica por [`Evento`],
 //! entregue a um fecho que quem chama fornece.
 
-pub mod conhecidos;
+pub mod aceites;
 pub mod descoberta;
 pub mod destinos;
 mod disco;
@@ -78,15 +78,16 @@ pub enum Evento {
         de: PublicIdentity,
         ficheiro: String,
         tamanho: u64,
-        /// Primeira vez que se vê este dispositivo — é quando o número de
-        /// segurança deve ser mostrado, e só então.
-        novo: bool,
-        /// Nome anterior, se o dispositivo é conhecido mas mudou de nome.
+        /// Nome anterior, se o dispositivo foi aceite com outro nome.
         nome_anterior: Option<String>,
         /// Blocos já em disco de uma tentativa anterior.
         retoma: u32,
         total: u32,
     },
+
+    /// Para quem recebe: um aparelho ainda por aceitar quis enviar. A oferta
+    /// foi recusada; se a pessoa o aceitar, quem envia repete.
+    PorAceitar { de: PublicIdentity, ficheiro: String, tamanho: u64 },
 
     /// Para quem envia: com quem se está a falar.
     Destino { quem: PublicIdentity },

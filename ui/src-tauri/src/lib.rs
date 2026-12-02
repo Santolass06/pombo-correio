@@ -9,11 +9,13 @@
 
 use std::sync::Arc;
 
-use pombo_correio_core::identity::Identity;
+use pombo_correio_core::identity::{Identity, PublicIdentity};
 use pombo_correio_rede::{
     Cancelar, Cancelaveis, Evento, Metricas, descoberta,
+    aceites::Aceites,
     destinos::{Destinos, PorConfirmar},
-    enviar, nome, receber,
+    enviar::{self, PorAceitar},
+    nome, receber,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
@@ -40,7 +42,15 @@ struct Estado {
     /// chave que a janela recebeu. Ficam com os ficheiros já escolhidos: no
     /// Android não se volta a abrir o seletor.
     pendentes: std::sync::Mutex<std::collections::HashMap<String, Pendente>>,
+    /// De quem este aparelho recebe.
+    aceites: Arc<Aceites>,
+    /// Aparelhos que quiseram enviar e esperam que a pessoa decida.
+    pedidos: Pedidos,
 }
+
+/// Pela impressão digital em hexadecimal: um pedido por aparelho, por muito que
+/// ele insista.
+type Pedidos = Arc<std::sync::Mutex<std::collections::HashMap<String, PublicIdentity>>>;
 
 struct Pendente {
     fontes: Vec<Box<dyn pombo_correio_rede::Fonte>>,
@@ -234,12 +244,12 @@ fn despachar(
             .await;
             app.state::<Estado>().envios.lock().unwrap().remove(&chave);
             match &envio {
-                Err(e) if let Some(p) = e.downcast_ref::<PorConfirmar>() => {
-                    // Este e os que vinham a seguir esperam pela comparação.
+                Err(e) if let Some(aviso) = a_espera(&chave, e.as_ref(), &eu) => {
+                    // Este e os que vinham a seguir esperam pela pessoa.
                     let fontes = std::iter::once(fonte).chain(fila).collect();
                     let estado = app.state::<Estado>();
                     estado.pendentes.lock().unwrap().insert(chave.clone(), Pendente { fontes, endereco });
-                    let _ = app.emit(CANAL, por_confirmar(chave, p));
+                    let _ = app.emit(CANAL, aviso);
                     return;
                 }
                 // Só chega aqui um erro anterior ao envio propriamente dito —
@@ -264,27 +274,52 @@ async fn enviar_ficheiro(
     Ok(())
 }
 
-/// O aviso à janela de que um envio espera pela comparação do número.
-fn por_confirmar(chave: String, p: &PorConfirmar) -> ParaInterface {
-    ParaInterface::PorConfirmar {
-        chave,
-        nome: p.quem.label.clone(),
-        numero_seguranca: p.quem.safety_number(),
-        mudou: p.mudou,
+/// Se o envio parou à espera de uma pessoa — de quem envia comparar o número do
+/// destino, ou de o destino aceitar este aparelho —, o aviso a dar à janela.
+fn a_espera(chave: &str, e: &(dyn std::error::Error + Send + Sync + 'static), eu: &Identity) -> Option<ParaInterface> {
+    if let Some(p) = e.downcast_ref::<PorConfirmar>() {
+        return Some(ParaInterface::PorConfirmar {
+            chave: chave.into(),
+            nome: p.quem.label.clone(),
+            numero_seguranca: p.quem.safety_number(),
+            mudou: p.mudou,
+        });
     }
+    e.downcast_ref::<PorAceitar>().map(|p| ParaInterface::AEsperaDeAceitacao {
+        chave: chave.into(),
+        nome: p.destino.label.clone(),
+        meu_numero: eu.public().safety_number(),
+    })
 }
 
-/// A pessoa comparou e diz que `numero` é igual ao que o destino mostra. O
-/// envio retoma com esse número, que ainda tem de bater com a identidade que o
-/// destino apresentar agora.
+/// Retoma um envio que estava à espera. `numero`: o do destino, que a pessoa
+/// disse ser igual ao que ele mostra; confere-se com a identidade que o destino
+/// apresentar agora, não com a de antes. Sem número, só repete (o destino
+/// entretanto aceitou este aparelho, espera-se).
 #[tauri::command]
-fn confirmar_destino(app: tauri::AppHandle, chave: String, numero: String) -> Result<(), String> {
+fn retomar_envio(app: tauri::AppHandle, chave: String, numero: Option<String>) -> Result<(), String> {
     let pendente = app.state::<Estado>().pendentes.lock().unwrap().remove(&chave);
     let Some(Pendente { fontes, endereco }) = pendente else {
         return Err("este envio já não está à espera".into());
     };
-    despachar(&app, fontes, endereco, Some(numero));
+    despachar(&app, fontes, endereco, numero);
     Ok(())
+}
+
+/// A pessoa comparou o número e aceita o aparelho que quis enviar. Quem envia
+/// tem de repetir.
+#[tauri::command]
+fn aceitar_aparelho(estado: tauri::State<'_, Estado>, impressao: String) -> Result<(), String> {
+    let Some(quem) = estado.pedidos.lock().unwrap().remove(&impressao) else {
+        return Err("este pedido já não está à espera".into());
+    };
+    estado.aceites.aceitar(&quem).map_err(|e| format!("{e:#}"))
+}
+
+/// Não aceita, por agora. Se o aparelho voltar a tentar, volta a perguntar.
+#[tauri::command]
+fn recusar_aparelho(estado: tauri::State<'_, Estado>, impressao: String) {
+    estado.pedidos.lock().unwrap().remove(&impressao);
 }
 
 /// Desiste de um envio que esperava pela comparação.
@@ -504,10 +539,14 @@ fn cancelar(estado: tauri::State<'_, Estado>, chave: String) {
 
 /// Os acontecimentos do servidor de receção, prontos para a janela. O estado
 /// fica guardado antes de seguir, para quem perguntar depois.
-fn do_recetor(guardado: &EstadoDaRececao, e: Evento) -> ParaInterface {
+fn do_recetor(guardado: &EstadoDaRececao, pedidos: &Pedidos, e: Evento) -> ParaInterface {
     match e {
         Evento::AEscutar { porta, anunciado } => {
             anotar(guardado, Rececao::AEscuta { porta, anunciado })
+        }
+        Evento::PorAceitar { ref de, .. } => {
+            pedidos.lock().unwrap().insert(pombo_correio_rede::aceites::impressao(de), de.clone());
+            para_interface(e, None)
         }
         e => para_interface(e, None),
     }
@@ -533,7 +572,6 @@ enum ParaInterface {
         numero_seguranca: String,
         ficheiro: String,
         tamanho: u64,
-        novo: bool,
         nome_anterior: Option<String>,
         retoma: u32,
         total: u32,
@@ -547,6 +585,25 @@ enum ParaInterface {
         numero_seguranca: String,
         /// Já se confirmou um aparelho com este nome, mas com outra chave.
         mudou: bool,
+    },
+
+    /// Um envio parou antes de sair: o destino ainda não aceitou este aparelho.
+    #[serde(rename = "a_espera_de_aceitacao")]
+    AEsperaDeAceitacao {
+        chave: String,
+        nome: String,
+        /// Para o outro lado comparar com o que lhe aparece no pedido.
+        meu_numero: String,
+    },
+
+    /// Um aparelho por aceitar quis enviar para cá.
+    #[serde(rename = "pedido")]
+    Pedido {
+        impressao: String,
+        nome: String,
+        numero_seguranca: String,
+        ficheiro: String,
+        tamanho: u64,
     },
 
     #[serde(rename = "destino")]
@@ -599,7 +656,6 @@ fn para_interface(e: Evento, envio: Option<&str>) -> ParaInterface {
             de,
             ficheiro,
             tamanho,
-            novo,
             nome_anterior,
             retoma,
             total,
@@ -611,10 +667,16 @@ fn para_interface(e: Evento, envio: Option<&str>) -> ParaInterface {
             de: de.label,
             ficheiro,
             tamanho,
-            novo,
             nome_anterior,
             retoma,
             total,
+        },
+        Evento::PorAceitar { de, ficheiro, tamanho } => ParaInterface::Pedido {
+            impressao: pombo_correio_rede::aceites::impressao(&de),
+            numero_seguranca: de.safety_number(),
+            nome: de.label,
+            ficheiro,
+            tamanho,
         },
         Evento::Destino { quem } => ParaInterface::Destino {
             numero_seguranca: quem.safety_number(),
@@ -678,16 +740,18 @@ pub fn run() {
             // Criado antes de o servidor arrancar, e não lido do `Estado`, que
             // só é registado a seguir.
             let rececao: EstadoDaRececao = Default::default();
-            let (guardado, janela) = (rececao.clone(), app.handle().clone());
+            let pedidos: Pedidos = Default::default();
+            let (guardado, janela, anotados) = (rececao.clone(), app.handle().clone(), pedidos.clone());
             // Perder um acontecimento não pode derrubar uma transferência: se a
             // janela já fechou, não há para onde o enviar, e isso é normal.
             let ouvinte: pombo_correio_rede::Ouvinte = Arc::new(move |e| {
-                let _ = janela.emit(CANAL, do_recetor(&guardado, e));
+                let _ = janela.emit(CANAL, do_recetor(&guardado, &anotados, e));
             });
             let (guardado, janela) = (rececao.clone(), app.handle().clone());
             let recetor = copiar(&eu);
             let destino = dados.join("recebidos");
-            let conhecidos = dados.join("conhecidos.json");
+            let aceites = Arc::new(Aceites::carregar(dados.join("aceites.json")));
+            let decide = aceites.clone();
             // O mesmo registo serve as receções e os envios, para o botão de
             // cancelar funcionar nos dois lados.
             let cancelaveis: Cancelaveis = Default::default();
@@ -699,7 +763,7 @@ pub fn run() {
                 if let Err(e) = receber::servir(
                     recetor,
                     destino,
-                    conhecidos,
+                    Arc::new(move |quem| decide.entrada(quem)),
                     PORTA,
                     ouvinte,
                     cancelaveis_recetor,
@@ -720,6 +784,8 @@ pub fn run() {
                 rececao,
                 destinos: Arc::new(Destinos::carregar(dados.join("destinos.json"))),
                 pendentes: Default::default(),
+                aceites,
+                pedidos,
             });
             Ok(())
         })
@@ -732,8 +798,10 @@ pub fn run() {
             partilha_pendente,
             enviar_partilhados,
             cancelar,
-            confirmar_destino,
-            desistir_do_envio
+            retomar_envio,
+            desistir_do_envio,
+            aceitar_aparelho,
+            recusar_aparelho
         ])
         .run(tauri::generate_context!())
         .expect("a aplicação não arrancou");
@@ -742,6 +810,9 @@ pub fn run() {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    /// Um erro como o que o envio devolve.
+    type Erro = Box<dyn std::error::Error + Send + Sync>;
 
     #[test]
     fn so_se_avisa_quando_o_android_vai_mesmo_alterar_o_ficheiro() {
@@ -772,13 +843,13 @@ mod testes {
         assert_eq!(*guardado.lock().unwrap(), Rececao::AArrancar);
 
         // Ninguém a ouvir: o aviso perde-se, o estado não.
-        drop(do_recetor(&guardado, Evento::AEscutar { porta: 1, anunciado: false }));
+        drop(do_recetor(&guardado, &Default::default(), Evento::AEscutar { porta: 1, anunciado: false }));
         let a_escuta = Rececao::AEscuta { porta: 1, anunciado: false };
         assert_eq!(*guardado.lock().unwrap(), a_escuta);
 
         // A falha de uma transferência não é a falha da receção.
         let falha = Evento::Falhou { id: "abc".into(), erro: "x".into() };
-        drop(do_recetor(&guardado, falha));
+        drop(do_recetor(&guardado, &Default::default(), falha));
         assert_eq!(*guardado.lock().unwrap(), a_escuta);
 
         // É esta forma que a janela lê.
@@ -790,12 +861,13 @@ mod testes {
     }
 
     #[test]
-    fn o_pedido_de_confirmacao_leva_o_numero_desta_identidade() {
+    fn os_envios_a_espera_dizem_de_quem_e_o_numero() {
+        let eu = Identity::generate("Portátil");
         let quem = Identity::generate("Tablet").public();
-        let p = PorConfirmar { quem: quem.clone(), mudou: true };
+        let p: Erro = Box::new(PorConfirmar { quem: quem.clone(), mudou: true });
         // É esta forma que a janela lê, e o número que devolve ao confirmar.
         assert_eq!(
-            serde_json::to_value(por_confirmar("envio-7".into(), &p)).unwrap(),
+            serde_json::to_value(a_espera("envio-7", p.as_ref(), &eu).unwrap()).unwrap(),
             serde_json::json!({
                 "tipo": "por_confirmar",
                 "chave": "envio-7",
@@ -804,6 +876,33 @@ mod testes {
                 "mudou": true,
             })
         );
+        // À espera de ser aceite: mostra-se o número **deste** aparelho, que é o
+        // que o outro lado tem à frente para comparar.
+        let p: Erro = Box::new(PorAceitar { destino: quem });
+        assert_eq!(
+            serde_json::to_value(a_espera("envio-8", p.as_ref(), &eu).unwrap()).unwrap(),
+            serde_json::json!({
+                "tipo": "a_espera_de_aceitacao",
+                "chave": "envio-8",
+                "nome": "Tablet",
+                "meu_numero": eu.public().safety_number(),
+            })
+        );
+        let outro: Erro = "a ligação caiu".into();
+        assert!(a_espera("envio-9", outro.as_ref(), &eu).is_none());
+    }
+
+    #[test]
+    fn um_pedido_por_aparelho_e_guardado_para_se_aceitar() {
+        let pedidos: Pedidos = Default::default();
+        let quem = Identity::generate("Telemóvel").public();
+        let pedido = || Evento::PorAceitar { de: quem.clone(), ficheiro: "f.jpg".into(), tamanho: 5 };
+        let aviso = do_recetor(&Default::default(), &pedidos, pedido());
+        drop(do_recetor(&Default::default(), &pedidos, pedido()));
+        assert_eq!(pedidos.lock().unwrap().len(), 1);
+        let impressao = pombo_correio_rede::aceites::impressao(&quem);
+        assert_eq!(pedidos.lock().unwrap().get(&impressao), Some(&quem));
+        assert_eq!(serde_json::to_value(aviso).unwrap()["impressao"], impressao.as_str());
     }
 
     #[test]

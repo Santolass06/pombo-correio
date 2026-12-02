@@ -33,6 +33,11 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+/// Os testes de transferência não são sobre aceitação: aceita-se toda a gente.
+fn aceita_todos() -> receber::Porteiro {
+    Arc::new(|_| Ok(pombo_correio_rede::aceites::Entrada::Aceite { nome_anterior: None }))
+}
+
 const BLOCO: usize = CHUNK_SIZE;
 
 /// Um recetor a correr, com a sua pasta e os eventos que emitiu.
@@ -79,7 +84,7 @@ impl Recetor {
         tokio::spawn(receber::servir_com_prazos(
             eu,
             raiz.join("recebidos"),
-            raiz.join("conhecidos.json"),
+            aceita_todos(),
             porta,
             Arc::new(move |e| {
                 if recusa && let Evento::Oferta { id, .. } = &e {
@@ -483,9 +488,14 @@ async fn dois_envios_em_simultaneo_nao_corrompem() {
     // Os dois abrem com o parcial vazio, por isso ambos passam a verificação.
     let mut a = r.abrir_put(&alvo, total).await;
     let mut b = r.abrir_put(&alvo, total).await;
-    sleep(Duration::from_millis(200)).await;
-    // Um recetor correto responde logo a um deles; continua-se com o outro.
-    if a.try_read(&mut [0u8; 1]).is_ok() {
+    // Um recetor correto recusa logo um deles; continua-se com o outro. Espera-se
+    // pela recusa, e não um tempo fixo: com a máquina ocupada chega mais tarde.
+    let a_recusado = timeout(Duration::from_secs(5), async {
+        tokio::select! { _ = a.readable() => true, _ = b.readable() => false }
+    })
+    .await
+    .expect("nenhuma das duas ligações foi recusada");
+    if a_recusado {
         std::mem::swap(&mut a, &mut b);
     }
     a.write_all(&blocos[0]).await.unwrap();
@@ -588,30 +598,6 @@ async fn o_ultimo_progresso_da_o_ficheiro_por_inteiro() {
     let (feitos, total, bytes, ritmo) = ultimo.expect("sem progresso");
     assert_eq!((feitos, total, bytes), (4, 4, d.len() as u64));
     assert!(ritmo.is_finite() && ritmo > 0.0, "débito {ritmo}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn so_um_nome_diferente_do_anterior_e_assinalado() {
-    let r = Recetor::novo("nomes").await;
-    let chave = TransferKey::generate();
-    for (volta, nome) in ["Portátil", "Portátil", "Portátil da Ana"].iter().enumerate() {
-        let eu = Identity::from_secret_bytes([8; 32], [9; 32], *nome);
-        let m = Manifest::from_bytes("f.bin", &dados(10, 40 + volta as u64));
-        let selado = seal_manifest(&chave, &serde_json::to_vec(&m).unwrap());
-        let resposta = r.oferecer(&oferta(&eu, &chave, &r.publica, selado)).await;
-        assert_eq!(resposta.status(), 200);
-    }
-    let anteriores: Vec<(bool, Option<String>)> = r
-        .eventos
-        .lock()
-        .unwrap()
-        .iter()
-        .filter_map(|e| match e {
-            Evento::Oferta { novo, nome_anterior, .. } => Some((*novo, nome_anterior.clone())),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(anteriores, [(true, None), (false, None), (false, Some("Portátil".into()))]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -14,6 +14,11 @@ use pombo_correio_rede::{
     enviar, receber, sem_cancelamento,
 };
 
+/// Os testes de transferência não são sobre aceitação: aceita-se toda a gente.
+fn aceita_todos() -> receber::Porteiro {
+    Arc::new(|_| Ok(pombo_correio_rede::aceites::Entrada::Aceite { nome_anterior: None }))
+}
+
 struct Recetor {
     raiz: PathBuf,
     porta: u16,
@@ -41,7 +46,7 @@ impl Recetor {
         tokio::spawn(receber::servir(
             eu,
             raiz.join("recebidos"),
-            raiz.join("conhecidos.json"),
+            aceita_todos(),
             porta,
             Arc::new(move |e| guarda.lock().unwrap().push(e)),
             Default::default(),

@@ -78,6 +78,30 @@ arranca
 # se ensaia é a transferência, não a comparação.
 CONFIRMAR=$("$BINARIO" --dados "$D/e" enviar "$0" "$IP:53318" | sed -n 's/.*--confirmar "\(.*\)"/\1/p')
 [ -n "$CONFIRMAR" ] || { echo "a app não deu o número de segurança"; exit 2; }
+# Avalia JavaScript na WebView da app (só a variante de teste o permite).
+dom() {
+  local pid
+  pid=$("$ADB" shell pidof "$PACOTE" | tr -d '\r')
+  "$ADB" forward tcp:9333 "localabstract:webview_devtools_remote_$pid" >/dev/null
+  node --input-type=module -e '
+    const paginas = await (await fetch("http://127.0.0.1:9333/json")).json();
+    const ws = new WebSocket(paginas.find((p) => p.type === "page").webSocketDebuggerUrl);
+    await new Promise((r) => (ws.onopen = r));
+    ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate",
+      params: { expression: process.argv[1], returnByValue: true, awaitPromise: true } }));
+    ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id !== 1) return;
+      console.log(d.result.result.value ?? ""); ws.close(); };
+  ' "$1"
+}
+echo "== aceitação na app"
+# O primeiro envio é recusado e a app pergunta; aceita-se só se o cartão mostrar
+# o número que este computador mostra.
+NUM_E=$("$BINARIO" --dados "$D/e" identidade | sed -n 's/^Número de segurança: //p')
+"$BINARIO" --dados "$D/e" enviar "$0" "$IP:53318" --confirmar "$CONFIRMAR" >"$D/envio.log" 2>&1; rc=$?
+[ $rc = 4 ] && certo "recusado enquanto não foi aceite (4)" || errado "o envio de um desconhecido saiu com $rc"
+r=$(dom "(async()=>{ for(let i=0;i<20;i++){ const c=[...document.querySelectorAll('[role=alert]')].find(c=>c.innerText.includes('Aceitar este aparelho')); if(c){ if(!c.innerText.includes('$NUM_E')) return 'outro número'; [...c.querySelectorAll('button')].find(b=>b.textContent.trim()==='Aceitar').click(); return 'aceite' } await new Promise(r=>setTimeout(r,500)) } return 'sem pedido' })()")
+[ "$r" = aceite ] && certo "a app mostrou o pedido com o número deste computador, e aceitou-se" || { errado "aceitação na app: $r"; exit 1; }
+sleep 1
 GRANDE=$((MIB * 1048576))
 
 echo "== descoberta"

@@ -27,6 +27,11 @@ use pombo_correio_rede::{
 };
 use tokio::{sync::Notify, task::JoinHandle, time::sleep};
 
+/// Os testes de transferência não são sobre aceitação: aceita-se toda a gente.
+fn aceita_todos() -> receber::Porteiro {
+    Arc::new(|_| Ok(pombo_correio_rede::aceites::Entrada::Aceite { nome_anterior: None }))
+}
+
 const DADOS: &[u8] = &[5u8; 4096];
 
 /// Uma app: servidor de receção e registo partilhado com os envios.
@@ -62,7 +67,7 @@ impl App {
         tokio::spawn(receber::servir(
             eu,
             raiz.join("recebidos"),
-            raiz.join("conhecidos.json"),
+            aceita_todos(),
             porta,
             Arc::new(move |e| {
                 if recusa && let Evento::Oferta { id, .. } = &e {

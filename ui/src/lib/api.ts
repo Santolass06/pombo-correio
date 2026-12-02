@@ -28,7 +28,6 @@ export type Evento =
       numero_seguranca: string;
       ficheiro: string;
       tamanho: number;
-      novo: boolean;
       nome_anterior: string | null;
       retoma: number;
       total: number;
@@ -42,6 +41,23 @@ export type Evento =
       numero_seguranca: string;
       /** Já se confirmou um aparelho com este nome, mas com outra chave. */
       mudou: boolean;
+    }
+  | {
+      /** Um envio parou antes de sair: o destino ainda não aceitou este aparelho. */
+      tipo: "a_espera_de_aceitacao";
+      chave: string;
+      nome: string;
+      /** O número deste aparelho, que o outro lado tem à frente para comparar. */
+      meu_numero: string;
+    }
+  | {
+      /** Um aparelho por aceitar quis enviar para cá. */
+      tipo: "pedido";
+      impressao: string;
+      nome: string;
+      numero_seguranca: string;
+      ficheiro: string;
+      tamanho: number;
     }
   | {
       tipo: "progresso";
@@ -87,10 +103,17 @@ export const eAndroid = () => /Android/i.test(navigator.userAgent);
 
 export const cancelar = (chave: string) => invoke<void>("cancelar", { chave });
 
-/// O número vai de volta: o Rust confere-o com a identidade que o destino
-/// apresentar no novo envio, e não com a que mostrou antes.
-export const confirmarDestino = (chave: string, numero: string) =>
-  invoke<void>("confirmar_destino", { chave, numero });
+/// Retoma um envio à espera. O número do destino, quando o há, vai de volta: o
+/// Rust confere-o com a identidade que o destino apresentar no novo envio, e não
+/// com a que mostrou antes.
+export const retomarEnvio = (chave: string, numero: string | null) =>
+  invoke<void>("retomar_envio", { chave, numero });
+
+export const aceitarAparelho = (impressao: string) =>
+  invoke<void>("aceitar_aparelho", { impressao });
+
+export const recusarAparelho = (impressao: string) =>
+  invoke<void>("recusar_aparelho", { impressao });
 
 export const desistirDoEnvio = (chave: string) => invoke<void>("desistir_do_envio", { chave });
 

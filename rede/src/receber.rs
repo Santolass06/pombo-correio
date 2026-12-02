@@ -18,17 +18,24 @@ use futures_util::StreamExt;
 use pombo_correio_core::{
     chunk::Manifest,
     crypto::{SEAL_OVERHEAD, TransferKey, open_chunk, open_manifest},
-    identity::Identity,
+    identity::{Identity, PublicIdentity},
 };
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
 use crate::{
     Cancelaveis, Evento, Metricas, Ouvinte, Prazos,
-    conhecidos::Conhecidos,
+    aceites::Entrada,
     metricas::{Fases, cronometrar},
     registo::Lado,
     protocolo::{Aceite, LIMITE_DA_OFERTA, Oferta, VERSAO},
 };
+
+/// Decide se uma oferta de um aparelho passa. Em produção é
+/// [`crate::aceites::Aceites::entrada`].
+pub type Porteiro = Arc<dyn Fn(&PublicIdentity) -> Result<Entrada> + Send + Sync>;
+
+/// A resposta a quem ainda não foi aceite. Quem envia reconhece-a pelo 401.
+pub const POR_ACEITAR: &str = "o destino ainda não aceitou este aparelho";
 
 /// Em que ponto está uma receção. Há no máximo uma por identificador.
 enum Fase {
@@ -67,7 +74,7 @@ struct Estado {
     publicacao: Arc<tokio::sync::Mutex<()>>,
     /// O que se concluiu da última leitura de cada parcial.
     verificados: Mutex<HashMap<String, Verificado>>,
-    conhecidos: tokio::sync::Mutex<Conhecidos>,
+    porteiro: Porteiro,
     cancelaveis: Cancelaveis,
     metricas: Metricas,
     ouvinte: Ouvinte,
@@ -542,12 +549,27 @@ async fn propor(
         .validate()
         .map_err(|e| erro(StatusCode::BAD_REQUEST, &e.to_string()))?;
 
+    // Antes de reservar ou ler o que quer que seja: de um aparelho por aceitar
+    // não fica nada à espera, só o pedido na janela.
+    let nome_anterior = match (estado.porteiro)(&oferta.de) {
+        Ok(Entrada::Aceite { nome_anterior }) => nome_anterior,
+        Ok(Entrada::PorAceitar) => {
+            (estado.ouvinte)(Evento::PorAceitar {
+                de: oferta.de.clone(),
+                ficheiro: manifesto.name.clone(),
+                tamanho: manifesto.size,
+            });
+            return Err(erro(StatusCode::UNAUTHORIZED, POR_ACEITAR));
+        }
+        Err(e) => return Err(erro(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}"))),
+    };
+
     let id = hex::encode(manifesto.root);
     let reserva = Reserva::para_oferta(&estado, &id)?;
 
     // Numa tarefa própria: verificar um parcial grande demora, e se quem envia
     // desistir entretanto, a reserva só se larga quando o trabalho acabar.
-    tokio::spawn(preparar(reserva, oferta, manifesto, chave))
+    tokio::spawn(preparar(reserva, oferta, manifesto, chave, nome_anterior))
         .await
         .map_err(|e| erro(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
         .map(Json)
@@ -559,6 +581,7 @@ async fn preparar(
     oferta: Oferta,
     manifesto: Manifest,
     chave: TransferKey,
+    nome_anterior: Option<String>,
 ) -> Result<Aceite, (StatusCode, String)> {
     let estado = reserva.estado.clone();
     let id = reserva.id.clone();
@@ -594,15 +617,6 @@ async fn preparar(
         );
     }
 
-    // O número de segurança só interessa quando há algo a verificar; assinalar
-    // um dispositivo já conhecido a cada ficheiro ensinaria a ignorá-lo, que é
-    // a pior coisa que se pode fazer a uma verificação.
-    let mut registo = estado.conhecidos.lock().await;
-    let anterior = registo.nome_anterior(&oferta.de).map(str::to_string);
-    let novo_dispositivo = anterior.is_none();
-    let _ = registo.registar(&oferta.de);
-    drop(registo);
-
     // Se já cá está tudo não há sessão: não vai chegar nenhum `PUT`.
     let sessao = if ja == total { String::new() } else { hex::encode(&oferta.assinatura[..16]) };
     let cancelar: crate::Cancelar = Default::default();
@@ -615,8 +629,7 @@ async fn preparar(
         de: oferta.de.clone(),
         ficheiro: manifesto.name.clone(),
         tamanho: manifesto.size,
-        novo: novo_dispositivo,
-        nome_anterior: anterior.filter(|a| *a != oferta.de.label),
+        nome_anterior,
         retoma: ja,
         total,
     });
@@ -912,13 +925,13 @@ async fn receber_blocos(
 pub async fn servir(
     eu: Identity,
     destino: std::path::PathBuf,
-    conhecidos: std::path::PathBuf,
+    porteiro: Porteiro,
     porta: u16,
     ouvinte: Ouvinte,
     cancelaveis: Cancelaveis,
     metricas: Metricas,
 ) -> Result<()> {
-    servir_com_prazos(eu, destino, conhecidos, porta, ouvinte, cancelaveis, metricas, Prazos::default()).await
+    servir_com_prazos(eu, destino, porteiro, porta, ouvinte, cancelaveis, metricas, Prazos::default()).await
 }
 
 /// Como [`servir`], com os prazos escolhidos por quem chama.
@@ -926,7 +939,7 @@ pub async fn servir(
 pub async fn servir_com_prazos(
     eu: Identity,
     destino: std::path::PathBuf,
-    conhecidos: std::path::PathBuf,
+    porteiro: Porteiro,
     porta: u16,
     ouvinte: Ouvinte,
     cancelaveis: Cancelaveis,
@@ -941,7 +954,7 @@ pub async fn servir_com_prazos(
         em_curso: Default::default(),
         publicacao: Default::default(),
         verificados: Default::default(),
-        conhecidos: Conhecidos::carregar(conhecidos).into(),
+        porteiro,
         cancelaveis,
         metricas,
         ouvinte: ouvinte.clone(),

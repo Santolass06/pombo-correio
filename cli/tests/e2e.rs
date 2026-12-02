@@ -40,14 +40,18 @@ impl Drop for Processo {
 ///
 /// Pedir a porta 0 deixa o sistema escolher uma livre; adivinhar um número
 /// fixo tornaria o teste dependente do que mais estivesse a correr na máquina.
-fn arrancar_recetor(dados: &std::path::Path) -> (Processo, u16) {
-    arrancar(std::process::Command::new(env!("CARGO_BIN_EXE_pombo")), dados)
+/// `aceitar`: as pastas dos aparelhos que este aceita de antemão.
+fn arrancar_recetor(dados: &std::path::Path, aceitar: &[&std::path::Path]) -> (Processo, u16) {
+    arrancar(std::process::Command::new(env!("CARGO_BIN_EXE_pombo")), dados, aceitar)
 }
 
 /// `comando` é o que corre o programa; leva a seguir os argumentos do recetor.
-fn arrancar(mut comando: std::process::Command, dados: &std::path::Path) -> (Processo, u16) {
+fn arrancar(mut comando: std::process::Command, dados: &std::path::Path, aceitar: &[&std::path::Path]) -> (Processo, u16) {
+    comando.args(["--dados", dados.to_str().unwrap(), "receber", "--porta", "0"]);
+    for quem in aceitar {
+        comando.args(["--aceitar", &numero_de(quem)]);
+    }
     let mut filho = comando
-        .args(["--dados", dados.to_str().unwrap(), "receber", "--porta", "0"])
         .stdout(std::process::Stdio::piped())
         .spawn()
         .expect("arrancar o recetor");
@@ -106,12 +110,39 @@ fn enviar_com(dados: &std::path::Path, ficheiro: &std::path::Path, porta: u16, e
 }
 
 #[test]
+fn quem_nao_foi_aceite_nao_entrega_e_o_codigo_diz_porque() {
+    let emissor = Temp::novo("emissor5");
+    let recetor = Temp::novo("recetor5");
+    let origem = emissor.join("nota.txt");
+    std::fs::write(&origem, b"ola").unwrap();
+
+    // Sem aceitar ninguém: recusa.
+    let guarda = arrancar_recetor(&recetor.0, &[]);
+    let saida = enviar(&emissor.0, &origem, guarda.1, &recetor.0);
+    assert_eq!(saida.status.code(), Some(4), "{}", String::from_utf8_lossy(&saida.stdout));
+    let texto = String::from_utf8_lossy(&saida.stdout);
+    assert!(texto.contains(&numero_de(&emissor.0)), "não mostrou o número deste aparelho: {texto}");
+    assert!(!recetor.join("recebidos/nota.txt").exists());
+    drop(guarda);
+
+    // Arrancado a aceitá-lo, passa; e fica aceite para a vez seguinte.
+    let guarda = arrancar_recetor(&recetor.0, &[&emissor.0]);
+    assert!(enviar(&emissor.0, &origem, guarda.1, &recetor.0).status.success());
+    drop(guarda);
+    let guarda = arrancar_recetor(&recetor.0, &[]);
+    let segundo = emissor.join("outra.txt");
+    std::fs::write(&segundo, b"outra").unwrap();
+    assert!(enviar(&emissor.0, &segundo, guarda.1, &recetor.0).status.success());
+    assert_eq!(std::fs::read(recetor.join("recebidos/outra.txt")).unwrap(), b"outra");
+}
+
+#[test]
 fn destino_por_confirmar_nao_recebe_e_o_codigo_diz_porque() {
     let emissor = Temp::novo("emissor4");
     let recetor = Temp::novo("recetor4");
     let origem = emissor.join("nota.txt");
     std::fs::write(&origem, b"segredo").unwrap();
-    let (_guarda, porta) = arrancar_recetor(&recetor.0);
+    let (_guarda, porta) = arrancar_recetor(&recetor.0, &[&emissor.0]);
     let numero = numero_de(&recetor.0);
 
     let saida = enviar_com(&emissor.0, &origem, porta, &[]);
@@ -142,7 +173,7 @@ fn ficheiro_atravessa_a_rede_byte_a_byte() {
         .write_all(&conteudo)
         .unwrap();
 
-    let (_guarda, porta) = arrancar_recetor(&recetor.0);
+    let (_guarda, porta) = arrancar_recetor(&recetor.0, &[&emissor.0]);
     let saida = enviar(&emissor.0, &origem, porta, &recetor.0);
     assert!(
         saida.status.success(),
@@ -165,7 +196,7 @@ fn reenviar_o_mesmo_ficheiro_nao_o_duplica() {
     let origem = emissor.join("nota.txt");
     std::fs::write(&origem, b"conteudo pequeno").unwrap();
 
-    let (_guarda, porta) = arrancar_recetor(&recetor.0);
+    let (_guarda, porta) = arrancar_recetor(&recetor.0, &[&emissor.0]);
     assert!(enviar(&emissor.0, &origem, porta, &recetor.0).status.success());
     assert!(enviar(&emissor.0, &origem, porta, &recetor.0).status.success());
 
@@ -191,7 +222,7 @@ fn disco_cheio_no_destino_sai_com_codigo_de_erro() {
     // ficheiro. Sem o `trap`, o sistema matava o processo em vez de falhar.
     let mut limitado = std::process::Command::new("sh");
     limitado.args(["-c", r#"ulimit -f 2048; trap '' XFSZ; exec "$0" "$@""#, env!("CARGO_BIN_EXE_pombo")]);
-    let (_guarda, porta) = arrancar(limitado, &recetor.0);
+    let (_guarda, porta) = arrancar(limitado, &recetor.0, &[&emissor.0]);
 
     let saida = enviar(&emissor.0, &origem, porta, &recetor.0);
     let texto = String::from_utf8_lossy(&saida.stdout);

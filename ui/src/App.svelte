@@ -4,8 +4,10 @@
   import {
     aoAcontecer,
     cancelar,
-    confirmarDestino,
+    aceitarAparelho,
     desistirDoEnvio,
+    recusarAparelho,
+    retomarEnvio,
     dispositivos,
     eAndroid,
     enviarAndroid,
@@ -35,6 +37,10 @@
   let alerta = $state("");
   /** Envios parados até se comparar o número de segurança do destino. */
   let porConfirmar = $state<Extract<Evento, { tipo: "por_confirmar" }>[]>([]);
+  /** Envios parados até o destino aceitar este aparelho. */
+  let aEspera = $state<Extract<Evento, { tipo: "a_espera_de_aceitacao" }>[]>([]);
+  /** Aparelhos por aceitar que quiseram enviar para cá; um por aparelho. */
+  let pedidos = $state<Extract<Evento, { tipo: "pedido" }>[]>([]);
   /** Ficheiros que outra app partilhou para cá e ainda não têm destino. */
   let partilha = $state<Partilhado[]>([]);
 
@@ -112,6 +118,16 @@
       return;
     }
 
+    if (e.tipo === "a_espera_de_aceitacao") {
+      aEspera = [...aEspera.filter((p) => p.chave !== e.chave), e];
+      return;
+    }
+
+    if (e.tipo === "pedido") {
+      pedidos = [...pedidos.filter((p) => p.impressao !== e.impressao), e];
+      return;
+    }
+
     if (e.tipo === "destino") {
       aviso = `A falar com ${e.nome}`;
       return;
@@ -163,8 +179,30 @@
     porConfirmar = porConfirmar.filter((x) => x.chave !== chave);
     if (!p) return;
     try {
-      if (iguais) await confirmarDestino(chave, p.numero_seguranca);
+      if (iguais) await retomarEnvio(chave, p.numero_seguranca);
       else await desistirDoEnvio(chave);
+    } catch (erro) {
+      aviso = String(erro);
+    }
+  }
+
+  async function tentarDeNovo(chave: string, sim: boolean) {
+    aEspera = aEspera.filter((x) => x.chave !== chave);
+    try {
+      if (sim) await retomarEnvio(chave, null);
+      else await desistirDoEnvio(chave);
+    } catch (erro) {
+      aviso = String(erro);
+    }
+  }
+
+  async function responder(impressao: string, aceita: boolean) {
+    pedidos = pedidos.filter((x) => x.impressao !== impressao);
+    try {
+      if (aceita) {
+        await aceitarAparelho(impressao);
+        aviso = "Aceite. Pede para enviarem de novo.";
+      } else await recusarAparelho(impressao);
     } catch (erro) {
       aviso = String(erro);
     }
@@ -247,6 +285,38 @@
     </div>
   {/each}
 
+  {#each pedidos as p (p.impressao)}
+    <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
+      <strong>«{p.nome}» quer enviar-te «{p.ficheiro}» ({tamanhoLegivel(p.tamanho)})</strong>
+      <p class="text-muted" style="margin:var(--space-1) 0">
+        Aceitar este aparelho? Nada foi recebido. Compara este número com o que aparece no
+        outro aparelho, frente a frente ou ao telefone:
+      </p>
+      <div class="numero-seguranca">{p.numero_seguranca}</div>
+      <div class="linha" style="margin-top: var(--space-3)">
+        <span class="cresce"></span>
+        <button class="btn btn-ghost" onclick={() => responder(p.impressao, false)}>Agora não</button>
+        <button class="btn btn-primary" onclick={() => responder(p.impressao, true)}>Aceitar</button>
+      </div>
+    </div>
+  {/each}
+
+  {#each aEspera as p (p.chave)}
+    <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
+      <strong>À espera de que «{p.nome}» aceite este aparelho</strong>
+      <p class="text-muted" style="margin:var(--space-1) 0">
+        Ainda nada foi enviado. Do outro lado aparece um pedido com este número, que deve ser
+        igual:
+      </p>
+      <div class="numero-seguranca">{p.meu_numero}</div>
+      <div class="linha" style="margin-top: var(--space-3)">
+        <span class="cresce"></span>
+        <button class="btn btn-ghost" onclick={() => tentarDeNovo(p.chave, false)}>Desistir</button>
+        <button class="btn btn-primary" onclick={() => tentarDeNovo(p.chave, true)}>Já aceitou — tentar de novo</button>
+      </div>
+    </div>
+  {/each}
+
   {#if aviso}
     <div class="card elev-sm linha" style="margin-bottom: var(--space-4)">
       <span class="cresce">{aviso}</span>
@@ -325,16 +395,6 @@
                       : "A passar"}
               </span>
             </div>
-
-            {#if t.porVerificar}
-              <div class="card-body" style="margin-top: var(--space-3)">
-                <strong>Dispositivo novo — {t.porVerificar.de}</strong>
-                <p class="text-muted" style="margin:var(--space-1) 0">
-                  Confirma este número com quem enviou, lendo-o em voz alta:
-                </p>
-                <div class="numero-seguranca">{t.porVerificar.numero}</div>
-              </div>
-            {/if}
 
             {#if t.estado === "a_correr"}
               <div class="barra" style="margin-top: var(--space-3)">

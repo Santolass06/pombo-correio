@@ -22,6 +22,11 @@ use pombo_correio_core::identity::Identity;
 use pombo_correio_rede::{Metricas, descoberta, receber};
 
 /// Diretório temporário que se limpa sozinho.
+/// Os testes de transferência não são sobre aceitação: aceita-se toda a gente.
+fn aceita_todos() -> receber::Porteiro {
+    Arc::new(|_| Ok(pombo_correio_rede::aceites::Entrada::Aceite { nome_anterior: None }))
+}
+
 struct Temp(std::path::PathBuf);
 impl Temp {
     fn novo(n: &str) -> Self {
@@ -48,12 +53,11 @@ async fn recetor_de_pe(dir: &Temp, nome: &str) -> (std::net::SocketAddr, String)
     drop(escuta);
 
     let destino = dir.0.join(format!("recebidos-{nome}"));
-    let conhecidos = dir.0.join(format!("conhecidos-{nome}.json"));
     tokio::spawn(async move {
         let _ = receber::servir(
             eu,
             destino,
-            conhecidos,
+            aceita_todos(),
             porta,
             Arc::new(|_| {}),
             Default::default(),

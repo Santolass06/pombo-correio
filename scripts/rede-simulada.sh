@@ -49,7 +49,9 @@ condicoes() { CONDICOES=("$@"); qdisc "$@"; }
 corta() { qdisc loss 100%; }
 repoe() { qdisc "${CONDICOES[@]}"; }
 
-ip netns exec outro "$BINARIO" --dados "$D/r" receber --porta 53911 >"$D/r.log" 2>&1 &
+# O recetor aceita o emissor pelo número que ele mostra.
+NUM_E=$("$BINARIO" --dados "$D/e" identidade | sed -n 's/^Número de segurança: //p')
+ip netns exec outro "$BINARIO" --dados "$D/r" receber --porta 53911 --aceitar "$NUM_E" >"$D/r.log" 2>&1 &
 RPID=$!
 for _ in $(seq 100); do ip netns exec outro ss -ltn | grep -q ':53911 ' && break; sleep 0.1; done
 # O número que o recetor mostra: é o que uma pessoa compararia.

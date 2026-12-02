@@ -62,9 +62,11 @@ else
   scp -q "${SSH[@]}" "$EXE" "$WIN:AppData/Local/Temp/$PASTA/pombo.exe" || { echo "não consegui copiar"; exit 2; }
 fi
 
+# Cada recetor aceita o emissor pelo número que ele mostra.
+NUM_E=$("$BINARIO" --dados "$D/e" identidade | sed -n 's/^Número de segurança: //p')
 arranca() {
   ssh "${SSH[@]}" -o ControlPath=none "$WIN" \
-    "powershell -NoProfile -NonInteractive -Command \"& $PROGRAMA --dados (Join-Path $BASE '$PASTA\\r') receber --porta $PORTA\"" >>"$D/r.log" 2>&1 &
+    "powershell -NoProfile -NonInteractive -Command \"& $PROGRAMA --dados (Join-Path $BASE '$PASTA\\r') receber --porta $PORTA --aceitar '$NUM_E'\"" >>"$D/r.log" 2>&1 &
   RPID=$!
   for _ in $(seq 60); do curl -sf -m 1 -o /dev/null "http://$IP:$PORTA/identidade" && return; sleep 0.5; done
   errado "não chego a $IP:$PORTA (a app arrancou? há outra firewall, de um antivírus?)"
@@ -136,7 +138,8 @@ echo "== Linux → Windows"
 linux_para_windows
 
 echo "== Windows → Linux"
-"$BINARIO" --dados "$D/aqui" receber --porta "$PORTA" >"$D/aqui.log" 2>&1 & LPID=$!
+NUM_WIN=$(ps_ "& $PROGRAMA --dados \"\$p\\e\" identidade" | sed -n 's/^N.*mero de seguran.*: //p')
+"$BINARIO" --dados "$D/aqui" receber --porta "$PORTA" --aceitar "$NUM_WIN" >"$D/aqui.log" 2>&1 & LPID=$!
 for _ in $(seq 50); do ss -ltn | grep -q ":$PORTA " && break; sleep 0.1; done
 NUMERO_AQUI=$("$BINARIO" --dados "$D/aqui" identidade | sed -n 's/^Número de segurança: //p')
 soma=$(ps_ "\$b=New-Object byte[] (200MB); (New-Object Random).NextBytes(\$b); [IO.File]::WriteAllBytes(\"\$p\\do-windows.bin\",\$b); (Get-FileHash \"\$p\\do-windows.bin\" -Algorithm SHA256).Hash" | tr 'A-F' 'a-f')

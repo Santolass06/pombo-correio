@@ -20,8 +20,9 @@ tool speak European Portuguese.
 - Cancels from either side, keeping what has already arrived.
 - Does not duplicate a file that is already there; a different file with the same
   name is saved as `name (1)`.
-- Shows a safety number the first time it receives from a device, and sends
-  nothing to a new destination until you have compared its safety number.
+- Nothing moves between two devices until each has compared the other's safety
+  number: the sender confirms the destination, and the receiver accepts the
+  sender the first time it tries.
 - Comes as a **graphical app** and a **command-line tool** (`pombo`), sharing the
   same transfer logic.
 
@@ -54,8 +55,10 @@ What is **not** protected yet:
   to a device, nothing leaves until you confirm that its safety number matches
   the one it shows; a device that changes keys is flagged and asked again. If
   you confirm without comparing, a device posing as another one gets the file.
-- **The receiver accepts files from anyone.** There is no member list and no
-  prompt before saving: whoever reaches port 53318 can send files.
+- **Acceptance is only as safe as the comparison.** A device that has not been
+  accepted is refused and the receiver is asked; if they accept without
+  comparing the number, a device posing as another one can send files. There is
+  no member list yet, so a stolen device cannot be revoked other than by hand.
 - Transport is plain HTTP. Someone watching the network sees device names, public
   keys and the amount of data transferred.
 - Cancellation notices are not authenticated.
@@ -102,7 +105,9 @@ cargo build --release -p pombo-correio
 
 The first send to a device stops and prints its safety number. Compare it with
 the one that device shows (`pombo identidade`, or Settings in the app) and, if it
-matches, repeat with `--confirmar "<number>"`.
+matches, repeat with `--confirmar "<number>"`. On the receiving side, a device
+that has not been accepted is refused and its number printed; restart with
+`pombo receber --aceitar "<number>"` to accept it.
 
 It sends one file at a time; folders are not supported.
 

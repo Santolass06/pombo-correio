@@ -7,8 +7,9 @@ use clap::{Parser, Subcommand};
 use pombo_correio_core::identity::Identity;
 use pombo_correio_rede::{
     Evento, Metricas, Ouvinte, descoberta, enviar, legivel, nome,
+    aceites::Aceites,
     destinos::{Destinos, PorConfirmar},
-    enviar::Desfecho,
+    enviar::{Desfecho, PorAceitar},
     receber, sem_cancelamento,
 };
 
@@ -34,6 +35,10 @@ enum Comando {
     Receber {
         #[arg(long, default_value_t = PORTA)]
         porta: u16,
+        /// Aceita o aparelho com este número de segurança, depois de o comparar
+        /// com o que ele mostra. Pode repetir-se.
+        #[arg(long)]
+        aceitar: Vec<String>,
     },
     /// Envia um ficheiro para outro dispositivo.
     Enviar {
@@ -93,6 +98,19 @@ fn ouvinte_terminal() -> Ouvinte {
             }
         }
 
+        Evento::PorAceitar { de, ficheiro, tamanho } => {
+            let numero = de.safety_number();
+            println!(
+                "\n  Recusado: \"{}\" quis enviar {} ({:.1} MB), mas ainda não foi aceite.",
+                legivel(&de.label),
+                legivel(&ficheiro),
+                tamanho as f64 / 1e6
+            );
+            println!("  Compara este número com o que esse aparelho mostra:");
+            println!("    {numero}");
+            println!("  Se for igual, arranca de novo com: --aceitar \"{numero}\"");
+        }
+
         Evento::Destino { quem } => {
             println!("Destino: {} — {}", legivel(&quem.label), quem.safety_number());
         }
@@ -100,19 +118,15 @@ fn ouvinte_terminal() -> Ouvinte {
         Evento::Oferta {
             id,
             sessao: _,
-            de,
+            de: _,
             ficheiro,
             tamanho,
-            novo,
             nome_anterior,
             retoma,
             total,
         } => {
             println!("\n  {} ({:.1} MB)", legivel(&ficheiro), tamanho as f64 / 1e6);
-            if novo {
-                println!("  DISPOSITIVO NOVO — confirma este número com quem enviou:");
-                println!("    {}", de.safety_number());
-            } else if let Some(antes) = nome_anterior {
+            if let Some(antes) = nome_anterior {
                 println!("  (este dispositivo chamava-se \"{}\")", legivel(&antes));
             }
             if retoma > 0 {
@@ -184,16 +198,20 @@ async fn main() -> Result<()> {
     let ouvinte = ouvinte_terminal();
 
     match cli.comando {
-        Comando::Receber { porta } => {
+        Comando::Receber { porta, aceitar } => {
             println!("Pombo-Correio — à espera");
             println!("  Este dispositivo: {}", eu.label);
             println!("  Número de segurança: {}", eu.public().safety_number());
             println!("  A guardar em {}", dados.join("recebidos").display());
 
+            let aceites = Arc::new(Aceites::carregar(dados.join("aceites.json")));
+            for numero in &aceitar {
+                aceites.aceitar_numero(numero);
+            }
             receber::servir(
                 eu,
                 dados.join("recebidos"),
-                dados.join("conhecidos.json"),
+                Arc::new(move |quem| aceites.entrada(quem)),
                 porta,
                 ouvinte,
                 Default::default(),
@@ -219,6 +237,15 @@ async fn main() -> Result<()> {
             {
                 explicar_confirmacao(p, confirmar.is_some());
                 std::process::exit(3);
+            }
+            if let Err(e) = &envio
+                && let Some(p) = e.downcast_ref::<PorAceitar>()
+            {
+                println!("{p}. Nada foi enviado.");
+                println!("  Do outro lado aparece o pedido com o número deste aparelho:");
+                println!("    {}", eu.public().safety_number());
+                println!("  Depois de o aceitarem, envia de novo.");
+                std::process::exit(4);
             }
             let desfecho = envio?;
             // A mensagem já saiu pelo evento; falta o código, para os scripts.

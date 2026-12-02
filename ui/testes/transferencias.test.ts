@@ -11,7 +11,7 @@ import {
 // Por omissão cada identificador é um cartão: é o caso de uma receção.
 const oferta = (id: string, retoma = 0, chave = id, envio = false): EventoDeTransferencia => ({
   tipo: "oferta", chave, id, envio, de: "Portátil", numero_seguranca: "1 2 3", ficheiro: `${id}.bin`,
-  tamanho: 10, novo: false, nome_anterior: null, retoma, total: 4,
+  tamanho: 10, nome_anterior: null, retoma, total: 4,
 });
 const progresso = (chave: string): EventoDeTransferencia =>
   ({ tipo: "progresso", chave, feitos: 2, total: 4, bytes: 5, bytes_por_seg: 100 });

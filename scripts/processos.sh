@@ -56,9 +56,11 @@ trap limpar EXIT
 certo() { echo "  ok: $1"; }
 errado() { echo "  FALHOU: $1"; falhas=$((falhas + 1)); }
 
+# O recetor aceita o emissor pelo número que ele mostra.
+NUM_E=$("$BINARIO" --dados "$D/e" identidade | sed -n 's/^Número de segurança: //p')
 arranca() {
   la "mkdir -p '$R'
-      nohup '$PR' --dados '$R/dados' receber --porta $PORTA >>'$R/log' 2>&1 </dev/null &
+      nohup '$PR' --dados '$R/dados' receber --porta $PORTA --aceitar '$NUM_E' >>'$R/log' 2>&1 </dev/null &
       echo \$! >'$R/pid'
       for _ in \$(seq 100); do ss -ltn | grep -q ':$PORTA ' && exit 0; sleep 0.05; done
       exit 1" || { echo "o recetor não arrancou"; exit 2; }

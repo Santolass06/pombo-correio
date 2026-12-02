@@ -14,6 +14,11 @@ use pombo_correio_core::identity::Identity;
 use pombo_correio_rede::{Evento, Metricas, receber, enviar};
 
 /// Diretório temporário que se limpa sozinho.
+/// Os testes de transferência não são sobre aceitação: aceita-se toda a gente.
+fn aceita_todos() -> receber::Porteiro {
+    Arc::new(|_| Ok(pombo_correio_rede::aceites::Entrada::Aceite { nome_anterior: None }))
+}
+
 struct Temp(std::path::PathBuf);
 impl Temp {
     fn novo(n: &str) -> Self {
@@ -41,6 +46,7 @@ impl Registo {
             let nome = match e {
                 Evento::AEscutar { .. } => "a_escutar",
                 Evento::Oferta { .. } => "oferta",
+                Evento::PorAceitar { .. } => "por_aceitar",
                 Evento::Destino { .. } => "destino",
                 Evento::Progresso { .. } => "progresso",
                 Evento::Recebido { .. } => "recebido",
@@ -74,13 +80,12 @@ async fn cancelar_para_e_guarda_o_que_ja_passou() {
     drop(escuta);
 
     let destino_dir = dir.0.join("recebidos");
-    let conhecidos = dir.0.join("conhecidos.json");
     let ouvinte_r = reg_r.ouvinte();
     tokio::spawn(async move {
         let _ = receber::servir(
             recetor,
             destino_dir,
-            conhecidos,
+            aceita_todos(),
             porta,
             ouvinte_r,
             Default::default(),
@@ -170,7 +175,6 @@ async fn cancelar_no_recetor_para_quem_envia() {
     drop(escuta);
 
     let dd = dir.0.join("recebidos");
-    let cc = dir.0.join("conhecidos.json");
     // Assim que a transferência aparece, aciona o cancelamento — é o que o
     // botão da app faz, pelo identificador.
     let botao = cancelaveis.clone();
@@ -184,7 +188,7 @@ async fn cancelar_no_recetor_para_quem_envia() {
         let _ = receber::servir(
             recetor,
             dd,
-            cc,
+            aceita_todos(),
             porta,
             ouvinte,
             canc_servidor,
@@ -237,7 +241,6 @@ async fn cancelar_reflete_nos_dois_lados_pelo_canal() {
     let porta_b = escuta_b.local_addr().unwrap().port();
     drop(escuta_b);
     let dd_b = dir.0.join("b/recebidos");
-    let cc_b = dir.0.join("b/conhecidos.json");
     let canc_b_srv = canc_b.clone();
     // B cancela assim que vê a transferência.
     let botao_b = canc_b.clone();
@@ -247,7 +250,7 @@ async fn cancelar_reflete_nos_dois_lados_pelo_canal() {
         }
     });
     tokio::spawn(async move {
-        let _ = receber::servir(b, dd_b, cc_b, porta_b, ouvinte_b, canc_b_srv, Metricas::desligada()).await;
+        let _ = receber::servir(b, dd_b, aceita_todos(), porta_b, ouvinte_b, canc_b_srv, Metricas::desligada()).await;
     });
 
     // Servidor de A (quem envia — mas também corre servidor, para poder ser
@@ -259,10 +262,9 @@ async fn cancelar_reflete_nos_dois_lados_pelo_canal() {
     let porta_a = escuta_a.local_addr().unwrap().port();
     drop(escuta_a);
     let dd_a = dir.0.join("a/recebidos");
-    let cc_a = dir.0.join("a/conhecidos.json");
     let canc_a_srv = canc_a.clone();
     tokio::spawn(async move {
-        let _ = receber::servir(a, dd_a, cc_a, porta_a, pombo_correio_rede::silencio(), canc_a_srv, Metricas::desligada()).await;
+        let _ = receber::servir(a, dd_a, aceita_todos(), porta_a, pombo_correio_rede::silencio(), canc_a_srv, Metricas::desligada()).await;
     });
     tokio::time::sleep(Duration::from_millis(400)).await;
 
@@ -301,12 +303,11 @@ async fn cancelar_antes_de_comecar_nao_rebenta() {
     let porta = escuta.local_addr().unwrap().port();
     drop(escuta);
     let dd = dir.0.join("recebidos");
-    let cc = dir.0.join("conhecidos.json");
     tokio::spawn(async move {
         let _ = receber::servir(
             recetor,
             dd,
-            cc,
+            aceita_todos(),
             porta,
             pombo_correio_rede::silencio(),
             Default::default(),

@@ -51,6 +51,21 @@ pub enum Desfecho {
 /// antes de sair o que quer que seja.
 pub type Porteiro<'a> = &'a (dyn Fn(&PublicIdentity) -> Result<()> + Sync);
 
+/// O destino ainda não aceitou este aparelho. Nada saiu; quando o aceitar,
+/// repete-se o envio.
+#[derive(Debug, Clone)]
+pub struct PorAceitar {
+    pub destino: PublicIdentity,
+}
+
+impl std::fmt::Display for PorAceitar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "«{}» ainda não aceitou este aparelho", crate::legivel(&self.destino.label))
+    }
+}
+
+impl std::error::Error for PorAceitar {}
+
 /// Quando é que o envio andou pela última vez.
 struct Pulso {
     ultimo: Instant,
@@ -212,6 +227,9 @@ pub async fn enviar_fonte_com_prazos(
         .await
         .map_err(|e| anyhow::anyhow!(amigavel(&e)))?;
 
+    if resposta.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(PorAceitar { destino: deles }.into());
+    }
     if !resposta.status().is_success() {
         bail!("recusado: {}", crate::legivel(&resposta.text().await.unwrap_or_default()));
     }
@@ -236,7 +254,6 @@ pub async fn enviar_fonte_com_prazos(
         de: eu.public(),
         ficheiro: nome.clone(),
         tamanho: manifesto.size,
-        novo: false,
         nome_anterior: None,
         retoma: aceite.tenho,
         total,

@@ -17,14 +17,17 @@ export type Transferencia = {
   detalhe?: string;
   /** Velocidade em bytes por segundo, medida pelo Rust e só mostrada aqui. */
   velocidade: number;
-  /** Só na primeira vez que se vê um dispositivo. */
-  porVerificar?: { de: string; numero: string };
 };
 
 /** Os acontecimentos que dizem respeito a uma transferência. */
 export type EventoDeTransferencia = Exclude<
   Evento,
-  { tipo: "rececao" } | { tipo: "destino" } | { tipo: "alerta" } | { tipo: "por_confirmar" }
+  | { tipo: "rececao" }
+  | { tipo: "destino" }
+  | { tipo: "alerta" }
+  | { tipo: "por_confirmar" }
+  | { tipo: "a_espera_de_aceitacao" }
+  | { tipo: "pedido" }
 >;
 
 export function aplicar(
@@ -42,8 +45,12 @@ export function aplicar(
       total: e.total,
       estado: "a_correr",
       velocidade: 0,
-      detalhe: e.retoma > 0 ? "Retomada — o progresso anterior foi mantido" : undefined,
-      porVerificar: e.novo ? { de: e.de, numero: e.numero_seguranca } : undefined,
+      detalhe:
+        e.retoma > 0
+          ? "Retomada — o progresso anterior foi mantido"
+          : e.nome_anterior
+            ? `Este aparelho chamava-se «${e.nome_anterior}»`
+            : undefined,
     };
     // Repetir substitui o cartão já acabado do mesmo conteúdo e sentido; um a
     // decorrer é outra transferência, e fica.

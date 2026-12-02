@@ -75,8 +75,14 @@ The first send to a device sends nothing: it prints the destination's safety
 number. Compare it with what that device shows and repeat with
 `--confirmar "<number>"`; from then on it is remembered.
 
+The receiver refuses devices it has not accepted and prints their safety number.
+Compare it with what that device shows and start it again with
+`pombo receber --aceitar "<number>"` (it can be repeated); from then on it is
+remembered. In the app both sides get a card with the number instead.
+
 `enviar` exits with 0 if the file arrived, 1 if it failed, 2 if it was
-cancelled and 3 if the destination still has to be confirmed.
+cancelled, 3 if the destination still has to be confirmed and 4 if the
+destination has not accepted this device yet.
 
 Both sides need the same wire format version; otherwise the refusal tells you to
 update the older app.
@@ -203,10 +209,11 @@ tail -n 5 ~/.local/share/pombo/metricas/eventos.jsonl                   # comman
 
 On the command line, `--dados FOLDER` picks another one.
 
-Inside: `identidade` (private keys, `0600` on Unix), `conhecidos.json` (devices
-that have sent here), `destinos.json` (destinations whose safety number was
-confirmed) and `recebidos/` (received files).
+Inside: `identidade` (private keys, `0600` on Unix), `aceites.json` (devices
+accepted to send here), `destinos.json` (destinations whose safety number was
+confirmed) and `recebidos/` (received files). A `conhecidos.json` left by an
+older version is no longer used.
 
 Deleting `identidade` creates a new device as far as the others are concerned, and
-the safety number changes: they will warn again that it is an unknown device,
-and whoever sends to it is told that it changed and has to confirm again.
+the safety number changes: it has to be accepted again before it can send, and
+whoever sends to it is told that it changed and has to confirm again.

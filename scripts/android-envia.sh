@@ -194,6 +194,16 @@ abre_app() {
 espera_destino() {
   [ "$(dom "(async()=>{ ${BOTAO}'Dispositivos').click(); for(let i=0;i<15;i++){ if(document.body.innerText.includes('$AQUI:$PORTA')) return 'sim'; ${BOTAO}'Procurar')?.click(); await new Promise(r=>setTimeout(r,2000)) } return 'não' })()")" = sim ]
 }
+# O número que a app mostra nas Definições.
+numero_da_app() {
+  dom "(async()=>{ ${BOTAO}'Definições').click(); for(let i=0;i<20;i++){ const n=document.querySelector('.numero-seguranca')?.innerText.trim(); if(n) return n; await new Promise(r=>setTimeout(r,250)) } return '' })()"
+}
+# No primeiro envio a app pede para comparar o número do destino: só se carrega
+# em «São iguais» se o cartão mostrar o número que o recetor mostra.
+# Diz «confirmado», «outro» (número diferente) ou «nenhum» (não pediu).
+confirma_destino() {
+  dom "(async()=>{ for(let i=0;i<16;i++){ const c=[...document.querySelectorAll('[role=alert]')].find(c=>c.querySelector('.numero-seguranca')); if(c){ if(!c.innerText.includes('$NUM_R')) return 'outro'; [...c.querySelectorAll('button')].find(b=>b.textContent.includes('São iguais')).click(); return 'confirmado' } await new Promise(r=>setTimeout(r,500)) } return 'nenhum' })()"
+}
 resumo_recebido() { # SHA-256 do que chegou, vazio se não chegou
   if [ -n "$REMOTO" ]; then
     la "sha256sum '$R/dados/recebidos/$1' 2>/dev/null" | cut -d' ' -f1
@@ -227,15 +237,23 @@ confere() { # confere ficheiro rótulo
   if [ -n "$REMOTO" ]; then la "rm -f '$R/dados/recebidos/$1'"; else rm -f "$D/r/recebidos/$1"; fi
 }
 
+# O recetor aceita a app pelo número que ela mostra, como uma pessoa faria.
+"$ADB" shell am force-stop "$PACOTE"
+abre_app
+NUM_APP=$(numero_da_app)
+[ -n "$NUM_APP" ] || { echo "não consegui ler o número da app"; exit 2; }
 if [ -n "$REMOTO" ]; then
   R=$(la 'mktemp -d /var/tmp/pombo-envia.XXXXXX') || { echo "sem SSH para $REMOTO"; exit 2; }
   scp -q "${SSH[@]}" "$BINARIO" "$REMOTO:$R/pombo" || { echo "não consegui copiar o binário"; exit 2; }
-  la "nohup '$R/pombo' --dados '$R/dados' receber --porta $PORTA >'$R/log' 2>&1 </dev/null &
+  NUM_R=$(la "'$R/pombo' --dados '$R/dados' identidade" | sed -n 's/^Número de segurança: //p')
+  la "nohup '$R/pombo' --dados '$R/dados' receber --porta $PORTA --aceitar '$NUM_APP' >'$R/log' 2>&1 </dev/null &
       echo \$! >'$R/pid'"
 else
-  "$BINARIO" --dados "$D/r" receber --porta "$PORTA" >"$D/r.log" 2>&1 &
+  NUM_R=$("$BINARIO" --dados "$D/r" identidade | sed -n 's/^Número de segurança: //p')
+  "$BINARIO" --dados "$D/r" receber --porta "$PORTA" --aceitar "$NUM_APP" >"$D/r.log" 2>&1 &
   RPID=$!
 fi
+PRIMEIRO=1
 "$ADB" shell am force-stop "$PACOTE"
 
 echo "== seletor de ficheiros da app"
@@ -251,6 +269,12 @@ for f in pombo-auto-foto.jpg pombo-auto-video.mp4; do
   sleep 1
   "$ADB" shell input text "$f"; "$ADB" shell input keyevent KEYCODE_ENTER; sleep 1
   toca text "$f" || { errado "$f não aparece no seletor"; "$ADB" shell am force-stop "$PACOTE"; continue; }
+  if [ -n "$PRIMEIRO" ]; then
+    PRIMEIRO=''
+    c=$(confirma_destino)
+    [ "$c" = confirmado ] && certo "a app pediu para comparar o número do destino, e era o dele" \
+      || errado "confirmação do destino: $c"
+  fi
   confere "$f" "$f"
 done
 
