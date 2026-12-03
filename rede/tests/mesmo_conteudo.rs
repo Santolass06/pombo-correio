@@ -286,6 +286,8 @@ async fn enviar_e_receber_o_mesmo_conteudo_cancelam_se_a_parte() {
     let (aceite, blocos, _) = oferecer(&b).await;
     let para_c = b.enviar_para(porta_c);
     assert!(espera(&para_c.eventos, oferta_oferecida).await);
+    // O aviso vale para o envio e chega ao `fechar_pendente`; é a guarda de
+    // sessão dele que deixa a receção pendente (outra sessão) em paz.
     b.avisar(&c, Lado::Rececao, &aceite.id, "5e55c0").await;
     assert_eq!(para_c.acaba().await, enviar::Desfecho::Cancelado);
     assert_eq!(mandar(&b, &aceite, blocos).await, 200);

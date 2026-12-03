@@ -579,6 +579,21 @@ async fn so_quem_enviou_cancela_a_oferta_e_assinando() {
     assert!(r.espera(cancelado, 5).await);
 }
 
+/// O botão de quem recebe numa oferta que ainda não tem blocos fecha o cartão
+/// logo, não só no fim do prazo da oferta (60 s).
+#[tokio::test(flavor = "multi_thread")]
+async fn o_botao_numa_oferta_pendente_fecha_logo() {
+    let r = Recetor::com("botao-pendente", Prazos::default(), true).await;
+    let (alvo, blocos) = r.propor_de(&Identity::generate("emissor"), "f.bin", &dados(100, 16)).await;
+    assert!(r.espera(cancelado, 2).await, "o cartão ficou à espera do prazo");
+    // Se o aviso se perdeu, o `PUT` que ainda vier leva 409, que quem envia
+    // lê como cancelamento; e o cartão não ganha um segundo «cancelado».
+    assert_eq!(mandar(&r, &alvo, &blocos).await.as_deref(), Some("HTTP/1.1 409"));
+    sleep(Duration::from_millis(200)).await;
+    assert_eq!(r.eventos.lock().unwrap().iter().filter(|e| cancelado(e)).count(), 1);
+    assert!(!r.pasta().join("f.bin").exists());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn segunda_oferta_durante_a_rececao_nao_a_estraga() {
     let r = Recetor::novo("ocupado").await;

@@ -95,6 +95,11 @@ struct Proposta {
     /// Porta do servidor de quem envia, anunciada na oferta. Zero = sem
     /// servidor, não avisar de cancelamentos.
     porta_resposta: u16,
+    /// De onde veio a oferta: para onde vai o aviso de cancelamento.
+    ip_emissor: std::net::IpAddr,
+    /// O botão de cancelar já fechou o cartão e avisou quem envia; a oferta só
+    /// fica para responder «cancelado» a um `PUT` que ainda chegue.
+    anunciado: bool,
     /// Sinal de cancelamento desta transferência. Criado quando a oferta é
     /// aceite — não quando o PUT começa. Senão há uma janela entre os dois em
     /// que um aviso /cancelar chega e não encontra token, e o cancelamento
@@ -162,6 +167,9 @@ impl Reserva {
         let ocupado = || recusa(Recusa::Ocupado);
         let mut mapa = estado.em_curso.lock().unwrap();
         match mapa.remove(id) {
+            // Já cancelada pelo botão: quem envia reconhece o 409 como
+            // cancelamento, mesmo que o aviso não lhe tenha chegado.
+            Some(Fase::Pendente(p)) if p.sessao == sessao && p.anunciado => Err(recusa(Recusa::Cancelado)),
             Some(Fase::Pendente(p)) if p.sessao == sessao => {
                 mapa.insert(id.to_string(), Fase::AReceber);
                 let reserva = Self {
@@ -180,9 +188,12 @@ impl Reserva {
         }
     }
 
-    /// Deixa a oferta à espera dos blocos, e dá-lhe um prazo.
+    /// Deixa a oferta à espera dos blocos, e dá-lhe um prazo. O botão de
+    /// cancelar fecha-a logo: o sinal vê-se em fatias de 100 ms, como no ciclo
+    /// dos blocos, em vez de esperar pelo prazo inteiro.
     fn pendente(mut self, proposta: Proposta) {
         let (estado, id, sessao) = (self.estado.clone(), self.id.clone(), proposta.sessao.clone());
+        let sinal = proposta.cancelar.clone();
         estado
             .em_curso
             .lock()
@@ -190,7 +201,19 @@ impl Reserva {
             .insert(id.clone(), Fase::Pendente(Box::new(proposta)));
         self.entregue = true;
         tokio::spawn(async move {
-            tokio::time::sleep(estado.prazos.oferta_pendente).await;
+            let fim = tokio::time::Instant::now() + estado.prazos.oferta_pendente;
+            while !sinal.load(std::sync::atomic::Ordering::Relaxed) {
+                let falta = fim.saturating_duration_since(tokio::time::Instant::now());
+                if falta.is_zero() {
+                    break;
+                }
+                tokio::time::sleep(falta.min(std::time::Duration::from_millis(100))).await;
+            }
+            if sinal.load(std::sync::atomic::Ordering::Relaxed) {
+                anunciar_cancelamento(&estado, &id, &sessao).await;
+                tokio::time::sleep_until(fim).await;
+            }
+            // Se os blocos já começaram, já não está pendente e isto não faz nada.
             fechar_pendente(&estado, &id, Some(&sessao));
         });
     }
@@ -210,8 +233,34 @@ impl Drop for Reserva {
 /// Transferências abertas ao mesmo tempo, entre ofertas à espera e receções.
 const MAXIMO_EM_CURSO: usize = 32;
 
+/// O botão de cancelar numa oferta ainda sem blocos: o cartão fecha logo e
+/// quem envia é avisado. A oferta fica, marcada, até ao prazo: se o aviso se
+/// perder (quem envia ainda não tinha inscrito o envio), o `PUT` que vier leva
+/// um 409, que também diz «cancelado». Sai do registo dos canceláveis, para um
+/// aviso que chegue depois não dar um segundo «cancelado».
+async fn anunciar_cancelamento(estado: &Estado, id: &str, sessao: &str) {
+    let (sinal, destino) = {
+        let mut mapa = estado.em_curso.lock().unwrap();
+        // Se um aviso de quem envia já a fechou, já foi tudo dito.
+        let Some(Fase::Pendente(p)) = mapa.get_mut(id) else { return };
+        if p.sessao != sessao || p.anunciado {
+            return;
+        }
+        p.anunciado = true;
+        let destino = (p.porta_resposta != 0).then(|| std::net::SocketAddr::new(p.ip_emissor, p.porta_resposta));
+        (p.cancelar.clone(), destino)
+    };
+    estado.cancelaveis.retirar(&sinal);
+    (estado.ouvinte)(Evento::Cancelado { id: id.to_string() });
+    if let Some(destino) = destino {
+        let aviso = assinar_cancelamento(&estado.eu, Lado::Rececao, id, sessao);
+        crate::avisar_cancelamento(&format!("http://{destino}"), id, sessao, &aviso).await;
+    }
+}
+
 /// Fecha uma oferta que não vai ser seguida de blocos, para o cartão não ficar
-/// à espera para sempre. Com `sessao`, só fecha essa.
+/// à espera para sempre. Com `sessao`, só fecha essa. Uma oferta já anunciada
+/// como cancelada sai sem mais nada.
 fn fechar_pendente(estado: &Estado, id: &str, sessao: Option<&str>) {
     let sinal = {
         let mut mapa = estado.em_curso.lock().unwrap();
@@ -219,8 +268,11 @@ fn fechar_pendente(estado: &Estado, id: &str, sessao: Option<&str>) {
         if sessao.is_some_and(|s| s != p.sessao) {
             return;
         }
-        let sinal = p.cancelar.clone();
+        let (sinal, anunciado) = (p.cancelar.clone(), p.anunciado);
         mapa.remove(id);
+        if anunciado {
+            return;
+        }
         sinal
     };
     estado.cancelaveis.retirar(&sinal);
@@ -550,6 +602,7 @@ async fn identidade(State(e): State<Arc<Estado>>) -> Json<pombo_correio_core::id
 
 async fn propor(
     State(estado): State<Arc<Estado>>,
+    ConnectInfo(quem_envia): ConnectInfo<std::net::SocketAddr>,
     Json(oferta): Json<Oferta>,
 ) -> Result<Json<Aceite>, Recusada> {
     if oferta.versao != VERSAO {
@@ -605,7 +658,7 @@ async fn propor(
 
     // Numa tarefa própria: verificar um parcial grande demora, e se quem envia
     // desistir entretanto, a reserva só se larga quando o trabalho acabar.
-    tokio::spawn(preparar(reserva, oferta, manifesto, chave, nome_anterior))
+    tokio::spawn(preparar(reserva, oferta, quem_envia.ip(), manifesto, chave, nome_anterior))
         .await
         .map_err(|_| recusa(Recusa::Interno))?
         .map(Json)
@@ -615,6 +668,7 @@ async fn propor(
 async fn preparar(
     mut reserva: Reserva,
     oferta: Oferta,
+    ip_emissor: std::net::IpAddr,
     manifesto: Manifest,
     chave: TransferKey,
     nome_anterior: Option<String>,
@@ -694,6 +748,8 @@ async fn preparar(
         manifesto,
         chave,
         porta_resposta: oferta.porta_resposta,
+        ip_emissor,
+        anunciado: false,
         cancelar,
     });
 

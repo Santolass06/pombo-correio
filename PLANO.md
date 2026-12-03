@@ -1822,6 +1822,37 @@ sem assinatura, com a de um intruso, nem com a do sentido contrário; um envio
 não para com o aviso de um intruso; e os cancelamentos verdadeiros, nos dois
 sentidos, continuam a chegar como «cancelado». Verificado em loopback.
 
+**Revisão de `cancelamento-assinado` (2026-12-03), corrigida no ramo `raiz`.**
+- *C1:* o botão de quem recebe numa oferta ainda sem blocos só fechava o cartão
+  no prazo (60 s). A oferta pendente passa a ver o sinal em fatias de 100 ms:
+  o cartão fecha logo e sai o aviso assinado para quem envia (antes só saía
+  quando chegava o `PUT`). A oferta fica marcada até ao prazo; se o aviso se
+  perder (a corrida conhecida: quem envia ainda não inscreveu o envio), o
+  `PUT` que vier leva 409, que quem envia lê como «cancelado». Sai do registo
+  dos canceláveis, para um aviso tardio não dar um segundo «cancelado». *Se a
+  ligação morrer agora:* quem recebe já mostrou «cancelado»; quem envia vê-o
+  pelo aviso ou pelo 409, e se nenhum chegar, a falha de rede de sempre.
+  Teste `o_botao_numa_oferta_pendente_fecha_logo` (fecha logo, 409 depois, um
+  só evento); `cancelar_reflete_nos_dois_lados_pelo_canal` continua a provar
+  o aviso.
+- *C2:* `PublicIdentity::verify` passa a estrita (`verify_strict`). Corrige o
+  aviso de cancelamento e a assinatura da oferta, que passam ambos por ela.
+  Teste `so_vale_a_verificacao_estrita` na identidade.
+- *C3:* não se confirmou. A mutação foi corrida contra um teste filtrado; a
+  suite apanha-a em `enviar_e_receber_o_mesmo_conteudo_cancelam_se_a_parte`,
+  que tem envio e receção do mesmo conteúdo com sessões diferentes. Fica um
+  comentário no teste.
+- *L8:* um `familia.json` que se lê mas tem atos que não valem dá um problema:
+  segue-se o resto, sem escrever por cima (apagava, por exemplo, uma revogação).
+- *L9 e L10:* o nome deixa de decidir quem pode o quê. Ao assinar, corta-se a
+  120 caracteres; ao ler, um nome maior corta-se para mostrar e o ato vale. Um
+  rótulo longo revoga-se, uma revogação antiga com nome longo continua a valer,
+  e um administrador nomeado com nome longo não deixa atos órfãos. Teste
+  `o_nome_corta_se_mas_nunca_decide_quem_pode`.
+- *L11:* a janela não mostra o problema do `familia.json`; o comentário que
+  prometia um registo foi corrigido, e o ecrã fica para o painel.
+- *L7* e o residual de *L1* continuam para o ramo da inscrição.
+
 #### Recusas por código e textos num só sítio
 
 As recusas de quem recebe passam a **código de erro** no fio (hoje são texto que

@@ -13,7 +13,7 @@
 //! ao estilo do Signal, e não em hexadecimal — o objetivo é que dois familiares
 //! consigam compará-la em voz alta ao telefone.
 
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use x25519_dalek::{PublicKey as XPublicKey, StaticSecret};
 
@@ -65,10 +65,12 @@ impl PublicIdentity {
         XPublicKey::from(self.encrypting)
     }
 
-    /// Verifica uma assinatura produzida por este dispositivo.
+    /// Verifica uma assinatura produzida por este dispositivo. Estrita, como a
+    /// da lista da família: a branda aceita, de uma chave de ordem baixa,
+    /// assinaturas que «conferem» com qualquer mensagem.
     pub fn verify(&self, msg: &[u8], sig: &[u8; 64]) -> Result<()> {
         let vk = self.verifying_key()?;
-        vk.verify(msg, &Signature::from_bytes(sig))
+        vk.verify_strict(msg, &Signature::from_bytes(sig))
             .map_err(|_| Error::BadSignature)
     }
 }
@@ -298,6 +300,18 @@ mod tests {
             pubk.verify("ola".as_bytes(), &sig).is_err(),
             "aceitou mensagem alterada"
         );
+    }
+
+    /// O ponto neutro como chave, R neutro e s = 0: a verificação branda
+    /// aceita isto para qualquer mensagem.
+    #[test]
+    fn so_vale_a_verificacao_estrita() {
+        let mut neutro = [0u8; 32];
+        neutro[0] = 1;
+        let falsa = PublicIdentity { verifying: neutro, encrypting: [0; 32], label: "neutro".into() };
+        let mut assinatura = [0u8; 64];
+        assinatura[0] = 1;
+        assert!(falsa.verify(b"qualquer coisa", &assinatura).is_err());
     }
 
     #[test]

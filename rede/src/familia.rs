@@ -93,16 +93,28 @@ pub struct Familia {
 impl Familia {
     /// Lê a lista. Em falta: sem família. Dos atos, ficam os que valerem — um
     /// ficheiro tocado não leva as revogações todas consigo. Se existir mas não
-    /// se conseguir ler, fica-se sem família **e** com um [`Familia::problema`].
+    /// se conseguir ler, fica-se sem família **e** com um [`Familia::problema`];
+    /// se algum ato não valer, segue-se o resto, também com um problema (e sem
+    /// escrever por cima, que apagava o ato de vez).
     pub fn carregar(caminho: PathBuf) -> Self {
         let existe = std::fs::symlink_metadata(&caminho).is_ok();
         let lido: Option<Guardado> = crate::disco::ler_com_limite(&caminho, LIMITE_DA_LISTA)
             .and_then(|b| serde_json::from_slice(&b).ok());
-        let problema = (existe && lido.is_none()).then(|| {
+        let mut problema = (existe && lido.is_none()).then(|| {
             format!("não consegui ler {}: a lista da família e as revogações não valem", caminho.display())
         });
         let g = lido.unwrap_or_default();
+        let gravados = g.lista.as_ref().map_or(0, |t| t.atos.len());
         let lista = g.lista.and_then(|t| Lista::importar(t, Rigor::OQueValer).ok());
+        // Um ato que não vale pode ser uma revogação: gravar por cima apagava-a.
+        let validos = lista.as_ref().map_or(0, |l| l.registo().len());
+        if problema.is_none() && validos < gravados {
+            problema = Some(format!(
+                "{} tem {} atos que não valem: segue-se o resto, sem escrever por cima",
+                caminho.display(),
+                gravados - validos
+            ));
+        }
         let estado = Estado { lista, renovada: g.renovada, maior_visto: g.maior_visto, visto_gravado: g.maior_visto };
         Self { caminho: Some(caminho), estado: Mutex::new(estado), problema }
     }
@@ -377,6 +389,34 @@ mod tests {
         let antes = std::fs::read(d.join("administracao")).unwrap();
         assert!(reaberta.criar(Fundacao::nova(&eu).unwrap(), &d.join("administracao")).is_err());
         assert_eq!(std::fs::read(d.join("administracao")).unwrap(), antes);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn um_ato_estragado_no_ficheiro_avisa_e_nao_se_escreve_por_cima() {
+        let d = std::env::temp_dir().join(format!("pombo-estragado-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let mut m = montagem();
+        m.lista
+            .assinar(&m.admin, Acao::Revogar { impressao: m.tablet.fingerprint(), nome: "Tablet".into() }, 0)
+            .unwrap();
+        let f = Familia::carregar(d.join("familia.json"));
+        f.seguir_em(m.lista, T0).unwrap();
+        // Estraga a assinatura de um ato no disco.
+        let caminho = d.join("familia.json");
+        let mut g: serde_json::Value = serde_json::from_slice(&std::fs::read(&caminho).unwrap()).unwrap();
+        let assinatura = g["lista"]["atos"][0]["assinatura"].as_str().unwrap().to_string();
+        let trocada = format!("{}{}", if assinatura.starts_with('0') { '1' } else { '0' }, &assinatura[1..]);
+        g["lista"]["atos"][0]["assinatura"] = trocada.into();
+        std::fs::write(&caminho, serde_json::to_vec(&g).unwrap()).unwrap();
+        let antes = std::fs::read(&caminho).unwrap();
+
+        let reaberta = Familia::carregar(caminho.clone());
+        assert!(reaberta.problema().is_some_and(|p| p.contains("não valem")));
+        // Gravar (o instante visto, uma renovação) não apaga o ato do disco.
+        let _ = reaberta.pertenca_em(&m.tablet, T0 + 10 * DIA);
+        assert!(reaberta.renovar_em(&m.tablet, T0 + 10 * DIA).is_err());
+        assert_eq!(std::fs::read(&caminho).unwrap(), antes);
         let _ = std::fs::remove_dir_all(&d);
     }
 

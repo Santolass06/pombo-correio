@@ -31,9 +31,26 @@ const DOMINIO: &[u8] = b"pombo-familia-v1\0";
 pub const VALIDADES: [u32; 3] = [30, 90, 365];
 /// A validade quando nenhum administrador escolheu.
 pub const VALIDADE_POR_OMISSAO: u32 = 90;
-/// Maior nome num ato, em caracteres. A lista só cresce; um nome sem limite
-/// fazia-a crescer sem limite.
+/// Maior nome num ato, em caracteres. Os atos novos assinam-se com o nome
+/// cortado; ao ler, um nome maior corta-se para mostrar e o ato vale na mesma.
+/// O nome nunca decide quem pode o quê: se decidisse, um aparelho de rótulo
+/// longo não se conseguia revogar. O tamanho da lista limita-o quem a guarda.
 pub const MAIOR_NOME: usize = 120;
+
+fn cortar(nome: &mut String) {
+    if let Some((fim, _)) = nome.char_indices().nth(MAIOR_NOME) {
+        nome.truncate(fim);
+    }
+}
+
+impl Acao {
+    fn cortar_nome(&mut self) {
+        match self {
+            Acao::Nomear { nome, .. } | Acao::Inscrever { nome, .. } | Acao::Revogar { nome, .. } => cortar(nome),
+            Acao::Validade { .. } | Acao::Desconhecida => {}
+        }
+    }
+}
 
 /// Bytes em hexadecimal no JSON, que se leem e comparam à vista.
 pub(crate) mod hexa {
@@ -190,10 +207,9 @@ pub struct Lista {
 /// Se o autor de `e` pode fazer aquela ação, nesta família com estes
 /// administradores.
 fn pode(raiz: &Chave, admins: &BTreeSet<Chave>, e: &Entrada) -> bool {
-    let nome_bom = |nome: &str| nome.chars().count() <= MAIOR_NOME;
     match &e.acao {
-        Acao::Nomear { nome, .. } => e.autor == *raiz && nome_bom(nome),
-        Acao::Inscrever { nome, .. } | Acao::Revogar { nome, .. } => admins.contains(&e.autor) && nome_bom(nome),
+        Acao::Nomear { .. } => e.autor == *raiz,
+        Acao::Inscrever { .. } | Acao::Revogar { .. } => admins.contains(&e.autor),
         Acao::Validade { dias } => admins.contains(&e.autor) && dias.is_none_or(|d| VALIDADES.contains(&d)),
         Acao::Desconhecida => e.autor == *raiz || admins.contains(&e.autor),
     }
@@ -215,7 +231,9 @@ fn abrir(raiz: &Chave, ato: &Ato) -> Result<Entrada> {
     if corpo.familia != *raiz {
         return Err(erro("ato de outra família"));
     }
-    Ok(Entrada { ordem: corpo.ordem, quando: corpo.quando, autor: ato.autor, acao: corpo.acao })
+    let mut acao = corpo.acao;
+    acao.cortar_nome();
+    Ok(Entrada { ordem: corpo.ordem, quando: corpo.quando, autor: ato.autor, acao })
 }
 
 impl Lista {
@@ -278,7 +296,8 @@ impl Lista {
 
     /// Assina e acrescenta um ato. `quando`: segundos desde 1970, só para
     /// mostrar. Recusa se `chave` não puder fazer esta ação.
-    pub fn assinar(&mut self, chave: &ChaveDeFamilia, acao: Acao, quando: u64) -> Result<Ato> {
+    pub fn assinar(&mut self, chave: &ChaveDeFamilia, mut acao: Acao, quando: u64) -> Result<Ato> {
+        acao.cortar_nome();
         let ordem = self
             .atos
             .values()
@@ -498,12 +517,31 @@ mod tests {
     }
 
     #[test]
-    fn nomes_grandes_demais_nao_entram() {
+    fn o_nome_corta_se_mas_nunca_decide_quem_pode() {
         let f = familia();
         let mut l = f.lista.clone();
-        let longo = Acao::Inscrever { impressao: [1; 32], nome: "x".repeat(MAIOR_NOME + 1) };
-        assert!(l.assinar(&f.ana, longo, 1).is_err());
-        l.assinar(&f.ana, Acao::Inscrever { impressao: [1; 32], nome: "x".repeat(MAIOR_NOME) }, 1).unwrap();
+        // Ao assinar: o nome entra cortado, e revogar um rótulo longo funciona.
+        let longo = "é".repeat(MAIOR_NOME + 30);
+        l.assinar(&f.ana, Acao::Inscrever { impressao: [1; 32], nome: longo.clone() }, 1).unwrap();
+        assert_eq!(l.membros()[&[1; 32]].chars().count(), MAIOR_NOME);
+        l.assinar(&f.ana, Acao::Revogar { impressao: [1; 32], nome: longo.clone() }, 2).unwrap();
+        assert_eq!(l.pertenca(&[1; 32]), Pertenca::Revogado);
+
+        // Ao ler: uma revogação antiga com nome longo continua a revogar.
+        let mut t = f.lista.exportar();
+        t.atos.push(ato_a_mao(&f.ana, f.raiz.publica(), 5, inscrever(2)));
+        t.atos.push(ato_a_mao(&f.ana, f.raiz.publica(), 6, Acao::Revogar { impressao: [2; 32], nome: longo.clone() }));
+        assert_eq!(Lista::importar(t, Rigor::Tudo).unwrap().pertenca(&[2; 32]), Pertenca::Revogado);
+
+        // Um administrador nomeado com nome longo vale, e a lista volta a
+        // importar-se inteira: não ficam atos órfãos.
+        let beto = ChaveDeFamilia::gerar();
+        let mut t = f.lista.exportar();
+        t.atos.push(ato_a_mao(&f.raiz, f.raiz.publica(), 7, Acao::Nomear { admin: beto.publica(), nome: longo }));
+        t.atos.push(ato_a_mao(&beto, f.raiz.publica(), 8, inscrever(3)));
+        let lida = Lista::importar(t, Rigor::OQueValer).unwrap();
+        assert!(matches!(lida.pertenca(&[3; 32]), Pertenca::Membro { .. }));
+        assert_eq!(Lista::importar(lida.exportar(), Rigor::Tudo).unwrap(), lida);
     }
 
     #[test]

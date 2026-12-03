@@ -856,8 +856,9 @@ pub fn run() {
             let recetor = copiar(&eu);
             let destino = dados.join("recebidos");
             let familia = Arc::new(pombo_correio_rede::familia::Familia::carregar(dados.join("familia.json")));
-            // Ainda não há ecrã de família (é do painel de administração): por
-            // agora fica no registo da app.
+            // Só se vê a correr pelo terminal: a janela não tem registo. O aviso
+            // a sério é do ecrã de família (ramo do painel); entretanto vale a
+            // salvaguarda de não escrever por cima.
             if let Some(problema) = familia.problema() {
                 eprintln!("Atenção: {problema}.");
             }
