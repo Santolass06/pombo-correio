@@ -40,12 +40,15 @@ pub enum ErroDoCodigo {
 impl std::fmt::Display for ErroDoCodigo {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ErroDoCodigo::Letra(c) => write!(f, "«{c}» não faz parte do código"),
+            // Escapado: um carácter de controlo colado não chega cru ao terminal.
+            ErroDoCodigo::Letra(c) => write!(f, "«{}» não faz parte do código", c.escape_default()),
             ErroDoCodigo::Tamanho { letras } => {
-                write!(f, "o código tem {} letras e devia ter {letras}", GRUPOS * 5)
+                write!(f, "o código tem {letras} letras e devia ter {}", GRUPOS * 5)
             }
             ErroDoCodigo::Grupo(g) => write!(f, "o grupo {g} não confere: confirma-o letra a letra"),
-            ErroDoCodigo::Geral => write!(f, "o código não confere: há mais de uma letra trocada"),
+            ErroDoCodigo::Geral => {
+                write!(f, "o código não confere: confirma o grupo {GRUPOS}, ou há mais de uma letra trocada")
+            }
         }
     }
 }
@@ -176,9 +179,15 @@ const FORMATO: &str = "pombo-raiz-v1";
 /// O que se usa ao gravar: 64 MiB, 3 passos, 1 via.
 const KDF: Kdf = Kdf { memoria_kib: 64 * 1024, passos: 3, vias: 1 };
 /// O máximo que se aceita ao ler: um ficheiro hostil não prende o aparelho.
-const MAIOR_MEMORIA_KIB: u32 = 1024 * 1024;
-const MAIS_PASSOS: u32 = 10;
+/// No máximo 4 vezes a memória e o trabalho do que se grava: um telemóvel com
+/// pouca memória ainda aguenta, e um ficheiro hostil não o prende.
+const MAIOR_MEMORIA_KIB: u32 = 4 * KDF.memoria_kib;
+const MAIOR_TRABALHO: u64 = 4 * KDF.memoria_kib as u64 * KDF.passos as u64;
 const MAIS_VIAS: u32 = 4;
+/// Maior ficheiro da raiz que se lê: o verdadeiro tem umas centenas de bytes.
+pub const MAIOR_FICHEIRO: usize = 64 * 1024;
+/// A chave cifrada com a etiqueta, em hexadecimal: 32 + 16 bytes.
+const CIFRADO_HEX: usize = 2 * (32 + 16);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct Kdf {
@@ -215,6 +224,8 @@ pub enum ErroDoFicheiro {
     Formato,
     /// Pede mais memória ou tempo do que se aceita.
     Exagerado,
+    /// Este aparelho não tem memória para abrir o ficheiro agora.
+    SemMemoria,
     /// A palavra-passe não é esta, ou o ficheiro foi mexido: a cifra não os
     /// distingue.
     PalavraPasse,
@@ -225,6 +236,7 @@ impl std::fmt::Display for ErroDoFicheiro {
         f.write_str(match self {
             ErroDoFicheiro::Formato => "não é um ficheiro da raiz que esta versão saiba ler",
             ErroDoFicheiro::Exagerado => "o ficheiro pede mais memória ou tempo do que se aceita",
+            ErroDoFicheiro::SemMemoria => "não há memória livre para abrir o ficheiro; fecha outras apps e tenta de novo",
             ErroDoFicheiro::PalavraPasse => "palavra-passe errada, ou o ficheiro foi alterado",
         })
     }
@@ -244,7 +256,7 @@ fn derivar(palavra_passe: &str, sal: &[u8; 16], kdf: Kdf) -> Result<Zeroizing<[u
     let mut chave = Zeroizing::new([0u8; 32]);
     argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, parametros)
         .hash_password_into(palavra_passe.as_bytes(), sal, &mut chave[..])
-        .map_err(|_| ErroDoFicheiro::Formato)?;
+        .map_err(|e| if e == argon2::Error::OutOfMemory { ErroDoFicheiro::SemMemoria } else { ErroDoFicheiro::Formato })?;
     Ok(chave)
 }
 
@@ -263,13 +275,21 @@ pub fn cifrar(raiz: &ChaveDeFamilia, palavra_passe: &str) -> Vec<u8> {
     serde_json::to_vec_pretty(&ficheiro).expect("serializa sempre")
 }
 
+/// Lê e confere tudo o que se confere sem palavra-passe, antes de gastar
+/// memória ou tempo.
 fn ler(bytes: &[u8]) -> Result<Ficheiro, ErroDoFicheiro> {
+    if bytes.len() > MAIOR_FICHEIRO {
+        return Err(ErroDoFicheiro::Formato);
+    }
     let f: Ficheiro = serde_json::from_slice(bytes).map_err(|_| ErroDoFicheiro::Formato)?;
-    if f.cabecalho.formato != FORMATO {
+    if f.cabecalho.formato != FORMATO || f.cifrado.len() != CIFRADO_HEX {
         return Err(ErroDoFicheiro::Formato);
     }
     let k = f.cabecalho.kdf;
-    if k.memoria_kib > MAIOR_MEMORIA_KIB || k.passos > MAIS_PASSOS || k.vias > MAIS_VIAS {
+    if k.memoria_kib > MAIOR_MEMORIA_KIB
+        || u64::from(k.memoria_kib) * u64::from(k.passos) > MAIOR_TRABALHO
+        || k.vias > MAIS_VIAS
+    {
         return Err(ErroDoFicheiro::Exagerado);
     }
     Ok(f)
@@ -315,10 +335,35 @@ fn lista() -> impl Iterator<Item = &'static str> {
     PALAVRAS.lines()
 }
 
+/// Palavras-passe de toda a gente: dentro de uma, contam como um carácter.
+const COMUNS: &[&str] = &[
+    "password", "passw0rd", "qwerty", "azerty", "letmein", "welcome", "iloveyou", "admin", "senha",
+    "palavrapasse", "segredo", "pombo", "correio", "familia",
+];
+
+/// Os caracteres que contam numa palavra-passe escolhida à mão: as palavras
+/// comuns valem um, uma repetição inteira vale a parte que se repete, e numa
+/// sequência («1234», «abc», «aaaa») só conta o primeiro.
+fn efetivos(palavra_passe: &str) -> usize {
+    let mut reduzida = palavra_passe.to_lowercase();
+    for comum in COMUNS {
+        reduzida = reduzida.replace(comum, "\u{1}");
+    }
+    let letras: Vec<char> = reduzida.chars().collect();
+    let unidade = (1..=letras.len() / 2)
+        .find(|&n| letras.len().is_multiple_of(n) && letras.chunks(n).all(|c| c == &letras[..n]))
+        .map_or(&letras[..], |n| &letras[..n]);
+    let em_sequencia = |a: char, b: char| (i64::from(u32::from(b)) - i64::from(u32::from(a))).abs() <= 1;
+    let contados = unidade.iter().enumerate().filter(|&(i, &c)| i == 0 || !em_sequencia(unidade[i - 1], c)).count();
+    let distintos: std::collections::HashSet<char> = unidade.iter().copied().collect();
+    contados.min(2 * distintos.len())
+}
+
 /// Uma palavra-passe de [`PALAVRAS_SUGERIDAS`] palavras ao acaso da lista da
 /// EFF, separadas por hífenes (cerca de 77 bits).
 pub fn sugerir() -> Zeroizing<String> {
-    let palavras: Vec<&str> = lista().collect();
+    // Sem as quatro com hífen («t-shirt»): partiam a frase em mais palavras.
+    let palavras: Vec<&str> = lista().filter(|p| !p.contains('-')).collect();
     let n = palavras.len() as u32;
     // Sem viés: só se aceitam sorteios abaixo do maior múltiplo de `n`.
     let limite = (u32::from(u16::MAX) + 1) / n * n;
@@ -334,7 +379,7 @@ pub fn sugerir() -> Zeroizing<String> {
 
 /// Estimativa grosseira da força, em bits. Uma frase só de palavras da lista
 /// conta 12,9 bits por palavra; o resto conta pelo conjunto de caracteres que
-/// usa, e as repetições descontam. Trava as fracas óbvias; não é um medidor.
+/// usa, e as repetições, sequências e palavras comuns descontam. Trava as fracas óbvias; não é um medidor.
 pub fn bits_estimados(palavra_passe: &str) -> f64 {
     let por_palavra = (lista().count() as f64).log2();
     let partes: Vec<&str> = palavra_passe.split([' ', '-']).filter(|p| !p.is_empty()).collect();
@@ -357,9 +402,7 @@ pub fn bits_estimados(palavra_passe: &str) -> f64 {
     if tem(|c| !c.is_ascii_alphanumeric()) {
         conjunto += 33;
     }
-    let distintos: std::collections::HashSet<char> = palavra_passe.chars().collect();
-    let efetivos = palavra_passe.chars().count().min(2 * distintos.len());
-    efetivos as f64 * f64::from(conjunto.max(1)).log2()
+    efetivos(palavra_passe) as f64 * f64::from(conjunto.max(1)).log2()
 }
 
 /// Se uma palavra-passe escolhida à mão serve para o ficheiro da raiz; senão,
@@ -417,6 +460,14 @@ mod tests {
         // Com 31 em 32 por grupo, quase todos dizem o grupo.
         assert!(apanhados_no_grupo >= 55, "só {apanhados_no_grupo} de 65 disseram o grupo");
         assert_eq!(de_papel("ABCDE").err(), Some(ErroDoCodigo::Tamanho { letras: 5 }));
+        assert_eq!(ErroDoCodigo::Tamanho { letras: 5 }.to_string(), "o código tem 5 letras e devia ter 70");
+        assert!(!ErroDoCodigo::Letra('\u{1b}').to_string().contains('\u{1b}'));
+        // Uma letra trocada no grupo de controlo geral apanha-se sempre.
+        let mut ultimo: Vec<String> = grupos.to_vec();
+        let mut letras = ultimo[13].clone().into_bytes();
+        letras[2] = if letras[2] == b'A' { b'B' } else { b'A' };
+        ultimo[13] = String::from_utf8(letras).unwrap();
+        assert_eq!(de_papel(&ultimo.join(" ")).err(), Some(ErroDoCodigo::Geral));
         let mut com_u = grupos.join(" ");
         com_u.replace_range(0..1, "U");
         assert_eq!(de_papel(&com_u).err(), Some(ErroDoCodigo::Letra('U')));
@@ -473,24 +524,47 @@ mod tests {
         f["kdf"]["memoria_kib"] = (4u64 * 1024 * 1024).into();
         let exagerado = serde_json::to_vec(&f).unwrap();
         assert_eq!(decifrar(&exagerado, "x").err(), Some(ErroDoFicheiro::Exagerado));
+        // Mais passos com a mesma memória também é trabalho a mais.
+        let mut f: serde_json::Value = serde_json::from_slice(&ficheiro).unwrap();
+        f["kdf"]["passos"] = (4 * KDF.passos + 1).into();
+        assert_eq!(decifrar(&serde_json::to_vec(&f).unwrap(), "x").err(), Some(ErroDoFicheiro::Exagerado));
+        // Um `cifrado` com o tamanho errado nem chega ao Argon2; um ficheiro
+        // grande demais nem se lê.
+        let mut f: serde_json::Value = serde_json::from_slice(&ficheiro).unwrap();
+        f["cifrado"] = "00".repeat(100).into();
+        assert_eq!(decifrar(&serde_json::to_vec(&f).unwrap(), "x").err(), Some(ErroDoFicheiro::Formato));
+        assert_eq!(raiz_do_ficheiro(&vec![b' '; MAIOR_FICHEIRO + 1]).err(), Some(ErroDoFicheiro::Formato));
         assert_eq!(decifrar(b"lixo", "x").err(), Some(ErroDoFicheiro::Formato));
     }
 
     #[test]
     fn a_sugestao_tem_seis_palavras_da_lista_e_passa() {
         assert_eq!(lista().count(), 7776);
+        let palavras: std::collections::HashSet<&str> = lista().collect();
+        // Muitas vezes: uma palavra com hífen saía 1 vez em 324.
+        for _ in 0..3000 {
+            let p = sugerir();
+            let partes: Vec<&str> = p.split('-').collect();
+            assert_eq!(partes.len(), PALAVRAS_SUGERIDAS, "{}", *p);
+            assert!(partes.iter().all(|w| palavras.contains(w)));
+        }
         let p = sugerir();
-        let partes: Vec<&str> = p.split('-').collect();
-        assert_eq!(partes.len(), PALAVRAS_SUGERIDAS);
-        assert!(partes.iter().all(|w| lista().any(|l| l == *w)));
-        assert!(bits_estimados(&p) > 70.0 || partes.iter().collect::<std::collections::HashSet<_>>().len() < 6);
         aceitavel(&p).unwrap();
         assert_ne!(*sugerir(), *p, "duas sugestões iguais");
     }
 
     #[test]
     fn recusa_as_fracas_obvias() {
-        for fraca in ["curta", "aaaaaaaaaaaaaaaaaaaa", "abababababababababab", "1234567890123456", "zoom-zoom-zoom-zoom-zoom"] {
+        for fraca in [
+            "curta",
+            "aaaaaaaaaaaaaaaaaaaa",
+            "abababababababababab",
+            "1234567890123456",
+            "zoom-zoom-zoom-zoom-zoom",
+            "passwordpassword",
+            "Password12345678!",
+            "qwertyuiopasdfgh",
+        ] {
             assert!(aceitavel(fraca).is_err(), "aceitou {fraca:?}");
         }
         for forte in ["Tr0ca-de-Chav3s!Lenta", "abacus zoology mantis drizzle pouch"] {

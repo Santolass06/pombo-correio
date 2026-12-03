@@ -1714,6 +1714,33 @@ administradores com ela é do ramo seguinte.
 *Fica de fora:* os ecrãs da app (ramo do painel); o apagar seguro de toda a
 memória (CORE-10).
 
+**Revisão de `raiz` (2026-12-03), corrigida no ramo `administradores`.** Sem
+bloqueador criptográfico. Corrigido:
+- *Z1:* um `familia.json` de outra família que não a da chave de
+  administração deste aparelho não se segue, e diz-se (não troca de família
+  calado). A fixação completa da raiz continua para a inscrição.
+- *Z2:* `criar` vê o problema do `familia.json` antes de mostrar o código, e o
+  ficheiro cifrado só se grava depois de a família existir.
+- *Z3:* `gravar_novo` escreve ao lado, sincroniza e publica sem sobrepor
+  (ligação física; numa pen em FAT, mudança de nome), e sincroniza a pasta.
+  Um processo morto a meio já não deixa o backup vazio com o nome final
+  (provado com `ulimit -f 0` no `familia.sh`; o código anterior deixava-o).
+- *Z4:* ao ler, no máximo 4 vezes a memória e o trabalho do que se grava
+  (256 MiB), o `cifrado` com o tamanho certo e o ficheiro até 64 KiB, tudo
+  antes do Argon2; falta de memória tem mensagem própria; só ficheiros
+  normais (um FIFO não prende).
+- *Z5:* mensagens do papel: tamanho ao contrário, carácter de controlo
+  escapado, grupo final.
+- *Z6:* contam-se os atos que não valem, não a diferença de comprimentos: um
+  ato repetido já não bloqueia as gravações.
+- *Z7:* uma lista sem administradores no `familia.json` não se segue.
+- *Z8:* a sugestão não usa as quatro palavras com hífen; o teste corre 3000.
+- *Z9:* testes do nome cortado no corpo assinado e do grupo final; o eco e o
+  Ctrl+C num pseudo-terminal passam a correr no `testar.sh`
+  (`scripts/terminal.py`).
+- *Z10:* a estimativa desconta palavras-passe comuns, repetições inteiras e
+  sequências (`passwordpassword`, `Password12345678!` recusadas).
+
 **Como ficou (2026-12-03, ramo `raiz`).** `core/src/raiz.rs`: `para_papel`,
 `de_papel` (com `ErroDoCodigo::{Letra, Tamanho, Grupo, Geral}`),
 `grupo_confere`, `grupos_para_confirmar`, `cifrar`/`decifrar`/`raiz_do_ficheiro`

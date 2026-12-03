@@ -113,6 +113,20 @@ pombo b familia raiz --ficheiro "$D/raiz.pombo" </dev/null 2>&1 | grep -q 'outra
 pombo b familia raiz <<<"$CODIGO" 2>&1 | grep -q 'outra família' \
   && certo "papel de outra família recusado" || errado "aceitou papel de outra família"
 
+echo "== ficheiros estragados, FIFO e escrita interrompida"
+mkdir -p "$D/z" && echo lixo >"$D/z/familia.json"
+pombo z familia criar --ficheiro "$D/z.pombo" </dev/null >/dev/null 2>&1
+[ ! -e "$D/z.pombo" ] && [ ! -e "$D/z/administracao" ] \
+  && certo "com o familia.json estragado não mostra nem grava raiz" || errado "gravou a raiz de uma família que não existe"
+mkfifo "$D/fifo.pombo"
+timeout 5 "$BINARIO" --dados "$D/a" familia raiz --ficheiro "$D/fifo.pombo" </dev/null >/dev/null 2>&1; rc=$?
+[ $rc != 124 ] && [ $rc != 0 ] && certo "um FIFO no lugar do ficheiro recusa-se sem prender" || errado "FIFO: $rc"
+# Sem poder escrever nem um byte, o processo morre a meio da gravação: o nome
+# final não pode aparecer, nem vazio.
+{ printf '%s\n' "$NOVA" "$NOVA" "$NOVA" \
+  | (ulimit -f 0 -c 0; "$BINARIO" --dados "$D/a" familia raiz --ficheiro "$D/outra.pombo" --exportar "$D/cortado.pombo") >/dev/null 2>&1; } 2>/dev/null
+[ ! -e "$D/cortado.pombo" ] && certo "uma escrita interrompida não deixa o backup vazio" || errado "ficou $(stat -c %s "$D/cortado.pombo") bytes no nome final"
+
 echo "== administradores (a lista passa de um aparelho ao outro por cópia; a troca é do ramo da inscrição)"
 copia() { mkdir -p "$D/$2" && cp "$D/$1/familia.json" "$D/$2/familia.json"; }
 # A chave do outro administrador, tal como o `estado` a mostra.

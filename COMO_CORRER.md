@@ -161,6 +161,7 @@ scripts/testar.sh --fuzz 120 # needs cargo-fuzz and Rust nightly
 | interface logic | `cd ui && npm test` |
 | real processes, `kill -9`, resuming | `scripts/processos.sh` (or `--remoto HOST IP`) |
 | `pombo familia`: paper code, confirmation, encrypted file | `scripts/familia.sh` |
+| hidden password, echo restored, Ctrl+C (in a pseudo-terminal) | `python3 -I scripts/terminal.py` |
 | delay, loss and silent cuts (Linux only, simulated) | `scripts/rede-simulada.sh` |
 | fuzzing of what arrives from the network | `rede/fuzz/` |
 | Linux x64 and ARM64, Windows, macOS, Android build | `.github/workflows/testes.yml`, run on demand: `gh workflow run testes` |

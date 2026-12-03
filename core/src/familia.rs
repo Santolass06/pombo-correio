@@ -324,14 +324,21 @@ impl Lista {
 
     /// Constrói a lista a partir dos atos, conferindo cada um.
     pub fn importar(t: Transporte, rigor: Rigor) -> Result<Self> {
+        Ok(Self::importar_contando(t, rigor)?.0)
+    }
+
+    /// Como [`Lista::importar`], e diz quantos atos não valeram (assinatura,
+    /// família ou autor). Um ato repetido não conta: é o mesmo ato.
+    pub fn importar_contando(t: Transporte, rigor: Rigor) -> Result<(Self, usize)> {
         let mut abertos = BTreeMap::new();
+        let mut descartados = 0;
         for ato in t.atos {
             match abrir(&t.raiz, &ato) {
                 Ok(entrada) => {
                     abertos.insert(ato.id(), (ato, entrada));
                 }
                 Err(e) if rigor == Rigor::Tudo => return Err(e),
-                Err(_) => {}
+                Err(_) => descartados += 1,
             }
         }
         // Quem pode o quê depende dos atos todos (a nomeação pode vir depois
@@ -348,7 +355,8 @@ impl Lista {
         if rigor == Rigor::Tudo && abertos.len() != antes {
             return Err(erro("ato de quem não o podia fazer"));
         }
-        Ok(Self { raiz: t.raiz, atos: abertos })
+        descartados += antes - abertos.len();
+        Ok((Self { raiz: t.raiz, atos: abertos }, descartados))
     }
 
     pub fn exportar(&self) -> Transporte {
@@ -754,8 +762,11 @@ mod tests {
         let mut l = f.lista.clone();
         // Ao assinar: o nome entra cortado, e revogar um rótulo longo funciona.
         let longo = "é".repeat(MAIOR_NOME + 30);
-        l.assinar(&f.ana, Acao::Inscrever { impressao: [1; 32], nome: longo.clone() }, 1).unwrap();
+        let ato = l.assinar(&f.ana, Acao::Inscrever { impressao: [1; 32], nome: longo.clone() }, 1).unwrap();
         assert_eq!(l.membros(&NADA)[&[1; 32]].chars().count(), MAIOR_NOME);
+        // Cortado no que se assina, não só no que se lê.
+        let corpo: serde_json::Value = serde_json::from_str(&ato.corpo).unwrap();
+        assert_eq!(corpo["acao"]["nome"].as_str().unwrap().chars().count(), MAIOR_NOME);
         l.assinar(&f.ana, Acao::Revogar { impressao: [1; 32], nome: longo.clone() }, 2).unwrap();
         assert_eq!(l.pertenca(&[1; 32], &NADA), Pertenca::Revogado);
 
@@ -934,6 +945,16 @@ mod tests {
         assert_eq!(ab, ba);
         let json = serde_json::to_string(&ab.exportar()).unwrap();
         assert_eq!(Lista::importar(serde_json::from_str(&json).unwrap(), Rigor::Tudo).unwrap(), ab);
+    }
+
+    #[test]
+    fn um_ato_repetido_nao_conta_como_descartado() {
+        let f = familia();
+        let mut t = f.lista.exportar();
+        t.atos.push(t.atos[0].clone());
+        assert_eq!(Lista::importar_contando(t.clone(), Rigor::OQueValer).unwrap().1, 0);
+        t.atos[1].assinatura[0] ^= 1;
+        assert_eq!(Lista::importar_contando(t, Rigor::OQueValer).unwrap().1, 1);
     }
 
     #[test]

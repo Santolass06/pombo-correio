@@ -130,16 +130,36 @@ impl Familia {
             format!("não consegui ler {}: a lista da família e as revogações não valem", caminho.display())
         });
         let g = lido.unwrap_or_default();
-        let gravados = g.lista.as_ref().map_or(0, |t| t.atos.len());
-        let lista = g.lista.and_then(|t| Lista::importar(t, Rigor::OQueValer).ok());
-        // Um ato que não vale pode ser uma revogação: gravar por cima apagava-a.
-        let validos = lista.as_ref().map_or(0, |l| l.registo().len());
-        if problema.is_none() && validos < gravados {
-            problema = Some(format!(
-                "{} tem {} atos que não valem: segue-se o resto, sem escrever por cima",
-                caminho.display(),
-                gravados - validos
-            ));
+        let mut lista = None;
+        if let Some(t) = g.lista {
+            let raiz_da_chave = raiz_da_administracao(&caminho.with_file_name("administracao"));
+            let nao_se_segue = |porque: &str| {
+                format!("{} {porque}: não se segue; para recomeçar, tira-o de lá", caminho.display())
+            };
+            match Lista::importar_contando(t, Rigor::OQueValer) {
+                Err(_) => problema = Some(nao_se_segue("não é uma lista que se leia")),
+                // Uma lista vazia da raiz fabrica-a qualquer um que conheça a
+                // chave pública: não é uma família (o mesmo que `seguir` recusa).
+                Ok((l, _)) if l.administradores(&Cumpridos::new()).is_empty() => {
+                    problema = Some(nao_se_segue("tem uma lista sem administradores"));
+                }
+                // A chave de administração deste aparelho diz de que família é:
+                // um ficheiro de outra não troca de família em silêncio.
+                Ok((l, _)) if raiz_da_chave.is_some_and(|r| r != l.raiz()) => {
+                    problema = Some(nao_se_segue("é de outra família, não da chave de administração deste aparelho"));
+                }
+                Ok((l, descartados)) => {
+                    // Um ato que não vale pode ser uma revogação: gravar por
+                    // cima apagava-a.
+                    if descartados > 0 {
+                        problema = Some(format!(
+                            "{} tem {descartados} atos que não valem: segue-se o resto, sem escrever por cima",
+                            caminho.display()
+                        ));
+                    }
+                    lista = Some(l);
+                }
+            }
         }
         let pedidos_vistos = g
             .pedidos_vistos
@@ -316,6 +336,12 @@ struct Administracao {
     chave: String,
 }
 
+/// De que família é a chave de administração em `caminho`, sem a abrir.
+fn raiz_da_administracao(caminho: &Path) -> Option<Chave> {
+    let a: Administracao = serde_json::from_slice(&crate::disco::ler(caminho)?).ok()?;
+    hex::decode(&a.raiz).ok()?.try_into().ok()
+}
+
 /// Lê a chave de administração de `caminho`, se for desta `raiz`.
 pub fn carregar_administracao(caminho: &Path, raiz: &Chave) -> Option<ChaveDeFamilia> {
     let a: Administracao = serde_json::from_slice(&crate::disco::ler(caminho)?).ok()?;
@@ -484,9 +510,16 @@ mod tests {
         // Estraga a assinatura de um ato no disco.
         let caminho = d.join("familia.json");
         let mut g: serde_json::Value = serde_json::from_slice(&std::fs::read(&caminho).unwrap()).unwrap();
-        let assinatura = g["lista"]["atos"][0]["assinatura"].as_str().unwrap().to_string();
+        // A revogação: é o que não se pode perder.
+        let i = g["lista"]["atos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|a| a["corpo"].as_str().unwrap().contains("\"revogar\""))
+            .unwrap();
+        let assinatura = g["lista"]["atos"][i]["assinatura"].as_str().unwrap().to_string();
         let trocada = format!("{}{}", if assinatura.starts_with('0') { '1' } else { '0' }, &assinatura[1..]);
-        g["lista"]["atos"][0]["assinatura"] = trocada.into();
+        g["lista"]["atos"][i]["assinatura"] = trocada.into();
         std::fs::write(&caminho, serde_json::to_vec(&g).unwrap()).unwrap();
         let antes = std::fs::read(&caminho).unwrap();
 
@@ -551,6 +584,59 @@ mod tests {
         f.juntar(&lista).unwrap();
         let id = lista.pedidos()[0].id;
         assert!(f.falta(&id).unwrap() > ESPERA_DA_RETIRADA - Duration::from_secs(60));
+    }
+
+    fn pasta(nome: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("pombo-familia-{nome}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn um_ato_repetido_no_ficheiro_nao_e_um_problema() {
+        let d = pasta("repetido");
+        let m = montagem();
+        Familia::carregar(d.join("familia.json")).seguir_em(m.lista, T0).unwrap();
+        let caminho = d.join("familia.json");
+        let mut g: serde_json::Value = serde_json::from_slice(&std::fs::read(&caminho).unwrap()).unwrap();
+        let primeiro = g["lista"]["atos"][0].clone();
+        g["lista"]["atos"].as_array_mut().unwrap().push(primeiro);
+        std::fs::write(&caminho, serde_json::to_vec(&g).unwrap()).unwrap();
+        let f = Familia::carregar(caminho);
+        assert!(f.problema().is_none(), "{:?}", f.problema());
+        f.renovar_em(&m.tablet, T0 + DIA).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn uma_lista_vazia_fabricada_nao_e_uma_familia() {
+        let d = pasta("vazia");
+        let raiz = ChaveDeFamilia::gerar().publica();
+        let guardado = serde_json::json!({ "lista": { "raiz": hex::encode(raiz), "atos": [] }, "renovada": 0, "maior_visto": 0 });
+        std::fs::write(d.join("familia.json"), serde_json::to_vec(&guardado).unwrap()).unwrap();
+        let f = Familia::carregar(d.join("familia.json"));
+        assert!(f.lista().is_none());
+        assert!(f.problema().is_some_and(|p| p.contains("sem administradores")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn um_familia_json_de_outra_familia_nao_troca_de_familia_calado() {
+        let (a, b) = (pasta("troca-a"), pasta("troca-b"));
+        let eu = Identity::generate("Portátil").public();
+        let fa = Fundacao::nova(&eu).unwrap();
+        let raiz_a = fa.raiz().publica();
+        Familia::carregar(a.join("familia.json")).criar(fa, &a.join("administracao")).unwrap();
+        Familia::carregar(b.join("familia.json")).criar(Fundacao::nova(&eu).unwrap(), &b.join("administracao")).unwrap();
+        std::fs::copy(b.join("familia.json"), a.join("familia.json")).unwrap();
+        let f = Familia::carregar(a.join("familia.json"));
+        assert!(f.lista().is_none() && !f.e_a_raiz(&raiz_a));
+        assert!(f.problema().is_some_and(|p| p.contains("outra família")));
+        // E não se grava por cima: a família de A volta se o ficheiro voltar.
+        assert!(f.criar(Fundacao::nova(&eu).unwrap(), &a.join("administracao")).is_err());
+        let _ = std::fs::remove_dir_all(&a);
+        let _ = std::fs::remove_dir_all(&b);
     }
 
     #[test]

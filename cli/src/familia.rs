@@ -21,8 +21,6 @@ use pombo_correio_rede::{
 };
 use zeroize::Zeroizing;
 
-/// Maior ficheiro da raiz que se lê: o verdadeiro tem umas centenas de bytes.
-const MAIOR_FICHEIRO: u64 = 64 * 1024;
 
 #[derive(Subcommand)]
 pub enum AcaoFamilia {
@@ -175,6 +173,11 @@ fn mostrar_codigo(grupos: &[String]) {
 }
 
 fn criar(eu: &Identity, dados: &Path, familia: &Familia, ficheiro: Option<&Path>) -> Result<()> {
+    // Antes de mostrar o código: uma raiz de uma família que não chega a
+    // existir é pior do que nenhuma.
+    if let Some(problema) = familia.problema() {
+        bail!("{problema}");
+    }
     if familia.lista().is_some() {
         bail!("este aparelho já está numa família");
     }
@@ -207,22 +210,32 @@ fn criar(eu: &Identity, dados: &Path, familia: &Familia, ficheiro: Option<&Path>
             println!("Não confere com o grupo {indice}. Confirma o que escreveste no papel.");
         }
     }
-    if let Some(f) = ficheiro {
-        let palavra_passe = escolher_palavra_passe()?;
-        gravar_raiz_cifrada(f, fundacao.raiz(), &palavra_passe)?;
-        println!("Raiz cifrada gravada em {}.", f.display());
-    }
+    // A palavra-passe antes de criar (desistir aqui ainda não deixa nada); o
+    // ficheiro só depois, para nunca ficar a raiz de uma família que falhou.
+    let palavra_passe = ficheiro.map(|_| escolher_palavra_passe()).transpose()?;
+    let raiz = ChaveDeFamilia::de_bytes(fundacao.raiz().bytes());
     familia.criar(fundacao, &dados.join("administracao"))?;
     println!("Família criada. Este aparelho é o primeiro membro e administrador.");
+    if let (Some(f), Some(palavra_passe)) = (ficheiro, palavra_passe) {
+        gravar_raiz_cifrada(f, &raiz, &palavra_passe)
+            .context("a família foi criada, mas o ficheiro não; o papel vale na mesma")?;
+        println!("Raiz cifrada gravada em {}.", f.display());
+    }
     Ok(())
 }
 
 fn ler_raiz_do_ficheiro(familia: &Familia, ficheiro: &Path) -> Result<ChaveDeFamilia> {
-    let tamanho = std::fs::metadata(ficheiro).with_context(|| format!("não consegui abrir {}", ficheiro.display()))?;
-    if tamanho.len() > MAIOR_FICHEIRO {
-        bail!("{} não é um ficheiro da raiz (grande demais)", ficheiro.display());
+    use std::io::Read;
+    let nao_e = || anyhow::anyhow!("{} não é um ficheiro da raiz", ficheiro.display());
+    // Só um ficheiro normal: abrir um FIFO prendia o programa antes de tudo.
+    let tipo = std::fs::metadata(ficheiro).with_context(|| format!("não consegui abrir {}", ficheiro.display()))?;
+    if !tipo.is_file() || tipo.len() > raiz::MAIOR_FICHEIRO as u64 {
+        return Err(nao_e());
     }
-    let bytes = std::fs::read(ficheiro).with_context(|| format!("não consegui ler {}", ficheiro.display()))?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(ficheiro)
+        .and_then(|f| f.take(raiz::MAIOR_FICHEIRO as u64 + 1).read_to_end(&mut bytes))
+        .with_context(|| format!("não consegui ler {}", ficheiro.display()))?;
     // A família vê-se sem palavra-passe: não se pede uma para nada.
     if !familia.e_a_raiz(&raiz::raiz_do_ficheiro(&bytes)?) {
         bail!("esse ficheiro é a raiz de outra família");

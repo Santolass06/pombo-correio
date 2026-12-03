@@ -50,6 +50,11 @@ if [ "${1:-}" != --rapido ]; then
 
   passo "família: criar, papel, ficheiro cifrado"
   scripts/familia.sh
+  if command -v python3 >/dev/null; then
+    python3 -I scripts/terminal.py
+  else
+    echo "  SALTADO: sem python3 para o teste no terminal (eco e Ctrl+C)"
+  fi
 
   passo "rede simulada: atraso, perdas e cortes"
   if unshare -rn true 2>/dev/null; then

@@ -61,7 +61,20 @@ pub(crate) fn gravar_inteiro(caminho: &Path, bytes: &[u8]) -> std::io::Result<()
 /// outro, nem através de uma ligação simbólica), `0600` em Unix. Para o que se
 /// leva do aparelho, como o ficheiro da raiz: escrever por cima podia apagar a
 /// única cópia de uma chave.
+///
+/// Escreve-se ao lado, sincroniza-se e só então se publica com o nome final:
+/// um processo morto a meio deixa, no máximo, o ficheiro do lado — nunca um
+/// ficheiro vazio ou a meio com o nome do backup.
 pub(crate) fn gravar_novo(caminho: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let ja_existe = || std::io::Error::from(std::io::ErrorKind::AlreadyExists);
+    if std::fs::symlink_metadata(caminho).is_ok() {
+        return Err(ja_existe());
+    }
+    let novo = ao_lado(caminho);
+    match std::fs::remove_file(&novo) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
     let mut opcoes = std::fs::OpenOptions::new();
     opcoes.write(true).create_new(true);
     #[cfg(unix)]
@@ -69,13 +82,36 @@ pub(crate) fn gravar_novo(caminho: &Path, bytes: &[u8]) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         opcoes.mode(0o600);
     }
-    let mut f = opcoes.open(caminho)?;
-    if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
-        drop(f);
-        let _ = std::fs::remove_file(caminho);
+    let escrito = opcoes.open(&novo).and_then(|mut f| {
+        f.write_all(bytes)?;
+        f.sync_all()
+    });
+    // Uma ligação física falha se o nome já existir: publica sem sobrepor.
+    // Onde o sistema de ficheiros não as tem (FAT, numa pen), muda-se o nome,
+    // depois de ver que está livre.
+    let publicado = escrito.and_then(|()| match std::fs::hard_link(&novo, caminho) {
+        Ok(()) => std::fs::remove_file(&novo),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) if std::fs::symlink_metadata(caminho).is_ok() => Err(ja_existe()),
+        Err(_) => std::fs::rename(&novo, caminho),
+    });
+    if let Err(e) = publicado {
+        let _ = std::fs::remove_file(&novo);
         return Err(e);
     }
+    sincronizar_pasta(caminho);
     Ok(())
+}
+
+/// Sincroniza a pasta, para a entrada nova não se perder num corte de energia.
+/// Só em Unix; noutros sistemas a pasta não se abre assim.
+fn sincronizar_pasta(caminho: &Path) {
+    #[cfg(unix)]
+    if let Some(pasta) = caminho.parent().filter(|p| !p.as_os_str().is_empty()) {
+        let _ = std::fs::File::open(pasta).and_then(|d| d.sync_all());
+    }
+    #[cfg(not(unix))]
+    let _ = caminho;
 }
 
 /// Lê um registo. Em falta, ilegível, ligação simbólica ou maior do que
@@ -186,7 +222,10 @@ mod tests {
     fn gravar_novo_nunca_escreve_por_cima() {
         let d = pasta("novo");
         let f = d.join("raiz.pombo");
+        // Um ficheiro do lado deixado por um processo morto não atrapalha.
+        std::fs::write(ao_lado(&f), b"meio").unwrap();
         gravar_novo(&f, b"primeiro").unwrap();
+        assert!(!ao_lado(&f).exists(), "ficou o ficheiro do lado");
         assert_eq!(gravar_novo(&f, b"segundo").unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(std::fs::read(&f).unwrap(), b"primeiro");
         #[cfg(unix)]
