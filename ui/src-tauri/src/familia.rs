@@ -49,6 +49,10 @@ pub(crate) struct ConviteVisto {
     impressao: String,
     nome: String,
     numero_seguranca: String,
+    /// O administrador (na lista) cuja chave assinou o convite.
+    administrador: String,
+    /// O início da raiz da família, como o painel o mostra.
+    familia: String,
 }
 
 /// Quem está num destino, para comparar o número antes de o inscrever.
@@ -95,6 +99,8 @@ impl EstadoDaFamilia {
                 impressao: impressao.clone(),
                 nome: mostravel(&c.de.label),
                 numero_seguranca: c.de.safety_number(),
+                administrador: c.administrador.clone(),
+                familia: c.familia(),
             })
             .collect();
         Vista {
@@ -400,8 +406,11 @@ pub(crate) async fn familia_abrir_ficheiro(app: AppHandle) -> Result<bool, Strin
 /// Com a raiz, este aparelho passa a administrador.
 #[tauri::command]
 pub(crate) async fn familia_nomear_este(app: AppHandle, raiz: Raiz) -> Result<Vista, String> {
-    let nome = app.state::<Estado>().eu.label.clone();
-    agir(app, move |e| e.familia.nomear_este(&e.raiz(raiz)?, &nome, &e.admin())).await
+    let eu = app.state::<Estado>().eu.public();
+    agir(app, move |e| {
+        e.familia.nomear_este(&e.raiz(raiz)?, &eu, &e.admin())
+    })
+    .await
 }
 
 /// Retira um administrador: com a raiz na hora, sem ela um pedido.
@@ -441,8 +450,18 @@ pub(crate) async fn familia_revogar(app: AppHandle, impressao: String) -> Result
 #[tauri::command]
 pub(crate) async fn familia_aceitar_convite(app: AppHandle, impressao: String) -> Result<Vista, String> {
     agir(app, move |e| {
-        let convite = e.convites.lock().unwrap().remove(&impressao).context("este convite já não está à espera")?;
-        troca::aceitar(&e.familia, convite)
+        // O cartão só sai se entrar: se falhar (o disco, por exemplo), fica
+        // para tentar outra vez.
+        let convite = e
+            .convites
+            .lock()
+            .unwrap()
+            .get(&impressao)
+            .cloned()
+            .context("este convite já não está à espera")?;
+        troca::aceitar(&e.familia, convite)?;
+        e.convites.lock().unwrap().remove(&impressao);
+        Ok(())
     })
     .await
 }

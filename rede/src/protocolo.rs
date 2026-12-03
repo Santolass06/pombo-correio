@@ -110,19 +110,22 @@ pub struct Recusado {
     pub codigo: Recusa,
 }
 
-/// O `serde` não trata arrays de 64 por omissão; passa por Vec na fronteira.
+/// O `serde` não trata arrays grandes por omissão: em hexadecimal na
+/// fronteira (assinaturas de 64 bytes, chaves de 32).
 mod sig {
     use serde::{Deserialize, Deserializer, Serializer};
 
-    pub fn serialize<S: Serializer>(v: &[u8; 64], s: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer, const N: usize>(v: &[u8; N], s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(&hex::encode(v))
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 64], D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>, const N: usize>(
+        d: D,
+    ) -> Result<[u8; N], D::Error> {
         let s = String::deserialize(d)?;
         let v = hex::decode(&s).map_err(serde::de::Error::custom)?;
         v.try_into()
-            .map_err(|_| serde::de::Error::custom("assinatura não tem 64 bytes"))
+            .map_err(|_| serde::de::Error::custom(format!("não tem {N} bytes")))
     }
 }
 
@@ -147,6 +150,27 @@ pub struct ListaEntregue {
     pub de: PublicIdentity,
     #[serde(with = "sig")]
     pub assinatura: [u8; 64],
+    /// Num convite, a chave de administração de quem convida e a assinatura
+    /// dela: prova que quem entrega administra a família (ver
+    /// [`ListaEntregue::chave_de_quem_convida`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin: Option<PeloAdmin>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PeloAdmin {
+    #[serde(with = "sig")]
+    pub chave: [u8; 32],
+    #[serde(with = "sig")]
+    pub assinatura: [u8; 64],
+}
+
+fn mensagem_do_admin(lista: &str, de: &PublicIdentity, para: &PublicIdentity) -> Vec<u8> {
+    let mut m = b"pombo-convite-admin-v1\0".to_vec();
+    m.extend_from_slice(&para.fingerprint());
+    m.extend_from_slice(&de.fingerprint());
+    m.extend_from_slice(lista.as_bytes());
+    m
 }
 
 fn mensagem_da_lista(proposito: Proposito, lista: &str, para: &PublicIdentity) -> Vec<u8> {
@@ -163,7 +187,42 @@ impl ListaEntregue {
     /// `eu` entrega `lista` a `para`.
     pub fn assinar(eu: &pombo_correio_core::identity::Identity, proposito: Proposito, lista: String, para: &PublicIdentity) -> Self {
         let assinatura = eu.sign(&mensagem_da_lista(proposito, &lista, para));
-        Self { lista, de: eu.public(), assinatura }
+        Self {
+            lista,
+            de: eu.public(),
+            assinatura,
+            admin: None,
+        }
+    }
+
+    /// Um convite de `eu` para `para`, assinado também pela chave de
+    /// administração de `eu`.
+    pub fn convite(
+        eu: &pombo_correio_core::identity::Identity,
+        chave: &pombo_correio_core::familia::ChaveDeFamilia,
+        lista: String,
+        para: &PublicIdentity,
+    ) -> Self {
+        let mut e = Self::assinar(eu, Proposito::Convite, lista, para);
+        let assinatura = chave.assinar_mensagem(&mensagem_do_admin(&e.lista, &e.de, para));
+        e.admin = Some(PeloAdmin {
+            chave: chave.publica(),
+            assinatura,
+        });
+        e
+    }
+
+    /// Num convite para `eu` que confere, a chave de administração que o
+    /// assinou. Falta ver se está em funções na lista (quem chama).
+    pub fn chave_de_quem_convida(&self, eu: &PublicIdentity) -> Option<[u8; 32]> {
+        let a = self.admin.as_ref()?;
+        (self.confere(Proposito::Convite, eu)
+            && pombo_correio_core::familia::confere_mensagem(
+                &a.chave,
+                &mensagem_do_admin(&self.lista, &self.de, eu),
+                &a.assinatura,
+            ))
+        .then_some(a.chave)
     }
 
     /// Se `de` assinou esta lista para `eu`, com este propósito.
@@ -190,6 +249,51 @@ mod testes_lista_entregue {
         let mut outro_de = e;
         outro_de.de = outro.public();
         assert!(!outro_de.confere(Proposito::Convite, &n.public()));
+    }
+
+    #[test]
+    fn o_convite_leva_a_chave_de_quem_administra() {
+        use pombo_correio_core::familia::ChaveDeFamilia;
+        let (a, n, outro) = (
+            Identity::generate("A"),
+            Identity::generate("N"),
+            Identity::generate("O"),
+        );
+        let chave = ChaveDeFamilia::gerar();
+        let c = ListaEntregue::convite(&a, &chave, "{}".into(), &n.public());
+        assert_eq!(c.chave_de_quem_convida(&n.public()), Some(chave.publica()));
+        assert_eq!(
+            c.chave_de_quem_convida(&outro.public()),
+            None,
+            "para outro aparelho"
+        );
+        // Sem a assinatura da chave, ou com outra lista, não há convite.
+        assert_eq!(
+            ListaEntregue::assinar(&a, Proposito::Convite, "{}".into(), &n.public())
+                .chave_de_quem_convida(&n.public()),
+            None
+        );
+        let mut mexida = c.clone();
+        mexida.lista = "{ }".into();
+        mexida.assinatura = a.sign(&mensagem_da_lista(
+            Proposito::Convite,
+            &mexida.lista,
+            &n.public(),
+        ));
+        assert_eq!(
+            mexida.chave_de_quem_convida(&n.public()),
+            None,
+            "a chave assinou outra lista"
+        );
+        // A chave de um não serve para a entrega de outro.
+        let mut trocada = c;
+        trocada.de = outro.public();
+        trocada.assinatura = outro.sign(&mensagem_da_lista(
+            Proposito::Convite,
+            &trocada.lista,
+            &n.public(),
+        ));
+        assert_eq!(trocada.chave_de_quem_convida(&n.public()), None);
     }
 }
 

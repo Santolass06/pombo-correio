@@ -108,13 +108,20 @@ destination has not accepted this device yet.
 administrator device's safety number (`pombo identidade` there). On the
 administrator device, run `pombo familia inscrever` with the new device's name
 or address; without `--confirmar` it shows the new device's number to compare
-and changes nothing. The invitation is accepted only if it comes from the
-device with that number. The app does the same from the Family tab
-(«Inscrever um aparelho» on one side, the invitation card on the other).
+and changes nothing. The new device is added to the list only once it says
+yes to the invitation; if it is already in a family, or does not answer,
+nothing changes. The invitation is accepted only if it comes from the device
+with that number, and it must also be signed by an administrator key that is
+in office in the family; the card (and the terminal) shows that
+administrator's name and the start of the family's root. The app does the
+same from the Family tab («Inscrever um aparelho» on one side, the invitation
+card on the other).
 
 After every successful send, the two devices swap their family lists, so
-changes (revocations, new members, validity) spread with use. Only members
-swap; a revoked device gets nothing. The list's validity restarts only when a
+changes (revocations, new members, validity) spread with use. The app and
+`pombo receber` also swap with the members they see on the local network, 30 s
+after starting and then every 10 minutes. Only members swap; a revoked device
+gets nothing, and is told so. The list's validity restarts only when a
 new action from the root or an administrator arrives; administrator devices
 sign a small "presence" action once a week (when started, and before a swap),
 so a family stays valid while an administrator device is used. `pombo familia …`

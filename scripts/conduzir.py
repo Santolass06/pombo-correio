@@ -84,6 +84,22 @@ def compilar():
     _compilado = True
 
 
+_regra_posta = False
+
+
+def no_workspace_1():
+    """No Hyprland, a janela do ensaio abre em silêncio no workspace 1, para
+    não roubar o ecrã a quem está a trabalhar noutro. Só em tempo de execução
+    (`hyprctl eval`): some ao recarregar o Hyprland e não mexe na
+    configuração. Noutros ambientes não faz nada."""
+    global _regra_posta
+    if _regra_posta or not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or not shutil.which("hyprctl"):
+        return
+    regra = 'hl.window_rule({ match = { class = "^pombo-correio-app$" }, workspace = "1 silent" })'
+    subprocess.run(["hyprctl", "eval", regra], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    _regra_posta = True
+
+
 class App:
     """Uma sessão WebDriver com a app, numa pasta de dados só sua."""
 
@@ -104,6 +120,7 @@ class App:
     def _arrancar(self):
         self.sessao = None
         compilar()
+        no_workspace_1()
         for porta in (PORTA_DRIVER, PORTA_NATIVA):
             if not livre(porta):
                 raise SystemExit(f"a porta {porta} está ocupada (outro tauri-driver?)")
@@ -322,6 +339,8 @@ def ensaio_convite():
             numero_admin = subprocess.run([CLI, "--dados", admin, "identidade"], capture_output=True,
                                           text=True).stdout.split(": ")[-1].strip()
             verifica(numero_admin in app.texto(), "o cartão mostra o número de quem convida")
+            verifica(re.search(r"Família [0-9a-f]{16}, convite do administrador «", app.texto()) is not None,
+                     "o cartão mostra a família e o administrador que assinou")
             app.carregar("É igual — entrar")
             app.espera_texto("Administradores", 20)
             verifica("este aparelho" in app.texto(), "a app entrou e aparece como membro")

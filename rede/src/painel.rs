@@ -56,6 +56,9 @@ pub struct Aparelho {
     pub nome: String,
     /// É este aparelho.
     pub este: bool,
+    /// O nome do administrador cuja chave este aparelho guarda (em funções),
+    /// se a nomeação o disse. Revogar o aparelho não tira a chave.
+    pub administra: Option<String>,
 }
 
 /// Uma linha do registo de ações. A frase faz-se em quem mostra.
@@ -89,7 +92,10 @@ pub struct Painel {
     /// Nomeados à espera de um lugar (raro); a raiz pode retirá-los.
     pub reserva: Vec<AdminVisto>,
     pub pedidos: Vec<PedidoVisto>,
+    /// No máximo [`MAIS_MEMBROS`], por nome.
     pub membros: Vec<Aparelho>,
+    /// Quantos membros há.
+    pub membros_total: usize,
     pub revogados: Vec<Aparelho>,
     /// Do mais recente para o mais antigo, no máximo [`LINHAS_DO_REGISTO`].
     pub registo: Vec<Linha>,
@@ -104,6 +110,10 @@ const DIA: u64 = 24 * 60 * 60;
 /// Quantas linhas do registo vão no painel: o registo nunca encolhe, e uma
 /// lista grande não pode congelar quem a mostra.
 pub const LINHAS_DO_REGISTO: usize = 200;
+
+/// Quantos membros vão no painel: uma casa tem dezenas; uma lista hostil
+/// pode ter dezenas de milhares, e cada um é uma linha com botões.
+pub const MAIS_MEMBROS: usize = 500;
 
 /// O maior `quando` que se mostra (31-12-9999): é assinado por quem assina,
 /// e um valor absurdo não pode partir quem formata datas.
@@ -151,7 +161,9 @@ fn nomes_dos_administradores(lista: &Lista) -> std::collections::BTreeMap<Chave,
         .registo()
         .into_iter()
         .filter_map(|e| match &e.acao {
-            Acao::Nomear { admin, nome } if e.autor == lista.raiz() => Some((*admin, mostravel(nome))),
+            Acao::Nomear { admin, nome, .. } if e.autor == lista.raiz() => {
+                Some((*admin, mostravel(nome)))
+            }
             _ => None,
         })
         .collect()
@@ -205,8 +217,24 @@ impl Familia {
         let nome_do_pedido: std::collections::BTreeMap<_, _> =
             todos_os_pedidos.iter().map(|p| (p.id, mostravel(&p.nome))).collect();
         let este = eu.fingerprint();
-        let aparelho = |i: &Impressao, nome: &str| Aparelho { impressao: hex::encode(i), nome: mostravel(nome), este: *i == este };
-        let membros = lista.membros(&cumpridos).iter().map(|(i, n)| aparelho(i, n)).collect();
+        let administra: std::collections::BTreeMap<Impressao, String> = em_funcoes
+            .iter()
+            .filter_map(|(k, nome)| Some((lista.aparelho_de(k)?, mostravel(nome))))
+            .collect();
+        let aparelho = |i: &Impressao, nome: &str| Aparelho {
+            impressao: hex::encode(i),
+            nome: mostravel(nome),
+            este: *i == este,
+            administra: administra.get(i).cloned(),
+        };
+        let todos_os_membros = lista.membros(&cumpridos);
+        let membros_total = todos_os_membros.len();
+        let mut membros: Vec<Aparelho> = todos_os_membros
+            .iter()
+            .map(|(i, n)| aparelho(i, n))
+            .collect();
+        membros.sort_by(|a, b| b.este.cmp(&a.este).then_with(|| a.nome.cmp(&b.nome)));
+        membros.truncate(MAIS_MEMBROS);
         let revogados_set = lista.revogados(&cumpridos);
         let mut ja_postos = std::collections::BTreeSet::new();
         let mut revogados: Vec<Aparelho> = Vec::new();
@@ -252,6 +280,7 @@ impl Familia {
             reserva,
             pedidos,
             membros,
+            membros_total,
             revogados,
             registo,
             registo_total,
@@ -285,17 +314,29 @@ impl Familia {
         self.minha_chave(caminho_admin).context("este aparelho não tem chave de administração desta família")
     }
 
-    /// Com a raiz, nomeia este aparelho (`nome`) administrador: gera a chave,
+    /// Com a raiz, nomeia este aparelho (`eu`) administrador: gera a chave,
     /// grava-a em `caminho_admin` e assina. É a recuperação de um aparelho de
     /// administração perdido.
-    pub fn nomear_este(&self, raiz: &ChaveDeFamilia, nome: &str, caminho_admin: &Path) -> Result<()> {
-        let lista = self.lista().context("este aparelho não está em nenhuma família")?;
+    pub fn nomear_este(
+        &self,
+        raiz: &ChaveDeFamilia,
+        eu: &PublicIdentity,
+        caminho_admin: &Path,
+    ) -> Result<()> {
+        let nome = eu.label.as_str();
+        let lista = self
+            .lista()
+            .context("este aparelho não está em nenhuma família")?;
         let cumpridos = self.cumpridos();
         if self.minha_chave(caminho_admin).is_some_and(|k| lista.administradores(&cumpridos).contains_key(&k.publica())) {
             bail!("este aparelho já é administrador");
         }
         let nova = ChaveDeFamilia::gerar();
-        let acao = Acao::Nomear { admin: nova.publica(), nome: mostravel(nome) };
+        let acao = Acao::Nomear {
+            admin: nova.publica(),
+            nome: mostravel(nome),
+            aparelho: Some(eu.fingerprint()),
+        };
         // Antes de gravar a chave: se não fizer nada, não fica nada em disco.
         if let Some(porque) = lista.porque_nao(&raiz.publica(), &acao, &cumpridos) {
             bail!("{porque}");
@@ -321,12 +362,25 @@ impl Familia {
         let nome = candidatos.remove(admin).context("não é administrador")?;
         let mantem = lista.atos_de(admin);
         // As revogações do retirado só alcançam os aparelhos conhecidos agora.
-        let alcance = lista.alcance(&cumpridos);
         match raiz {
-            Some(raiz) => self.assinar(raiz, Acao::Retirar { admin: *admin, nome, mantem, alcance }),
+            Some(raiz) => self.assinar(
+                raiz,
+                Acao::Retirar {
+                    admin: *admin,
+                    nome,
+                    mantem,
+                },
+            ),
             None => {
                 let eu = self.chave_de_quem_administra(caminho_admin)?;
-                self.assinar(&eu, Acao::PedirRetirada { admin: *admin, nome, mantem, alcance })
+                self.assinar(
+                    &eu,
+                    Acao::PedirRetirada {
+                        admin: *admin,
+                        nome,
+                        mantem,
+                    },
+                )
             }
         }
     }
@@ -441,19 +495,78 @@ mod tests {
     fn um_pedido_que_ja_nao_pode_valer_diz_se() {
         let casa = Casa::nova("nao-se-aplica");
         let b = ChaveDeFamilia::gerar();
-        casa.familia.assinar(&casa.raiz, Acao::Nomear { admin: b.publica(), nome: "B".into() }).unwrap();
-        let a = casa.painel().administradores.into_iter().find(|x| x.este).unwrap().chave;
+        casa.familia
+            .assinar(
+                &casa.raiz,
+                Acao::Nomear {
+                    admin: b.publica(),
+                    nome: "B".into(),
+                    aparelho: None,
+                },
+            )
+            .unwrap();
+        let a = casa
+            .painel()
+            .administradores
+            .into_iter()
+            .find(|x| x.este)
+            .unwrap()
+            .chave;
         let a: Chave = hex::decode(a).unwrap().try_into().unwrap();
         casa.familia
-            .assinar(&b, Acao::PedirRetirada { admin: a, nome: "A".into(), mantem: vec![], alcance: vec![] })
+            .assinar(
+                &b,
+                Acao::PedirRetirada {
+                    admin: a,
+                    nome: "A".into(),
+                    mantem: vec![],
+                },
+            )
             .unwrap();
         assert!(!casa.painel().pedidos[0].nao_se_aplica);
         assert!(casa.painel().pedidos[0].contra_mim);
         casa.familia
-            .assinar(&casa.raiz, Acao::Retirar { admin: b.publica(), nome: "B".into(), mantem: vec![], alcance: vec![] })
+            .assinar(
+                &casa.raiz,
+                Acao::Retirar {
+                    admin: b.publica(),
+                    nome: "B".into(),
+                    mantem: vec![],
+                },
+            )
             .unwrap();
         let p = casa.painel();
         assert!(p.pedidos[0].nao_se_aplica && p.pedidos[0].falta_horas.is_none() && !p.pedidos[0].contra_mim);
+    }
+
+    /// O aparelho que fundou guarda a chave de administração, e o painel
+    /// di-lo (revogá-lo não a tira). Muitos membros: só os primeiros 500.
+    #[test]
+    fn o_painel_diz_que_aparelho_administra_e_limita_os_membros() {
+        let casa = Casa::nova("administra");
+        let p = casa.painel();
+        let eu = p.membros.iter().find(|m| m.este).unwrap();
+        assert_eq!(eu.administra.as_deref(), Some("Portátil"));
+        let chave = casa.familia.minha_chave(&casa.admin()).unwrap();
+        let mut l = casa.familia.lista().unwrap();
+        for i in 0..600u32 {
+            let mut impressao = [0u8; 32];
+            impressao[..4].copy_from_slice(&(i + 1).to_be_bytes());
+            l.assinar(
+                &chave,
+                Acao::Inscrever {
+                    impressao,
+                    nome: format!("m{i:03}"),
+                },
+                1,
+            )
+            .unwrap();
+        }
+        casa.familia.juntar(&l).unwrap();
+        let p = casa.painel();
+        assert_eq!(p.membros.len(), MAIS_MEMBROS);
+        assert_eq!(p.membros_total, 601);
+        assert!(p.membros[0].este, "este aparelho vem primeiro");
     }
 
     #[test]
@@ -461,7 +574,16 @@ mod tests {
         let casa = Casa::nova("reserva");
         let mut l = casa.familia.lista().unwrap();
         for nome in ["B", "C", "D"] {
-            l.assinar(&casa.raiz, Acao::Nomear { admin: ChaveDeFamilia::gerar().publica(), nome: nome.into() }, 1).unwrap();
+            l.assinar(
+                &casa.raiz,
+                Acao::Nomear {
+                    admin: ChaveDeFamilia::gerar().publica(),
+                    nome: nome.into(),
+                    aparelho: None,
+                },
+                1,
+            )
+            .unwrap();
         }
         casa.familia.juntar(&l).unwrap();
         let p = casa.painel();
@@ -515,8 +637,19 @@ mod tests {
         // Um segundo administrador, nomeado pela raiz noutra pasta de dados.
         let outra = c.pasta.join("outro");
         std::fs::create_dir_all(&outra).unwrap();
-        c.familia.nomear_este(&c.raiz, "Outro", &outra.join("administracao")).unwrap();
-        assert!(c.familia.nomear_este(&c.raiz, "Outro", &c.admin()).is_err(), "já é administrador");
+        c.familia
+            .nomear_este(
+                &c.raiz,
+                &Identity::generate("Outro").public(),
+                &outra.join("administracao"),
+            )
+            .unwrap();
+        assert!(
+            c.familia
+                .nomear_este(&c.raiz, &Identity::generate("Outro").public(), &c.admin())
+                .is_err(),
+            "já é administrador"
+        );
         let p = c.painel();
         assert_eq!(p.administradores.len(), 2);
         let visado: Chave = hex::decode(&p.administradores.iter().find(|a| !a.este).unwrap().chave).unwrap().try_into().unwrap();
@@ -564,7 +697,11 @@ mod tests {
         let familia = Familia::carregar(caminho);
         assert!(familia.problema().is_some_and(|p| p.contains("não valem")));
         let outra = c.pasta.join("outro-administracao");
-        assert!(familia.nomear_este(&c.raiz, "Outro", &outra).is_err());
+        assert!(
+            familia
+                .nomear_este(&c.raiz, &Identity::generate("Outro").public(), &outra)
+                .is_err()
+        );
         assert!(!outra.exists(), "ficou uma chave que a lista não tem");
     }
 
@@ -576,7 +713,11 @@ mod tests {
         // Uma pasta no lugar do ficheiro da chave: gravar falha.
         let outra = c.pasta.join("outra-administracao");
         std::fs::create_dir_all(outra.join("x")).unwrap();
-        let erro = c.familia.nomear_este(&c.raiz, "Outro", &outra).unwrap_err().to_string();
+        let erro = c
+            .familia
+            .nomear_este(&c.raiz, &Identity::generate("Outro").public(), &outra)
+            .unwrap_err()
+            .to_string();
         assert!(erro.contains("retira-o com a raiz"), "{erro}");
         assert_eq!(c.painel().administradores.len(), 2, "a nomeação ficou na lista");
     }

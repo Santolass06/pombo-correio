@@ -894,7 +894,16 @@ pub fn run() {
             let _ = familia.presenca(&dados.join("administracao"));
             app.manage(familia::EstadoDaFamilia::novo(familia.clone(), dados.clone(), convites));
             let familia_recetor = familia.clone();
-            let aceites = Arc::new(Aceites::carregar(dados.join("aceites.json")).com_familia(familia.clone()));
+            // As revogações chegam a quem está ligado sem esperar por uma
+            // transferência.
+            tauri::async_runtime::spawn(pombo_correio_rede::troca::trocar_periodicamente(
+                copiar(&eu),
+                familia.clone(),
+                dados.join("administracao"),
+            ));
+            let aceites = Arc::new(
+                Aceites::carregar(dados.join("aceites.json")).com_familia(familia.clone()),
+            );
             let decide = aceites.clone();
             // O mesmo registo serve as receções e os envios, para o botão de
             // cancelar funcionar nos dois lados.

@@ -156,7 +156,13 @@ export type PedidoVisto = {
   falta_horas: number | null;
   contra_mim: boolean;
 };
-export type Aparelho = { impressao: string; nome: string; este: boolean };
+export type Aparelho = {
+  impressao: string;
+  nome: string;
+  este: boolean;
+  /** O administrador cuja chave este aparelho guarda, se se sabe. */
+  administra: string | null;
+};
 export type Linha = {
   /** Segundos desde 1970, pelo relógio de quem assinou. */
   quando: number;
@@ -183,7 +189,10 @@ export type Painel = {
   /** Nomeados à espera de um lugar (raro); a raiz pode retirá-los. */
   reserva: AdminVisto[];
   pedidos: PedidoVisto[];
+  /** No máximo 500. */
   membros: Aparelho[];
+  /** Quantos membros há. */
+  membros_total: number;
   revogados: Aparelho[];
   /** As linhas mais recentes (no máximo 200). */
   registo: Linha[];
@@ -191,7 +200,15 @@ export type Painel = {
   registo_total: number;
   administro: boolean;
 };
-export type ConviteVisto = { impressao: string; nome: string; numero_seguranca: string };
+export type ConviteVisto = {
+  impressao: string;
+  nome: string;
+  numero_seguranca: string;
+  /** O administrador cuja chave assinou o convite. */
+  administrador: string;
+  /** O início da raiz da família. */
+  familia: string;
+};
 export type VistaDaFamilia = {
   problema: string | null;
   painel: Painel | null;

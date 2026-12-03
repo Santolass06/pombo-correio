@@ -178,7 +178,12 @@ fn ouvinte_terminal() -> Ouvinte {
 
         Evento::Convite(c) => {
             let numero = c.de.safety_number();
-            println!("\n  \"{}\" convidou este aparelho para a família.", mostravel(&c.de.label));
+            println!(
+                "\n  \"{}\" convidou este aparelho para a família {} (administrador \"{}\").",
+                mostravel(&c.de.label),
+                c.familia(),
+                c.administrador
+            );
             println!("  Compara este número com o que esse aparelho mostra:");
             println!("    {numero}");
             println!("  Se for igual, arranca de novo com --entrar \"{numero}\" e pede-lhe que reenvie o convite.");
@@ -193,8 +198,16 @@ fn entrar_por_convite(base: Ouvinte, entrar: Option<String>, familia: Arc<Famili
     Arc::new(move |e| match &e {
         Evento::Convite(c) if algarismos(&c.de.safety_number()) == numero => {
             match troca::aceitar(&familia, c.clone()) {
-                Ok(()) => println!("\n  Entrou na família de \"{}\".", mostravel(&c.de.label)),
-                Err(err) => println!("\n  Não entrou na família: {}", legivel(&format!("{err:#}"))),
+                Ok(()) => println!(
+                    "\n  Entrou na família {} (convite de \"{}\", administrador \"{}\").",
+                    c.familia(),
+                    mostravel(&c.de.label),
+                    c.administrador
+                ),
+                Err(err) => println!(
+                    "\n  Não entrou na família: {}",
+                    legivel(&format!("{err:#}"))
+                ),
             }
         }
         _ => base(e),
@@ -218,19 +231,20 @@ fn explicar_confirmacao(p: &PorConfirmar, tentou: bool) {
     println!("  Se for igual, repete com: --confirmar \"{numero}\"");
 }
 
-/// Lê a lista da família; se o ficheiro existir e não se ler, diz-se, porque as
-/// revogações que lá estão deixam de valer.
 /// Resolve o destino e diz o que faz: a `rede` não escreve no terminal.
-fn resolver_dizendo(destino: &str, eu: &str) -> Result<std::net::SocketAddr> {
+/// Devolve também a impressão curta anunciada (nenhuma num endereço literal).
+fn resolver_dizendo(destino: &str, eu: &str) -> Result<(std::net::SocketAddr, Option<String>)> {
     if let Some(a) = descoberta::literal(destino, PORTA) {
-        return Ok(a);
+        return Ok((a, None));
     }
     println!("À procura de \"{}\" na rede local...", mostravel(destino));
-    let endereco = descoberta::resolver(destino, PORTA, Some(eu))?;
+    let (endereco, impressao) = descoberta::encontrar(destino, PORTA, Some(eu))?;
     println!("Encontrado: {} em {endereco}", mostravel(destino));
-    Ok(endereco)
+    Ok((endereco, impressao))
 }
 
+/// Lê a lista da família; se o ficheiro existir e não se ler, diz-se, porque as
+/// revogações que lá estão deixam de valer.
 fn carregar_familia(dados: &std::path::Path) -> Familia {
     let familia = Familia::carregar(dados.join("familia.json"));
     if let Some(problema) = familia.problema() {
@@ -261,6 +275,14 @@ async fn main() -> Result<()> {
                 aceites.aceitar_numero(numero);
             }
             let ouvinte = entrar_por_convite(ouvinte, entrar, familia.clone());
+            // As revogações chegam a quem está ligado sem esperar por uma
+            // transferência.
+            let (segredo, publica) = eu.secret_bytes();
+            tokio::spawn(troca::trocar_periodicamente(
+                Identity::from_secret_bytes(segredo, publica, eu.label.clone()),
+                familia.clone(),
+                dados.join("administracao"),
+            ));
             receber::servir_em_familia(
                 eu,
                 dados.join("recebidos"),
@@ -276,7 +298,7 @@ async fn main() -> Result<()> {
 
         Comando::Enviar { ficheiro, destino, confirmar } => {
             let fp = descoberta::impressao_curta(&eu.public());
-            let endereco = resolver_dizendo(&destino, &fp)?;
+            let (endereco, _) = resolver_dizendo(&destino, &fp)?;
             println!("A preparar {}...", ficheiro.display());
             let metricas = Metricas::no_diretorio(&dados);
             // Porta 0: o CLI a enviar não corre servidor, por isso quem recebe

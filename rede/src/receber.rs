@@ -834,7 +834,15 @@ async fn convite(
         return Err(recusa(Recusa::Cheio));
     }
     estado.limite.gastar(quem.ip());
-    let convite = crate::troca::conferir_convite(&estado.eu.public(), &estado.familia, &corpo).map_err(recusa)?;
+    // Conferir verifica cada ato da lista (até 17 MiB): fora do executor,
+    // como a troca, para um convite grande não parar o servidor.
+    let e = estado.clone();
+    let convite = tokio::task::spawn_blocking(move || {
+        crate::troca::conferir_convite(&e.eu.public(), &e.familia, &corpo)
+    })
+    .await
+    .map_err(|_| recusa(Recusa::Interno))?
+    .map_err(recusa)?;
     (estado.ouvinte)(Evento::Convite(convite));
     Ok(StatusCode::ACCEPTED)
 }

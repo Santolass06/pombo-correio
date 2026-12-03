@@ -44,6 +44,32 @@ pub const INTERVALO_DA_PRESENCA: Duration = Duration::from_secs(7 * 24 * 60 * 60
 /// aparelho entrou: um `familia.json` de outra não se segue.
 const PINO: &str = "familia-raiz";
 
+/// Grava `estado` sob a trava, **relido e junto** com o disco: outro processo
+/// pode ter gravado um ato desde que se leu, e gravar o que se leu apagava-o.
+/// Devolve o estado junto (o que ficou no disco, se gravou).
+fn gravar_juntando(caminho: &Path, estado: &Estado) -> Estado {
+    let _trava = trancar(caminho);
+    let mut f = fundir(estado, ler_do_disco(caminho));
+    if f.problema.is_none() && escrever(caminho, &f).is_ok() {
+        f.visto_gravado = f.maior_visto;
+        f.marca = marca(caminho);
+    }
+    f
+}
+
+/// Um aparelho que já seguia uma lista antes de haver pino (ou que a recebeu
+/// por cópia) fixa a raiz no primeiro arranque com uma lista que vale. Confia
+/// nesse ficheiro, e só nesse: a partir daí, um de outra raiz não se segue.
+fn fixar_a_raiz_se_falta(caminho: &Path, estado: &Estado) {
+    let pino = caminho.with_file_name(PINO);
+    if let (Some(lista), None) = (&estado.lista, &estado.problema)
+        && std::fs::symlink_metadata(&pino).is_err()
+        && raiz_da_administracao(&caminho.with_file_name("administracao")).is_none()
+    {
+        let _ = crate::disco::gravar_inteiro(&pino, hex::encode(lista.raiz()).as_bytes());
+    }
+}
+
 fn ler_pino(caminho: &Path) -> Option<Chave> {
     let texto = crate::disco::ler(caminho)?;
     hex::decode(String::from_utf8(texto).ok()?.trim()).ok()?.try_into().ok()
@@ -119,7 +145,19 @@ fn marca(caminho: &Path) -> Option<Marca> {
 /// Tranca o `familia.json` entre processos (a app e o terminal) enquanto se
 /// lê e grava. Sem trinco possível, segue-se: a junção ao reler cobre o resto.
 fn trancar(caminho: &Path) -> Option<std::fs::File> {
-    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(caminho.with_extension("trava")).ok()?;
+    let trava = caminho.with_extension("trava");
+    // Só um ficheiro normal: um FIFO prendia o `open` (e a app com ele), e uma
+    // ligação simbólica levava-o para outro sítio. Sem trava, a fusão ao reler
+    // cobre o resto.
+    if std::fs::symlink_metadata(&trava).is_ok_and(|m| !m.is_file()) {
+        return None;
+    }
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(trava)
+        .ok()?;
     f.lock().ok()?;
     Some(f)
 }
@@ -271,8 +309,10 @@ fn escrever(caminho: &Path, estado: &Estado) -> Result<()> {
     crate::disco::gravar_inteiro(caminho, &bytes).with_context(|| format!("não consegui gravar {}", caminho.display()))
 }
 
-fn relogio() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+pub(crate) fn relogio() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// A família que este aparelho segue. Lê o `familia.json` ao abrir e
@@ -299,12 +339,13 @@ impl Familia {
         // arranque: grava-se já. Se falhar, conta-se de novo na próxima vez,
         // que é o lado seguro.
         if estado.pedidos_vistos.len() > antes && estado.problema.is_none() {
-            let _trava = trancar(&caminho);
-            if escrever(&caminho, &estado).is_ok() {
-                estado.marca = marca(&caminho);
-            }
+            estado = gravar_juntando(&caminho, &estado);
         }
-        Self { caminho: Some(caminho), estado: Mutex::new(estado) }
+        fixar_a_raiz_se_falta(&caminho, &estado);
+        Self {
+            caminho: Some(caminho),
+            estado: Mutex::new(estado),
+        }
     }
 
     /// O estado, relido e junto se o ficheiro mudou desde a última vez.
@@ -548,8 +589,23 @@ impl Fundacao {
         let nome = crate::mostravel(&eu.label);
         let mut lista = Lista::nova(raiz.publica());
         let agora = relogio();
-        lista.assinar(&raiz, Acao::Nomear { admin: admin.publica(), nome: nome.clone() }, agora)?;
-        lista.assinar(&admin, Acao::Inscrever { impressao: eu.fingerprint(), nome }, agora)?;
+        lista.assinar(
+            &raiz,
+            Acao::Nomear {
+                admin: admin.publica(),
+                nome: nome.clone(),
+                aparelho: Some(eu.fingerprint()),
+            },
+            agora,
+        )?;
+        lista.assinar(
+            &admin,
+            Acao::Inscrever {
+                impressao: eu.fingerprint(),
+                nome,
+            },
+            agora,
+        )?;
         Ok(Self { raiz, admin, lista })
     }
 
@@ -689,10 +745,8 @@ mod tests {
         let admin = ChaveDeFamilia::gerar();
         let tablet = Identity::generate("Tablet").public();
         let mut lista = Lista::nova(raiz.publica());
-        lista.assinar(&raiz, Acao::Nomear { admin: admin.publica(), nome: "A".into() }, 0).unwrap();
-        lista
-            .assinar(&admin, Acao::Inscrever { impressao: tablet.fingerprint(), nome: "Tablet".into() }, 0)
-            .unwrap();
+        lista.assinar(&raiz, Acao::Nomear { admin: admin.publica(), nome: "A".into(), aparelho: None }, 0).unwrap();
+        lista.assinar(&admin, Acao::Inscrever { impressao: tablet.fingerprint(), nome: "Tablet".into() }, 0).unwrap();
         Montagem { raiz, admin, lista, tablet }
     }
 
@@ -843,9 +897,26 @@ mod tests {
         let caminho = d.join("familia.json");
         let f = Familia::carregar(caminho.clone());
         f.seguir_em(m.lista, T0).unwrap();
-        f.assinar_em(&m.raiz, Acao::Nomear { admin: outro.publica(), nome: "O".into() }, T0).unwrap();
-        f.assinar_em(&outro, Acao::PedirRetirada { admin: m.admin.publica(), nome: "A".into(), mantem: vec![], alcance: vec![] }, T0)
-            .unwrap();
+        f.assinar_em(
+            &m.raiz,
+            Acao::Nomear {
+                admin: outro.publica(),
+                nome: "O".into(),
+                aparelho: None,
+            },
+            T0,
+        )
+        .unwrap();
+        f.assinar_em(
+            &outro,
+            Acao::PedirRetirada {
+                admin: m.admin.publica(),
+                nome: "A".into(),
+                mantem: vec![],
+            },
+            T0,
+        )
+        .unwrap();
         // Como um ficheiro copiado de outro aparelho, ou de uma versão anterior:
         // o pedido está lá, a hora a que se viu não.
         let mut g: serde_json::Value = serde_json::from_slice(&std::fs::read(&caminho).unwrap()).unwrap();
@@ -873,8 +944,21 @@ mod tests {
         let outro = ChaveDeFamilia::gerar();
         let f = Familia::carregar(d.join("familia.json"));
         f.seguir_em(m.lista, T0).unwrap();
-        f.assinar_em(&raiz, Acao::Nomear { admin: outro.publica(), nome: "O".into() }, T0).unwrap();
-        let pedir = Acao::PedirRetirada { admin: m.admin.publica(), nome: "A".into(), mantem: vec![], alcance: vec![] };
+        f.assinar_em(
+            &raiz,
+            Acao::Nomear {
+                admin: outro.publica(),
+                nome: "O".into(),
+                aparelho: None,
+            },
+            T0,
+        )
+        .unwrap();
+        let pedir = Acao::PedirRetirada {
+            admin: m.admin.publica(),
+            nome: "A".into(),
+            mantem: vec![],
+        };
         f.assinar_em(&outro, pedir.clone(), T0).unwrap();
         // Repetir o pedido não faz nada, e recusa-se.
         assert!(f.assinar_em(&outro, pedir, T0).is_err());
@@ -905,12 +989,30 @@ mod tests {
         let m = montagem();
         let outro = ChaveDeFamilia::gerar();
         let mut lista = m.lista.clone();
-        lista.assinar(&m.raiz, Acao::Nomear { admin: outro.publica(), nome: "O".into() }, 0).unwrap();
+        lista
+            .assinar(
+                &m.raiz,
+                Acao::Nomear {
+                    admin: outro.publica(),
+                    nome: "O".into(),
+                    aparelho: None,
+                },
+                0,
+            )
+            .unwrap();
         let f = Familia::nenhuma();
         f.seguir_em(lista.clone(), T0).unwrap();
         // O pedido foi assinado «há muito tempo», mas só chega agora.
         lista
-            .assinar(&outro, Acao::PedirRetirada { admin: m.admin.publica(), nome: "A".into(), mantem: vec![], alcance: vec![] }, 0)
+            .assinar(
+                &outro,
+                Acao::PedirRetirada {
+                    admin: m.admin.publica(),
+                    nome: "A".into(),
+                    mantem: vec![],
+                },
+                0,
+            )
             .unwrap();
         f.estado.lock().unwrap().agora(T0 + 100 * DIA);
         f.juntar(&lista).unwrap();
@@ -1014,10 +1116,28 @@ mod tests {
         // quem já não manda, e de um revogado que traga listas de outro lado.
         let outro = ChaveDeFamilia::gerar();
         let mut l = m.lista.clone();
-        l.assinar(&m.raiz, Acao::Nomear { admin: outro.publica(), nome: "O".into() }, 0).unwrap();
+        l.assinar(
+            &m.raiz,
+            Acao::Nomear {
+                admin: outro.publica(),
+                nome: "O".into(),
+                aparelho: None,
+            },
+            0,
+        )
+        .unwrap();
         l.assinar(&outro, Acao::Presenca, 0).unwrap();
         let mantem = l.atos_de(&outro.publica());
-        l.assinar(&m.raiz, Acao::Retirar { admin: outro.publica(), nome: "O".into(), mantem, alcance: vec![] }, 0).unwrap();
+        l.assinar(
+            &m.raiz,
+            Acao::Retirar {
+                admin: outro.publica(),
+                nome: "O".into(),
+                mantem,
+            },
+            0,
+        )
+        .unwrap();
         let g = Familia::nenhuma();
         g.seguir_em(l.clone(), T0).unwrap();
         // Assinada pela biblioteca depois de retirado: entra, não conta, não renova.
@@ -1071,6 +1191,90 @@ mod tests {
         assert!(f.problema().is_some_and(|p| p.contains("outra família")));
         let _ = std::fs::remove_dir_all(&a);
         let _ = std::fs::remove_dir_all(&b);
+    }
+
+    /// Um membro que já seguia a lista antes do pino fixa a raiz no primeiro
+    /// arranque; daí em diante, um ficheiro de outra raiz não se segue.
+    #[test]
+    fn um_membro_sem_pino_fixa_a_raiz_ao_abrir() {
+        let (a, b) = (pasta("sem-pino-a"), pasta("sem-pino-b"));
+        let m = montagem();
+        Familia::carregar(a.join("familia.json"))
+            .seguir_em(m.lista.clone(), T0)
+            .unwrap();
+        std::fs::remove_file(a.join(PINO)).unwrap();
+        assert!(Familia::carregar(a.join("familia.json")).lista().is_some());
+        assert_eq!(
+            ler_pino(&a.join(PINO)),
+            Some(m.lista.raiz()),
+            "fixou ao abrir"
+        );
+        let outra = montagem();
+        Familia::carregar(b.join("familia.json"))
+            .seguir_em(outra.lista, T0)
+            .unwrap();
+        std::fs::copy(b.join("familia.json"), a.join("familia.json")).unwrap();
+        assert!(Familia::carregar(a.join("familia.json")).lista().is_none());
+        let _ = std::fs::remove_dir_all(&a);
+        let _ = std::fs::remove_dir_all(&b);
+    }
+
+    /// O `carregar` grava os pedidos vistos juntando o disco: um ato que
+    /// outro processo gravou entretanto não se apaga.
+    #[test]
+    fn gravar_os_pedidos_vistos_nao_apaga_um_ato_de_outro_processo() {
+        let d = pasta("pedidos-juntando");
+        let m = montagem();
+        let caminho = d.join("familia.json");
+        Familia::carregar(caminho.clone())
+            .seguir_em(m.lista.clone(), T0)
+            .unwrap();
+        let lido = ler_do_disco(&caminho);
+        // Outro processo revoga o tablet depois desta leitura.
+        Familia::carregar(caminho.clone())
+            .assinar_em(
+                &m.admin,
+                Acao::Revogar {
+                    impressao: m.tablet.fingerprint(),
+                    nome: "Tablet".into(),
+                },
+                T0 + 1,
+            )
+            .unwrap();
+        gravar_juntando(&caminho, &lido);
+        assert_eq!(
+            Familia::carregar(caminho).pertenca_em(&m.tablet, T0 + 2),
+            Pertenca::Revogado
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Um FIFO no lugar da trava não prende quem escreve (era a classe do D6).
+    #[cfg(unix)]
+    #[test]
+    fn um_fifo_na_trava_nao_prende() {
+        let d = pasta("trava-fifo");
+        let caminho = d.join("familia.json");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(caminho.with_extension("trava"))
+                .status()
+                .unwrap()
+                .success()
+        );
+        let m = montagem();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let c = caminho.clone();
+        std::thread::spawn(move || {
+            let r = Familia::carregar(c).seguir_em(m.lista, T0);
+            let _ = tx.send(r.is_ok());
+        });
+        assert_eq!(
+            rx.recv_timeout(std::time::Duration::from_secs(5)),
+            Ok(true),
+            "prendeu ou falhou"
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

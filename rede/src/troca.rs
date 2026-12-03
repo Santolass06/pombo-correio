@@ -35,27 +35,52 @@ fn exportar(lista: &Lista) -> Result<String> {
 /// Um convite que chegou e se conferiu: falta a pessoa aceitar.
 #[derive(Debug, Clone)]
 pub struct Convite {
-    /// Quem convida (o aparelho, não a chave de administração).
+    /// Quem convida (o aparelho; o número dele é o que se compara).
     pub de: PublicIdentity,
+    /// O nome, na lista, da chave de administração que assinou o convite.
+    pub administrador: String,
     pub lista: Lista,
 }
 
-/// Confere um convite que chegou a `eu`. Não muda nada: aceitar é da pessoa.
-pub(crate) fn conferir_convite(eu: &PublicIdentity, familia: &Familia, entregue: &ListaEntregue) -> Result<Convite, Recusa> {
-    if !entregue.confere(Proposito::Convite, eu) {
-        return Err(Recusa::AssinaturaInvalida);
+impl Convite {
+    /// O início da raiz, como o painel o mostra.
+    pub fn familia(&self) -> String {
+        hex::encode(&self.lista.raiz()[..8])
     }
+}
+
+/// Confere um convite que chegou a `eu`. Não muda nada: aceitar é da pessoa.
+///
+/// O convite tem de vir assinado pela identidade de quem o entrega **e** por
+/// uma chave de administração em funções na lista que traz: um ex-membro, ou
+/// um revogado com uma cópia, não tem uma.
+pub(crate) fn conferir_convite(
+    eu: &PublicIdentity,
+    familia: &Familia,
+    entregue: &ListaEntregue,
+) -> Result<Convite, Recusa> {
+    let chave = entregue
+        .chave_de_quem_convida(eu)
+        .ok_or(Recusa::AssinaturaInvalida)?;
     if familia.lista().is_some() || familia.problema().is_some() {
         return Err(Recusa::JaEmFamilia);
     }
     let lista = ler_lista(entregue).ok_or(Recusa::AssinaturaInvalida)?;
     let nenhum = Default::default();
-    if lista.administradores(&nenhum).is_empty()
-        || !matches!(lista.pertenca(&eu.fingerprint(), &nenhum), Pertenca::Membro { .. })
-    {
+    let Some(administrador) = lista.administradores(&nenhum).remove(&chave) else {
+        return Err(Recusa::AssinaturaInvalida);
+    };
+    if !matches!(
+        lista.pertenca(&eu.fingerprint(), &nenhum),
+        Pertenca::Membro { .. }
+    ) {
         return Err(Recusa::AssinaturaInvalida);
     }
-    Ok(Convite { de: entregue.de.clone(), lista })
+    Ok(Convite {
+        de: entregue.de.clone(),
+        administrador: crate::mostravel(&administrador),
+        lista,
+    })
 }
 
 /// Atende uma troca: junta a lista que chegou e devolve a deste aparelho. `None`
@@ -83,12 +108,20 @@ pub(crate) fn atender_troca(eu: &Identity, familia: &Familia, entregue: &ListaEn
     Ok(Some(ListaEntregue::assinar(eu, Proposito::Troca, lista, &entregue.de)))
 }
 
-fn cliente() -> Result<reqwest::Client> {
+fn cliente_com(prazo: Duration) -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(30))
+        .timeout(prazo)
         .build()?)
 }
+
+fn cliente() -> Result<reqwest::Client> {
+    cliente_com(Duration::from_secs(30))
+}
+
+/// Prazo da troca inteira: vem depois de uma transferência que já acabou, e
+/// não pode prender quem a fez (o terminal só sai depois dela).
+const PRAZO_DA_TROCA: Duration = Duration::from_secs(5);
 
 async fn recusa_de(resposta: reqwest::Response) -> Option<Recusa> {
     resposta.json::<Recusado>().await.ok().map(|r| r.codigo)
@@ -97,7 +130,7 @@ async fn recusa_de(resposta: reqwest::Response) -> Option<Recusa> {
 /// A identidade de quem está em `endereco`, para comparar o número antes de
 /// o convidar.
 pub async fn identidade_em(endereco: SocketAddr) -> Result<PublicIdentity> {
-    cliente()?
+    cliente_com(Duration::from_secs(10))?
         .get(format!("http://{endereco}/identidade"))
         .send()
         .await
@@ -126,32 +159,50 @@ pub async fn convidar(
     endereco: SocketAddr,
     destino: &PublicIdentity,
 ) -> Result<Convidado> {
-    let lista = familia.lista().context("este aparelho não está em nenhuma família")?;
+    let mut lista = familia
+        .lista()
+        .context("este aparelho não está em nenhuma família")?;
+    let chave = familia
+        .minha_chave(caminho_admin)
+        .context("este aparelho não tem chave de administração desta família")?;
+    // A inscrição assina-se numa cópia, e só se grava com o «sim» do outro
+    // lado: um aparelho que já tem família, ou que não responde, não fica
+    // na lista como membro que nunca entrou.
+    let mut inscrito = false;
     match lista.pertenca(&destino.fingerprint(), &familia.cumpridos()) {
-        Pertenca::Revogado => bail!("esse aparelho foi revogado; para voltar precisa de outra identidade (reinstalar a app)"),
-        // Reenviar um convite não assina outra inscrição.
+        Pertenca::Revogado => bail!(
+            "esse aparelho foi revogado; para voltar precisa de outra identidade (reinstalar a app)"
+        ),
+        // Reenviar um convite a quem já está inscrito não assina outra vez.
         Pertenca::Membro { .. } => {}
         Pertenca::Fora => {
-            let chave = familia.minha_chave(caminho_admin).context("este aparelho não tem chave de administração desta família")?;
-            familia.assinar(
-                &chave,
-                pombo_correio_core::familia::Acao::Inscrever {
-                    impressao: destino.fingerprint(),
-                    nome: crate::mostravel(&destino.label),
-                },
-            )?;
+            let acao = pombo_correio_core::familia::Acao::Inscrever {
+                impressao: destino.fingerprint(),
+                nome: crate::mostravel(&destino.label),
+            };
+            if let Some(porque) = lista.porque_nao(&chave.publica(), &acao, &familia.cumpridos()) {
+                bail!("{porque}");
+            }
+            lista.assinar(&chave, acao, crate::familia::relogio())?;
+            inscrito = true;
         }
     }
-    let lista = exportar(&familia.lista().context("a lista desapareceu")?)?;
-    let corpo = ListaEntregue::assinar(eu, Proposito::Convite, lista, destino);
+    let corpo = ListaEntregue::convite(eu, &chave, exportar(&lista)?, destino);
     let resposta = cliente()?
         .post(format!("http://{endereco}/familia/convite"))
         .json(&corpo)
         .send()
         .await
-        .context("o convite não chegou; a inscrição ficou, e pode reenviar-se")?;
+        .context("o convite não chegou; nada mudou, e pode repetir-se")?;
     match resposta.status().as_u16() {
-        200..=299 => Ok(Convidado::Entregue),
+        200..=299 => {
+            if inscrito {
+                familia
+                    .juntar(&lista)
+                    .context("o convite foi entregue, mas a inscrição não se gravou aqui")?;
+            }
+            Ok(Convidado::Entregue)
+        }
         _ => match recusa_de(resposta).await {
             Some(Recusa::JaEmFamilia) => Ok(Convidado::JaEmFamilia),
             Some(r) => bail!("{}", crate::textos::para_quem_envia(r)),
@@ -160,9 +211,11 @@ pub async fn convidar(
     }
 }
 
-/// Troca listas com `destino`, em `endereco`, depois de uma transferência.
-/// Devolve quantos atos novos chegaram. Antes, assina a presença se for a
-/// altura. Sem família, ou se o destino não for membro, não faz nada.
+/// Troca listas com `destino`, em `endereco` (depois de uma transferência, ou
+/// na troca periódica). Devolve quantos atos novos chegaram. Antes, assina a
+/// presença se for a altura. Sem família, ou se o destino não for membro,
+/// não faz nada. Se o destino responder que **este** aparelho foi revogado,
+/// é erro (diz-se).
 pub async fn trocar(
     eu: &Identity,
     familia: &Familia,
@@ -176,20 +229,105 @@ pub async fn trocar(
         return Ok(0);
     }
     let corpo = ListaEntregue::assinar(eu, Proposito::Troca, exportar(&minha)?, destino);
-    let resposta = cliente()?.post(format!("http://{endereco}/familia/troca")).json(&corpo).send().await?;
-    if resposta.status() != reqwest::StatusCode::OK {
-        return Ok(0);
+    let resposta = cliente_com(PRAZO_DA_TROCA)?
+        .post(format!("http://{endereco}/familia/troca"))
+        .json(&corpo)
+        .send()
+        .await?;
+    match resposta.status().as_u16() {
+        200 => {}
+        403 if recusa_de(resposta).await == Some(Recusa::Revogado) => {
+            bail!("{}", crate::textos::para_quem_envia(Recusa::Revogado))
+        }
+        _ => return Ok(0),
     }
     let deles: ListaEntregue = resposta.json().await?;
     // A resposta tem de vir do destino a quem se enviou, e para este aparelho.
     if deles.de != *destino || !deles.confere(Proposito::Troca, &eu.public()) {
         bail!("a resposta da troca não veio do destino");
     }
-    let Some(lista) = ler_lista(&deles) else { return Ok(0) };
+    // Ler verifica cada ato (até 17 MiB): fora do executor, que serve também
+    // as receções.
+    let Some(lista) = tokio::task::spawn_blocking(move || ler_lista(&deles)).await? else {
+        return Ok(0);
+    };
     if lista.raiz() != minha.raiz() {
         return Ok(0);
     }
     familia.juntar(&lista)
+}
+
+/// Quando é a primeira volta da troca periódica, depois de arrancar.
+pub const PRIMEIRA_TROCA: Duration = Duration::from_secs(30);
+/// De quanto em quanto tempo se troca com os membros à vista.
+pub const INTERVALO_DA_TROCA: Duration = Duration::from_secs(10 * 60);
+
+/// Uma volta da troca periódica: procura na rede local, confere a identidade
+/// de cada aparelho anunciado com a impressão do anúncio e troca com os que
+/// são membros (ver «Revisão da inscrição» no PLANO). Devolve quantos atos
+/// novos chegaram. Nenhuma falha pára a volta: salta-se esse aparelho.
+pub async fn trocar_na_rede(eu: &Identity, familia: &Familia, caminho_admin: &Path) -> usize {
+    if familia.lista().is_none() {
+        return 0;
+    }
+    let minha = crate::descoberta::impressao_curta(&eu.public());
+    let procura = tokio::task::spawn_blocking(move || {
+        crate::descoberta::procurar(Duration::from_secs(3), Some(&minha))
+    });
+    let Ok(Ok(vistos)) = procura.await else {
+        return 0;
+    };
+    trocar_com_os_vistos(eu, familia, caminho_admin, vistos).await
+}
+
+/// O resto da volta, sem o mDNS: só troca com quem apresenta a identidade
+/// que o anúncio diz e é membro.
+pub async fn trocar_com_os_vistos(
+    eu: &Identity,
+    familia: &Familia,
+    caminho_admin: &Path,
+    vistos: Vec<crate::descoberta::Descoberto>,
+) -> usize {
+    let Some(lista) = familia.lista() else {
+        return 0;
+    };
+    let cumpridos = familia.cumpridos();
+    let mut novos = 0;
+    for d in vistos {
+        let Some(anunciada) = d.impressao else {
+            continue;
+        };
+        let Ok(quem) = identidade_em(d.endereco).await else {
+            continue;
+        };
+        if crate::descoberta::impressao_curta(&quem) != anunciada
+            || !matches!(
+                lista.pertenca(&quem.fingerprint(), &cumpridos),
+                Pertenca::Membro { .. }
+            )
+        {
+            continue;
+        }
+        if let Ok(n) = trocar(eu, familia, caminho_admin, d.endereco, &quem).await {
+            novos += n;
+        }
+    }
+    novos
+}
+
+/// A troca periódica, para sempre: a primeira volta [`PRIMEIRA_TROCA`] depois
+/// de arrancar, e depois a cada [`INTERVALO_DA_TROCA`]. Sem família numa volta
+/// não faz nada (pode entrar-se numa a meio).
+pub async fn trocar_periodicamente(
+    eu: Identity,
+    familia: std::sync::Arc<Familia>,
+    caminho_admin: std::path::PathBuf,
+) {
+    tokio::time::sleep(PRIMEIRA_TROCA).await;
+    loop {
+        trocar_na_rede(&eu, &familia, &caminho_admin).await;
+        tokio::time::sleep(INTERVALO_DA_TROCA).await;
+    }
 }
 
 /// Aceita um convite: entra na família e fixa a raiz.
@@ -229,13 +367,36 @@ mod tests {
         let (a, fa) = administrador(&d);
         let n = Identity::generate("Tablet");
         let lista = || exportar(&fa.lista().unwrap()).unwrap();
+        let chave = fa.minha_chave(&d.join("administracao")).unwrap();
         // Sem a inscrição de N na lista, não é convite.
-        let sem = ListaEntregue::assinar(&a, Proposito::Convite, lista(), &n.public());
-        assert_eq!(conferir_convite(&n.public(), &Familia::nenhuma(), &sem).unwrap_err(), Recusa::AssinaturaInvalida);
+        let sem = ListaEntregue::convite(&a, &chave, lista(), &n.public());
+        assert_eq!(
+            conferir_convite(&n.public(), &Familia::nenhuma(), &sem).unwrap_err(),
+            Recusa::AssinaturaInvalida
+        );
         inscrever(&fa, &d, &n.public());
-        let bom = ListaEntregue::assinar(&a, Proposito::Convite, lista(), &n.public());
+        let bom = ListaEntregue::convite(&a, &chave, lista(), &n.public());
         let convite = conferir_convite(&n.public(), &Familia::nenhuma(), &bom).unwrap();
         assert_eq!(convite.de, a.public());
+        assert_eq!(convite.administrador, "Portátil");
+        assert_eq!(convite.familia().len(), 16);
+        // Só com a identidade (um ex-membro com uma cópia), ou com uma chave
+        // que não administra esta família, não é convite.
+        let so_identidade = ListaEntregue::assinar(&a, Proposito::Convite, lista(), &n.public());
+        assert_eq!(
+            conferir_convite(&n.public(), &Familia::nenhuma(), &so_identidade).unwrap_err(),
+            Recusa::AssinaturaInvalida
+        );
+        let estranha = ListaEntregue::convite(
+            &a,
+            &pombo_correio_core::familia::ChaveDeFamilia::gerar(),
+            lista(),
+            &n.public(),
+        );
+        assert_eq!(
+            conferir_convite(&n.public(), &Familia::nenhuma(), &estranha).unwrap_err(),
+            Recusa::AssinaturaInvalida
+        );
         // Para outro aparelho, ou como troca, não serve.
         let outro = Identity::generate("Outro");
         assert!(conferir_convite(&outro.public(), &Familia::nenhuma(), &bom).is_err());

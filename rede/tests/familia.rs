@@ -31,7 +31,17 @@ impl Casa {
         let raiz = ChaveDeFamilia::gerar();
         let admin = ChaveDeFamilia::gerar();
         let mut lista = Lista::nova(raiz.publica());
-        lista.assinar(&raiz, Acao::Nomear { admin: admin.publica(), nome: "A".into() }, 0).unwrap();
+        lista
+            .assinar(
+                &raiz,
+                Acao::Nomear {
+                    admin: admin.publica(),
+                    nome: "A".into(),
+                    aparelho: None,
+                },
+                0,
+            )
+            .unwrap();
         Self { admin, lista }
     }
 

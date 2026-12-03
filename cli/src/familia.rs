@@ -106,11 +106,20 @@ pub async fn correr(
     eu: &Identity,
     dados: &Path,
     familia: &Familia,
-    resolver: impl Fn(&str) -> Result<std::net::SocketAddr>,
+    resolver: impl Fn(&str) -> Result<(std::net::SocketAddr, Option<String>)>,
 ) -> Result<()> {
     match acao {
         AcaoFamilia::Inscrever { destino, confirmar } => {
-            inscrever(eu, dados, familia, resolver(&destino)?, confirmar.as_deref()).await
+            let (endereco, anunciada) = resolver(&destino)?;
+            inscrever(
+                eu,
+                dados,
+                familia,
+                endereco,
+                anunciada.as_deref(),
+                confirmar.as_deref(),
+            )
+            .await
         }
         AcaoFamilia::Criar { ficheiro } => criar(eu, dados, familia, ficheiro.as_deref()),
         AcaoFamilia::Raiz { ficheiro, exportar } => usar_raiz(familia, ficheiro.as_deref(), exportar.as_deref()),
@@ -141,9 +150,17 @@ async fn inscrever(
     dados: &Path,
     familia: &Familia,
     endereco: std::net::SocketAddr,
+    anunciada: Option<&str>,
     confirmar: Option<&str>,
 ) -> Result<()> {
     let quem = troca::identidade_em(endereco).await?;
+    // Quem responde tem de ser quem se anunciou: senão, o número mostrado
+    // seria o de outro aparelho com o mesmo nome (como na app).
+    if anunciada.is_some_and(|a| a != pombo_correio_rede::descoberta::impressao_curta(&quem)) {
+        bail!(
+            "quem respondeu nesse endereço não é o aparelho que se anunciou; tenta outra vez, ou escreve o endereço"
+        );
+    }
     let nome = mostravel(&quem.label);
     let numero = quem.safety_number();
     if !confirmar.is_some_and(|n| algarismos(n) == algarismos(&numero)) {
@@ -165,7 +182,9 @@ async fn inscrever(
             Ok(())
         }
         Convidado::JaEmFamilia => {
-            println!("\"{nome}\" já está numa família (esta ou outra): ficou inscrito, mas não entrou.");
+            println!(
+                "\"{nome}\" já está numa família (esta ou outra): não entrou, e nada mudou aqui."
+            );
             std::process::exit(5);
         }
     }
@@ -373,7 +392,7 @@ fn nomear(eu: &Identity, dados: &Path, familia: &Familia, ficheiro: Option<&Path
         bail!("este aparelho já é administrador");
     }
     let raiz = ler_raiz(familia, ficheiro)?;
-    familia.nomear_este(&raiz, &eu.label, &dados.join("administracao"))?;
+    familia.nomear_este(&raiz, &eu.public(), &dados.join("administracao"))?;
     println!("Este aparelho é administrador. Os outros sabem-no quando receberem a lista.");
     Ok(())
 }
@@ -418,8 +437,21 @@ fn cancelar(eu: &Identity, dados: &Path, familia: &Familia, nome: Option<&str>, 
 }
 
 fn revogar(eu: &Identity, dados: &Path, familia: &Familia, nome: &str) -> Result<()> {
-    let p = painel(eu, dados, familia)?;
-    let impressao = escolher(p.membros.iter().map(|m| (m.impressao.as_str(), m.nome.as_str())), nome, "nenhum membro")?;
+    painel(eu, dados, familia)?;
+    // A lista inteira, não o painel (que mostra só os primeiros 500).
+    let lista = familia
+        .lista()
+        .context("este aparelho não está em nenhuma família")?;
+    let membros: Vec<(String, String)> = lista
+        .membros(&familia.cumpridos())
+        .into_iter()
+        .map(|(i, n)| (hex::encode(i), mostravel(&n)))
+        .collect();
+    let impressao = escolher(
+        membros.iter().map(|(i, n)| (i.as_str(), n.as_str())),
+        nome,
+        "nenhum membro",
+    )?;
     familia.revogar(&de_hex(&impressao), &dados.join("administracao"))?;
     println!("Revogado, para sempre. Os outros sabem-no quando receberem a lista.");
     Ok(())
@@ -525,10 +557,30 @@ fn estado(eu: &Identity, dados: &Path, familia: &Familia) -> Result<()> {
     }
     println!("  Membros:");
     for m in &p.membros {
-        println!("    {}{}", m.nome, if m.este { "  (este aparelho)" } else { "" });
+        let este = if m.este { "  (este aparelho)" } else { "" };
+        let administra = m
+            .administra
+            .as_ref()
+            .map(|a| format!("  (administra \"{a}\")"))
+            .unwrap_or_default();
+        println!("    {}{este}{administra}", m.nome);
+    }
+    if p.membros_total > p.membros.len() {
+        println!(
+            "    ... mostram-se {} de {} membros.",
+            p.membros.len(),
+            p.membros_total
+        );
     }
     if !p.revogados.is_empty() {
         println!("  Revogados: {}", p.revogados.iter().map(|r| r.nome.as_str()).collect::<Vec<_>>().join(", "));
+    }
+    for r in p.revogados.iter().filter(|r| r.administra.is_some()) {
+        println!(
+            "  Atenção: {} foi revogado mas guarda a chave de \"{}\": retira-a com pombo familia retirar.",
+            r.nome,
+            r.administra.as_deref().unwrap_or_default()
+        );
     }
     Ok(())
 }

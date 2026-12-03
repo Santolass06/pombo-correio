@@ -96,6 +96,10 @@ export const textos = {
     naoSeAplica: "já não se aplica (quem pediu ou o visado saiu entretanto)",
     cancelado: "cancelado",
     membros: "Membros",
+    membrosCortados: (n: number, total: number) => `Mostram-se ${n} de ${total} membros.`,
+    administra: (admin: string) => `administra «${admin}»`,
+    revogadoAdministra: (nome: string, admin: string) =>
+      `${nome} foi revogado mas guarda a chave de «${admin}»: retira-a em Administradores.`,
     revogados: "Revogados",
     registoTitulo: "Registo",
     registoCortado: (n: number, total: number) => `As ${n} mais recentes de ${total}.`,
@@ -110,10 +114,13 @@ export const textos = {
       revogarConfirma: (nome: string) => `Revogar ${nome} para sempre?`,
       revogarNota:
         "Revogar um aparelho não retira um administrador: a chave de administração é outra, e tira-se com «Retirar».",
+      revogarAdmin: (admin: string) =>
+        `Este aparelho guarda a chave de «${admin}». Revogá-lo não a tira: retira também «${admin}» em Administradores.`,
       nomearEste: "Tornar este aparelho administrador (com a raiz)",
     },
     convite: {
       titulo: (nome: string) => `${nome} convidou este aparelho para a família`,
+      de: (administrador: string, familia: string) => `Família ${familia}, convite do administrador «${administrador}».`,
       corpo: "Compara este número com o que esse aparelho mostra. Só aceita se for igual.",
       aceitar: "É igual — entrar",
       recusar: "Recusar",

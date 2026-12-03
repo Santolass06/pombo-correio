@@ -295,6 +295,7 @@
   {#each vista.convites as c (c.impressao)}
     <div class="card elev-sm" style="margin-bottom: var(--space-4)">
       <div class="card-title">{t.convite.titulo(c.nome)}</div>
+      <p class="text-muted">{t.convite.de(c.administrador, c.familia)}</p>
       <p class="text-muted">{t.convite.corpo}</p>
       <div class="numero-seguranca">{c.numero_seguranca}</div>
       <div class="linha" style="margin-top: var(--space-3)">
@@ -461,7 +462,8 @@
       {#each p.membros as m (m.impressao)}
         <div class="linha" style="margin-top: var(--space-2)">
           <span class="cresce trunca">{m.nome}
-            {#if m.este}<span class="tag tag-outline">{t.esteAparelho}</span>{/if}</span>
+            {#if m.este}<span class="tag tag-outline">{t.esteAparelho}</span>{/if}
+            {#if m.administra}<span class="tag tag-outline">{t.administra(m.administra)}</span>{/if}</span>
           {#if p.administro && !m.este}
             <button class="btn {aRevogar === m.impressao ? 'btn-primary' : 'btn-ghost'}" disabled={ocupado}
               onclick={() => revogar(m.impressao)}>
@@ -469,7 +471,17 @@
             </button>
           {/if}
         </div>
-        {#if aRevogar === m.impressao}<div class="card-meta text-muted">{t.acoes.revogarNota}</div>{/if}
+        {#if aRevogar === m.impressao}
+          <div class="card-meta text-muted">
+            {m.administra ? t.acoes.revogarAdmin(m.administra) : t.acoes.revogarNota}
+          </div>
+        {/if}
+      {/each}
+      {#if p.membros_total > p.membros.length}
+        <div class="card-meta text-muted">{t.membrosCortados(p.membros.length, p.membros_total)}</div>
+      {/if}
+      {#each p.revogados.filter((r) => r.administra) as r (r.impressao)}
+        <div class="card-meta text-muted">{t.revogadoAdministra(r.nome, r.administra ?? "")}</div>
       {/each}
       {#if p.revogados.length > 0}
         <div class="card-meta text-muted" style="margin-top: var(--space-3)">

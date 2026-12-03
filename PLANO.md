@@ -1862,7 +1862,9 @@ assina, e não separa o antes do depois); quem foi revogado assim volta com
 outra identidade. Revogar a mais custa disponibilidade; desfazer uma revogação
 custava segurança.
 
-**Limite ao preço (decidido a 2026-12-03, revisão do painel):** os atos de
+**Limite ao preço (decidido a 2026-12-03, revisão do painel; desfeito na
+revisão da inscrição, no mesmo dia — ver «Revisão da inscrição»: o preço
+voltou a ser o de cima):** os atos de
 retirada levam `alcance`, os aparelhos (membros e revogados) que quem retira
 conhecia ao assinar. Uma revogação de uma chave já retirada só conta contra
 esses: a chave roubada não revoga quem se inscreveu depois de ela sair. Contra
@@ -2037,7 +2039,8 @@ inscrição); exportar a raiz de papel para ficheiro na app (o terminal faz).
 **Revisão de `painel` (2026-12-03), corrigida no ramo `inscricao`.** Sem
 quebra criptográfica. Decidido com o dono: as 48 h são uma saída negociada (o
 texto mudou, o protocolo não) e as revogações de um retirado limitam-se ao
-`alcance` (ver «Administradores»). Corrigido:
+`alcance` (ver «Administradores»; o `alcance` saiu na revisão seguinte).
+Corrigido:
 - *P1 (maior):* app e terminal no mesmo `familia.json` já não perdem atos um do
   outro. Ao ler, a `Familia` vê se o ficheiro mudou (tamanho, data, inode) e
   junta-o ao que tem; se a memória tinha atos que o disco não, regrava-o. A
@@ -2090,7 +2093,9 @@ do ecrã de dispositivos); escolhe-se N. A vai buscar a identidade de N
 número de N; compara-se com o que N mostra nas Definições. «São iguais»: A
 assina `inscrever` (com a chave de administração) e manda a N um **convite**,
 `POST /familia/convite`, com a lista, a identidade de A e a assinatura de A
-(identidade) sobre `"pombo-convite-v1\0" ‖ sha256(lista) ‖ impressão de N`.
+(identidade) sobre `"pombo-convite-v1\0" ‖ sha256(lista) ‖ impressão de N`
+(desde a revisão da inscrição, também a da chave de administração de A, que
+tem de estar em funções).
 N confere a assinatura, que a lista tem uma inscrição de N que vale, e que N
 não está noutra família; mostra «A convida este aparelho para a família
 <início da raiz>» com o **número de A**, para comparar, e responde 202. N
@@ -2155,7 +2160,9 @@ sabem» precisa de saber o que os outros têm, e fica para o S8 (relay).
 - `rede::familia`: `juntar` e `assinar` renovam só por `renova`; o `renovar`
   por contacto saiu (L1 fechado). `presenca(caminho_admin)` assina quando a
   última tem 7 dias ou mais. `seguir` grava `familia-raiz` antes da lista, e
-  `carregar` confere-a como já conferia a chave de administração (L7 fechado).
+  `carregar` confere-a como já conferia a chave de administração (L7 fechado
+  para quem entra por convite; quem já seguia uma lista sem pino só a fixou a
+  partir da revisão seguinte, no primeiro arranque).
 - `rede::protocolo::ListaEntregue`: a lista, a identidade de quem a entrega e
   a assinatura sobre domínio (`pombo-convite-v1\0` ou `pombo-troca-v1\0`) ‖
   impressão de quem recebe ‖ lista. Um convite não serve de troca, nem para
@@ -2394,6 +2401,123 @@ Ficou por fazer: o trabalho de abrir e validar a oferta de um aparelho por
 aceitar acontece antes da recusa (é preciso para mostrar o ficheiro no
 cartão); o teto na janela limita a memória, não esse trabalho. Junta-se à
 limitação por endereço, nas arrumações.
+
+#### Revisão da inscrição: o que muda (desenho, 2026-12-03, ramo `arrumacoes`)
+
+Decidido com o dono (2026-12-03), depois da revisão de `inscricao`: sai o
+`alcance` (volta a D3 inteira); o convite passa a ser assinado também pela
+chave de administração; a troca de listas passa a ser também periódica, na
+rede local; a família só se usa depois da reinstalação única (a lista não
+ganha versão).
+
+*Sem `alcance`.* As revogações de quem esteve em funções contam sempre (D3).
+O `alcance` era escolhido por quem retira: uma cópia atrasada desfazia uma
+revogação, e um `familia.json` de antes perdia-as todas. O preço volta a ser o
+já aceite: uma chave retirada e roubada revoga também aparelhos inscritos
+depois, e esses voltam com outra identidade. Um ato do ramo `inscricao` com o
+campo lê-se na mesma (o campo ignora-se).
+
+*Convite assinado pela chave de administração.* O `ListaEntregue` de um
+convite leva, além da assinatura da identidade de A (que dá o número a
+comparar), a chave de administração de A e a assinatura dela sobre
+`"pombo-convite-admin-v1\0" ‖ impressão de N ‖ impressão de A ‖ lista`. N
+confere as duas, e que essa chave está **em funções** na lista que chegou. O
+cartão mostra o nome de A, «administrador <nome na lista>», o início da raiz
+da família e o número de A. Um ex-membro, ou um revogado com uma cópia, já não
+põe um cartão: não tem uma chave em funções. Um convite sem esta assinatura é
+`assinatura_invalida` (não há apps em uso que falem o formato antigo). A troca
+continua assinada só pela identidade (é entre membros).
+
+*Inscrever só depois do «sim» (sem membro fantasma).* A assina a inscrição
+numa **cópia** da lista e manda o convite com ela; só grava a cópia na sua
+lista com o 202. Com 409 `ja_em_familia`, ou sem resposta, a lista de A fica
+como estava.
+- *O que cada lado observa:* com 202, A vê «convite entregue» e N já está na
+  lista de A; com 409, «esse aparelho já está noutra família» e nada mudou;
+  sem resposta, «não chegou» e nada mudou.
+- *Pré-mortem:* se a ligação morrer depois de N receber e antes de A ler o
+  202, N tem o cartão e A não gravou. Se N aceitar, a lista de N tem a
+  inscrição, e a troca seguinte (periódica, abaixo) leva-a a A. Se A reenviar
+  antes disso, assina outra inscrição igual: a lista fica com duas, e N é
+  membro na mesma.
+
+*Troca periódica na rede local.* A app e o `pombo receber` trocam listas com
+os membros que veem na rede: 30 s depois de arrancar e depois a cada 10
+minutos. Cada volta procura no mDNS (3 s), e para cada aparelho anunciado vai
+buscar a identidade, confere-a com a impressão curta do anúncio e, se for
+membro da lista deste aparelho, troca (como depois de um envio).
+- *O que cada lado observa:* nada à vista; as listas juntam-se dos dois lados.
+  Uma revogação chega em casa, a quem estiver ligado, em até 10 minutos (mais
+  a volta seguinte de quem a recebeu). Um revogado leva 403 de quem já sabe e
+  não aprende nada; quem ainda não sabe aprende-o com o próximo membro
+  informado que o veja. Fora de casa continua a depender das transferências
+  até ao S8 (relay).
+- *Falhas:* um aparelho que não responde, ou que não nos tem como membro (204),
+  salta-se até à volta seguinte; nenhuma falha pára o ciclo. As trocas de um
+  membro não gastam o limite por endereço; um 204 gasta uma ficha por volta.
+- *Pré-mortem:* a meio de uma troca, cada lado fica com a sua lista ou com a
+  junção completa, como na troca depois de um envio.
+
+*O aparelho de cada administrador (P14).* `nomear` passa a levar a impressão
+do aparelho que vai guardar a chave (`aparelho`, opcional: os atos antigos não
+a têm). O painel diz qual aparelho administra quem. Revogar esse aparelho
+avisa que a chave não sai com ele e aponta para «Retirar» (com a raiz, ou o
+pedido de 48 h); um revogado que ainda guarde uma chave em funções fica com
+um aviso por baixo dos membros. E uma chave cujo aparelho foi revogado **deixa de renovar** a
+validade (as presenças dela não contam para a renovação): um aparelho de
+administração roubado e revogado não mantém a família viva.
+
+*Família só depois da reinstalação única.* A lista não tem versão; aparelhos
+com binários diferentes podem discordar de quem está revogado. Nenhuma
+família real existe antes da reinstalação única do fim do S7, e é aí que se
+cria a primeira.
+
+*Os outros achados* (P6–P13, O3): o convite confere-se fora do executor
+(`spawn_blocking`), como a troca; a trava `familia.trava` só se abre se for um
+ficheiro normal (sem seguir ligações); o `carregar` relê e junta sob a trava
+antes de gravar os pedidos vistos; um membro sem pino fixa a raiz no primeiro
+arranque com uma lista que vale (confia nesse ficheiro, e só nesse); aceitar
+um convite só tira o cartão depois de gravar; o painel leva no máximo 500
+membros (com o total); a troca depois de um envio tem 5 s e um 403 diz-se; o
+`pombo familia inscrever` confere a impressão do anúncio; a presença ao
+arrancar e o trabalho de assinar e juntar no cliente correm fora do executor.
+
+**Como ficou (2026-12-03, ramo `arrumacoes`).** Verificado em loopback e com
+a app em build debug numa só máquina; a troca periódica entre máquinas reais
+fica para a validação do fim do S7.
+- `core::familia`: sem `alcance` (`contam` volta a D3; um ato com o campo
+  lê-se). `Nomear` ganha `aparelho` opcional; `Lista::aparelho_de`; `renova`
+  ignora as chaves cujo aparelho foi revogado.
+  `ChaveDeFamilia::assinar_mensagem` e `confere_mensagem`.
+- `rede::protocolo`: `ListaEntregue::convite` e `admin: PeloAdmin` (chave e
+  assinatura); `chave_de_quem_convida` confere as duas assinaturas.
+- `rede::troca`: `conferir_convite` exige uma chave em funções e devolve o
+  nome do administrador e o início da raiz; `convidar` assina numa cópia e só
+  grava com o 202; `trocar` tem 5 s, lê a resposta fora do executor e diz o
+  403; `trocar_na_rede` e `trocar_periodicamente` (30 s, depois 10 min), na
+  app e no `pombo receber`.
+- `rede::familia`: trava só num ficheiro normal; `carregar` grava juntando
+  sob a trava (`gravar_juntando`); pino no primeiro arranque.
+- `rede::painel`: `Aparelho.administra`, `membros_total` e no máximo 500
+  membros (este aparelho primeiro, depois por nome).
+- `rede::receber`: o convite confere-se em `spawn_blocking`.
+- App: cartão do convite com o administrador e a família; aceitar só tira o
+  cartão depois de entrar; etiqueta «administra», aviso ao revogar e por
+  baixo dos revogados; nota dos membros cortados.
+- CLI: `--entrar` e o aviso do convite dizem o administrador e a família;
+  `familia inscrever` confere a impressão do anúncio (`descoberta::encontrar`);
+  `revogar` escolhe da lista inteira; `estado` diz quem administra.
+- `scripts/conduzir.py`: as janelas de ensaio abrem no workspace 1, em
+  silêncio.
+- Testes novos: convite sem a chave de administração, com uma chave
+  estranha e de um retirado; convite a quem já tem família ou não responde
+  deixa a lista igual; 403 na troca; troca periódica confere a impressão do
+  anúncio; FIFO na trava; `carregar` não apaga um ato gravado entretanto;
+  pino no primeiro arranque; chave de aparelho revogado não renova; painel
+  com 601 membros.
+- Fica por fazer: o ensaio da app como administrador a inscrever um `pombo`
+  pelo `conduzir.py` (D-I11); a presença ao arrancar continua síncrona no
+  arranque (corre uma vez, antes de servir).
 
 #### Arrumações (desenho, 2026-12-03, ramo `arrumacoes`)
 

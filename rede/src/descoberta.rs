@@ -197,8 +197,18 @@ pub fn literal(destino: &str, porta_omissao: u16) -> Option<SocketAddr> {
 /// Não escreve no terminal (esta camada nunca escreve): quem quiser dizer «à
 /// procura de…» pergunta antes a [`literal`].
 pub fn resolver(destino: &str, porta_omissao: u16, ignorar: Option<&str>) -> Result<SocketAddr> {
+    Ok(encontrar(destino, porta_omissao, ignorar)?.0)
+}
+
+/// Como [`resolver`], e também a impressão curta anunciada (nenhuma para um
+/// endereço escrito à mão), para conferir com a identidade que lá responder.
+pub fn encontrar(
+    destino: &str,
+    porta_omissao: u16,
+    ignorar: Option<&str>,
+) -> Result<(SocketAddr, Option<String>)> {
     if let Some(a) = literal(destino, porta_omissao) {
-        return Ok(a);
+        return Ok((a, None));
     }
     let encontrados = procurar(Duration::from_secs(3), ignorar)?;
 
@@ -208,7 +218,7 @@ pub fn resolver(destino: &str, porta_omissao: u16, ignorar: Option<&str>) -> Res
         .collect();
 
     match iguais.as_slice() {
-        [um] => Ok(um.endereco),
+        [um] => Ok((um.endereco, um.impressao.clone())),
         [] if encontrados.is_empty() => {
             anyhow::bail!(
                 "não encontrei \"{destino}\" nem nenhum outro dispositivo.\n\
