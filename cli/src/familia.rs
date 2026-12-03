@@ -10,9 +10,13 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
-use pombo_correio_core::{familia::ChaveDeFamilia, identity::Identity, raiz};
+use pombo_correio_core::{
+    familia::{Acao, Chave, ChaveDeFamilia, Lista},
+    identity::Identity,
+    raiz,
+};
 use pombo_correio_rede::{
-    familia::{Familia, Fundacao, gravar_raiz_cifrada},
+    familia::{Familia, Fundacao, carregar_administracao, gravar_administracao, gravar_raiz_cifrada},
     mostravel,
 };
 use zeroize::Zeroizing;
@@ -39,6 +43,36 @@ pub enum AcaoFamilia {
         #[arg(long)]
         exportar: Option<PathBuf>,
     },
+    /// Nomeia este aparelho administrador, com a raiz (do papel, escrita na
+    /// entrada, ou de um ficheiro). Serve para substituir um aparelho de
+    /// administração perdido.
+    Nomear {
+        /// Lê a raiz deste ficheiro cifrado em vez do código em papel.
+        #[arg(long)]
+        ficheiro: Option<PathBuf>,
+    },
+    /// Retira um administrador. Com a chave deste aparelho é um pedido, que
+    /// vale 48 h depois de cada aparelho o ver se o visado não o cancelar; com
+    /// a raiz vale na hora.
+    Retirar {
+        /// O nome do administrador, ou o início da chave que o `estado` mostra.
+        nome: String,
+        /// Assina com a raiz (do papel, escrita na entrada).
+        #[arg(long)]
+        raiz: bool,
+        /// Assina com a raiz, lida deste ficheiro cifrado.
+        #[arg(long)]
+        ficheiro: Option<PathBuf>,
+    },
+    /// Cancela os pedidos para retirar este aparelho de administrador. Com a
+    /// raiz, os pedidos contra NOME.
+    Cancelar {
+        nome: Option<String>,
+        #[arg(long)]
+        raiz: bool,
+        #[arg(long)]
+        ficheiro: Option<PathBuf>,
+    },
     /// Mostra a família que este aparelho segue.
     Estado,
 }
@@ -47,7 +81,14 @@ pub fn correr(acao: AcaoFamilia, eu: &Identity, dados: &Path, familia: &Familia)
     match acao {
         AcaoFamilia::Criar { ficheiro } => criar(eu, dados, familia, ficheiro.as_deref()),
         AcaoFamilia::Raiz { ficheiro, exportar } => usar_raiz(familia, ficheiro.as_deref(), exportar.as_deref()),
-        AcaoFamilia::Estado => estado(familia),
+        AcaoFamilia::Nomear { ficheiro } => nomear(eu, dados, familia, ficheiro.as_deref()),
+        AcaoFamilia::Retirar { nome, raiz, ficheiro } => {
+            retirar(dados, familia, &nome, (raiz || ficheiro.is_some()).then_some(ficheiro.as_deref()))
+        }
+        AcaoFamilia::Cancelar { nome, raiz, ficheiro } => {
+            cancelar(dados, familia, nome.as_deref(), (raiz || ficheiro.is_some()).then_some(ficheiro.as_deref()))
+        }
+        AcaoFamilia::Estado => estado(dados, familia),
     }
 }
 
@@ -191,14 +232,10 @@ fn ler_raiz_do_ficheiro(familia: &Familia, ficheiro: &Path) -> Result<ChaveDeFam
     Ok(raiz::decifrar(&bytes, &palavra_passe)?)
 }
 
-fn usar_raiz(familia: &Familia, ficheiro: Option<&Path>, exportar: Option<&Path>) -> Result<()> {
+/// A raiz da família deste aparelho, do papel (pela entrada) ou de um ficheiro.
+fn ler_raiz(familia: &Familia, ficheiro: Option<&Path>) -> Result<ChaveDeFamilia> {
     if familia.lista().is_none() {
         bail!("este aparelho não está em nenhuma família");
-    }
-    if let Some(f) = exportar
-        && std::fs::symlink_metadata(f).is_ok()
-    {
-        bail!("{} já existe; escolhe outro nome", f.display());
     }
     let chave = match ficheiro {
         Some(f) => ler_raiz_do_ficheiro(familia, f)?,
@@ -211,6 +248,16 @@ fn usar_raiz(familia: &Familia, ficheiro: Option<&Path>, exportar: Option<&Path>
     if !familia.e_a_raiz(&chave.publica()) {
         bail!("é uma raiz válida, mas de outra família");
     }
+    Ok(chave)
+}
+
+fn usar_raiz(familia: &Familia, ficheiro: Option<&Path>, exportar: Option<&Path>) -> Result<()> {
+    if let Some(f) = exportar
+        && std::fs::symlink_metadata(f).is_ok()
+    {
+        bail!("{} já existe; escolhe outro nome", f.display());
+    }
+    let chave = ler_raiz(familia, ficheiro)?;
     println!("Confere: é a raiz da família deste aparelho.");
     if let Some(f) = exportar {
         let palavra_passe = escolher_palavra_passe()?;
@@ -220,26 +267,158 @@ fn usar_raiz(familia: &Familia, ficheiro: Option<&Path>, exportar: Option<&Path>
     Ok(())
 }
 
-fn estado(familia: &Familia) -> Result<()> {
+/// A lista, ou o erro de não haver família.
+fn a_lista(familia: &Familia) -> Result<Lista> {
+    familia.lista().context("este aparelho não está em nenhuma família")
+}
+
+/// A chave de administração deste aparelho, se for desta família.
+fn minha_chave(dados: &Path, lista: &Lista) -> Option<ChaveDeFamilia> {
+    carregar_administracao(&dados.join("administracao"), &lista.raiz())
+}
+
+fn curta(chave: &Chave) -> String {
+    chave[..4].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// O nome com que a raiz nomeou cada administrador, também os que já saíram.
+fn nomes(lista: &Lista) -> std::collections::BTreeMap<Chave, String> {
+    lista
+        .registo()
+        .into_iter()
+        .filter_map(|e| match &e.acao {
+            Acao::Nomear { admin, nome } if e.autor == lista.raiz() => Some((*admin, nome.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// O único de `candidatos` com este nome, ou cuja chave começa por `nome`.
+fn escolher(candidatos: &[(Chave, String)], nome: &str) -> Result<(Chave, String)> {
+    let nome_hex = nome.to_ascii_lowercase();
+    let achados: Vec<&(Chave, String)> = candidatos
+        .iter()
+        .filter(|(k, n)| mostravel(n) == nome || (nome.len() >= 4 && hex::encode(k).starts_with(&nome_hex)))
+        .collect();
+    match achados.as_slice() {
+        [um] => Ok((*um).clone()),
+        [] => bail!("não há nenhum administrador «{}»; vê `pombo familia estado`", mostravel(nome)),
+        _ => bail!("há mais de um «{}»: usa o início da chave, que o `estado` mostra", mostravel(nome)),
+    }
+}
+
+fn nomear(eu: &Identity, dados: &Path, familia: &Familia, ficheiro: Option<&Path>) -> Result<()> {
+    let lista = a_lista(familia)?;
+    let cumpridos = familia.cumpridos();
+    if minha_chave(dados, &lista).is_some_and(|k| lista.administradores(&cumpridos).contains_key(&k.publica())) {
+        bail!("este aparelho já é administrador");
+    }
+    let raiz = ler_raiz(familia, ficheiro)?;
+    let nova = ChaveDeFamilia::gerar();
+    let acao = Acao::Nomear { admin: nova.publica(), nome: mostravel(&eu.label) };
+    // Antes de gravar a chave: se não fizer nada, não fica nada em disco.
+    if let Some(porque) = lista.porque_nao(&raiz.publica(), &acao, &cumpridos) {
+        bail!("{porque}");
+    }
+    gravar_administracao(&dados.join("administracao"), &lista.raiz(), &nova)?;
+    familia.assinar(&raiz, acao)?;
+    println!("Este aparelho é administrador. Os outros sabem-no quando receberem a lista.");
+    Ok(())
+}
+
+/// `raiz`: `None` assina com a chave deste aparelho; `Some(ficheiro)` com a
+/// raiz, do papel (`None`) ou do ficheiro.
+fn retirar(dados: &Path, familia: &Familia, nome: &str, raiz: Option<Option<&Path>>) -> Result<()> {
+    let lista = a_lista(familia)?;
+    let admins: Vec<(Chave, String)> = lista.administradores(&familia.cumpridos()).into_iter().collect();
+    let (admin, nome) = escolher(&admins, nome)?;
+    let mantem = lista.atos_de(&admin);
+    match raiz {
+        Some(ficheiro) => {
+            let raiz = ler_raiz(familia, ficheiro)?;
+            familia.assinar(&raiz, Acao::Retirar { admin, nome: nome.clone(), mantem })?;
+            println!("«{}» deixou de ser administrador.", mostravel(&nome));
+        }
+        None => {
+            let eu = minha_chave(dados, &lista).context("este aparelho não tem chave de administração desta família")?;
+            familia.assinar(&eu, Acao::PedirRetirada { admin, nome: nome.clone(), mantem })?;
+            println!("Pedido para retirar «{}».", mostravel(&nome));
+            println!("Vale em cada aparelho 48 h depois de o ver, se «{}» não o cancelar.", mostravel(&nome));
+            println!("Para tirar alguém na hora (um aparelho roubado), usa a raiz: --raiz.");
+        }
+    }
+    Ok(())
+}
+
+fn cancelar(dados: &Path, familia: &Familia, nome: Option<&str>, raiz: Option<Option<&Path>>) -> Result<()> {
+    let lista = a_lista(familia)?;
+    let abertos: Vec<_> = lista.pedidos().into_iter().filter(|p| !p.cancelado).collect();
+    let (chave, visado) = match raiz {
+        Some(ficheiro) => {
+            let nome = nome.context("com a raiz, diz contra quem: pombo familia cancelar NOME --raiz")?;
+            let visados: Vec<(Chave, String)> = abertos.iter().map(|p| (p.admin, p.nome.clone())).collect();
+            let (visado, _) = escolher(&visados, nome)?;
+            (ler_raiz(familia, ficheiro)?, visado)
+        }
+        None => {
+            if nome.is_some() {
+                bail!("só se cancelam os pedidos contra este aparelho; para outro, usa --raiz");
+            }
+            let eu = minha_chave(dados, &lista).context("este aparelho não tem chave de administração desta família")?;
+            let visado = eu.publica();
+            (eu, visado)
+        }
+    };
+    let contra: Vec<_> = abertos.iter().filter(|p| p.admin == visado).collect();
+    if contra.is_empty() {
+        println!("Não há pedidos por cancelar.");
+    }
+    for p in contra {
+        familia.assinar(&chave, Acao::CancelarRetirada { pedido: p.id })?;
+        println!("Cancelado o pedido para retirar «{}».", mostravel(&p.nome));
+    }
+    Ok(())
+}
+
+fn estado(dados: &Path, familia: &Familia) -> Result<()> {
     let Some(lista) = familia.lista() else {
         println!("Este aparelho não está em nenhuma família.");
         return Ok(());
     };
-    let curta: String = lista.raiz()[..8].iter().map(|b| format!("{b:02x}")).collect();
-    println!("Família {curta}");
+    let familia_curta: String = lista.raiz()[..8].iter().map(|b| format!("{b:02x}")).collect();
+    println!("Família {familia_curta}");
     match familia.resta() {
         None => println!("  A lista não expira."),
-        Some(resta) => println!("  A lista vale mais {} dias.", resta.as_secs() / (24 * 60 * 60)),
+        Some(resta) => println!("  A lista vale mais {} dias.", resta.as_secs().div_ceil(24 * 60 * 60)),
     }
+    let cumpridos = familia.cumpridos();
+    let minha = minha_chave(dados, &lista).map(|k| k.publica());
     println!("  Administradores:");
-    for nome in lista.administradores().values() {
-        println!("    {}", mostravel(nome));
+    for (chave, nome) in lista.administradores(&cumpridos) {
+        let este = if Some(chave) == minha { "  (este aparelho)" } else { "" };
+        println!("    {}  {}{este}", mostravel(&nome), curta(&chave));
+    }
+    let nomes = nomes(&lista);
+    for p in lista.pedidos() {
+        let autor = nomes.get(&p.autor).map_or_else(|| curta(&p.autor), |n| mostravel(n));
+        let situacao = if p.cancelado {
+            "cancelado".to_string()
+        } else {
+            match familia.falta(&p.id) {
+                Some(f) if !f.is_zero() => format!("vale daqui a {} h, se ninguém cancelar", f.as_secs().div_ceil(3600)),
+                _ => "já vale neste aparelho".into(),
+            }
+        };
+        println!("  Pedido de {autor} para retirar {}: {situacao}.", mostravel(&p.nome));
+        if !p.cancelado && Some(p.admin) == minha {
+            println!("    É contra este aparelho. Para o cancelar: pombo familia cancelar");
+        }
     }
     println!("  Membros:");
-    for nome in lista.membros().values() {
+    for nome in lista.membros(&cumpridos).values() {
         println!("    {}", mostravel(nome));
     }
-    let revogados = lista.revogados().len();
+    let revogados = lista.revogados(&cumpridos).len();
     if revogados > 0 {
         println!("  Revogados: {revogados}");
     }

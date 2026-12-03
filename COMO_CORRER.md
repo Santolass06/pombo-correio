@@ -92,6 +92,10 @@ destination has not accepted this device yet.
 ./target/release/pombo familia raiz                         # check a root key typed from paper
 ./target/release/pombo familia raiz --ficheiro root.pombo --exportar new.pombo
 ./target/release/pombo familia estado                       # the family this device follows
+./target/release/pombo familia nomear                       # make this device an administrator (needs the root)
+./target/release/pombo familia retirar NAME                 # request removing an administrator (48 h wait)
+./target/release/pombo familia retirar NAME --raiz          # remove an administrator now, with the root
+./target/release/pombo familia cancelar                     # cancel requests to remove this device
 ```
 
 `criar` shows the family's root key as 14 groups of 5 characters, to write down
@@ -105,8 +109,16 @@ arguments (they would stay in the shell history). On Unix the password is not
 echoed; where echo cannot be turned off the program says so first. The
 suggested password is six words from the EFF list; one of your own needs at
 least 16 characters and is refused if it is easy to guess. Encrypted files are
-never written over an existing file. Appointing and removing administrators
-and enrolling devices are not there yet.
+never written over an existing file.
+
+A family has 1 to 3 administrators. One administrator removing another is a
+request: it takes effect on each device 48 hours after that device first saw
+it, unless the administrator concerned cancels it, which they can do at any
+time (even later, and then they are back). The root removes an administrator
+at once and for good, which is the way to deal with a lost or stolen device.
+The last administrator can never be removed. Lists do not travel between
+devices yet, so for now these only change this device's copy; enrolling
+devices is not there yet either.
 
 Both sides need the same wire format version; otherwise the refusal tells you to
 update the older app.

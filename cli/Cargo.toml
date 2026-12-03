@@ -16,3 +16,4 @@ pombo-correio-core = { workspace = true }
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "fs", "io-util", "net", "signal"] }
 pombo-correio-rede = { workspace = true }
 zeroize = "1.9.2"
+hex = "0.4.3"

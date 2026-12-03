@@ -4,6 +4,7 @@
 # recupera a raiz do papel e do ficheiro. Sai com 1 se alguma verificação falhar.
 #
 #   scripts/familia.sh          # precisa de target/release/pombo (BINARIO muda-o)
+#   MANTER=1 scripts/familia.sh # deixa a pasta do ensaio, para a ver
 set -u
 
 RAIZ=$(cd "$(dirname "$0")/.." && pwd)
@@ -11,7 +12,7 @@ BINARIO=${BINARIO:-$RAIZ/target/release/pombo}
 [ -x "$BINARIO" ] || { echo "falta $BINARIO — cargo build --release -p pombo-correio"; exit 2; }
 
 D=$(mktemp -d /var/tmp/pombo-familia.XXXXXX)
-trap 'rm -rf "$D"' EXIT
+trap '[ -n "${MANTER:-}" ] && echo "$D" || rm -rf "$D"' EXIT
 falhas=0
 certo() { echo "  ok: $1"; }
 errado() { echo "  FALHOU: $1"; falhas=$((falhas + 1)); }
@@ -111,6 +112,30 @@ pombo b familia raiz --ficheiro "$D/raiz.pombo" </dev/null 2>&1 | grep -q 'outra
   && certo "ficheiro de outra família recusado sem pedir palavra-passe" || errado "aceitou ficheiro de outra família"
 pombo b familia raiz <<<"$CODIGO" 2>&1 | grep -q 'outra família' \
   && certo "papel de outra família recusado" || errado "aceitou papel de outra família"
+
+echo "== administradores (a lista passa de um aparelho ao outro por cópia; a troca é do ramo da inscrição)"
+copia() { mkdir -p "$D/$2" && cp "$D/$1/familia.json" "$D/$2/familia.json"; }
+# A chave do outro administrador, tal como o `estado` a mostra.
+chave_do_outro() { pombo "$1" familia estado | awk '/Administradores:/{f=1;next} /^  [^ ]/{f=0} f && !/este aparelho/ {print $NF}' | head -n1; }
+EU=$(pombo a familia estado | awk '/este aparelho/ {print $(NF-2)}')
+pombo a familia retirar "$EU" 2>&1 | grep -q 'último' && certo "o último não se retira" || errado "retirou o último"
+pombo a familia nomear <<<"$CODIGO" 2>&1 | grep -q 'já é administrador' && certo "não nomeia quem já é" || errado "nomeou outra vez"
+copia a c
+pombo c familia nomear <<<"$CODIGO" | grep -q 'é administrador' && certo "o outro aparelho nomeia-se com a raiz" || errado "nomear falhou"
+copia c a
+C=$(chave_do_outro a)
+[ -n "$C" ] && certo "dois administradores" || errado "não vejo o segundo administrador"
+pombo a familia retirar "$C" | grep -q '48 h' && certo "pedido de retirada" || errado "pedido falhou"
+pombo a familia retirar "$C" 2>&1 | grep -q 'já há um pedido' && certo "pedido repetido recusado" || errado "repetiu o pedido"
+pombo a familia estado | grep -q 'vale daqui a 48 h' && certo "o estado mostra a espera" || errado "estado: $(pombo a familia estado)"
+copia a c
+pombo c familia estado | grep -q 'É contra este aparelho' && certo "o visado vê o pedido" || errado "o visado não vê"
+pombo c familia cancelar | grep -q 'Cancelado' && certo "o visado cancela" || errado "cancelar falhou"
+pombo c familia estado | grep -q ': cancelado' && certo "fica cancelado" || errado "não ficou cancelado"
+copia c a
+pombo a familia retirar "$C" --raiz <<<"$CODIGO" | grep -q 'deixou de ser administrador' \
+  && certo "a raiz retira na hora" || errado "a raiz não retirou"
+[ -z "$(chave_do_outro a)" ] && certo "só fica um administrador" || errado "o retirado continua"
 
 echo
 [ $falhas = 0 ] && echo "TUDO CERTO" || echo "$falhas verificações falharam"

@@ -149,7 +149,8 @@ polish. Of trust, local acceptance already works (each side compares the other's
 safety number); the family managed by administrators who enrol and revoke
 devices has its signed list and checks in place, and a family can be created
 from the command line (`pombo familia criar`), with its root key on paper or in
-a password-encrypted file; enrolling other devices does not exist yet. The rest
+a password-encrypted file, and its administrators managed there; lists do not
+travel between devices yet, and enrolling other devices does not exist yet. The rest
 does not exist yet.
 
 ## Code

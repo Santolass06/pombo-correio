@@ -11,6 +11,7 @@
 //! ato se apaga: as revogações vistas ficam para sempre.
 
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -18,7 +19,7 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use pombo_correio_core::{
-    familia::{Acao, Chave, ChaveDeFamilia, Lista, Pertenca, Rigor, Transporte},
+    familia::{Acao, Chave, ChaveDeFamilia, Cumpridos, IdDeAto, Lista, Pertenca, Rigor, Transporte},
     raiz,
     identity::PublicIdentity,
 };
@@ -32,6 +33,9 @@ const LIMITE_DA_LISTA: u64 = 16 << 20;
 /// De quanto em quanto se grava o maior instante visto só por se ter olhado
 /// para a lista. Um relógio atrasado depois de um arranque ganha no máximo isto.
 const GRAVAR_VISTO: u64 = 60 * 60;
+/// Quanto tempo um pedido de retirada de um administrador tem de estar à
+/// vista **neste aparelho** antes de valer.
+pub const ESPERA_DA_RETIRADA: Duration = Duration::from_secs(48 * 60 * 60);
 
 /// Como fica em disco.
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -42,14 +46,21 @@ struct Guardado {
     renovada: u64,
     /// O maior instante que este aparelho já viu.
     maior_visto: u64,
+    /// Para cada pedido de retirada (identidade em hexadecimal), quando este
+    /// aparelho o viu pela primeira vez. Uma versão anterior não o tinha: os
+    /// pedidos contam a partir de agora.
+    #[serde(default)]
+    pedidos_vistos: BTreeMap<String, u64>,
 }
 
+#[derive(Clone)]
 struct Estado {
     lista: Option<Lista>,
     renovada: u64,
     maior_visto: u64,
     /// O `maior_visto` que está em disco.
     visto_gravado: u64,
+    pedidos_vistos: BTreeMap<IdDeAto, u64>,
 }
 
 impl Estado {
@@ -58,7 +69,22 @@ impl Estado {
             lista: self.lista.as_ref().map(Lista::exportar),
             renovada: self.renovada,
             maior_visto: self.maior_visto,
+            pedidos_vistos: self.pedidos_vistos.iter().map(|(id, t)| (hex::encode(id), *t)).collect(),
         }
+    }
+
+    /// Começa a contar a espera dos pedidos que ainda não se tinham visto.
+    fn ver_pedidos(&mut self, agora: u64) {
+        let Some(lista) = &self.lista else { return };
+        for p in lista.pedidos() {
+            self.pedidos_vistos.entry(p.id).or_insert(agora);
+        }
+    }
+
+    /// Os pedidos que este aparelho já viu há [`ESPERA_DA_RETIRADA`].
+    fn cumpridos(&self, agora: u64) -> Cumpridos {
+        let espera = ESPERA_DA_RETIRADA.as_secs();
+        self.pedidos_vistos.iter().filter(|(_, visto)| agora >= visto.saturating_add(espera)).map(|(id, _)| *id).collect()
     }
 
     /// O instante que conta: nunca anda para trás.
@@ -69,7 +95,7 @@ impl Estado {
 
     fn em_dia(&self, agora: u64) -> bool {
         let Some(lista) = &self.lista else { return false };
-        match lista.dias_de_validade() {
+        match lista.dias_de_validade(&self.cumpridos(agora)) {
             None => true,
             Some(dias) => agora.saturating_sub(self.renovada) <= u64::from(dias) * DIA,
         }
@@ -115,13 +141,22 @@ impl Familia {
                 gravados - validos
             ));
         }
-        let estado = Estado { lista, renovada: g.renovada, maior_visto: g.maior_visto, visto_gravado: g.maior_visto };
+        let pedidos_vistos = g
+            .pedidos_vistos
+            .iter()
+            .filter_map(|(id, t)| Some((hex::decode(id).ok()?.try_into().ok()?, *t)))
+            .collect();
+        let mut estado =
+            Estado { lista, renovada: g.renovada, maior_visto: g.maior_visto, visto_gravado: g.maior_visto, pedidos_vistos };
+        // Sem mexer no maior instante visto: carregar não é olhar para a lista.
+        estado.ver_pedidos(estado.maior_visto.max(relogio()));
         Self { caminho: Some(caminho), estado: Mutex::new(estado), problema }
     }
 
     /// Sem família e sem disco: o que usam os testes e quem ainda não entrou.
     pub fn nenhuma() -> Self {
-        let estado = Estado { lista: None, renovada: 0, maior_visto: 0, visto_gravado: 0 };
+        let estado =
+            Estado { lista: None, renovada: 0, maior_visto: 0, visto_gravado: 0, pedidos_vistos: BTreeMap::new() };
         Self { caminho: None, estado: Mutex::new(estado), problema: None }
     }
 
@@ -160,11 +195,11 @@ impl Familia {
         if agora >= estado.visto_gravado.saturating_add(GRAVAR_VISTO) && estado.lista.is_some() {
             // Só protege contra um relógio atrasado depois de reabrir; se a
             // gravação falhar, a memória já tem o valor e segue-se.
-            let novo = Estado { lista: estado.lista.clone(), ..*estado };
+            let novo = estado.clone();
             let _ = self.trocar(&mut estado, novo);
         }
         let Some(lista) = &estado.lista else { return Pertenca::Fora };
-        match lista.pertenca(&quem.fingerprint()) {
+        match lista.pertenca(&quem.fingerprint(), &estado.cumpridos(agora)) {
             Pertenca::Membro { .. } if !estado.em_dia(agora) => Pertenca::Fora,
             p => p,
         }
@@ -183,11 +218,12 @@ impl Familia {
         if estado.lista.is_some() {
             bail!("este aparelho já está numa família");
         }
-        if lista.administradores().is_empty() {
+        if lista.administradores(&Cumpridos::new()).is_empty() {
             bail!("a lista não tem nenhum administrador nomeado pela raiz");
         }
         let agora = estado.agora(sistema);
-        let novo = Estado { lista: Some(lista), renovada: agora, ..*estado };
+        let mut novo = Estado { lista: Some(lista), renovada: agora, ..estado.clone() };
+        novo.ver_pedidos(agora);
         self.trocar(&mut estado, novo)
     }
 
@@ -199,7 +235,9 @@ impl Familia {
         let mut junta = atual.clone();
         let novos = junta.juntar(lista)?;
         if novos > 0 {
-            let novo = Estado { lista: Some(junta), ..*estado };
+            let mut novo = Estado { lista: Some(junta), ..estado.clone() };
+            let agora = novo.agora(relogio());
+            novo.ver_pedidos(agora);
             self.trocar(&mut estado, novo)?;
         }
         Ok(novos)
@@ -219,7 +257,7 @@ impl Familia {
         }
         let mut estado = self.estado.lock().unwrap();
         let agora = estado.agora(sistema);
-        let novo = Estado { lista: estado.lista.clone(), renovada: agora, ..*estado };
+        let novo = Estado { renovada: agora, ..estado.clone() };
         self.trocar(&mut estado, novo)
     }
 
@@ -233,7 +271,7 @@ impl Familia {
     pub fn resta(&self) -> Option<Duration> {
         let mut estado = self.estado.lock().unwrap();
         let agora = estado.agora(relogio());
-        let dias = estado.lista.as_ref()?.dias_de_validade()?;
+        let dias = estado.lista.as_ref()?.dias_de_validade(&estado.cumpridos(agora))?;
         let fim = estado.renovada.saturating_add(u64::from(dias) * DIA);
         Some(Duration::from_secs(fim.saturating_sub(agora)))
     }
@@ -288,6 +326,14 @@ pub fn carregar_administracao(caminho: &Path, raiz: &Chave) -> Option<ChaveDeFam
     Some(ChaveDeFamilia::de_bytes(bytes))
 }
 
+/// Grava a chave de administração deste aparelho, com a raiz a que pertence.
+pub fn gravar_administracao(caminho: &Path, raiz: &Chave, chave: &ChaveDeFamilia) -> Result<()> {
+    let guardada =
+        Administracao { formato: FORMATO_ADMIN.into(), raiz: hex::encode(raiz), chave: hex::encode(chave.bytes()) };
+    crate::disco::gravar_inteiro(caminho, &serde_json::to_vec_pretty(&guardada)?)
+        .with_context(|| format!("não consegui gravar {}", caminho.display()))
+}
+
 /// Grava a raiz cifrada com `palavra_passe` num ficheiro novo: nunca por cima de
 /// outro, que podia ser a única cópia de uma chave.
 pub fn gravar_raiz_cifrada(caminho: &Path, chave: &ChaveDeFamilia, palavra_passe: &str) -> Result<()> {
@@ -315,14 +361,44 @@ impl Familia {
         }
         let Fundacao { raiz, admin, lista } = fundacao;
         drop(raiz);
-        let guardada = Administracao {
-            formato: FORMATO_ADMIN.into(),
-            raiz: hex::encode(lista.raiz()),
-            chave: hex::encode(admin.bytes()),
-        };
-        crate::disco::gravar_inteiro(caminho_admin, &serde_json::to_vec_pretty(&guardada)?)
-            .with_context(|| format!("não consegui gravar {}", caminho_admin.display()))?;
+        gravar_administracao(caminho_admin, &lista.raiz(), &admin)?;
         self.seguir(lista)
+    }
+
+    /// Assina `acao` com `chave` (a raiz ou a de administração deste aparelho)
+    /// e grava. Recusa o que não faria nada (ver `Lista::porque_nao`).
+    pub fn assinar(&self, chave: &ChaveDeFamilia, acao: Acao) -> Result<()> {
+        self.assinar_em(chave, acao, relogio())
+    }
+
+    fn assinar_em(&self, chave: &ChaveDeFamilia, acao: Acao, sistema: u64) -> Result<()> {
+        let mut estado = self.estado.lock().unwrap();
+        let agora = estado.agora(sistema);
+        let Some(atual) = &estado.lista else { bail!("este aparelho não está em nenhuma família") };
+        if let Some(porque) = atual.porque_nao(&chave.publica(), &acao, &estado.cumpridos(agora)) {
+            bail!("{porque}");
+        }
+        let mut lista = atual.clone();
+        lista.assinar(chave, acao, sistema)?;
+        let mut novo = Estado { lista: Some(lista), ..estado.clone() };
+        novo.ver_pedidos(agora);
+        self.trocar(&mut estado, novo)
+    }
+
+    /// Os pedidos de retirada que já valem neste aparelho.
+    pub fn cumpridos(&self) -> Cumpridos {
+        let mut estado = self.estado.lock().unwrap();
+        let agora = estado.agora(relogio());
+        estado.cumpridos(agora)
+    }
+
+    /// Quanto falta para o pedido `id` valer neste aparelho (zero se já vale).
+    pub fn falta(&self, id: &IdDeAto) -> Option<Duration> {
+        let mut estado = self.estado.lock().unwrap();
+        let agora = estado.agora(relogio());
+        let visto = *estado.pedidos_vistos.get(id)?;
+        let fim = visto.saturating_add(ESPERA_DA_RETIRADA.as_secs());
+        Some(Duration::from_secs(fim.saturating_sub(agora)))
     }
 
     /// Se `chave` é a raiz da família que este aparelho segue.
@@ -340,6 +416,7 @@ mod tests {
     };
 
     struct Montagem {
+        raiz: ChaveDeFamilia,
         admin: ChaveDeFamilia,
         lista: Lista,
         tablet: PublicIdentity,
@@ -355,10 +432,12 @@ mod tests {
         lista
             .assinar(&admin, Acao::Inscrever { impressao: tablet.fingerprint(), nome: "Tablet".into() }, 0)
             .unwrap();
-        Montagem { admin, lista, tablet }
+        Montagem { raiz, admin, lista, tablet }
     }
 
-    const T0: u64 = 1_800_000_000;
+    /// Bem no futuro: o relógio real nunca o apanha, e os testes com tempo
+    /// injetado não dependem do dia em que correm.
+    const T0: u64 = 4_000_000_000;
 
     #[test]
     fn criar_grava_a_administracao_e_a_lista_e_so_uma_vez() {
@@ -378,7 +457,7 @@ mod tests {
         assert!(!reaberta.e_a_raiz(&ChaveDeFamilia::gerar().publica()));
         // A chave de administração é a nomeada pela raiz, e só abre para ela.
         let admin = carregar_administracao(&d.join("administracao"), &raiz).unwrap();
-        assert!(reaberta.lista().unwrap().administradores().contains_key(&admin.publica()));
+        assert!(reaberta.lista().unwrap().administradores(&Cumpridos::new()).contains_key(&admin.publica()));
         assert!(carregar_administracao(&d.join("administracao"), &[0; 32]).is_none());
         // A raiz não ficou em claro em lado nenhum.
         for ficheiro in std::fs::read_dir(&d).unwrap() {
@@ -418,6 +497,60 @@ mod tests {
         assert!(reaberta.renovar_em(&m.tablet, T0 + 10 * DIA).is_err());
         assert_eq!(std::fs::read(&caminho).unwrap(), antes);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_espera_da_retirada_conta_se_neste_aparelho_e_sobrevive_a_reabrir() {
+        let d = std::env::temp_dir().join(format!("pombo-retirada-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let m = montagem();
+        let raiz = m.raiz;
+        let outro = ChaveDeFamilia::gerar();
+        let f = Familia::carregar(d.join("familia.json"));
+        f.seguir_em(m.lista, T0).unwrap();
+        f.assinar_em(&raiz, Acao::Nomear { admin: outro.publica(), nome: "O".into() }, T0).unwrap();
+        let pedir = Acao::PedirRetirada { admin: m.admin.publica(), nome: "A".into(), mantem: vec![] };
+        f.assinar_em(&outro, pedir.clone(), T0).unwrap();
+        // Repetir o pedido não faz nada, e recusa-se.
+        assert!(f.assinar_em(&outro, pedir, T0).is_err());
+        let administra = |f: &Familia, t: u64| {
+            let mut e = f.estado.lock().unwrap();
+            let agora = e.agora(t);
+            e.lista.as_ref().unwrap().administradores(&e.cumpridos(agora)).contains_key(&m.admin.publica())
+        };
+        let espera = ESPERA_DA_RETIRADA.as_secs();
+        assert!(administra(&f, T0 + espera - 1));
+        // Reaberto, a contagem continua do mesmo sítio.
+        let f = Familia::carregar(d.join("familia.json"));
+        assert!(administra(&f, T0 + espera - 1));
+        assert!(!administra(&f, T0 + espera));
+        // Saiu, e o pedido tinha `mantem` vazio: o tablet que ele inscreveu
+        // deixa de ser membro.
+        assert_eq!(f.pertenca_em(&m.tablet, T0 + espera), Pertenca::Fora);
+        // O visado cancela depois de valer: volta, e o tablet com ele.
+        let pedido = f.lista().unwrap().pedidos()[0].id;
+        f.assinar_em(&m.admin, Acao::CancelarRetirada { pedido }, T0 + espera).unwrap();
+        assert!(administra(&f, T0 + espera + 1));
+        assert!(matches!(f.pertenca_em(&m.tablet, T0 + espera + 1), Pertenca::Membro { .. }));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn um_pedido_que_chega_por_juntar_conta_desde_que_chegou() {
+        let m = montagem();
+        let outro = ChaveDeFamilia::gerar();
+        let mut lista = m.lista.clone();
+        lista.assinar(&m.raiz, Acao::Nomear { admin: outro.publica(), nome: "O".into() }, 0).unwrap();
+        let f = Familia::nenhuma();
+        f.seguir_em(lista.clone(), T0).unwrap();
+        // O pedido foi assinado «há muito tempo», mas só chega agora.
+        lista
+            .assinar(&outro, Acao::PedirRetirada { admin: m.admin.publica(), nome: "A".into(), mantem: vec![] }, 0)
+            .unwrap();
+        f.estado.lock().unwrap().agora(T0 + 100 * DIA);
+        f.juntar(&lista).unwrap();
+        let id = lista.pedidos()[0].id;
+        assert!(f.falta(&id).unwrap() > ESPERA_DA_RETIRADA - Duration::from_secs(60));
     }
 
     #[test]
@@ -521,7 +654,7 @@ mod tests {
         assert!(std::fs::metadata(&caminho).unwrap().len() > 1 << 20);
         let f = Familia::carregar(caminho.clone());
         assert!(f.problema().is_none());
-        assert_eq!(f.lista().unwrap().revogados().len(), 2500);
+        assert_eq!(f.lista().unwrap().revogados(&Cumpridos::new()).len(), 2500);
 
         // Ilegível: sem família, com o problema à vista, e nada por cima.
         std::fs::write(&caminho, b"lixo").unwrap();

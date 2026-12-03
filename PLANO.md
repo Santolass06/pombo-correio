@@ -1731,6 +1731,96 @@ grupos pedidos, erra de propósito) e corre no `testar.sh`. Verificado nesta
 máquina, também num pseudo-terminal: palavra-passe escondida, eco de volta no
 fim e depois de Ctrl+C. Não testado em Windows nem em macOS.
 
+#### Administradores (desenho, 2026-12-03, ramo `administradores`)
+
+Decidido com o dono (2026-12-03): as 48 h contam-se em cada aparelho; o
+cancelamento do visado vale sempre; um administrador retirado deixa a valer só
+os atos dele que quem o retirou conhecia.
+
+*Ações novas* (assinadas, na mesma lista; uma versão anterior guarda-as como
+desconhecidas e passa-as adiante):
+- `retirar { admin, nome, mantem }`, pela raiz: vale na hora e para sempre (a
+  mesma chave não volta; nomeia-se outra).
+- `pedir_retirada { admin, nome, mantem }`, por um administrador: vale quando
+  **este aparelho** o viu há 48 h e não há cancelamento.
+- `cancelar_retirada { pedido }`, pelo visado ou pela raiz: anula o pedido,
+  **em qualquer altura** — também depois das 48 h, e então o administrador
+  volta. É a única regra que dá o mesmo resultado em todos os aparelhos sem um
+  relógio comum. Para tirar alguém contra a vontade, ou um aparelho roubado,
+  usa-se a raiz.
+
+`mantem` é a lista dos atos do visado que continuam a valer: os que quem
+retira tinha quando assinou. Os outros, incluindo os que ele assine depois com
+uma ordem antiga, ficam na lista (a junção é união) mas não contam: um ladrão
+com a chave de um administrador retirado não inscreve nem revoga nada.
+
+*Quem é administrador* (deriva da lista e dos pedidos cumpridos neste
+aparelho): os nomeados pela raiz, menos os retirados pela raiz; depois, os
+pedidos cumpridos e não cancelados aplicam-se por ordem (`ordem`, identidade):
+salta-se um pedido cujo autor já não é administrador e **um que deixasse a
+família sem administradores** (o último nunca sai, nem pela raiz). No fim,
+contam os três primeiros por ordem de nomeação. Validar um ato continua a
+pedir só que o autor tenha sido nomeado: a lista junta-se sem depender do
+relógio; o estado é que muda.
+
+*Onde se conta o tempo.* No `familia.json`, `pedidos_vistos` guarda, para cada
+pedido, o instante (do relógio que não recua) em que este aparelho o viu pela
+primeira vez. Um ficheiro de uma versão anterior, sem isso, conta os pedidos a
+partir de agora (o lado seguro).
+
+*Ao assinar* recusa-se o que não faria nada: nomear um quarto administrador,
+retirar o último, pedir a retirada de quem não é administrador, cancelar um
+pedido que não é contra quem cancela.
+
+*Terminal:* `pombo familia nomear` (com a raiz: nomeia este aparelho; é a
+recuperação de um aparelho de administração perdido), `pombo familia retirar
+NOME` (pedido, como administrador) ou `--raiz` (na hora), `pombo familia
+cancelar` (os pedidos contra este aparelho; com `--raiz NOME`, contra outro), e
+o `estado` mostra os pedidos e quanto falta.
+
+*O que cada lado observa:*
+- quem pede vê «pedido; vale daqui a 48 h se ninguém cancelar»;
+- o visado, ao ver a lista com o pedido, vê-o no `estado` (o aviso na app é do
+  painel) e pode cancelar;
+- os outros aparelhos contam as suas 48 h desde que o veem; até lá o visado
+  continua a administrar;
+- retirado, os atos dele fora de `mantem` deixam de contar em cada aparelho
+  que já cumpriu a espera.
+
+*Falhas:*
+- dois administradores pedem a retirada um do outro: aplicam-se por ordem e o
+  segundo salta-se (não pode deixar a família sem administradores);
+- um aparelho cumpre a espera antes de outro: durante essa diferença discordam;
+  quando ambos cumprem, concordam;
+- o cancelamento chega depois de o pedido valer: o administrador volta, e os
+  atos dele contam outra vez;
+- a gravação falha ao assinar: nada muda (grava-se primeiro).
+
+*Pré-mortem:* se a ligação morrer a meio de uma troca, cada aparelho fica com
+a sua lista ou com a junção inteira; um pedido visto só por um lado começa a
+contar no outro quando lá chegar.
+
+*Fica de fora:* fazer chegar a lista aos outros aparelhos (ramo da inscrição);
+o aviso no ecrã (painel).
+
+**Como ficou (2026-12-03, ramo `administradores`).** `core`: ações `retirar`,
+`pedir_retirada`, `cancelar_retirada`; `Lista::{administradores, membros,
+revogados, pertenca, dias_de_validade}` recebem os pedidos cumpridos
+(`Cumpridos`); `pedidos`, `atos_de`, `porque_nao` (o que assinar não faria);
+`MAXIMO_DE_ADMINISTRADORES`. `rede`: `pedidos_vistos` no `familia.json`,
+`ESPERA_DA_RETIRADA`, `Familia::{assinar, cumpridos, falta}`,
+`gravar_administracao`. Terminal: `pombo familia {nomear, retirar, cancelar}` e
+o `estado` com os pedidos. Testes: a raiz retira na hora e o que o retirado
+assina depois (mesmo com ordem antiga) não conta; a chave retirada não volta;
+o pedido só vale cumprido, e o cancelamento do visado vale mesmo depois, com
+os atos dele de volta; pedidos cruzados não deixam ninguém sem
+administradores, nem a raiz retira o último; um quarto nomeado não
+administra; a espera conta-se neste aparelho, sobrevive a reabrir e, para um
+pedido que chega tarde, começa quando chega; as ações novas juntam-se nas
+duas ordens. `scripts/familia.sh` faz o percurso com dois aparelhos na mesma
+máquina, passando a lista por cópia. Verificado em loopback e só nesta
+máquina; a lista não viaja ainda entre aparelhos.
+
 #### Entrar na família
 
 No S7, em pessoa ou por telefone: o aparelho novo mostra um QR ou o número; o
@@ -2071,7 +2161,8 @@ relatório, fora do repositório.
 - [x] Raiz em papel: gerar, confirmar, apagar, recuperar; ficheiro cifrado com
       palavra-passe (gerar, exportar, importar). Só no terminal; os ecrãs são
       do painel.
-- [ ] Administradores: nomear, retirar com espera, cancelar, último protegido.
+- [x] Administradores: nomear, retirar com espera, cancelar, último protegido.
+      Só no terminal; a lista ainda não viaja (ramo da inscrição).
 - [ ] Painel de administração na app (não no relay: um relay comprometido não
       pode inscrever ninguém) e registo de ações.
 - [ ] Inscrição por QR ou número; troca de listas em cada contacto.

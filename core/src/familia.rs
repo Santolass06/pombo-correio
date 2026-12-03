@@ -23,6 +23,13 @@ use crate::{Error, Result};
 pub type Chave = [u8; 32];
 /// Impressão digital completa de um aparelho ([`crate::identity::PublicIdentity::fingerprint`]).
 pub type Impressao = [u8; 32];
+/// Identidade de um ato: o BLAKE3 do autor e do corpo.
+pub type IdDeAto = [u8; 32];
+/// Os pedidos de retirada que este aparelho já viu há tempo suficiente (48 h).
+/// Conta-os a `rede`, com o relógio do aparelho; aqui não há relógio.
+pub type Cumpridos = BTreeSet<IdDeAto>;
+/// Máximo de administradores ao mesmo tempo.
+pub const MAXIMO_DE_ADMINISTRADORES: usize = 3;
 
 /// Separação de domínio: uma assinatura de um ato não serve para mais nada.
 const DOMINIO: &[u8] = b"pombo-familia-v1\0";
@@ -46,13 +53,37 @@ fn cortar(nome: &mut String) {
 impl Acao {
     fn cortar_nome(&mut self) {
         match self {
-            Acao::Nomear { nome, .. } | Acao::Inscrever { nome, .. } | Acao::Revogar { nome, .. } => cortar(nome),
-            Acao::Validade { .. } | Acao::Desconhecida => {}
+            Acao::Nomear { nome, .. }
+            | Acao::Inscrever { nome, .. }
+            | Acao::Revogar { nome, .. }
+            | Acao::Retirar { nome, .. }
+            | Acao::PedirRetirada { nome, .. } => cortar(nome),
+            Acao::Validade { .. } | Acao::CancelarRetirada { .. } | Acao::Desconhecida => {}
         }
     }
 }
 
 /// Bytes em hexadecimal no JSON, que se leem e comparam à vista.
+/// Listas de identidades em hexadecimal.
+mod hexas {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error, ser::SerializeSeq};
+
+    pub fn serialize<S: Serializer>(v: &[[u8; 32]], s: S) -> Result<S::Ok, S::Error> {
+        let mut seq = s.serialize_seq(Some(v.len()))?;
+        for b in v {
+            seq.serialize_element(&hex::encode(b))?;
+        }
+        seq.end()
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<[u8; 32]>, D::Error> {
+        Vec::<String>::deserialize(d)?
+            .iter()
+            .map(|t| hex::decode(t).map_err(D::Error::custom)?.try_into().map_err(|_| D::Error::custom("tamanho errado")))
+            .collect()
+    }
+}
+
 pub(crate) mod hexa {
     use serde::{Deserialize, Deserializer, Serializer, de::Error};
 
@@ -124,6 +155,29 @@ pub enum Acao {
     /// Um administrador escolhe a validade: um dos [`VALIDADES`] ou, com
     /// `None`, nunca expira.
     Validade { dias: Option<u32> },
+    /// A raiz retira um administrador: na hora e para sempre. Dos atos dele só
+    /// continuam a contar os de `mantem`.
+    Retirar {
+        #[serde(with = "hexa")]
+        admin: Chave,
+        nome: String,
+        #[serde(with = "hexas")]
+        mantem: Vec<IdDeAto>,
+    },
+    /// Um administrador pede a retirada de outro: vale quando o aparelho o viu
+    /// há 48 h e ninguém o cancelou.
+    PedirRetirada {
+        #[serde(with = "hexa")]
+        admin: Chave,
+        nome: String,
+        #[serde(with = "hexas")]
+        mantem: Vec<IdDeAto>,
+    },
+    /// O visado (ou a raiz) anula um pedido de retirada, em qualquer altura.
+    CancelarRetirada {
+        #[serde(with = "hexa")]
+        pedido: IdDeAto,
+    },
     /// Uma ação de uma versão mais nova. Guarda-se e passa adiante, mas não
     /// muda nada aqui.
     #[serde(other)]
@@ -151,7 +205,7 @@ pub struct Ato {
 }
 
 impl Ato {
-    fn id(&self) -> [u8; 32] {
+    pub fn id(&self) -> IdDeAto {
         let mut h = blake3::Hasher::new();
         h.update(b"pombo-ato-v1");
         h.update(&self.autor);
@@ -204,15 +258,36 @@ pub struct Lista {
     atos: BTreeMap<[u8; 32], (Ato, Entrada)>,
 }
 
-/// Se o autor de `e` pode fazer aquela ação, nesta família com estes
-/// administradores.
-fn pode(raiz: &Chave, admins: &BTreeSet<Chave>, e: &Entrada) -> bool {
+/// Se o autor de `e` pode assinar aquela ação, nesta família com estes
+/// nomeados. Não olha a retiradas: essas mudam o estado, não a validade do
+/// ato, para a lista se juntar sem depender do relógio de ninguém.
+fn pode(raiz: &Chave, nomeados: &BTreeSet<Chave>, e: &Entrada) -> bool {
     match &e.acao {
-        Acao::Nomear { .. } => e.autor == *raiz,
-        Acao::Inscrever { .. } | Acao::Revogar { .. } => admins.contains(&e.autor),
-        Acao::Validade { dias } => admins.contains(&e.autor) && dias.is_none_or(|d| VALIDADES.contains(&d)),
-        Acao::Desconhecida => e.autor == *raiz || admins.contains(&e.autor),
+        Acao::Nomear { .. } | Acao::Retirar { .. } => e.autor == *raiz,
+        Acao::Inscrever { .. } | Acao::Revogar { .. } | Acao::PedirRetirada { .. } => nomeados.contains(&e.autor),
+        Acao::Validade { dias } => nomeados.contains(&e.autor) && dias.is_none_or(|d| VALIDADES.contains(&d)),
+        Acao::CancelarRetirada { .. } | Acao::Desconhecida => e.autor == *raiz || nomeados.contains(&e.autor),
     }
+}
+
+/// Um pedido de retirada, para mostrar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pedido {
+    pub id: IdDeAto,
+    /// Quem pediu.
+    pub autor: Chave,
+    /// Quem sai, e o nome com que foi pedido.
+    pub admin: Chave,
+    pub nome: String,
+    pub cancelado: bool,
+}
+
+/// Quem administra agora, e o que ficou dos retirados.
+struct Vista {
+    /// Os administradores em funções, por ordem de nomeação (no máximo três).
+    administradores: Vec<(Chave, String)>,
+    /// Os retirados, com os atos deles que continuam a contar.
+    retirados: BTreeMap<Chave, BTreeSet<IdDeAto>>,
 }
 
 fn erro(motivo: impl Into<String>) -> Error {
@@ -314,34 +389,115 @@ impl Lista {
         // Só o ato novo se confere: os outros já foram conferidos ao entrar, e
         // voltar a verificá-los todos a cada assinatura crescia com o quadrado.
         let entrada = abrir(&self.raiz, &ato)?;
-        let admins: BTreeSet<Chave> = self.administradores().into_keys().collect();
-        if !pode(&self.raiz, &admins, &entrada) {
+        if !pode(&self.raiz, &self.nomeados(), &entrada) {
             return Err(erro("ato de quem não o podia fazer"));
         }
         self.atos.insert(ato.id(), (ato.clone(), entrada));
         Ok(ato)
     }
 
-    /// Os atos por ordem: o registo de ações.
-    pub fn registo(&self) -> Vec<&Entrada> {
-        let mut todos: Vec<(&[u8; 32], &Entrada)> = self.atos.iter().map(|(id, (_, e))| (id, e)).collect();
+    /// Os atos por ordem, com a identidade.
+    fn por_ordem(&self) -> Vec<(&IdDeAto, &Entrada)> {
+        let mut todos: Vec<(&IdDeAto, &Entrada)> = self.atos.iter().map(|(id, (_, e))| (id, e)).collect();
         todos.sort_by_key(|(id, e)| (e.ordem, **id));
-        todos.into_iter().map(|(_, e)| e).collect()
+        todos
     }
 
-    pub fn administradores(&self) -> BTreeMap<Chave, String> {
-        self.registo()
-            .into_iter()
-            .filter_map(|e| match &e.acao {
-                Acao::Nomear { admin, nome } => Some((*admin, nome.clone())),
+    /// Os atos por ordem: o registo de ações.
+    pub fn registo(&self) -> Vec<&Entrada> {
+        self.por_ordem().into_iter().map(|(_, e)| e).collect()
+    }
+
+    /// Todos os que a raiz alguma vez nomeou: quem pode assinar atos.
+    fn nomeados(&self) -> BTreeSet<Chave> {
+        self.atos
+            .values()
+            .filter_map(|(_, e)| match e.acao {
+                Acao::Nomear { admin, .. } if e.autor == self.raiz => Some(admin),
                 _ => None,
             })
             .collect()
     }
 
-    pub fn revogados(&self) -> BTreeSet<Impressao> {
+    /// Os pedidos cancelados: pelo visado ou pela raiz.
+    fn cancelados(&self) -> BTreeSet<IdDeAto> {
         self.atos
             .values()
+            .filter_map(|(_, e)| match e.acao {
+                Acao::CancelarRetirada { pedido } => {
+                    let visado = match self.atos.get(&pedido) {
+                        Some((_, Entrada { acao: Acao::PedirRetirada { admin, .. }, .. })) => *admin,
+                        _ => return None,
+                    };
+                    (e.autor == self.raiz || e.autor == visado).then_some(pedido)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Quem administra, com estes pedidos cumpridos. Uma passagem pelos atos
+    /// por ordem: a raiz nomeia e retira (para sempre); um pedido cumprido e
+    /// não cancelado retira, se quem o fez ainda administrar. Nunca se fica sem
+    /// administradores: o que deixasse a lista vazia salta-se.
+    fn vista(&self, cumpridos: &Cumpridos) -> Vista {
+        let cancelados = self.cancelados();
+        let mut ativos: Vec<(Chave, String)> = Vec::new();
+        let mut retirados: BTreeMap<Chave, BTreeSet<IdDeAto>> = BTreeMap::new();
+        let mut para_sempre: BTreeSet<Chave> = BTreeSet::new();
+        for (id, e) in self.por_ordem() {
+            let ativo = |ativos: &[(Chave, String)], k: &Chave| ativos.iter().any(|(a, _)| a == k);
+            match &e.acao {
+                Acao::Nomear { admin, nome } if e.autor == self.raiz => {
+                    if !para_sempre.contains(admin) && !ativo(&ativos, admin) {
+                        ativos.push((*admin, nome.clone()));
+                    }
+                }
+                Acao::Retirar { admin, mantem, .. } if e.autor == self.raiz => {
+                    if ativo(&ativos, admin) && ativos.len() == 1 {
+                        continue;
+                    }
+                    ativos.retain(|(a, _)| a != admin);
+                    para_sempre.insert(*admin);
+                    retirados.entry(*admin).or_default().extend(mantem.iter().copied());
+                }
+                Acao::PedirRetirada { admin, mantem, .. }
+                    if cumpridos.contains(id)
+                        && !cancelados.contains(id)
+                        && ativo(&ativos, &e.autor)
+                        && ativo(&ativos, admin)
+                        && ativos.len() > 1 =>
+                {
+                    ativos.retain(|(a, _)| a != admin);
+                    retirados.entry(*admin).or_default().extend(mantem.iter().copied());
+                }
+                _ => {}
+            }
+        }
+        ativos.truncate(MAXIMO_DE_ADMINISTRADORES);
+        // Um retirado que voltou (pedido cancelado depois) volta a contar todo.
+        retirados.retain(|k, _| !ativos.iter().any(|(a, _)| a == k));
+        Vista { administradores: ativos, retirados }
+    }
+
+    /// Os atos que contam para o estado: da raiz, de administradores em
+    /// funções e, dos retirados, só os de `mantem`.
+    fn contam<'a>(&'a self, vista: &'a Vista) -> impl Iterator<Item = (&'a IdDeAto, &'a Entrada)> + 'a {
+        self.por_ordem().into_iter().filter(move |(id, e)| {
+            e.autor == self.raiz
+                || vista.administradores.iter().any(|(a, _)| *a == e.autor)
+                || vista.retirados.get(&e.autor).is_some_and(|m| m.contains(*id))
+        })
+    }
+
+    /// Os administradores em funções, com o nome com que foram nomeados.
+    pub fn administradores(&self, cumpridos: &Cumpridos) -> BTreeMap<Chave, String> {
+        self.vista(cumpridos).administradores.into_iter().collect()
+    }
+
+    pub fn revogados(&self, cumpridos: &Cumpridos) -> BTreeSet<Impressao> {
+        let vista = self.vista(cumpridos);
+        self.contam(&vista)
             .filter_map(|(_, e)| match e.acao {
                 Acao::Revogar { impressao, .. } => Some(impressao),
                 _ => None,
@@ -351,11 +507,11 @@ impl Lista {
 
     /// Inscritos e não revogados: a revogação ganha à inscrição do mesmo
     /// aparelho, venha antes ou depois.
-    pub fn membros(&self) -> BTreeMap<Impressao, String> {
-        let revogados = self.revogados();
-        self.registo()
-            .into_iter()
-            .filter_map(|e| match &e.acao {
+    pub fn membros(&self, cumpridos: &Cumpridos) -> BTreeMap<Impressao, String> {
+        let revogados = self.revogados(cumpridos);
+        let vista = self.vista(cumpridos);
+        self.contam(&vista)
+            .filter_map(|(_, e)| match &e.acao {
                 Acao::Inscrever { impressao, nome } if !revogados.contains(impressao) => {
                     Some((*impressao, nome.clone()))
                 }
@@ -364,11 +520,11 @@ impl Lista {
             .collect()
     }
 
-    pub fn pertenca(&self, impressao: &Impressao) -> Pertenca {
-        if self.revogados().contains(impressao) {
+    pub fn pertenca(&self, impressao: &Impressao, cumpridos: &Cumpridos) -> Pertenca {
+        if self.revogados(cumpridos).contains(impressao) {
             return Pertenca::Revogado;
         }
-        match self.membros().remove(impressao) {
+        match self.membros(cumpridos).remove(impressao) {
             Some(nome) => Pertenca::Membro { nome },
             None => Pertenca::Fora,
         }
@@ -376,21 +532,97 @@ impl Lista {
 
     /// A validade escolhida, em dias; `None` é nunca. Vale o ato de validade
     /// mais recente pela ordem — os dois lados de uma junção escolhem o mesmo.
-    pub fn dias_de_validade(&self) -> Option<u32> {
-        self.registo()
-            .into_iter()
-            .rev()
-            .find_map(|e| match e.acao {
+    pub fn dias_de_validade(&self, cumpridos: &Cumpridos) -> Option<u32> {
+        let vista = self.vista(cumpridos);
+        let validades: Vec<Option<u32>> = self
+            .contam(&vista)
+            .filter_map(|(_, e)| match e.acao {
                 Acao::Validade { dias } => Some(dias),
                 _ => None,
             })
-            .unwrap_or(Some(VALIDADE_POR_OMISSAO))
+            .collect();
+        validades.last().copied().unwrap_or(Some(VALIDADE_POR_OMISSAO))
+    }
+
+    /// Os pedidos de retirada, por ordem.
+    pub fn pedidos(&self) -> Vec<Pedido> {
+        let cancelados = self.cancelados();
+        self.por_ordem()
+            .into_iter()
+            .filter_map(|(id, e)| match &e.acao {
+                Acao::PedirRetirada { admin, nome, .. } => Some(Pedido {
+                    id: *id,
+                    autor: e.autor,
+                    admin: *admin,
+                    nome: nome.clone(),
+                    cancelado: cancelados.contains(id),
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Os atos de `autor` que existem agora: o `mantem` de uma retirada.
+    pub fn atos_de(&self, autor: &Chave) -> Vec<IdDeAto> {
+        self.atos.iter().filter(|(_, (_, e))| e.autor == *autor).map(|(id, _)| *id).collect()
+    }
+
+    /// Porque é que `autor` assinar `acao` agora não faria nada, se for o caso.
+    /// Quem assina pergunta antes: um ato inútil ficava na lista para sempre.
+    pub fn porque_nao(&self, autor: &Chave, acao: &Acao, cumpridos: &Cumpridos) -> Option<&'static str> {
+        let vista = self.vista(cumpridos);
+        let ativo = |k: &Chave| vista.administradores.iter().any(|(a, _)| a == k);
+        let raiz = *autor == self.raiz;
+        // O visado cancela mesmo já retirado: é o que o traz de volta.
+        if !raiz && !ativo(autor) && !matches!(acao, Acao::CancelarRetirada { .. }) {
+            return Some("quem assina não é administrador desta família");
+        }
+        let ultimo = vista.administradores.len() == 1;
+        match acao {
+            Acao::Nomear { admin, .. } => {
+                if ativo(admin) {
+                    Some("já é administrador")
+                } else if self.atos.values().any(|(_, e)| e.autor == self.raiz && matches!(&e.acao, Acao::Retirar { admin: a, .. } if a == admin)) {
+                    Some("essa chave foi retirada para sempre; usa outra")
+                } else if vista.administradores.len() >= MAXIMO_DE_ADMINISTRADORES {
+                    Some("já há três administradores")
+                } else {
+                    None
+                }
+            }
+            Acao::Retirar { admin, .. } | Acao::PedirRetirada { admin, .. } => {
+                if !ativo(admin) {
+                    Some("não é administrador")
+                } else if ultimo {
+                    Some("é o último administrador: nomeia outro primeiro")
+                } else if matches!(acao, Acao::PedirRetirada { .. })
+                    && self.pedidos().iter().any(|p| p.admin == *admin && !p.cancelado && !cumpridos.contains(&p.id))
+                {
+                    Some("já há um pedido para retirar esse administrador")
+                } else {
+                    None
+                }
+            }
+            Acao::CancelarRetirada { pedido } => match self.pedidos().into_iter().find(|p| p.id == *pedido) {
+                None => Some("não há esse pedido"),
+                Some(p) if p.cancelado => Some("esse pedido já foi cancelado"),
+                Some(p) if !raiz && p.admin != *autor => Some("só o visado ou a raiz cancelam um pedido"),
+                Some(_) => None,
+            },
+            Acao::Inscrever { .. } | Acao::Revogar { .. } | Acao::Validade { .. } if raiz => {
+                Some("a raiz só nomeia e retira administradores")
+            }
+            _ => None,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sem pedidos de retirada cumpridos.
+    static NADA: Cumpridos = BTreeSet::new();
 
     struct Familia {
         raiz: ChaveDeFamilia,
@@ -438,10 +670,10 @@ mod tests {
         assert_eq!(juntas(&ab, &ab), ab);
         assert_eq!(juntas(&ab, &a), ab);
         // Nenhuma alteração se perdeu.
-        assert_eq!(ab.membros().len(), 2);
+        assert_eq!(ab.membros(&NADA).len(), 2);
         // As duas validades têm a mesma ordem: os dois lados escolhem a mesma.
-        assert_eq!(ab.dias_de_validade(), ba.dias_de_validade());
-        assert!(matches!(ab.dias_de_validade(), Some(30 | 365)));
+        assert_eq!(ab.dias_de_validade(&NADA), ba.dias_de_validade(&NADA));
+        assert!(matches!(ab.dias_de_validade(&NADA), Some(30 | 365)));
     }
 
     #[test]
@@ -453,9 +685,9 @@ mod tests {
         b.assinar(&f.rui, inscrever(1), 20).unwrap();
         b.assinar(&f.rui, inscrever(1), 21).unwrap();
         let j = juntas(&b, &a);
-        assert_eq!(j.pertenca(&[1; 32]), Pertenca::Revogado);
-        assert!(j.membros().is_empty());
-        assert_eq!(j.pertenca(&[9; 32]), Pertenca::Fora);
+        assert_eq!(j.pertenca(&[1; 32], &NADA), Pertenca::Revogado);
+        assert!(j.membros(&NADA).is_empty());
+        assert_eq!(j.pertenca(&[9; 32], &NADA), Pertenca::Fora);
     }
 
     #[test]
@@ -470,8 +702,8 @@ mod tests {
         assert!(l.assinar(&f.ana, Acao::Validade { dias: Some(1000) }, 1).is_err());
         assert_eq!(l, f.lista, "uma recusa mudou a lista");
         l.assinar(&f.ana, Acao::Validade { dias: None }, 1).unwrap();
-        assert_eq!(l.dias_de_validade(), None);
-        assert_eq!(f.lista.dias_de_validade(), Some(VALIDADE_POR_OMISSAO));
+        assert_eq!(l.dias_de_validade(&NADA), None);
+        assert_eq!(f.lista.dias_de_validade(&NADA), Some(VALIDADE_POR_OMISSAO));
     }
 
     #[test]
@@ -489,8 +721,8 @@ mod tests {
 
         // Ao ler do disco fica o que vale: o outro inscrito e os nomeados.
         let lida = Lista::importar(t, Rigor::OQueValer).unwrap();
-        assert_eq!(lida.membros().keys().collect::<Vec<_>>(), [&[2u8; 32]]);
-        assert_eq!(lida.administradores().len(), 2);
+        assert_eq!(lida.membros(&NADA).keys().collect::<Vec<_>>(), [&[2u8; 32]]);
+        assert_eq!(lida.administradores(&NADA).len(), 2);
     }
 
     #[test]
@@ -523,15 +755,15 @@ mod tests {
         // Ao assinar: o nome entra cortado, e revogar um rótulo longo funciona.
         let longo = "é".repeat(MAIOR_NOME + 30);
         l.assinar(&f.ana, Acao::Inscrever { impressao: [1; 32], nome: longo.clone() }, 1).unwrap();
-        assert_eq!(l.membros()[&[1; 32]].chars().count(), MAIOR_NOME);
+        assert_eq!(l.membros(&NADA)[&[1; 32]].chars().count(), MAIOR_NOME);
         l.assinar(&f.ana, Acao::Revogar { impressao: [1; 32], nome: longo.clone() }, 2).unwrap();
-        assert_eq!(l.pertenca(&[1; 32]), Pertenca::Revogado);
+        assert_eq!(l.pertenca(&[1; 32], &NADA), Pertenca::Revogado);
 
         // Ao ler: uma revogação antiga com nome longo continua a revogar.
         let mut t = f.lista.exportar();
         t.atos.push(ato_a_mao(&f.ana, f.raiz.publica(), 5, inscrever(2)));
         t.atos.push(ato_a_mao(&f.ana, f.raiz.publica(), 6, Acao::Revogar { impressao: [2; 32], nome: longo.clone() }));
-        assert_eq!(Lista::importar(t, Rigor::Tudo).unwrap().pertenca(&[2; 32]), Pertenca::Revogado);
+        assert_eq!(Lista::importar(t, Rigor::Tudo).unwrap().pertenca(&[2; 32], &NADA), Pertenca::Revogado);
 
         // Um administrador nomeado com nome longo vale, e a lista volta a
         // importar-se inteira: não ficam atos órfãos.
@@ -540,7 +772,7 @@ mod tests {
         t.atos.push(ato_a_mao(&f.raiz, f.raiz.publica(), 7, Acao::Nomear { admin: beto.publica(), nome: longo }));
         t.atos.push(ato_a_mao(&beto, f.raiz.publica(), 8, inscrever(3)));
         let lida = Lista::importar(t, Rigor::OQueValer).unwrap();
-        assert!(matches!(lida.pertenca(&[3; 32]), Pertenca::Membro { .. }));
+        assert!(matches!(lida.pertenca(&[3; 32], &NADA), Pertenca::Membro { .. }));
         assert_eq!(Lista::importar(lida.exportar(), Rigor::Tudo).unwrap(), lida);
     }
 
@@ -570,7 +802,138 @@ mod tests {
         let mut t = l.exportar();
         t.atos.push(Ato { corpo, autor: neutro, assinatura });
         assert!(Lista::importar(t.clone(), Rigor::Tudo).is_err());
-        assert_eq!(Lista::importar(t, Rigor::OQueValer).unwrap().pertenca(&[1; 32]), Pertenca::Fora);
+        assert_eq!(Lista::importar(t, Rigor::OQueValer).unwrap().pertenca(&[1; 32], &NADA), Pertenca::Fora);
+    }
+
+    fn cumpridos(ids: &[IdDeAto]) -> Cumpridos {
+        ids.iter().copied().collect()
+    }
+
+    fn admins(l: &Lista, c: &Cumpridos) -> Vec<Chave> {
+        l.administradores(c).into_keys().collect()
+    }
+
+    #[test]
+    fn a_raiz_retira_na_hora_e_o_que_ele_assinar_depois_nao_conta() {
+        let f = familia();
+        let mut l = f.lista.clone();
+        l.assinar(&f.rui, inscrever(1), 1).unwrap();
+        let mantem = l.atos_de(&f.rui.publica());
+        l.assinar(&f.raiz, Acao::Retirar { admin: f.rui.publica(), nome: "R".into(), mantem }, 2).unwrap();
+        assert_eq!(admins(&l, &NADA), [f.ana.publica()]);
+        // O que ele inscreveu antes fica; o que assinar depois, mesmo com ordem
+        // antiga, entra na lista mas não conta.
+        let mut t = l.exportar();
+        t.atos.push(ato_a_mao(&f.rui, f.raiz.publica(), 1, inscrever(2)));
+        t.atos.push(ato_a_mao(&f.rui, f.raiz.publica(), 1, revogar(1)));
+        let l = Lista::importar(t, Rigor::Tudo).unwrap();
+        assert!(matches!(l.pertenca(&[1; 32], &NADA), Pertenca::Membro { .. }));
+        assert_eq!(l.pertenca(&[2; 32], &NADA), Pertenca::Fora);
+        // A mesma chave não volta.
+        let mut volta = l.clone();
+        volta.assinar(&f.raiz, Acao::Nomear { admin: f.rui.publica(), nome: "R".into() }, 3).unwrap();
+        assert_eq!(admins(&volta, &NADA), [f.ana.publica()]);
+        assert!(l.porque_nao(&f.raiz.publica(), &Acao::Nomear { admin: f.rui.publica(), nome: "R".into() }, &NADA).is_some());
+    }
+
+    #[test]
+    fn o_pedido_so_vale_cumprido_e_o_cancelamento_do_visado_vale_sempre() {
+        let f = familia();
+        let mut l = f.lista.clone();
+        let pedido = l
+            .assinar(&f.ana, Acao::PedirRetirada { admin: f.rui.publica(), nome: "R".into(), mantem: vec![] }, 1)
+            .unwrap()
+            .id();
+        let feito = cumpridos(&[pedido]);
+        // Antes de cumprido, o visado continua; depois, sai.
+        assert_eq!(admins(&l, &NADA).len(), 2);
+        assert_eq!(admins(&l, &feito), [f.ana.publica()]);
+        // O que ele inscreveu depois do pedido não conta quando sai.
+        l.assinar(&f.rui, inscrever(5), 2).unwrap();
+        assert!(matches!(l.pertenca(&[5; 32], &NADA), Pertenca::Membro { .. }));
+        assert_eq!(l.pertenca(&[5; 32], &feito), Pertenca::Fora);
+        // Um terceiro não cancela; o visado cancela, mesmo depois de cumprido, e
+        // volta com os atos dele.
+        let mut outro = l.clone();
+        let carlos = ChaveDeFamilia::gerar();
+        outro.assinar(&f.raiz, Acao::Nomear { admin: carlos.publica(), nome: "C".into() }, 3).unwrap();
+        outro.assinar(&carlos, Acao::CancelarRetirada { pedido }, 4).unwrap();
+        assert!(!admins(&outro, &feito).contains(&f.rui.publica()));
+        l.assinar(&f.rui, Acao::CancelarRetirada { pedido }, 5).unwrap();
+        assert_eq!(admins(&l, &feito).len(), 2);
+        assert!(matches!(l.pertenca(&[5; 32], &feito), Pertenca::Membro { .. }));
+        assert!(l.pedidos()[0].cancelado);
+    }
+
+    #[test]
+    fn o_ultimo_administrador_nunca_sai() {
+        let f = familia();
+        let mut l = f.lista.clone();
+        // Dois pedidos cruzados, os dois cumpridos: o segundo salta-se.
+        let a = l
+            .assinar(&f.ana, Acao::PedirRetirada { admin: f.rui.publica(), nome: "R".into(), mantem: vec![] }, 1)
+            .unwrap()
+            .id();
+        let b = l
+            .assinar(&f.rui, Acao::PedirRetirada { admin: f.ana.publica(), nome: "A".into(), mantem: vec![] }, 1)
+            .unwrap()
+            .id();
+        assert_eq!(admins(&l, &cumpridos(&[a, b])).len(), 1);
+        assert_eq!(admins(&l, &cumpridos(&[b])), [f.rui.publica()]);
+        // Nem a raiz retira o último (por um ato feito à mão; assinar recusa-o).
+        let so_ana = cumpridos(&[a]);
+        let retirar_ana = Acao::Retirar { admin: f.ana.publica(), nome: "A".into(), mantem: vec![] };
+        assert!(l.porque_nao(&f.raiz.publica(), &retirar_ana, &so_ana).is_some());
+        let mut t = l.exportar();
+        t.atos.push(ato_a_mao(&f.raiz, f.raiz.publica(), 99, retirar_ana));
+        let l = Lista::importar(t, Rigor::Tudo).unwrap();
+        assert_eq!(admins(&l, &so_ana), [f.ana.publica()]);
+    }
+
+    #[test]
+    fn no_maximo_tres_e_assinar_recusa_o_que_nao_faria_nada() {
+        let f = familia();
+        let mut l = f.lista.clone();
+        let carlos = ChaveDeFamilia::gerar();
+        l.assinar(&f.raiz, Acao::Nomear { admin: carlos.publica(), nome: "C".into() }, 1).unwrap();
+        let quarto = ChaveDeFamilia::gerar();
+        let nomear_quarto = Acao::Nomear { admin: quarto.publica(), nome: "Q".into() };
+        assert!(l.porque_nao(&f.raiz.publica(), &nomear_quarto, &NADA).is_some());
+        // Forçado por um ato feito à mão, o quarto não administra.
+        let mut t = l.exportar();
+        t.atos.push(ato_a_mao(&f.raiz, f.raiz.publica(), 50, nomear_quarto));
+        t.atos.push(ato_a_mao(&quarto, f.raiz.publica(), 51, inscrever(4)));
+        let l = Lista::importar(t, Rigor::Tudo).unwrap();
+        assert_eq!(admins(&l, &NADA).len(), MAXIMO_DE_ADMINISTRADORES);
+        assert_eq!(l.pertenca(&[4; 32], &NADA), Pertenca::Fora);
+
+        let ana = f.ana.publica();
+        let pedir = |k: Chave| Acao::PedirRetirada { admin: k, nome: "x".into(), mantem: vec![] };
+        assert!(l.porque_nao(&ana, &pedir(quarto.publica()), &NADA).is_some(), "quem não administra");
+        assert!(l.porque_nao(&quarto.publica(), &inscrever(9), &NADA).is_some(), "autor sem funções");
+        assert!(l.porque_nao(&f.raiz.publica(), &inscrever(9), &NADA).is_some(), "a raiz não inscreve");
+        assert!(l.porque_nao(&ana, &Acao::CancelarRetirada { pedido: [7; 32] }, &NADA).is_some());
+        assert!(l.porque_nao(&ana, &pedir(carlos.publica()), &NADA).is_none());
+        let mut l = l;
+        let pedido = l.assinar(&f.ana, pedir(carlos.publica()), 60).unwrap().id();
+        assert!(l.porque_nao(&ana, &pedir(carlos.publica()), &NADA).is_some(), "pedido repetido");
+        assert!(l.porque_nao(&ana, &Acao::CancelarRetirada { pedido }, &NADA).is_some(), "só o visado");
+        assert!(l.porque_nao(&carlos.publica(), &Acao::CancelarRetirada { pedido }, &NADA).is_none());
+    }
+
+    #[test]
+    fn as_acoes_novas_juntam_se_nas_duas_ordens_e_viajam() {
+        let f = familia();
+        let (mut a, mut b) = (f.lista.clone(), f.lista.clone());
+        a.assinar(&f.ana, inscrever(1), 1).unwrap();
+        let mantem = a.atos_de(&f.rui.publica());
+        b.assinar(&f.ana, Acao::PedirRetirada { admin: f.rui.publica(), nome: "R".into(), mantem }, 1).unwrap();
+        let (mut ab, mut ba) = (a.clone(), b.clone());
+        ab.juntar(&b).unwrap();
+        ba.juntar(&a).unwrap();
+        assert_eq!(ab, ba);
+        let json = serde_json::to_string(&ab.exportar()).unwrap();
+        assert_eq!(Lista::importar(serde_json::from_str(&json).unwrap(), Rigor::Tudo).unwrap(), ab);
     }
 
     #[test]
@@ -597,6 +960,6 @@ mod tests {
         t.atos.push(ato.clone());
         let l = Lista::importar(t, Rigor::Tudo).unwrap();
         assert!(l.exportar().atos.contains(&ato));
-        assert!(l.membros().is_empty());
+        assert!(l.membros(&NADA).is_empty());
     }
 }
