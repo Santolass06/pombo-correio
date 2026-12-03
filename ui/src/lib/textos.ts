@@ -95,6 +95,21 @@ export const textos = {
       revogarConfirma: "Revogar para sempre?",
       nomearEste: "Tornar este aparelho administrador (com a raiz)",
     },
+    convite: {
+      titulo: (nome: string) => `${nome} convidou este aparelho para a família`,
+      corpo: "Compara este número com o que esse aparelho mostra. Só aceita se for igual.",
+      aceitar: "É igual — entrar",
+      recusar: "Recusar",
+    },
+    inscrever: {
+      titulo: "Inscrever um aparelho",
+      corpo:
+        "Escolhe o aparelho. Ele tem de ter a app aberta, e recebe um convite para aceitar do lado dele.",
+      nenhum: "Nenhum aparelho à vista na rede local.",
+      comparar: (nome: string) => `Compara este número com o que ${nome} mostra nas Definições:`,
+      igual: "É igual — inscrever",
+      convidado: (nome: string) => `${nome} ficou inscrito. Falta aceitar o convite nesse aparelho.`,
+    },
     outros:
       "As mudanças valem já neste aparelho. Os outros sabem delas quando receberem a lista.",
     raiz: {

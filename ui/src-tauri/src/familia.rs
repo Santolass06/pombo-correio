@@ -3,7 +3,7 @@
 //! O código da raiz e as palavras-passe passam pela ponte (texto pequeno); os
 //! ficheiros não: os seletores abrem-se daqui, e é o Rust que lê e grava.
 
-use std::{path::PathBuf, sync::Mutex};
+use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
 
 use anyhow::{Context, Result, bail};
 use pombo_correio_core::{
@@ -12,15 +12,51 @@ use pombo_correio_core::{
     raiz,
 };
 use pombo_correio_rede::{
+    algarismos,
     familia::{Familia, Fundacao},
+    mostravel,
     painel::Painel,
+    troca::{self, Convidado, Convite},
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 use zeroize::Zeroizing;
 
-use crate::Estado;
+use crate::{Estado, Vizinho, copiar, endereco_de};
+
+/// Os convites que chegaram e esperam pela pessoa, por quem convida (um de
+/// cada: o mais recente). Partilhado com o ouvinte do servidor.
+pub(crate) type Convites = Arc<Mutex<BTreeMap<String, Convite>>>;
+
+/// Mais do que isto, de aparelhos diferentes, é abuso: os novos ignoram-se.
+const MAXIMO_DE_CONVITES: usize = 8;
+
+/// Guarda um convite que chegou. Devolve se ficou.
+pub(crate) fn guardar_convite(convites: &Convites, convite: Convite) -> bool {
+    let mut c = convites.lock().unwrap();
+    let chave = hex::encode(convite.de.fingerprint());
+    if c.len() >= MAXIMO_DE_CONVITES && !c.contains_key(&chave) {
+        return false;
+    }
+    c.insert(chave, convite);
+    true
+}
+
+/// Um convite por decidir, como a aba o mostra.
+#[derive(Serialize)]
+pub(crate) struct ConviteVisto {
+    impressao: String,
+    nome: String,
+    numero_seguranca: String,
+}
+
+/// Quem está num destino, para comparar o número antes de o inscrever.
+#[derive(Serialize)]
+pub(crate) struct Quem {
+    nome: String,
+    numero_seguranca: String,
+}
 
 /// O nome que o seletor sugere para o ficheiro da raiz.
 const NOME_DO_FICHEIRO: &str = "raiz.pombo";
@@ -33,21 +69,38 @@ pub(crate) struct EstadoDaFamilia {
     fundacao: Mutex<Option<(Fundacao, [usize; 2])>>,
     /// O ficheiro da raiz escolhido, à espera da palavra-passe.
     ficheiro: Mutex<Option<Vec<u8>>>,
+    convites: Convites,
 }
 
 impl EstadoDaFamilia {
-    pub(crate) fn novo(familia: Arc<Familia>, dados: PathBuf) -> Self {
-        Self { familia, dados, fundacao: Mutex::default(), ficheiro: Mutex::default() }
+    pub(crate) fn novo(familia: Arc<Familia>, dados: PathBuf, convites: Convites) -> Self {
+        Self { familia, dados, fundacao: Mutex::default(), ficheiro: Mutex::default(), convites }
     }
 
-    fn admin(&self) -> PathBuf {
+    pub(crate) fn admin(&self) -> PathBuf {
         self.dados.join("administracao")
     }
 
     fn vista(&self, eu: &PublicIdentity) -> Vista {
+        // Já numa família, os convites não servem: largam-se.
+        if self.familia.lista().is_some() {
+            self.convites.lock().unwrap().clear();
+        }
+        let convites = self
+            .convites
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(impressao, c)| ConviteVisto {
+                impressao: impressao.clone(),
+                nome: mostravel(&c.de.label),
+                numero_seguranca: c.de.safety_number(),
+            })
+            .collect();
         Vista {
             problema: self.familia.problema().map(str::to_string),
             painel: self.familia.painel(&self.admin(), eu),
+            convites,
         }
     }
 
@@ -70,6 +123,8 @@ pub(crate) struct Vista {
     problema: Option<String>,
     /// `None` sem família.
     painel: Option<Painel>,
+    /// Convites por decidir (só sem família).
+    convites: Vec<ConviteVisto>,
 }
 
 /// De onde vem a raiz, para os atos que a pedem.
@@ -353,6 +408,50 @@ pub(crate) async fn familia_cancelar(app: AppHandle, visado: Option<String>, rai
 #[tauri::command]
 pub(crate) async fn familia_revogar(app: AppHandle, impressao: String) -> Result<Vista, String> {
     agir(app, move |e| e.familia.revogar(&chave(&impressao)?, &e.admin())).await
+}
+
+/// Aceita o convite de quem tem esta impressão: a pessoa comparou o número.
+#[tauri::command]
+pub(crate) async fn familia_aceitar_convite(app: AppHandle, impressao: String) -> Result<Vista, String> {
+    agir(app, move |e| {
+        let convite = e.convites.lock().unwrap().remove(&impressao).context("este convite já não está à espera")?;
+        troca::aceitar(&e.familia, convite)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) fn familia_recusar_convite(app: AppHandle, impressao: String) -> Vista {
+    let estado = app.state::<EstadoDaFamilia>();
+    estado.convites.lock().unwrap().remove(&impressao);
+    estado.vista(&app.state::<Estado>().eu.public())
+}
+
+/// Quem está em `destino`, para a pessoa comparar o número antes de inscrever.
+#[tauri::command]
+pub(crate) async fn familia_quem_e(app: AppHandle, destino: Vizinho) -> Result<Quem, String> {
+    let endereco = endereco_de(&app, &destino).await?;
+    let quem = troca::identidade_em(endereco).await.map_err(texto)?;
+    Ok(Quem { nome: mostravel(&quem.label), numero_seguranca: quem.safety_number() })
+}
+
+/// Inscreve quem está em `destino` e manda-lhe o convite. `numero` é o que a
+/// pessoa disse ser igual; confere-se com a identidade que o destino
+/// apresentar agora.
+#[tauri::command]
+pub(crate) async fn familia_inscrever(app: AppHandle, destino: Vizinho, numero: String) -> Result<Vista, String> {
+    let endereco = endereco_de(&app, &destino).await?;
+    let quem = troca::identidade_em(endereco).await.map_err(texto)?;
+    if algarismos(&numero) != algarismos(&quem.safety_number()) {
+        return Err("o número já não é o desse aparelho — compara outra vez".into());
+    }
+    let eu = copiar(&app.state::<Estado>().eu);
+    let estado = app.state::<EstadoDaFamilia>();
+    let desfecho = troca::convidar(&eu, &estado.familia, &estado.admin(), endereco, &quem).await.map_err(texto)?;
+    if desfecho == Convidado::JaEmFamilia {
+        return Err(format!("\"{}\" ficou inscrito, mas já está numa família (esta ou outra)", mostravel(&quem.label)));
+    }
+    Ok(estado.vista(&eu.public()))
 }
 
 #[tauri::command]

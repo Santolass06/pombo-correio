@@ -28,6 +28,7 @@ export type EventoDeTransferencia = Exclude<
   | { tipo: "por_confirmar" }
   | { tipo: "a_espera_de_aceitacao" }
   | { tipo: "pedido" }
+  | { tipo: "convite" }
 >;
 
 export function aplicar(

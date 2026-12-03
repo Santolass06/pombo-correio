@@ -49,7 +49,7 @@ fn recusa(codigo: Recusa) -> Recusada {
         Recusa::PorAceitar => StatusCode::UNAUTHORIZED,
         Recusa::Ocupado => StatusCode::LOCKED,
         Recusa::Cheio => StatusCode::SERVICE_UNAVAILABLE,
-        Recusa::Cancelado => StatusCode::CONFLICT,
+        Recusa::Cancelado | Recusa::JaEmFamilia => StatusCode::CONFLICT,
         Recusa::NaoGravou | Recusa::Interno => StatusCode::INTERNAL_SERVER_ERROR,
         Recusa::ManifestoInvalido
         | Recusa::Desconhecida
@@ -120,6 +120,7 @@ struct Estado {
     metricas: Metricas,
     ouvinte: Ouvinte,
     prazos: Prazos,
+    familia: Arc<crate::familia::Familia>,
 }
 
 /// A posse de um identificador. Só quem a tem mexe no parcial, e ao ser largada
@@ -787,6 +788,36 @@ async fn cancelar_endpoint(
     Ok(StatusCode::OK)
 }
 
+/// Um administrador convida este aparelho: confere-se e mostra-se; aceitar é
+/// da pessoa. 202: entregue, por decidir.
+async fn convite(
+    State(estado): State<Arc<Estado>>,
+    Json(corpo): Json<crate::protocolo::ListaEntregue>,
+) -> Result<StatusCode, Recusada> {
+    let convite = crate::troca::conferir_convite(&estado.eu.public(), &estado.familia, &corpo).map_err(recusa)?;
+    (estado.ouvinte)(Evento::Convite(convite));
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Um membro troca listas: junta-se a dele e devolve-se a deste aparelho; 204
+/// quando não há troca (sem família, outra, ou quem pede não é membro).
+async fn troca(
+    State(estado): State<Arc<Estado>>,
+    Json(corpo): Json<crate::protocolo::ListaEntregue>,
+) -> Result<axum::response::Response, Recusada> {
+    use axum::response::IntoResponse;
+    // Junta e grava em disco: fora do executor.
+    let e = estado.clone();
+    let resposta = tokio::task::spawn_blocking(move || crate::troca::atender_troca(&e.eu, &e.familia, &corpo))
+        .await
+        .map_err(|_| recusa(Recusa::Interno))?
+        .map_err(recusa)?;
+    Ok(match resposta {
+        Some(lista) => Json(lista).into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
+    })
+}
+
 async fn blocos(
     State(estado): State<Arc<Estado>>,
     Path(id): Path<String>,
@@ -1038,7 +1069,23 @@ pub async fn servir(
     cancelaveis: Cancelaveis,
     metricas: Metricas,
 ) -> Result<()> {
-    servir_com_prazos(eu, destino, porteiro, porta, ouvinte, cancelaveis, metricas, Prazos::default()).await
+    servir_em_familia(eu, destino, porteiro, porta, ouvinte, cancelaveis, metricas, Arc::new(crate::familia::Familia::nenhuma()))
+        .await
+}
+
+/// Como [`servir`], numa família: atende convites e trocas de listas.
+#[allow(clippy::too_many_arguments)]
+pub async fn servir_em_familia(
+    eu: Identity,
+    destino: std::path::PathBuf,
+    porteiro: Porteiro,
+    porta: u16,
+    ouvinte: Ouvinte,
+    cancelaveis: Cancelaveis,
+    metricas: Metricas,
+    familia: Arc<crate::familia::Familia>,
+) -> Result<()> {
+    servir_com_prazos(eu, destino, porteiro, porta, ouvinte, cancelaveis, metricas, Prazos::default(), familia).await
 }
 
 /// Como [`servir`], com os prazos escolhidos por quem chama.
@@ -1052,6 +1099,7 @@ pub async fn servir_com_prazos(
     cancelaveis: Cancelaveis,
     metricas: Metricas,
     prazos: Prazos,
+    familia: Arc<crate::familia::Familia>,
 ) -> Result<()> {
     tokio::fs::create_dir_all(&destino).await?;
 
@@ -1066,6 +1114,7 @@ pub async fn servir_com_prazos(
         metricas,
         ouvinte: ouvinte.clone(),
         prazos,
+        familia,
     });
 
     let app = Router::new()
@@ -1073,6 +1122,11 @@ pub async fn servir_com_prazos(
         .route("/transferencia", post(propor).layer(DefaultBodyLimit::max(LIMITE_DA_OFERTA)))
         .route("/transferencia/{id}/blocos", put(blocos))
         .route("/cancelar/{id}", post(cancelar_endpoint))
+        .route(
+            "/familia/convite",
+            post(convite).layer(DefaultBodyLimit::max(crate::troca::LIMITE_DA_ENTREGA)),
+        )
+        .route("/familia/troca", post(troca).layer(DefaultBodyLimit::max(crate::troca::LIMITE_DA_ENTREGA)))
         .with_state(estado.clone());
 
     let escuta = tokio::net::TcpListener::bind(("0.0.0.0", porta))
@@ -1117,6 +1171,7 @@ mod tests {
             (Recusa::Ocupado, 423),
             (Recusa::Cheio, 503),
             (Recusa::Cancelado, 409),
+            (Recusa::JaEmFamilia, 409),
             (Recusa::NaoGravou, 500),
             (Recusa::Interno, 500),
             (Recusa::ManifestoInvalido, 400),

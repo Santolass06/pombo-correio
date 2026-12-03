@@ -95,6 +95,7 @@ impl Recetor {
             cancelaveis,
             Metricas::no_diretorio(&raiz),
             prazos,
+            Arc::new(pombo_correio_rede::familia::Familia::nenhuma()),
         ));
 
         let r = Self { raiz, porta, publica, eventos };

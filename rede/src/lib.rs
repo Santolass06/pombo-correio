@@ -14,6 +14,7 @@ mod disco;
 pub mod enviar;
 pub mod familia;
 pub mod painel;
+pub mod troca;
 pub mod metricas;
 pub mod nome;
 pub mod protocolo;
@@ -122,6 +123,11 @@ pub enum Evento {
 
     /// Correu mal. A transferência pode ser retomada.
     Falhou { id: String, erro: String },
+
+    /// Para quem recebe: um administrador convidou este aparelho para a
+    /// família, e o convite confere. Aceitar é da pessoa
+    /// ([`troca::aceitar`]), depois de comparar o número de quem convida.
+    Convite(troca::Convite),
 }
 
 /// Origem de um ficheiro a enviar.
@@ -153,6 +159,12 @@ pub fn legivel(texto: &str) -> String {
 
 /// Maior nome (de aparelho ou de ficheiro) que se mostra.
 pub const MAIOR_NOME: usize = 120;
+
+/// Só os algarismos de um número de segurança contam: pode chegar com
+/// espaços, hífenes ou sem nada pelo meio, conforme quem o escreveu.
+pub fn algarismos(numero: &str) -> String {
+    numero.chars().filter(char::is_ascii_digit).collect()
+}
 
 /// Um nome vindo da rede, pronto a mostrar: [`legivel`] e com limite, para um
 /// nome enorme não arrastar a janela nem o terminal.

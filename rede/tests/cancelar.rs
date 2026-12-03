@@ -56,6 +56,7 @@ impl Registo {
                 Evento::Enviado { .. } => "enviado",
                 Evento::Cancelado { .. } => "cancelado",
                 Evento::Falhou { .. } => "falhou",
+                Evento::Convite(_) => "convite",
             };
             eu.tipos.lock().unwrap().push(nome.into());
         })

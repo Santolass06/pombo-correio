@@ -17,7 +17,7 @@ use pombo_correio_rede::{
     aceites::Aceites,
     destinos::{Destinos, PorConfirmar},
     enviar::{self, PorAceitar},
-    nome, receber,
+    nome, receber, troca,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
@@ -184,7 +184,7 @@ struct Eu {
 /// Também volta para cá tal e qual quando se envia: é o que permite aproveitar
 /// o endereço já descoberto em vez de o procurar de novo.
 #[derive(Serialize, Deserialize)]
-struct Vizinho {
+pub(crate) struct Vizinho {
     nome: String,
     endereco: String,
     impressao: Option<String>,
@@ -195,7 +195,7 @@ struct Vizinho {
 /// A `Identity` guarda material secreto e não é clonável de propósito — copiá-la
 /// à toa é como se espalham chaves por sítios onde não se lembra delas. Aqui é
 /// deliberado e localizado.
-fn copiar(eu: &Identity) -> Identity {
+pub(crate) fn copiar(eu: &Identity) -> Identity {
     let (s, e) = eu.secret_bytes();
     Identity::from_secret_bytes(s, e, eu.label.clone())
 }
@@ -237,7 +237,7 @@ async fn dispositivos(estado: tauri::State<'_, Estado>) -> Result<Vec<Vizinho>, 
 /// O endereço vem como dica e confirma-se num instante; só se não servir é que
 /// se procura. Sem isto pagava-se a janela inteira da descoberta antes de cada
 /// envio — e no Android antes mesmo de o seletor de ficheiros abrir.
-async fn endereco_de(app: &tauri::AppHandle, destino: &Vizinho) -> Result<std::net::SocketAddr, String> {
+pub(crate) async fn endereco_de(app: &tauri::AppHandle, destino: &Vizinho) -> Result<std::net::SocketAddr, String> {
     let fp = descoberta::impressao_curta(&app.state::<Estado>().eu.public());
     descoberta::resolver_com_dica(
         destino.endereco.parse().ok(),
@@ -310,7 +310,12 @@ fn despachar(
     }
 
     tauri::async_runtime::spawn(async move {
-        let porteiro = |quem: &_| destinos.conferir(quem, confirmar.as_deref());
+        let visto: std::sync::Mutex<Option<PublicIdentity>> = Default::default();
+        let porteiro = |quem: &PublicIdentity| {
+            *visto.lock().unwrap() = Some(quem.clone());
+            destinos.conferir(quem, confirmar.as_deref())
+        };
+        let mut enviou = false;
         let mut fila = fontes.into_iter();
         while let Some(fonte) = fila.next() {
             let cancelar: Cancelar = Default::default();
@@ -347,7 +352,15 @@ fn despachar(
                 // ligar ou abrir a origem. A partir do aceite, o próprio
                 // `enviar` fecha a transferência por evento.
                 Err(e) => ouvinte(Evento::Falhou { id: String::new(), erro: e.to_string() }),
-                Ok(_) => {}
+                Ok(d) => enviou |= *d == enviar::Desfecho::Enviado,
+            }
+        }
+        // Depois dos envios, troca-se a lista da família (uma vez por lote).
+        let quem = visto.lock().unwrap().clone();
+        if enviou && let Some(quem) = quem {
+            let estado = app.state::<familia::EstadoDaFamilia>();
+            if let Err(e) = troca::trocar(&eu, &estado.familia, &estado.admin(), endereco, &quem).await {
+                eprintln!("A troca da lista da família falhou: {e:#}");
             }
         }
     });
@@ -634,8 +647,16 @@ fn cancelar(estado: tauri::State<'_, Estado>, chave: String) {
 /// Os acontecimentos do servidor de receção, prontos para a janela. O estado
 /// fica guardado antes de seguir, para quem perguntar depois.
 /// O aviso a dar à janela; `None` se o acontecimento não merece um.
-fn do_recetor(guardado: &EstadoDaRececao, pedidos: &Pedidos, e: Evento) -> Option<ParaInterface> {
+fn do_recetor(
+    guardado: &EstadoDaRececao,
+    pedidos: &Pedidos,
+    convites: &familia::Convites,
+    e: Evento,
+) -> Option<ParaInterface> {
     match e {
+        Evento::Convite(ref c) => {
+            familia::guardar_convite(convites, c.clone()).then(|| para_interface(e, None))
+        }
         Evento::AEscutar { porta, anunciado } => {
             Some(anotar(guardado, Rececao::AEscuta { porta, anunciado }))
         }
@@ -737,6 +758,10 @@ enum ParaInterface {
     #[serde(rename = "falhou")]
     Falhou { chave: String, erro: String },
 
+    /// Chegou um convite para a família: a aba Família mostra-o.
+    #[serde(rename = "convite")]
+    Convite { nome: String },
+
     /// Fica à vista até a pessoa o fechar. Só o Android o emite.
     #[serde(rename = "alerta")]
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -800,6 +825,7 @@ fn para_interface(e: Evento, envio: Option<&str>) -> ParaInterface {
         Evento::Enviado { id } => ParaInterface::Enviado { chave: chave(&id) },
         Evento::Cancelado { id } => ParaInterface::Cancelado { chave: chave(&id) },
         Evento::Falhou { id, erro } => ParaInterface::Falhou { chave: chave(&id), erro },
+        Evento::Convite(c) => ParaInterface::Convite { nome: mostravel(&c.de.label) },
     }
 }
 
@@ -845,11 +871,13 @@ pub fn run() {
             // só é registado a seguir.
             let rececao: EstadoDaRececao = Default::default();
             let pedidos: Pedidos = Default::default();
-            let (guardado, janela, anotados) = (rececao.clone(), app.handle().clone(), pedidos.clone());
+            let convites: familia::Convites = Default::default();
+            let (guardado, janela, anotados, chegados) =
+                (rececao.clone(), app.handle().clone(), pedidos.clone(), convites.clone());
             // Perder um acontecimento não pode derrubar uma transferência: se a
             // janela já fechou, não há para onde o enviar, e isso é normal.
             let ouvinte: pombo_correio_rede::Ouvinte = Arc::new(move |e| {
-                if let Some(aviso) = do_recetor(&guardado, &anotados, e) {
+                if let Some(aviso) = do_recetor(&guardado, &anotados, &chegados, e) {
                     let _ = janela.emit(CANAL, aviso);
                 }
             });
@@ -862,7 +890,10 @@ pub fn run() {
             if let Some(problema) = familia.problema() {
                 eprintln!("Atenção: {problema}.");
             }
-            app.manage(familia::EstadoDaFamilia::novo(familia.clone(), dados.clone()));
+            // Um aparelho de administração diz que está cá ao arrancar.
+            let _ = familia.presenca(&dados.join("administracao"));
+            app.manage(familia::EstadoDaFamilia::novo(familia.clone(), dados.clone(), convites));
+            let familia_recetor = familia.clone();
             let aceites = Arc::new(Aceites::carregar(dados.join("aceites.json")).com_familia(familia.clone()));
             let decide = aceites.clone();
             // O mesmo registo serve as receções e os envios, para o botão de
@@ -873,7 +904,7 @@ pub fn run() {
             let metricas_recetor = metricas.clone();
 
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = receber::servir(
+                if let Err(e) = receber::servir_em_familia(
                     recetor,
                     destino,
                     Arc::new(move |quem| decide.entrada(quem)),
@@ -881,6 +912,7 @@ pub fn run() {
                     ouvinte,
                     cancelaveis_recetor,
                     metricas_recetor,
+                    familia_recetor,
                 )
                 .await
                 {
@@ -928,7 +960,11 @@ pub fn run() {
             familia::familia_retirar,
             familia::familia_cancelar,
             familia::familia_revogar,
-            familia::familia_validade
+            familia::familia_validade,
+            familia::familia_aceitar_convite,
+            familia::familia_recusar_convite,
+            familia::familia_quem_e,
+            familia::familia_inscrever
         ])
         .run(tauri::generate_context!())
         .expect("a aplicação não arrancou");
@@ -970,13 +1006,13 @@ mod testes {
         assert_eq!(*guardado.lock().unwrap(), Rececao::AArrancar);
 
         // Ninguém a ouvir: o aviso perde-se, o estado não.
-        drop(do_recetor(&guardado, &Default::default(), Evento::AEscutar { porta: 1, anunciado: false }));
+        drop(do_recetor(&guardado, &Default::default(), &Default::default(), Evento::AEscutar { porta: 1, anunciado: false }));
         let a_escuta = Rececao::AEscuta { porta: 1, anunciado: false };
         assert_eq!(*guardado.lock().unwrap(), a_escuta);
 
         // A falha de uma transferência não é a falha da receção.
         let falha = Evento::Falhou { id: "abc".into(), erro: "x".into() };
-        drop(do_recetor(&guardado, &Default::default(), falha));
+        drop(do_recetor(&guardado, &Default::default(), &Default::default(), falha));
         assert_eq!(*guardado.lock().unwrap(), a_escuta);
 
         // É esta forma que a janela lê.
@@ -1066,8 +1102,8 @@ mod testes {
         let pedidos: Pedidos = Default::default();
         let quem = Identity::generate("Telemóvel").public();
         let pedido = || Evento::PorAceitar { de: quem.clone(), ficheiro: "f.jpg".into(), tamanho: 5 };
-        let aviso = do_recetor(&Default::default(), &pedidos, pedido()).unwrap();
-        drop(do_recetor(&Default::default(), &pedidos, pedido()));
+        let aviso = do_recetor(&Default::default(), &pedidos, &Default::default(), pedido()).unwrap();
+        drop(do_recetor(&Default::default(), &pedidos, &Default::default(), pedido()));
         assert_eq!(pedidos.lock().unwrap().len(), 1);
         let impressao = pombo_correio_rede::aceites::impressao(&quem);
         let (guardado, repetir) = pedidos.lock().unwrap().get(&impressao).cloned().unwrap();
@@ -1085,16 +1121,16 @@ mod testes {
     fn os_pedidos_tem_teto_e_quem_ja_esta_continua() {
         let pedidos: Pedidos = Default::default();
         let primeiro = Identity::generate("0").public();
-        assert!(do_recetor(&Default::default(), &pedidos, pedido_de(&primeiro)).is_some());
+        assert!(do_recetor(&Default::default(), &pedidos, &Default::default(), pedido_de(&primeiro)).is_some());
         for i in 1..MAXIMO_DE_PEDIDOS {
             let quem = Identity::generate(i.to_string()).public();
-            assert!(do_recetor(&Default::default(), &pedidos, pedido_de(&quem)).is_some());
+            assert!(do_recetor(&Default::default(), &pedidos, &Default::default(), pedido_de(&quem)).is_some());
         }
         let mais_um = Identity::generate("a mais").public();
-        assert!(do_recetor(&Default::default(), &pedidos, pedido_de(&mais_um)).is_none());
+        assert!(do_recetor(&Default::default(), &pedidos, &Default::default(), pedido_de(&mais_um)).is_none());
         assert_eq!(pedidos.lock().unwrap().len(), MAXIMO_DE_PEDIDOS);
         // Quem já pediu volta a aparecer (a janela pode ter recarregado).
-        assert!(do_recetor(&Default::default(), &pedidos, pedido_de(&primeiro)).is_some());
+        assert!(do_recetor(&Default::default(), &pedidos, &Default::default(), pedido_de(&primeiro)).is_some());
     }
 
     #[test]
@@ -1106,7 +1142,7 @@ mod testes {
         std::fs::create_dir_all(caminho.join("dentro")).unwrap();
         let pedidos: Pedidos = Default::default();
         let quem = Identity::generate("Telemóvel").public();
-        drop(do_recetor(&Default::default(), &pedidos, pedido_de(&quem)));
+        drop(do_recetor(&Default::default(), &pedidos, &Default::default(), pedido_de(&quem)));
         let impressao = pombo_correio_rede::aceites::impressao(&quem);
 
         assert!(aceitar_pedido(&pedidos, &Aceites::carregar(caminho), &impressao).is_err());
@@ -1127,7 +1163,7 @@ mod testes {
         let motivo = PorConfirmar { quem: tablet, mudou: false };
         drop(esperas.guardar(&Motivo::Confirmar(&motivo), &eu, ficheiros(&["a"]), endereco()));
         let pedidos: Pedidos = Default::default();
-        drop(do_recetor(&Default::default(), &pedidos, pedido_de(&Identity::generate("PC").public())));
+        drop(do_recetor(&Default::default(), &pedidos, &Default::default(), pedido_de(&Identity::generate("PC").public())));
         let tipos: Vec<_> = todas_as_pendencias(&esperas, &pedidos)
             .iter()
             .map(|a| serde_json::to_value(a).unwrap()["tipo"].as_str().unwrap().to_string())
@@ -1146,7 +1182,7 @@ mod testes {
         // O que chega ao cartão de aceitação já vem limpo.
         let mut quem = Identity::generate("x").public();
         quem.label = "PC\u{1b}[2J".into();
-        let aviso = do_recetor(&Default::default(), &Default::default(), pedido_de(&quem)).unwrap();
+        let aviso = do_recetor(&Default::default(), &Default::default(), &Default::default(), pedido_de(&quem)).unwrap();
         assert_eq!(serde_json::to_value(aviso).unwrap()["nome"], "PC?[2J");
     }
 

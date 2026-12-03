@@ -16,9 +16,11 @@ use pombo_correio_core::{
     raiz,
 };
 use pombo_correio_rede::{
+    algarismos,
     familia::{Familia, Fundacao, gravar_raiz_cifrada},
     mostravel,
     painel::{Linha, Painel, ler_ficheiro_da_raiz},
+    troca::{self, Convidado},
 };
 use zeroize::Zeroizing;
 
@@ -79,6 +81,16 @@ pub enum AcaoFamilia {
     },
     /// Muda a validade da lista: 30, 90, 365 dias, ou «nunca».
     Validade { dias: String },
+    /// Inscreve um aparelho na família e manda-lhe o convite. Do outro lado
+    /// tem de estar `pombo receber --entrar "<número deste aparelho>"`.
+    Inscrever {
+        /// Nome do dispositivo na rede local, ou endereço (`192.168.1.50:53318`).
+        destino: String,
+        /// Número de segurança do aparelho, depois de o comparar com o que ele
+        /// mostra.
+        #[arg(long)]
+        confirmar: Option<String>,
+    },
     /// Mostra a família que este aparelho segue.
     Estado,
     /// Mostra o registo de ações da família, do mais recente.
@@ -88,8 +100,18 @@ pub enum AcaoFamilia {
     Reparar,
 }
 
-pub fn correr(acao: AcaoFamilia, eu: &Identity, dados: &Path, familia: &Familia) -> Result<()> {
+/// `resolver` encontra o endereço de um destino (só o `inscrever` o usa).
+pub async fn correr(
+    acao: AcaoFamilia,
+    eu: &Identity,
+    dados: &Path,
+    familia: &Familia,
+    resolver: impl Fn(&str) -> Result<std::net::SocketAddr>,
+) -> Result<()> {
     match acao {
+        AcaoFamilia::Inscrever { destino, confirmar } => {
+            inscrever(eu, dados, familia, resolver(&destino)?, confirmar.as_deref()).await
+        }
         AcaoFamilia::Criar { ficheiro } => criar(eu, dados, familia, ficheiro.as_deref()),
         AcaoFamilia::Raiz { ficheiro, exportar } => usar_raiz(familia, ficheiro.as_deref(), exportar.as_deref()),
         AcaoFamilia::Nomear { ficheiro } => nomear(eu, dados, familia, ficheiro.as_deref()),
@@ -108,6 +130,43 @@ pub fn correr(acao: AcaoFamilia, eu: &Identity, dados: &Path, familia: &Familia)
             println!("Reparado. O ficheiro como estava ficou em {}.", copia.display());
             println!("Os atos estragados não contavam; os outros aparelhos voltam a trazê-los na troca de listas.");
             Ok(())
+        }
+    }
+}
+
+/// Inscreve quem está em `endereco`, se o número confirmado for o dele, e
+/// manda-lhe o convite.
+async fn inscrever(
+    eu: &Identity,
+    dados: &Path,
+    familia: &Familia,
+    endereco: std::net::SocketAddr,
+    confirmar: Option<&str>,
+) -> Result<()> {
+    let quem = troca::identidade_em(endereco).await?;
+    let nome = mostravel(&quem.label);
+    let numero = quem.safety_number();
+    if !confirmar.is_some_and(|n| algarismos(n) == algarismos(&numero)) {
+        if confirmar.is_some() {
+            println!("O número indicado não é o deste aparelho.");
+        } else {
+            println!("\"{nome}\" ainda não foi inscrito. Nada mudou.");
+        }
+        println!("  Compara este número com o que esse aparelho mostra (pombo identidade):");
+        println!("    {numero}");
+        println!("  Se for igual, repete com: --confirmar \"{numero}\"");
+        println!("  Do outro lado, para aceitar o convite: pombo receber --entrar \"{}\"", eu.public().safety_number());
+        std::process::exit(3);
+    }
+    match troca::convidar(eu, familia, &dados.join("administracao"), endereco, &quem).await? {
+        Convidado::Entregue => {
+            println!("\"{nome}\" ficou inscrito e o convite foi entregue.");
+            println!("  Entra na família se lá estiver `pombo receber --entrar` com o número deste aparelho.");
+            Ok(())
+        }
+        Convidado::JaEmFamilia => {
+            println!("\"{nome}\" já está numa família (esta ou outra): ficou inscrito, mas não entrou.");
+            std::process::exit(5);
         }
     }
 }

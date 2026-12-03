@@ -58,7 +58,7 @@ impl Acao {
             | Acao::Revogar { nome, .. }
             | Acao::Retirar { nome, .. }
             | Acao::PedirRetirada { nome, .. } => cortar(nome),
-            Acao::Validade { .. } | Acao::CancelarRetirada { .. } | Acao::Desconhecida => {}
+            Acao::Validade { .. } | Acao::CancelarRetirada { .. } | Acao::Presenca | Acao::Desconhecida => {}
         }
     }
 }
@@ -178,6 +178,10 @@ pub enum Acao {
         #[serde(with = "hexa")]
         pedido: IdDeAto,
     },
+    /// Um administrador diz que está cá. Não muda nada no estado; serve para
+    /// a validade recomeçar nos aparelhos a que chegue (ver
+    /// [`Lista::renova`]). Os aparelhos de administração assinam um por semana.
+    Presenca,
     /// Uma ação de uma versão mais nova. Guarda-se e passa adiante, mas não
     /// muda nada aqui.
     #[serde(other)]
@@ -264,7 +268,9 @@ pub struct Lista {
 fn pode(raiz: &Chave, nomeados: &BTreeSet<Chave>, e: &Entrada) -> bool {
     match &e.acao {
         Acao::Nomear { .. } | Acao::Retirar { .. } => e.autor == *raiz,
-        Acao::Inscrever { .. } | Acao::Revogar { .. } | Acao::PedirRetirada { .. } => nomeados.contains(&e.autor),
+        Acao::Inscrever { .. } | Acao::Revogar { .. } | Acao::PedirRetirada { .. } | Acao::Presenca => {
+            nomeados.contains(&e.autor)
+        }
         Acao::Validade { dias } => nomeados.contains(&e.autor) && dias.is_none_or(|d| VALIDADES.contains(&d)),
         Acao::CancelarRetirada { .. } | Acao::Desconhecida => e.autor == *raiz || nomeados.contains(&e.autor),
     }
@@ -584,6 +590,30 @@ impl Lista {
             .collect()
     }
 
+    /// As identidades de todos os atos.
+    pub fn ids(&self) -> BTreeSet<IdDeAto> {
+        self.atos.keys().copied().collect()
+    }
+
+    /// Se algum dos atos `novos` renova a validade: conta, e assinou-o a raiz
+    /// ou um administrador em funções. Um membro sozinho não renova (um
+    /// revogado noutro lado, que ainda o é nesta cópia, não estica nada).
+    pub fn renova(&self, novos: &BTreeSet<IdDeAto>, cumpridos: &Cumpridos) -> bool {
+        let vista = self.vista(cumpridos);
+        self.contam(&vista).any(|(id, e)| {
+            novos.contains(id) && (e.autor == self.raiz || vista.administradores.iter().any(|(a, _)| *a == e.autor))
+        })
+    }
+
+    /// O `quando` da última presença assinada por `admin`.
+    pub fn ultima_presenca(&self, admin: &Chave) -> Option<u64> {
+        self.atos
+            .values()
+            .filter(|(_, e)| e.autor == *admin && matches!(e.acao, Acao::Presenca))
+            .map(|(_, e)| e.quando)
+            .max()
+    }
+
     /// Os atos de `autor` que existem agora: o `mantem` de uma retirada.
     pub fn atos_de(&self, autor: &Chave) -> Vec<IdDeAto> {
         self.atos.iter().filter(|(_, (_, e))| e.autor == *autor).map(|(id, _)| *id).collect()
@@ -631,7 +661,7 @@ impl Lista {
                 Some(p) if !raiz && p.admin != *autor => Some("só o visado ou a raiz cancelam um pedido"),
                 Some(_) => None,
             },
-            Acao::Inscrever { .. } | Acao::Revogar { .. } | Acao::Validade { .. } if raiz => {
+            Acao::Inscrever { .. } | Acao::Revogar { .. } | Acao::Validade { .. } | Acao::Presenca if raiz => {
                 Some("a raiz só nomeia e retira administradores")
             }
             Acao::Inscrever { impressao, .. } | Acao::Revogar { impressao, .. }
@@ -806,6 +836,30 @@ mod tests {
         let lida = Lista::importar(t, Rigor::OQueValer).unwrap();
         assert!(matches!(lida.pertenca(&[3; 32], &NADA), Pertenca::Membro { .. }));
         assert_eq!(Lista::importar(lida.exportar(), Rigor::Tudo).unwrap(), lida);
+    }
+
+    #[test]
+    fn so_atos_novos_de_quem_administra_renovam() {
+        let mut f = familia();
+        let antes = f.lista.ids();
+        // Uma presença de quem administra renova.
+        f.lista.assinar(&f.ana, Acao::Presenca, 7).unwrap();
+        let novos: BTreeSet<_> = f.lista.ids().difference(&antes).copied().collect();
+        assert!(f.lista.renova(&novos, &NADA));
+        assert_eq!(f.lista.ultima_presenca(&f.ana.publica()), Some(7));
+        assert!(f.lista.porque_nao(&f.raiz.publica(), &Acao::Presenca, &NADA).is_some(), "a raiz não precisa");
+        // Nada de novo, ou só de um retirado, não renova.
+        assert!(!f.lista.renova(&BTreeSet::new(), &NADA));
+        let mantem = f.lista.atos_de(&f.ana.publica());
+        f.lista.assinar(&f.raiz, Acao::Retirar { admin: f.ana.publica(), nome: "A".into(), mantem }, 8).unwrap();
+        let mut t = f.lista.exportar();
+        let tarde = ato_a_mao(&f.ana, f.raiz.publica(), 1, Acao::Presenca);
+        let id = tarde.id();
+        t.atos.push(tarde);
+        let l = Lista::importar(t, Rigor::Tudo).unwrap();
+        assert!(!l.renova(&[id].into(), &NADA), "a presença de um retirado renovou");
+        // Uma presença não muda quem é membro nem administrador.
+        assert_eq!(admins(&l, &NADA), [f.rui.publica()]);
     }
 
     #[test]

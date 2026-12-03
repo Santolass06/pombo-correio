@@ -4,13 +4,17 @@
   import { onMount } from "svelte";
   import {
     familiaAbrirFicheiro,
+    familiaAceitarConvite,
     familiaAvaliar,
     familiaCancelar,
     familiaComecar,
     familiaConfirmar,
     familiaCriar,
     familiaDesistir,
+    familiaInscrever,
     familiaNomearEste,
+    familiaQuemE,
+    familiaRecusarConvite,
     familiaRetirar,
     familiaRevogar,
     familiaSugerir,
@@ -18,11 +22,16 @@
     familiaVista,
     type Raiz,
     type VistaDaFamilia,
+    type Vizinho,
   } from "./api";
   import { data, frase } from "./familia";
   import { textos } from "./textos";
 
-  let { aoMudar }: { aoMudar: (v: VistaDaFamilia) => void } = $props();
+  let {
+    aoMudar,
+    vizinhos = [],
+    recarregar = 0,
+  }: { aoMudar: (v: VistaDaFamilia) => void; vizinhos?: Vizinho[]; recarregar?: number } = $props();
 
   const t = textos.familia;
   const VALIDADES = [30, 90, 365, null] as const;
@@ -52,6 +61,29 @@
 
   /** A impressão digital do membro a revogar, depois do primeiro toque. */
   let aRevogar = $state<string | null>(null);
+
+  /** Inscrever: o aparelho escolhido e o número que mostrou. */
+  let aInscrever = $state<{ destino: Vizinho; nome: string; numero: string } | null>(null);
+
+  // Chegou um convite com a aba aberta.
+  $effect(() => {
+    if (recarregar > 0) atualizar();
+  });
+
+  const verQuemE = (destino: Vizinho) =>
+    correr(async () => {
+      const q = await familiaQuemE(destino);
+      aInscrever = { destino, nome: q.nome, numero: q.numero_seguranca };
+    });
+
+  const inscrever = () =>
+    correr(async () => {
+      if (!aInscrever) return;
+      const { destino, nome, numero } = aInscrever;
+      mostrar(await familiaInscrever(destino, numero));
+      aInscrever = null;
+      aviso = t.inscrever.convidado(nome);
+    });
 
   onMount(() => {
     atualizar();
@@ -240,6 +272,20 @@
 {/if}
 
 {#if vista && !vista.painel}
+  {#each vista.convites as c (c.impressao)}
+    <div class="card elev-sm" style="margin-bottom: var(--space-4)">
+      <div class="card-title">{t.convite.titulo(c.nome)}</div>
+      <p class="text-muted">{t.convite.corpo}</p>
+      <div class="numero-seguranca">{c.numero_seguranca}</div>
+      <div class="linha" style="margin-top: var(--space-3)">
+        <span class="cresce"></span>
+        <button class="btn btn-ghost" disabled={ocupado}
+          onclick={() => agir(() => familiaRecusarConvite(c.impressao))}>{t.convite.recusar}</button>
+        <button class="btn btn-primary" disabled={ocupado}
+          onclick={() => agir(() => familiaAceitarConvite(c.impressao))}>{t.convite.aceitar}</button>
+      </div>
+    </div>
+  {/each}
   {#if passo === "inicio"}
     <div class="card elev-sm vazio">
       <h3>{t.semFamilia.titulo}</h3>
@@ -394,6 +440,31 @@
         </div>
       {/if}
     </div>
+
+    {#if p.administro}
+      <div class="card elev-sm">
+        <div class="card-title">{t.inscrever.titulo}</div>
+        {#if aInscrever}
+          <p class="text-muted">{t.inscrever.comparar(aInscrever.nome)}</p>
+          <div class="numero-seguranca">{aInscrever.numero}</div>
+          <div class="linha" style="margin-top: var(--space-3)">
+            <span class="cresce"></span>
+            <button class="btn btn-ghost" onclick={() => (aInscrever = null)}>{t.desistir}</button>
+            <button class="btn btn-primary" disabled={ocupado} onclick={inscrever}>{t.inscrever.igual}</button>
+          </div>
+        {:else}
+          <p class="card-meta text-muted">{t.inscrever.corpo}</p>
+          {#each vizinhos as v (v.endereco)}
+            <div class="linha" style="margin-top: var(--space-2)">
+              <span class="cresce trunca">{v.nome}</span>
+              <button class="btn btn-ghost" disabled={ocupado} onclick={() => verQuemE(v)}>{t.inscrever.titulo}</button>
+            </div>
+          {:else}
+            <p class="card-meta text-muted">{t.inscrever.nenhum}</p>
+          {/each}
+        {/if}
+      </div>
+    {/if}
 
     <div class="card elev-sm">
       <div class="card-title">{t.registoTitulo}</div>

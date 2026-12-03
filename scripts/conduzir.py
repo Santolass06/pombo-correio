@@ -19,6 +19,8 @@ Como módulo, para outros ensaios:
 """
 import json
 import os
+import re
+import select
 import shutil
 import socket
 import subprocess
@@ -32,6 +34,8 @@ BINARIO = os.path.join(RAIZ, "target/debug/pombo-correio-app")
 DRIVER = shutil.which("tauri-driver") or os.path.expanduser("~/.cargo/bin/tauri-driver")
 PORTA_DRIVER = 4444
 PORTA_VITE = 5173
+PORTA_APP = 53318
+CLI = os.path.join(RAIZ, "target/release/pombo")
 
 
 def a_ouvir(porta):
@@ -41,6 +45,15 @@ def a_ouvir(porta):
             if s.connect_ex(endereco) == 0:
                 return True
     return False
+
+
+def livre(porta, segundos=10):
+    """Ninguém ouve na porta, depois de dar tempo a quem está a fechar (a app
+    ou o driver da sessão anterior)."""
+    fim = time.time() + segundos
+    while a_ouvir(porta) and time.time() < fim:
+        time.sleep(0.2)
+    return not a_ouvir(porta)
 
 
 def esperar(condicao, segundos, o_que):
@@ -79,12 +92,15 @@ class App:
                 ["npm", "run", "dev"], cwd=os.path.join(RAIZ, "ui"),
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
             esperar(lambda: a_ouvir(PORTA_VITE), 60, "o Vite")
-        if a_ouvir(PORTA_DRIVER):
+        if not livre(PORTA_DRIVER):
             raise SystemExit(f"a porta {PORTA_DRIVER} está ocupada (outro tauri-driver?)")
         env = dict(os.environ, XDG_DATA_HOME=self.dados)
+        # O que o driver e a app escrevem fica na pasta de dados do ensaio,
+        # para se ver porque é que uma sessão caiu.
+        self.registo = open(os.path.join(self.dados, "driver.log"), "wb")
         self.processos.append(subprocess.Popen(
             [DRIVER, "--port", str(PORTA_DRIVER)], env=env,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
+            stdout=self.registo, stderr=subprocess.STDOUT, start_new_session=True))
         esperar(lambda: a_ouvir(PORTA_DRIVER), 20, "o tauri-driver")
         caps = {"capabilities": {"alwaysMatch": {"tauri:options": {"application": BINARIO}}}}
         self.sessao = self._pedir("POST", "/session", caps)["sessionId"]
@@ -214,7 +230,76 @@ def ensaio_familia():
     shutil.rmtree(dados, ignore_errors=True)
 
 
+def familia_no_cli(dados):
+    """Cria uma família com o `pombo` em `dados`, a responder aos grupos que
+    ele pede (sem ficheiro da raiz)."""
+    p = subprocess.Popen([CLI, "--dados", dados, "familia", "criar"], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    saida = ""
+
+    def espera(padrao):
+        nonlocal saida
+        fim = time.time() + 30
+        while not (m := re.search(padrao, saida)):
+            if time.time() > fim:
+                raise AssertionError(f"o pombo não chegou a «{padrao}»: {saida[-300:]}")
+            if select.select([p.stdout], [], [], 0.2)[0]:
+                saida += os.read(p.stdout.fileno(), 4096).decode()
+        return m
+
+    pergunta = r"escreve o grupo (\d+) \(vazio desiste\): $"
+    grupos = None
+    for _ in range(2):
+        n = int(espera(pergunta).group(1))
+        if grupos is None:
+            # Várias colunas por linha: «   1 ABCDE    8 FGHIJ».
+            linhas = re.findall(r"^ +\d+ [0-9A-Z]{5}(?: |$).*", saida, re.M)
+            grupos = re.findall(r"[0-9A-Z]{5}", " ".join(linhas))[:14]
+            assert len(grupos) == 14, f"o pombo mostrou {len(grupos)} grupos"
+        saida = ""
+        p.stdin.write(f"{grupos[n - 1]}\n".encode())
+        p.stdin.flush()
+    p.stdin.close()
+    assert p.wait(timeout=30) == 0, f"o pombo não criou a família: {saida[-300:]}"
+
+
+def ensaio_convite():
+    """Um `pombo` administrador convida a app, que aceita pelo cartão."""
+    print("== entrar na família por convite")
+    if not os.path.exists(CLI):
+        print(f"  (falta {CLI}: ensaio saltado)")
+        return
+    if not livre(PORTA_APP):
+        # Seria outra app (talvez a verdadeira) a receber o convite.
+        print(f"  (a porta {PORTA_APP} está ocupada por outra app: ensaio saltado)")
+        return
+    admin = tempfile.mkdtemp(prefix="pombo-admin.", dir="/var/tmp")
+    try:
+        familia_no_cli(admin)
+        with App() as app:
+            app.carregar("Definições")
+            numero_app = esperar(lambda: re.search(r"\d{5}(?: \d{5}){5}", app.texto()), 10, "o número da app").group(0)
+            esperar(lambda: a_ouvir(PORTA_APP), 20, "o recetor da app")
+            alvo = f"127.0.0.1:{PORTA_APP}"
+            r = subprocess.run([CLI, "--dados", admin, "familia", "inscrever", alvo, "--confirmar", numero_app],
+                               capture_output=True, text=True, timeout=60)
+            verifica("convite foi entregue" in r.stdout, "o pombo inscreveu e convidou a app")
+            app.espera_texto("convidou este aparelho para a família")
+            numero_admin = subprocess.run([CLI, "--dados", admin, "identidade"], capture_output=True,
+                                          text=True).stdout.split(": ")[-1].strip()
+            verifica(numero_admin in app.texto(), "o cartão mostra o número de quem convida")
+            app.carregar("É igual — entrar")
+            app.espera_texto("Administradores", 20)
+            verifica("este aparelho" in app.texto(), "a app entrou e aparece como membro")
+            verifica(os.path.exists(os.path.join(app.dados, "pt.pombo.correio", "familia-raiz")),
+                     "a app fixou a raiz")
+            shutil.rmtree(app.dados, ignore_errors=True)
+    finally:
+        shutil.rmtree(admin, ignore_errors=True)
+
+
 if __name__ == "__main__":
     ensaio_familia()
+    ensaio_convite()
     print("\nTUDO CERTO" if falhas == 0 else f"\n{falhas} verificações falharam")
     sys.exit(1 if falhas else 0)

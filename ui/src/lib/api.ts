@@ -71,7 +71,9 @@ export type Evento =
   | { tipo: "enviado"; chave: string }
   | { tipo: "cancelado"; chave: string }
   | { tipo: "falhou"; chave: string; erro: string }
-  | { tipo: "alerta"; texto: string };
+  | { tipo: "alerta"; texto: string }
+  /** Chegou um convite para a família: a aba Família mostra-o. */
+  | { tipo: "convite"; nome: string };
 
 export const identidade = () => invoke<Eu>("identidade");
 export const estadoDaRececao = () => invoke<Rececao>("estado_da_rececao");
@@ -180,7 +182,13 @@ export type Painel = {
   registo: Linha[];
   administro: boolean;
 };
-export type VistaDaFamilia = { problema: string | null; painel: Painel | null };
+export type ConviteVisto = { impressao: string; nome: string; numero_seguranca: string };
+export type VistaDaFamilia = {
+  problema: string | null;
+  painel: Painel | null;
+  /** Convites por decidir (só sem família). */
+  convites: ConviteVisto[];
+};
 /** De onde vem a raiz: o papel, ou o ficheiro já escolhido com `familiaAbrirFicheiro`. */
 export type Raiz =
   | { tipo: "papel"; codigo: string }
@@ -209,3 +217,12 @@ export const familiaRevogar = (impressao: string) =>
   invoke<VistaDaFamilia>("familia_revogar", { impressao });
 export const familiaValidade = (dias: number | null) =>
   invoke<VistaDaFamilia>("familia_validade", { dias });
+export const familiaAceitarConvite = (impressao: string) =>
+  invoke<VistaDaFamilia>("familia_aceitar_convite", { impressao });
+export const familiaRecusarConvite = (impressao: string) =>
+  invoke<VistaDaFamilia>("familia_recusar_convite", { impressao });
+/** Quem está num destino, para comparar o número antes de o inscrever. */
+export const familiaQuemE = (destino: Vizinho) =>
+  invoke<{ nome: string; numero_seguranca: string }>("familia_quem_e", { destino });
+export const familiaInscrever = (destino: Vizinho, numero: string) =>
+  invoke<VistaDaFamilia>("familia_inscrever", { destino, numero });

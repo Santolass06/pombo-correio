@@ -37,6 +37,18 @@ const GRAVAR_VISTO: u64 = 60 * 60;
 /// vista **neste aparelho** antes de valer.
 pub const ESPERA_DA_RETIRADA: Duration = Duration::from_secs(48 * 60 * 60);
 
+/// De quanto em quanto tempo um aparelho de administração assina uma presença.
+pub const INTERVALO_DA_PRESENCA: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// O ficheiro, ao lado do `familia.json`, com a raiz da família a que este
+/// aparelho entrou: um `familia.json` de outra não se segue.
+const PINO: &str = "familia-raiz";
+
+fn ler_pino(caminho: &Path) -> Option<Chave> {
+    let texto = crate::disco::ler(caminho)?;
+    hex::decode(String::from_utf8(texto).ok()?.trim()).ok()?.try_into().ok()
+}
+
 /// Como fica em disco.
 #[derive(Default, Clone, Serialize, Deserialize)]
 struct Guardado {
@@ -78,6 +90,17 @@ impl Estado {
         let Some(lista) = &self.lista else { return };
         for p in lista.pedidos() {
             self.pedidos_vistos.entry(p.id).or_insert(agora);
+        }
+    }
+
+    /// A validade recomeça se, dos atos que não estavam em `antes`, algum a
+    /// renovar ([`Lista::renova`]). Uma lista já expirada também: um ato novo
+    /// de quem administra é a prova de que a família está viva.
+    fn renovar_se(&mut self, antes: &std::collections::BTreeSet<IdDeAto>, agora: u64) {
+        let Some(lista) = &self.lista else { return };
+        let novos = lista.ids().difference(antes).copied().collect();
+        if lista.renova(&novos, &self.cumpridos(agora)) {
+            self.renovada = agora;
         }
     }
 
@@ -142,7 +165,10 @@ impl Familia {
         let g = lido.unwrap_or_default();
         let mut lista = None;
         if let Some(t) = g.lista {
-            let raiz_da_chave = raiz_da_administracao(&caminho.with_file_name("administracao"));
+            // A raiz fixada ao entrar; num aparelho de administração, também
+            // a da chave dele.
+            let raiz_da_chave = raiz_da_administracao(&caminho.with_file_name("administracao"))
+                .or_else(|| ler_pino(&caminho.with_file_name(PINO)));
             let nao_se_segue = |porque: &str| {
                 format!("{} {porque}: não se segue; para recomeçar, tira-o de lá", caminho.display())
             };
@@ -156,7 +182,7 @@ impl Familia {
                 // A chave de administração deste aparelho diz de que família é:
                 // um ficheiro de outra não troca de família em silêncio.
                 Ok((l, _)) if raiz_da_chave.is_some_and(|r| r != l.raiz()) => {
-                    problema = Some(nao_se_segue("é de outra família, não da chave de administração deste aparelho"));
+                    problema = Some(nao_se_segue("é de outra família, não da que este aparelho fixou ao entrar"));
                 }
                 Ok((l, descartados)) => {
                     // Um ato que não vale pode ser uma revogação: gravar por
@@ -272,44 +298,67 @@ impl Familia {
         if lista.administradores(&Cumpridos::new()).is_empty() {
             bail!("a lista não tem nenhum administrador nomeado pela raiz");
         }
+        // A raiz fica fixada antes da lista: se a lista não gravar, o pino
+        // não serve de nada e a próxima entrada substitui-o.
+        if let (Some(caminho), None) = (&self.caminho, &self.problema) {
+            crate::disco::gravar_inteiro(&caminho.with_file_name(PINO), hex::encode(lista.raiz()).as_bytes())
+                .context("não consegui fixar a raiz da família")?;
+        }
         let agora = estado.agora(sistema);
         let mut novo = Estado { lista: Some(lista), renovada: agora, ..estado.clone() };
         novo.ver_pedidos(agora);
         self.trocar(&mut estado, novo)
     }
 
-    /// Junta `lista` à que se segue, sem renovar: o que chega de um aparelho
-    /// cuja lista não se sabe se está em dia. Devolve quantos atos eram novos.
+    /// Junta `lista` à que se segue. Devolve quantos atos eram novos. A
+    /// validade recomeça se entrar um ato novo que conta, da raiz ou de um
+    /// administrador em funções ([`Lista::renova`]); o contacto sozinho não
+    /// renova (fecha o L1).
     pub fn juntar(&self, lista: &Lista) -> Result<usize> {
+        self.juntar_em(lista, relogio())
+    }
+
+    fn juntar_em(&self, lista: &Lista, sistema: u64) -> Result<usize> {
         let mut estado = self.estado.lock().unwrap();
         let Some(atual) = &estado.lista else { bail!("este aparelho não está em nenhuma família") };
+        let antes = atual.ids();
         let mut junta = atual.clone();
         let novos = junta.juntar(lista)?;
         if novos > 0 {
             let mut novo = Estado { lista: Some(junta), ..estado.clone() };
-            let agora = novo.agora(relogio());
+            let agora = novo.agora(sistema);
             novo.ver_pedidos(agora);
+            novo.renovar_se(&antes, agora);
             self.trocar(&mut estado, novo)?;
         }
         Ok(novos)
     }
 
-    /// A contagem recomeça por contacto com `par`, que quem chama autenticou
-    /// (a identidade com que a ligação foi feita). Só vale se `par` for agora
-    /// membro desta lista: não revogado e com a lista ainda em dia. Uma lista
-    /// expirada não se ressuscita assim; só voltando a entrar.
-    pub fn renovar(&self, par: &PublicIdentity) -> Result<()> {
-        self.renovar_em(par, relogio())
+    /// Se este aparelho administra e a última presença dele tem mais de
+    /// [`INTERVALO_DA_PRESENCA`], assina outra. Devolve se assinou.
+    pub fn presenca(&self, caminho_admin: &Path) -> Result<bool> {
+        self.presenca_em(caminho_admin, relogio())
     }
 
-    fn renovar_em(&self, par: &PublicIdentity, sistema: u64) -> Result<()> {
-        if !matches!(self.pertenca_em(par, sistema), Pertenca::Membro { .. }) {
-            bail!("só um membro com a lista em dia renova a lista");
+    fn presenca_em(&self, caminho_admin: &Path, sistema: u64) -> Result<bool> {
+        let Some(lista) = self.lista() else { return Ok(false) };
+        let Some(chave) = carregar_administracao(caminho_admin, &lista.raiz()) else { return Ok(false) };
+        let eu = chave.publica();
+        let cumpridos = {
+            let mut e = self.estado.lock().unwrap();
+            let agora = e.agora(sistema);
+            e.cumpridos(agora)
+        };
+        if !lista.administradores(&cumpridos).contains_key(&eu) {
+            return Ok(false);
         }
-        let mut estado = self.estado.lock().unwrap();
-        let agora = estado.agora(sistema);
-        let novo = Estado { renovada: agora, ..estado.clone() };
-        self.trocar(&mut estado, novo)
+        // Pelo relógio de quem assina, nos dois lados da conta: um relógio
+        // errado só muda quando sai a próxima.
+        if lista.ultima_presenca(&eu).is_some_and(|t| sistema < t.saturating_add(INTERVALO_DA_PRESENCA.as_secs())) {
+            return Ok(false);
+        }
+        self.assinar_em(&chave, Acao::Presenca, sistema)?;
+        Ok(true)
     }
 
     /// A lista que se segue.
@@ -435,10 +484,12 @@ impl Familia {
         if let Some(porque) = atual.porque_nao(&chave.publica(), &acao, &estado.cumpridos(agora)) {
             bail!("{porque}");
         }
+        let antes = atual.ids();
         let mut lista = atual.clone();
         lista.assinar(chave, acao, sistema)?;
         let mut novo = Estado { lista: Some(lista), ..estado.clone() };
         novo.ver_pedidos(agora);
+        novo.renovar_se(&antes, agora);
         self.trocar(&mut estado, novo)
     }
 
@@ -495,6 +546,13 @@ mod tests {
     /// Bem no futuro: o relógio real nunca o apanha, e os testes com tempo
     /// injetado não dependem do dia em que correm.
     const T0: u64 = 4_000_000_000;
+
+    /// A lista de `f` com uma presença nova de `admin`.
+    fn com_presenca(f: &Familia, admin: &ChaveDeFamilia, quando: u64) -> Lista {
+        let mut l = f.lista().unwrap();
+        l.assinar(admin, Acao::Presenca, quando).unwrap();
+        l
+    }
 
     #[test]
     fn criar_grava_a_administracao_e_a_lista_e_so_uma_vez() {
@@ -558,7 +616,7 @@ mod tests {
         assert!(reaberta.problema().is_some_and(|p| p.contains("não valem")));
         // Gravar (o instante visto, uma renovação) não apaga o ato do disco.
         let _ = reaberta.pertenca_em(&m.tablet, T0 + 10 * DIA);
-        assert!(reaberta.renovar_em(&m.tablet, T0 + 10 * DIA).is_err());
+        assert!(reaberta.juntar_em(&com_presenca(&reaberta, &m.admin, 1), T0 + 10 * DIA).is_err());
         assert_eq!(std::fs::read(&caminho).unwrap(), antes);
 
         // Reparar: o ficheiro fica copiado tal como estava, e o novo só tem o
@@ -567,7 +625,7 @@ mod tests {
         assert_eq!(std::fs::read(&copia).unwrap(), antes);
         let reparada = Familia::carregar(caminho.clone());
         assert!(reparada.problema().is_none());
-        reparada.renovar_em(&m.tablet, T0 + 11 * DIA).unwrap();
+        reparada.juntar_em(&com_presenca(&reparada, &m.admin, 1), T0 + 11 * DIA).unwrap();
         assert!(Familia::reparar(&caminho).is_err(), "não há nada a reparar");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -674,7 +732,7 @@ mod tests {
         std::fs::write(&caminho, serde_json::to_vec(&g).unwrap()).unwrap();
         let f = Familia::carregar(caminho);
         assert!(f.problema().is_none(), "{:?}", f.problema());
-        f.renovar_em(&m.tablet, T0 + DIA).unwrap();
+        f.juntar_em(&com_presenca(&f, &m.admin, 1), T0 + DIA).unwrap();
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -715,15 +773,16 @@ mod tests {
         f.seguir_em(m.lista, T0).unwrap();
         let membro = |t| matches!(f.pertenca_em(&m.tablet, t), Pertenca::Membro { .. });
 
-        // Renovar por um membro, ainda em dia, recomeça a contagem.
-        f.renovar_em(&m.tablet, T0 + 89 * DIA).unwrap();
+        // Uma presença nova do administrador recomeça a contagem.
+        f.juntar_em(&com_presenca(&f, &m.admin, 1), T0 + 89 * DIA).unwrap();
         assert!(membro(T0 + 179 * DIA));
         assert!(!membro(T0 + 179 * DIA + 1));
-        // Já se viu um instante depois do fim: atrasar o relógio não ressuscita,
-        // e o contacto com um membro também não (já não o é).
+        // Já se viu um instante depois do fim: atrasar o relógio não ressuscita.
         assert!(!membro(T0));
-        assert!(f.renovar_em(&m.tablet, T0).is_err());
-        assert!(!membro(T0));
+        // A mesma lista outra vez não traz nada de novo, e não renova.
+        let mesma = f.lista().unwrap();
+        assert_eq!(f.juntar_em(&mesma, T0 + 180 * DIA).unwrap(), 0);
+        assert!(!membro(T0 + 180 * DIA));
     }
 
     #[test]
@@ -735,10 +794,67 @@ mod tests {
         f.seguir_em(m.lista.clone(), T0).unwrap();
         // Já dentro, entrar outra vez (mesmo com a mesma lista) não renova.
         assert!(f.seguir_em(m.lista.clone(), T0 + 80 * DIA).is_err());
-        // Um estranho não renova.
-        let estranho = Identity::generate("Estranho").public();
-        assert!(f.renovar_em(&estranho, T0 + 80 * DIA).is_err());
-        assert!(!matches!(f.pertenca_em(&m.tablet, T0 + 91 * DIA), Pertenca::Membro { .. }));
+        // Um ato novo de um administrador retirado não renova: é o caso de
+        // quem já não manda, e de um revogado que traga listas de outro lado.
+        let outro = ChaveDeFamilia::gerar();
+        let mut l = m.lista.clone();
+        l.assinar(&m.raiz, Acao::Nomear { admin: outro.publica(), nome: "O".into() }, 0).unwrap();
+        l.assinar(&outro, Acao::Presenca, 0).unwrap();
+        let mantem = l.atos_de(&outro.publica());
+        l.assinar(&m.raiz, Acao::Retirar { admin: outro.publica(), nome: "O".into(), mantem }, 0).unwrap();
+        let g = Familia::nenhuma();
+        g.seguir_em(l.clone(), T0).unwrap();
+        // Assinada pela biblioteca depois de retirado: entra, não conta, não renova.
+        let mut tarde = l;
+        tarde.assinar(&outro, Acao::Presenca, 9).unwrap();
+        assert_eq!(g.juntar_em(&tarde, T0 + 85 * DIA).unwrap(), 1);
+        assert!(!matches!(g.pertenca_em(&m.tablet, T0 + 91 * DIA), Pertenca::Membro { .. }), "renovou sem ato de quem administra");
+    }
+
+    #[test]
+    fn a_presenca_assina_se_uma_vez_por_semana_e_renova_quem_a_recebe() {
+        let d = pasta("presenca");
+        let eu = Identity::generate("Portátil").public();
+        let f = Familia::carregar(d.join("familia.json"));
+        f.criar(Fundacao::nova(&eu).unwrap(), &d.join("administracao")).unwrap();
+        let admin = d.join("administracao");
+        assert!(f.presenca_em(&admin, T0).unwrap(), "a primeira presença");
+        assert!(!f.presenca_em(&admin, T0 + DIA).unwrap(), "outra no mesmo dia");
+        let semana = INTERVALO_DA_PRESENCA.as_secs();
+        assert!(f.presenca_em(&admin, T0 + semana).unwrap());
+        // Quem não administra não assina.
+        assert!(!Familia::nenhuma().presenca_em(&admin, T0).unwrap());
+        assert!(!f.presenca_em(&d.join("sem-chave"), T0 + 3 * semana).unwrap());
+        // Um membro que a recebe renova: segue a lista antiga e expira sem ela.
+        let membro = Familia::nenhuma();
+        let mut antiga = f.lista().unwrap();
+        antiga = {
+            let mut t = antiga.exportar();
+            t.atos.retain(|a| !a.corpo.contains("\"presenca\""));
+            Lista::importar(t, pombo_correio_core::familia::Rigor::Tudo).unwrap()
+        };
+        membro.seguir_em(antiga, T0).unwrap();
+        membro.juntar_em(&f.lista().unwrap(), T0 + 89 * DIA).unwrap();
+        assert_eq!(membro.estado.lock().unwrap().renovada, T0 + 89 * DIA);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn entrar_fixa_a_raiz_e_outra_familia_no_ficheiro_nao_se_segue() {
+        let (a, b) = (pasta("pino-a"), pasta("pino-b"));
+        let m = montagem();
+        let n = Familia::carregar(a.join("familia.json"));
+        n.seguir_em(m.lista.clone(), T0).unwrap();
+        assert_eq!(ler_pino(&a.join(PINO)), Some(m.lista.raiz()));
+        // Um familia.json de outra família posto no lugar: não se segue, e diz-se.
+        let outra = montagem();
+        Familia::carregar(b.join("familia.json")).seguir_em(outra.lista, T0).unwrap();
+        std::fs::copy(b.join("familia.json"), a.join("familia.json")).unwrap();
+        let f = Familia::carregar(a.join("familia.json"));
+        assert!(f.lista().is_none());
+        assert!(f.problema().is_some_and(|p| p.contains("outra família")));
+        let _ = std::fs::remove_dir_all(&a);
+        let _ = std::fs::remove_dir_all(&b);
     }
 
     #[test]

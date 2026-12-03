@@ -63,7 +63,8 @@ pub struct Linha {
     /// Quem assinou: o nome do administrador, ou `None` se foi a raiz.
     pub autor: Option<String>,
     /// `nomear`, `inscrever`, `revogar`, `validade`, `retirar`,
-    /// `pedir_retirada`, `cancelar_retirada` ou `desconhecida`.
+    /// `pedir_retirada`, `cancelar_retirada` ou `desconhecida` (as presenças
+    /// não aparecem).
     pub acao: &'static str,
     /// Sobre quem: um nome; na validade, os dias ou `nunca`.
     pub alvo: String,
@@ -121,6 +122,7 @@ fn nome_da_acao(acao: &Acao) -> &'static str {
         Acao::Retirar { .. } => "retirar",
         Acao::PedirRetirada { .. } => "pedir_retirada",
         Acao::CancelarRetirada { .. } => "cancelar_retirada",
+        Acao::Presenca => "presenca",
         Acao::Desconhecida => "desconhecida",
     }
 }
@@ -188,6 +190,9 @@ impl Familia {
             .registo()
             .into_iter()
             .rev()
+            // As presenças são uma por semana e por administrador: encheriam o
+            // registo sem dizer nada a quem o lê.
+            .filter(|e| !matches!(e.acao, Acao::Presenca))
             .map(|e| {
                 let autor = (e.autor != lista.raiz()).then(|| nome_de(&e.autor));
                 let alvo = match &e.acao {
@@ -200,7 +205,7 @@ impl Familia {
                     Acao::CancelarRetirada { pedido } => {
                         lista.pedidos().into_iter().find(|p| p.id == *pedido).map_or_else(String::new, |p| mostravel(&p.nome))
                     }
-                    Acao::Desconhecida => String::new(),
+                    Acao::Presenca | Acao::Desconhecida => String::new(),
                 };
                 Linha { quando: e.quando, autor, acao: nome_da_acao(&e.acao), alvo }
             })

@@ -62,11 +62,7 @@ impl std::fmt::Display for Revogado {
 
 impl std::error::Error for Revogado {}
 
-/// Só os algarismos contam: o número pode chegar com espaços, hífenes ou sem
-/// nada pelo meio, conforme quem o escreveu.
-fn algarismos(numero: &str) -> String {
-    numero.chars().filter(char::is_ascii_digit).collect()
-}
+use crate::algarismos;
 
 pub struct Destinos {
     /// `None`: só em memória, para testes.

@@ -100,7 +100,26 @@ destination has not accepted this device yet.
 ./target/release/pombo familia validade 365                 # how long the list stays valid: 30, 90, 365 or nunca
 ./target/release/pombo familia registo                      # the family's log of actions
 ./target/release/pombo familia reparar                      # keep a copy of a damaged familia.json and rewrite the valid part
+./target/release/pombo familia inscrever NAME --confirmar "NUMBER"  # enrol a device and send it an invitation
+./target/release/pombo receber --entrar "NUMBER"            # accept the invitation from the administrator with this number
 ```
+
+**Joining a family.** On the new device, run `pombo receber --entrar` with the
+administrator device's safety number (`pombo identidade` there). On the
+administrator device, run `pombo familia inscrever` with the new device's name
+or address; without `--confirmar` it shows the new device's number to compare
+and changes nothing. The invitation is accepted only if it comes from the
+device with that number. The app does the same from the Family tab
+(«Inscrever um aparelho» on one side, the invitation card on the other).
+
+After every successful send, the two devices swap their family lists, so
+changes (revocations, new members, validity) spread with use. Only members
+swap; a revoked device gets nothing. The list's validity restarts only when a
+new action from the root or an administrator arrives; administrator devices
+sign a small "presence" action once a week (when started, and before a swap),
+so a family stays valid while an administrator device is used. Do not run
+`pombo familia …` while `pombo receber` is running on the same data folder:
+stop the receiver first.
 
 `criar` shows the family's root key as 14 groups of 5 characters, to write down
 on paper, then asks for two of them back before saving anything. The root key
@@ -165,9 +184,9 @@ scripts/testar.sh --fuzz 120 # needs cargo-fuzz and Rust nightly
 | properties that hold for any input | `core/tests/propriedades.rs` |
 | interface logic | `cd ui && npm test` |
 | real processes, `kill -9`, resuming | `scripts/processos.sh` (or `--remoto HOST IP`) |
-| `pombo familia`: paper code, confirmation, encrypted file | `scripts/familia.sh` |
+| `pombo familia`: paper code, confirmation, encrypted file, invitation and list swap between two local processes | `scripts/familia.sh` |
 | hidden password, echo restored, Ctrl+C (in a pseudo-terminal) | `python3 -I scripts/terminal.py` |
-| the app's Family tab, driven through WebDriver (Linux desktop; needs `tauri-driver` and `WebKitWebDriver`) | `python3 -I scripts/conduzir.py` |
+| the app's Family tab, including accepting an invitation from `pombo`, driven through WebDriver (Linux desktop; needs `tauri-driver` and `WebKitWebDriver`) | `python3 -I scripts/conduzir.py` |
 | delay, loss and silent cuts (Linux only, simulated) | `scripts/rede-simulada.sh` |
 | fuzzing of what arrives from the network | `rede/fuzz/` |
 | Linux x64 and ARM64, Windows, macOS, Android build | `.github/workflows/testes.yml`, run on demand: `gh workflow run testes` |
@@ -257,7 +276,8 @@ Inside: `identidade` (private keys, `0600` on Unix), `aceites.json` (devices
 accepted to send here), `destinos.json` (destinations whose safety number was
 confirmed), `familia.json` (the family list, once the device belongs to one),
 `administracao` (this device's administrator key, if it created the family;
-`0600`) and `recebidos/` (received files). If
+`0600`), `familia-raiz` (the family root this device joined; a `familia.json`
+from another family is not followed) and `recebidos/` (received files). If
 `familia.json` exists but cannot be read, the program says so at startup and
 does not write over it. A `conhecidos.json` left by an older version is no
 longer used.

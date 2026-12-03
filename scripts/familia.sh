@@ -12,7 +12,9 @@ BINARIO=${BINARIO:-$RAIZ/target/release/pombo}
 [ -x "$BINARIO" ] || { echo "falta $BINARIO — cargo build --release -p pombo-correio"; exit 2; }
 
 D=$(mktemp -d /var/tmp/pombo-familia.XXXXXX)
-trap '[ -n "${MANTER:-}" ] && echo "$D" || rm -rf "$D"' EXIT
+# Os recetores em fundo morrem com o ensaio, corra como correr.
+fundo=()
+trap '[ ${#fundo[@]} -gt 0 ] && kill "${fundo[@]}" 2>/dev/null; [ -n "${MANTER:-}" ] && echo "$D" || rm -rf "$D"' EXIT
 falhas=0
 certo() { echo "  ok: $1"; }
 errado() { echo "  FALHOU: $1"; falhas=$((falhas + 1)); }
@@ -180,6 +182,41 @@ pombo r familia reparar | grep -q 'Reparado' && ls "$D/r"/familia.json.estragado
   && certo "reparar guarda a cópia e grava o que vale" || errado "reparar falhou"
 ! pombo r familia estado 2>&1 | grep -q 'não valem' && certo "depois de reparar já não há aviso" || errado "o aviso continua"
 pombo r familia reparar 2>&1 | grep -q 'nada a reparar' && certo "reparar outra vez não faz nada" || errado "reparou duas vezes"
+
+echo "== inscrever por convite e trocar a lista (dois pombo em loopback)"
+porta_livre() { python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+numero() { pombo "$1" identidade | sed -n 's/^Número de segurança: //p'; }
+# Espera que um processo em fundo escreva o padrão no seu registo.
+no_registo() { for _ in $(seq 100); do grep -q "$2" "$1" && return 0; sleep 0.1; done; return 1; }
+NUM_A=$(numero a); NUM_N=$(numero n)
+PN=$(porta_livre)
+# O binário, e não a função: o $! tem de ser o do processo que escuta.
+"$BINARIO" --dados "$D/n" receber --porta "$PN" --entrar "$NUM_A" >"$D/n.log" 2>&1 & pid_n=$!; fundo+=($pid_n)
+no_registo "$D/n.log" 'A escutar' || errado "o recetor de n não arrancou"
+pombo a familia inscrever "127.0.0.1:$PN" >"$D/i.log" 2>&1; rc=$?
+[ $rc = 3 ] && grep -q -- "--confirmar \"$NUM_N\"" "$D/i.log" \
+  && certo "sem confirmar o número, mostra-o e não inscreve" || errado "inscrever sem confirmar: rc=$rc $(tail -n2 "$D/i.log")"
+pombo a familia inscrever "127.0.0.1:$PN" --confirmar "$NUM_N" >"$D/i.log" 2>&1
+grep -q 'convite foi entregue' "$D/i.log" \
+  && certo "inscrito e convidado" || errado "o convite não saiu"
+no_registo "$D/n.log" 'Entrou na família' && certo "n aceitou o convite pelo número de a" || errado "n não entrou: $(tail -n3 "$D/n.log")"
+[ -f "$D/n/familia-raiz" ] && certo "n fixou a raiz" || errado "sem familia-raiz em n"
+pombo a familia inscrever "127.0.0.1:$PN" --confirmar "$NUM_N" >/dev/null 2>&1; rc=$?
+[ $rc = 5 ] && certo "outro convite: já está numa família" || errado "convite repetido: rc=$rc"
+kill $pid_n; wait $pid_n 2>/dev/null
+# A muda a validade; n sabe-o depois de lhe enviar um ficheiro.
+pombo a familia validade 90 >/dev/null
+PA=$(porta_livre)
+"$BINARIO" --dados "$D/a" receber --porta "$PA" >"$D/a.log" 2>&1 & pid_a=$!; fundo+=($pid_a)
+no_registo "$D/a.log" 'A escutar' || errado "o recetor de a não arrancou"
+head -c 100000 /dev/urandom >"$D/um.bin"
+pombo n enviar "$D/um.bin" "127.0.0.1:$PA" --confirmar "$NUM_A" >"$D/e.log" 2>&1 \
+  && certo "n, membro, envia para a sem a aceitar à mão" || errado "o envio falhou: $(tail -n2 "$D/e.log")"
+# Dois atos: a validade e a presença que a assinou ao arrancar o recetor.
+grep -q 'Lista da família: 2 atos novos' "$D/e.log" && certo "a troca trouxe a validade nova e a presença" || errado "sem troca: $(tail -n2 "$D/e.log")"
+REG=$(pombo n familia registo)
+head -n1 <<<"$REG" | grep -q 'validade para 90 dias' && certo "o registo de n já a tem" || errado "n não tem a validade nova"
+kill $pid_a; wait $pid_a 2>/dev/null
 
 echo
 [ $falhas = 0 ] && echo "TUDO CERTO" || echo "$falhas verificações falharam"

@@ -95,6 +95,8 @@ pub enum Recusa {
     Interno,
     /// Quem envia foi revogado pela família de quem recebe.
     Revogado,
+    /// Um convite para a família a um aparelho que já está numa.
+    JaEmFamilia,
     /// Um código que esta versão não conhece: veio de uma mais nova.
     #[serde(other)]
     Desconhecido,
@@ -121,6 +123,73 @@ mod sig {
         let v = hex::decode(&s).map_err(serde::de::Error::custom)?;
         v.try_into()
             .map_err(|_| serde::de::Error::custom("assinatura não tem 64 bytes"))
+    }
+}
+
+/// Para que serve uma lista assinada: o domínio da assinatura, para uma não
+/// servir pela outra.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Proposito {
+    /// Um administrador convida um aparelho para a família.
+    Convite,
+    /// Dois membros trocam listas depois de uma transferência.
+    Troca,
+}
+
+/// Uma lista da família entregue por um aparelho, assinado pela identidade
+/// dele: o corpo de `POST /familia/convite` e de `/familia/troca`, e a
+/// resposta da troca. A lista vale por si (cada ato é assinado); a assinatura
+/// diz **quem** a entrega, para quem recebe saber se é de um membro.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListaEntregue {
+    /// A lista (`ListaTransporte` em JSON), tal como foi assinada.
+    pub lista: String,
+    pub de: PublicIdentity,
+    #[serde(with = "sig")]
+    pub assinatura: [u8; 64],
+}
+
+fn mensagem_da_lista(proposito: Proposito, lista: &str, para: &PublicIdentity) -> Vec<u8> {
+    let mut m = match proposito {
+        Proposito::Convite => b"pombo-convite-v1\0".to_vec(),
+        Proposito::Troca => b"pombo-troca-v1\0".to_vec(),
+    };
+    m.extend_from_slice(&para.fingerprint());
+    m.extend_from_slice(lista.as_bytes());
+    m
+}
+
+impl ListaEntregue {
+    /// `eu` entrega `lista` a `para`.
+    pub fn assinar(eu: &pombo_correio_core::identity::Identity, proposito: Proposito, lista: String, para: &PublicIdentity) -> Self {
+        let assinatura = eu.sign(&mensagem_da_lista(proposito, &lista, para));
+        Self { lista, de: eu.public(), assinatura }
+    }
+
+    /// Se `de` assinou esta lista para `eu`, com este propósito.
+    pub fn confere(&self, proposito: Proposito, eu: &PublicIdentity) -> bool {
+        self.de.verify(&mensagem_da_lista(proposito, &self.lista, eu), &self.assinatura).is_ok()
+    }
+}
+
+#[cfg(test)]
+mod testes_lista_entregue {
+    use super::*;
+    use pombo_correio_core::identity::Identity;
+
+    #[test]
+    fn so_confere_para_quem_e_e_para_o_que_e() {
+        let (a, n, outro) = (Identity::generate("A"), Identity::generate("N"), Identity::generate("O"));
+        let e = ListaEntregue::assinar(&a, Proposito::Convite, "{}".into(), &n.public());
+        assert!(e.confere(Proposito::Convite, &n.public()));
+        assert!(!e.confere(Proposito::Troca, &n.public()), "um convite não serve de troca");
+        assert!(!e.confere(Proposito::Convite, &outro.public()), "nem para outro aparelho");
+        let mut mexida = e.clone();
+        mexida.lista = "{ }".into();
+        assert!(!mexida.confere(Proposito::Convite, &n.public()));
+        let mut outro_de = e;
+        outro_de.de = outro.public();
+        assert!(!outro_de.confere(Proposito::Convite, &n.public()));
     }
 }
 

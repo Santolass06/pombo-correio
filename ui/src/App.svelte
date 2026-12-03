@@ -37,6 +37,8 @@
   let aba = $state<"dispositivos" | "transferencias" | "familia" | "definicoes">("dispositivos");
   /** O `familia.json` não se lê ou não se segue: fica à vista em todas as abas. */
   let problemaDaFamilia = $state<string | null>(null);
+  /** Sobe a cada convite que chega, para a aba Família se atualizar. */
+  let convites = $state(0);
   let tema = $state<"auto" | "light" | "dark">("auto");
   let aviso = $state("");
   /** Fica até a pessoa o fechar: os avisos passageiros não lhe passam por cima. */
@@ -114,6 +116,12 @@
   function trata(e: Evento) {
     if (e.tipo === "rececao") {
       rececao = juntar(rececao, e);
+      return;
+    }
+
+    if (e.tipo === "convite") {
+      aba = "familia";
+      convites++;
       return;
     }
 
@@ -427,7 +435,7 @@
     {/if}
 
   {:else if aba === "familia"}
-    <Familia aoMudar={(v) => (problemaDaFamilia = v.problema)} />
+    <Familia aoMudar={(v) => (problemaDaFamilia = v.problema)} {vizinhos} recarregar={convites} />
 
   {:else}
     <h2 style="margin-top:0">Definições</h2>

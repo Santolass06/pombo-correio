@@ -34,9 +34,7 @@ pub fn impressao(quem: &PublicIdentity) -> String {
     hex::encode(quem.fingerprint())
 }
 
-fn algarismos(numero: &str) -> String {
-    numero.chars().filter(char::is_ascii_digit).collect()
-}
+use crate::algarismos;
 
 pub struct Aceites {
     /// `None`: só em memória.

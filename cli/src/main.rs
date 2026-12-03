@@ -5,9 +5,9 @@ use std::{collections::HashMap, sync::Arc};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use pombo_correio_core::identity::Identity;
+use pombo_correio_core::identity::{Identity, PublicIdentity};
 use pombo_correio_rede::{
-    Evento, Metricas, Ouvinte, descoberta, enviar, legivel, mostravel, nome,
+    Evento, Metricas, Ouvinte, algarismos, descoberta, enviar, legivel, mostravel, nome, troca,
     aceites::Aceites,
     familia::Familia,
     destinos::{Destinos, PorConfirmar},
@@ -41,6 +41,10 @@ enum Comando {
         /// com o que ele mostra. Pode repetir-se.
         #[arg(long)]
         aceitar: Vec<String>,
+        /// Aceita o convite para a família do administrador com este número de
+        /// segurança, depois de o comparar com o que ele mostra.
+        #[arg(long)]
+        entrar: Option<String>,
     },
     /// Envia um ficheiro para outro dispositivo.
     Enviar {
@@ -177,6 +181,29 @@ fn ouvinte_terminal() -> Ouvinte {
         }
 
         Evento::Falhou { erro, .. } => println!("  Falhou: {}", legivel(&erro)),
+
+        Evento::Convite(c) => {
+            let numero = c.de.safety_number();
+            println!("\n  \"{}\" convidou este aparelho para a família.", mostravel(&c.de.label));
+            println!("  Compara este número com o que esse aparelho mostra:");
+            println!("    {numero}");
+            println!("  Se for igual, arranca de novo com --entrar \"{numero}\" e pede-lhe que reenvie o convite.");
+        }
+    })
+}
+
+/// Com `--entrar`, aceita o convite de quem tem esse número; os outros eventos
+/// seguem para `base`.
+fn entrar_por_convite(base: Ouvinte, entrar: Option<String>, familia: Arc<Familia>) -> Ouvinte {
+    let Some(numero) = entrar.map(|n| algarismos(&n)) else { return base };
+    Arc::new(move |e| match &e {
+        Evento::Convite(c) if algarismos(&c.de.safety_number()) == numero => {
+            match troca::aceitar(&familia, c.clone()) {
+                Ok(()) => println!("\n  Entrou na família de \"{}\".", mostravel(&c.de.label)),
+                Err(err) => println!("\n  Não entrou na família: {}", legivel(&format!("{err:#}"))),
+            }
+        }
+        _ => base(e),
     })
 }
 
@@ -215,18 +242,21 @@ async fn main() -> Result<()> {
     let ouvinte = ouvinte_terminal();
 
     match cli.comando {
-        Comando::Receber { porta, aceitar } => {
+        Comando::Receber { porta, aceitar, entrar } => {
             println!("Pombo-Correio — à espera");
             println!("  Este dispositivo: {}", eu.label);
             println!("  Número de segurança: {}", eu.public().safety_number());
             println!("  A guardar em {}", dados.join("recebidos").display());
 
             let familia = Arc::new(carregar_familia(&dados));
-            let aceites = Arc::new(Aceites::carregar(dados.join("aceites.json")).com_familia(familia));
+            // Um aparelho de administração diz que está cá ao arrancar.
+            let _ = familia.presenca(&dados.join("administracao"));
+            let aceites = Arc::new(Aceites::carregar(dados.join("aceites.json")).com_familia(familia.clone()));
             for numero in &aceitar {
                 aceites.aceitar_numero(numero);
             }
-            receber::servir(
+            let ouvinte = entrar_por_convite(ouvinte, entrar, familia.clone());
+            receber::servir_em_familia(
                 eu,
                 dados.join("recebidos"),
                 Arc::new(move |quem| aceites.entrada(quem)),
@@ -234,6 +264,7 @@ async fn main() -> Result<()> {
                 ouvinte,
                 Default::default(),
                 Metricas::no_diretorio(&dados),
+                familia,
             )
             .await
         }
@@ -246,8 +277,12 @@ async fn main() -> Result<()> {
             // Porta 0: o CLI a enviar não corre servidor, por isso quem recebe
             // não o pode avisar de um cancelamento — mas o Ctrl+C basta.
             let familia = Arc::new(carregar_familia(&dados));
-            let destinos = Destinos::carregar(dados.join("destinos.json")).com_familia(familia);
-            let porteiro = |quem: &_| destinos.conferir(quem, confirmar.as_deref());
+            let destinos = Destinos::carregar(dados.join("destinos.json")).com_familia(familia.clone());
+            let visto: std::sync::Mutex<Option<PublicIdentity>> = Default::default();
+            let porteiro = |quem: &PublicIdentity| {
+                *visto.lock().unwrap() = Some(quem.clone());
+                destinos.conferir(quem, confirmar.as_deref())
+            };
             let envio =
                 enviar::enviar(&eu, &ficheiro, endereco, ouvinte, sem_cancelamento(), &metricas, 0, &porteiro)
                     .await;
@@ -269,7 +304,18 @@ async fn main() -> Result<()> {
             let desfecho = envio?;
             // A mensagem já saiu pelo evento; falta o código, para os scripts.
             match desfecho {
-                Desfecho::Enviado => Ok(()),
+                Desfecho::Enviado => {
+                    // Depois de cada envio, troca-se a lista da família.
+                    let quem = visto.lock().unwrap().clone();
+                    if let Some(quem) = quem {
+                        match troca::trocar(&eu, &familia, &dados.join("administracao"), endereco, &quem).await {
+                            Ok(0) => {}
+                            Ok(n) => println!("Lista da família: {n} atos novos."),
+                            Err(e) => eprintln!("A troca da lista da família falhou: {}", legivel(&format!("{e:#}"))),
+                        }
+                    }
+                    Ok(())
+                }
                 Desfecho::Falhou => std::process::exit(1),
                 Desfecho::Cancelado => std::process::exit(2),
             }
@@ -294,7 +340,11 @@ async fn main() -> Result<()> {
             Ok(())
         }
 
-        Comando::Familia { acao } => familia::correr(acao, &eu, &dados, &carregar_familia(&dados)),
+        Comando::Familia { acao } => {
+            let fp = descoberta::impressao_curta(&eu.public());
+            let resolver = |destino: &str| descoberta::resolver(destino, PORTA, Some(&fp));
+            familia::correr(acao, &eu, &dados, &carregar_familia(&dados), resolver).await
+        }
 
         Comando::Identidade => {
             println!("{}", eu.label);
