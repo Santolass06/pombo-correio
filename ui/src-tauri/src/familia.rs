@@ -23,7 +23,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 use zeroize::Zeroizing;
 
-use crate::{Estado, Vizinho, copiar, endereco_de};
+use crate::{Estado, Vizinho, endereco_de};
 
 /// Os convites que chegaram e esperam pela pessoa, por quem convida (um de
 /// cada: o mais recente). Partilhado com o ouvinte do servidor.
@@ -491,7 +491,7 @@ pub(crate) async fn familia_inscrever(app: AppHandle, destino: Vizinho, numero: 
     if algarismos(&numero) != algarismos(&quem.safety_number()) {
         return Err("o número já não é o desse aparelho — compara outra vez".into());
     }
-    let eu = copiar(&app.state::<Estado>().eu);
+    let eu = app.state::<Estado>().eu.clone();
     let estado = app.state::<EstadoDaFamilia>();
     let desfecho = troca::convidar(&eu, &estado.familia, &estado.admin(), endereco, &quem).await.map_err(texto)?;
     if desfecho == Convidado::JaEmFamilia {

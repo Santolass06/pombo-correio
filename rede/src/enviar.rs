@@ -142,6 +142,21 @@ pub enum Desfecho {
     Falhou,
 }
 
+/// Lê de `dentro` até `cancelar` ficar ligado; daí em diante, dá erro.
+struct LeitorCancelavel<R> {
+    dentro: R,
+    cancelar: Cancelar,
+}
+
+impl<R: std::io::Read> std::io::Read for LeitorCancelavel<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.cancelar.load(Relaxed) {
+            return Err(std::io::Error::other("cancelado"));
+        }
+        self.dentro.read(buf)
+    }
+}
+
 /// Decide se se pode cifrar para a identidade que o destino apresentou. Em
 /// produção é [`crate::destinos::Destinos::conferir`]; um `Err` para o envio
 /// antes de sair o que quer que seja.
@@ -301,7 +316,20 @@ pub async fn enviar_fonte_com_prazos(
     // destino: num ficheiro grande, ler antes atrasava o pedido de confirmação.
     let nome = fonte.nome();
     let aberto = fonte.abrir().context("não consegui abrir o ficheiro a enviar")?;
-    let manifesto = Manifest::from_reader(&nome, aberto)?;
+    // Um ficheiro grande demais diz-se já, sem o ler todo.
+    if aberto.metadata().is_ok_and(|m| !Manifest::cabe(m.len())) {
+        bail!("o ficheiro tem mais de 128 GiB: não se envia");
+    }
+    // O resumo lê o ficheiro inteiro: fora do executor, e a parar se se
+    // cancelar (ainda não há cartão, mas o envio já pode cancelar-se).
+    let leitor = LeitorCancelavel { dentro: aberto, cancelar: cancelar.clone() };
+    let n = nome.clone();
+    let resumo = tokio::task::spawn_blocking(move || Manifest::from_reader(&n, leitor)).await?;
+    if cancelar.load(Relaxed) {
+        ouvinte(Evento::Cancelado { id: String::new() });
+        return Ok(Desfecho::Cancelado);
+    }
+    let manifesto = resumo?;
 
     let chave = TransferKey::generate();
     let manifesto_selado = seal_manifest(&chave, &serde_json::to_vec(&manifesto)?);
@@ -309,7 +337,7 @@ pub async fn enviar_fonte_com_prazos(
     let oferta = Oferta {
         versao: VERSAO,
         de: eu.public(),
-        envelope: Envelope::seal(&chave, &deles),
+        envelope: Envelope::seal(&chave, &deles)?,
         assinatura: eu.sign(&manifesto_selado),
         manifesto_selado,
         porta_resposta,

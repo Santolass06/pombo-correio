@@ -372,3 +372,46 @@ mod testes_cancelamento {
         assert!(!Cancelamento { assinatura: "zz".into() }.confere(&eu.public(), Lado::Envio, "raiz", "5e55"));
     }
 }
+
+#[cfg(test)]
+mod testes_limites {
+    use super::*;
+    use pombo_correio_core::{
+        chunk::{CHUNK_SIZE, ChunkHash, MAIS_BLOCOS, Manifest},
+        crypto::{TransferKey, seal_manifest},
+        identity::Identity,
+    };
+
+    /// O maior manifesto que o core aceita cabe na oferta, com folga para um
+    /// nome de 255 bytes: os dois limites não se desalinham (CORE-9).
+    #[test]
+    fn a_oferta_com_mais_blocos_cabe_no_limite() {
+        // Bytes de três algarismos: o pior caso, se a forma for de números.
+        let chunks: Vec<ChunkHash> = (0..MAIS_BLOCOS)
+            .map(|i| {
+                let mut h = [200u8; 32];
+                h[..4].copy_from_slice(&i.to_le_bytes());
+                ChunkHash(h)
+            })
+            .collect();
+        let mut manifesto = Manifest::from_bytes("é".repeat(127) + "x", b"x");
+        manifesto.size = MAIS_BLOCOS as u64 * CHUNK_SIZE as u64;
+        manifesto.chunks = chunks;
+        manifesto.root = pombo_correio_core::chunk::merkle_root(&manifesto.chunks);
+        manifesto.validate().unwrap();
+        assert_eq!(manifesto.name.len(), 255);
+        let eu = Identity::generate("e");
+        let chave = TransferKey::generate();
+        let manifesto_selado = seal_manifest(&chave, &serde_json::to_vec(&manifesto).unwrap());
+        let oferta = Oferta {
+            versao: VERSAO,
+            de: eu.public(),
+            envelope: Envelope::seal(&chave, &Identity::generate("d").public()).unwrap(),
+            assinatura: eu.sign(&manifesto_selado),
+            manifesto_selado,
+            porta_resposta: 53318,
+        };
+        let tamanho = serde_json::to_vec(&oferta).unwrap().len();
+        assert!(tamanho < LIMITE_DA_OFERTA, "a oferta tem {tamanho} bytes; o limite é {LIMITE_DA_OFERTA}");
+    }
+}

@@ -332,4 +332,6 @@ async fn cancelar_antes_de_comecar_nao_rebenta() {
 
     assert!(reg.viu("cancelado"));
     assert!(!reg.viu("enviado"));
+    // Parou no resumo do ficheiro: a oferta nem saiu.
+    assert!(!reg.viu("oferta"), "a oferta saiu depois de cancelar");
 }

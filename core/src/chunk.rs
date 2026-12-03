@@ -22,6 +22,11 @@ use crate::{Error, Result};
 /// um vídeo de 4 GB dá ~4096 blocos, ou seja ~128 KB de hashes.
 pub const CHUNK_SIZE: usize = 1 << 20;
 
+/// Quantos blocos um manifesto pode ter: 128 GiB. É o que cabe na oferta
+/// (`LIMITE_DA_OFERTA`, no `rede`, que tem um teste a prová-lo), e o que
+/// limita a árvore que quem recebe calcula. Vale para todos os transportes.
+pub const MAIS_BLOCOS: u32 = 1 << 17;
+
 /// Resumo de um bloco.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChunkHash(pub [u8; 32]);
@@ -87,6 +92,10 @@ pub struct Manifest {
     pub chunks: Vec<ChunkHash>,
 }
 
+fn grande_demais() -> Error {
+    Error::BadManifest(format!("maior do que {} GiB: não se envia", (MAIS_BLOCOS as u64 * CHUNK_SIZE as u64) >> 30))
+}
+
 impl Manifest {
     /// Constrói o manifesto de um buffer em memória.
     pub fn from_bytes(name: impl Into<String>, data: &[u8]) -> Self {
@@ -109,7 +118,13 @@ impl Manifest {
     ///
     /// É este o caminho usado na prática: um vídeo de 4 GB não cabe
     /// confortavelmente em memória numa placa ARM.
-    pub fn from_reader<R: std::io::Read>(name: impl Into<String>, mut r: R) -> Result<Self> {
+    ///
+    /// Pára com erro ao passar [`MAIS_BLOCOS`], sem ler o resto.
+    pub fn from_reader<R: std::io::Read>(name: impl Into<String>, r: R) -> Result<Self> {
+        Self::from_reader_ate(name, r, MAIS_BLOCOS)
+    }
+
+    fn from_reader_ate<R: std::io::Read>(name: impl Into<String>, mut r: R, mais_blocos: u32) -> Result<Self> {
         let mut chunks = Vec::new();
         let mut buf = vec![0u8; CHUNK_SIZE];
         let mut size: u64 = 0;
@@ -131,6 +146,9 @@ impl Manifest {
             if filled == 0 {
                 break;
             }
+            if index >= mais_blocos {
+                return Err(grande_demais());
+            }
 
             chunks.push(hash_chunk(index, &buf[..filled]));
             size += filled as u64;
@@ -148,6 +166,12 @@ impl Manifest {
             root: merkle_root(&chunks),
             chunks,
         })
+    }
+
+    /// Um ficheiro deste tamanho cabe num manifesto. Quem envia pergunta antes
+    /// de ler o ficheiro todo.
+    pub fn cabe(tamanho: u64) -> bool {
+        tamanho <= MAIS_BLOCOS as u64 * CHUNK_SIZE as u64
     }
 
     /// Número de blocos esperado a partir do tamanho declarado.
@@ -190,10 +214,10 @@ impl Manifest {
                 self.chunk_size
             )));
         }
-        // Os blocos contam-se em 32 bits: um tamanho que desse a volta ao
-        // contador passaria por ficheiro de um bloco.
-        if self.size > u32::MAX as u64 * CHUNK_SIZE as u64 {
-            return Err(Error::BadManifest(format!("{} bytes é grande demais", self.size)));
+        // Também impede o contador de 32 bits de dar a volta (um tamanho
+        // enorme passaria por ficheiro de um bloco), e a árvore de crescer.
+        if !Self::cabe(self.size) || self.chunks.len() > MAIS_BLOCOS as usize {
+            return Err(grande_demais());
         }
         if self.chunks.len() != self.expected_chunks() as usize {
             return Err(Error::BadManifest(format!(
@@ -302,6 +326,35 @@ mod tests {
         let mut m = Manifest::from_bytes("f", b"x");
         m.size = (1 << 52) + 1;
         assert!(m.validate().is_err(), "aceitou 4 PiB com um só bloco");
+    }
+
+    /// Acima de [`MAIS_BLOCOS`]: o manifesto não vale, e quem lê o ficheiro
+    /// pára logo a seguir ao limite, sem ler o resto (CORE-9).
+    #[test]
+    fn mais_blocos_do_que_o_limite_nao_vale_nem_se_le() {
+        let mut m = Manifest::from_bytes("f", b"x");
+        m.size = MAIS_BLOCOS as u64 * CHUNK_SIZE as u64 + 1;
+        m.chunks = vec![ChunkHash([0; 32]); MAIS_BLOCOS as usize + 1];
+        m.root = merkle_root(&m.chunks);
+        assert!(m.validate().is_err());
+        assert!(Manifest::cabe(MAIS_BLOCOS as u64 * CHUNK_SIZE as u64));
+        assert!(!Manifest::cabe(MAIS_BLOCOS as u64 * CHUNK_SIZE as u64 + 1));
+
+        struct QuaseSemFim(u64);
+        impl std::io::Read for QuaseSemFim {
+            // Acaba aos 10 blocos, para um erro aqui falhar em vez de prender.
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let n = buf.len().min((10 * CHUNK_SIZE as u64 - self.0) as usize);
+                self.0 += n as u64;
+                buf[..n].fill(7);
+                Ok(n)
+            }
+        }
+        let mut leitor = QuaseSemFim(0);
+        assert!(Manifest::from_reader_ate("f", &mut leitor, 3).is_err());
+        assert!(leitor.0 <= 4 * CHUNK_SIZE as u64, "leu {} bytes", leitor.0);
+        let exato = Manifest::from_reader_ate("f", &dados(3 * CHUNK_SIZE)[..], 3).unwrap();
+        exato.validate().unwrap();
     }
 
     #[test]

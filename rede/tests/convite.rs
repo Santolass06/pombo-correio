@@ -40,7 +40,7 @@ impl Aparelho {
         let porta = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
         let guarda = convites.clone();
         tokio::spawn(receber::servir_em_familia(
-            Identity::from_secret_bytes(eu.secret_bytes().0, eu.secret_bytes().1, eu.label.clone()),
+            eu.clone(),
             pasta.join("recebidos"),
             Arc::new(|_| Ok(pombo_correio_rede::aceites::Entrada::Aceite { nome_anterior: None })),
             porta,

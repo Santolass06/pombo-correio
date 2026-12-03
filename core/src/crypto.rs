@@ -13,6 +13,7 @@ use chacha20poly1305::{
 };
 use serde::{Deserialize, Serialize};
 use x25519_dalek::{EphemeralSecret, PublicKey as XPublicKey};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::{Error, Result, identity::{Identity, PublicIdentity}};
 
@@ -27,9 +28,17 @@ fn random_bytes<const N: usize>() -> [u8; N] {
     b
 }
 
-/// Chave simétrica de uma transferência. Vive só o tempo da transferência.
-#[derive(Clone)]
+/// Chave simétrica de uma transferência. Vive só o tempo da transferência, e
+/// apaga-se da memória ao largar; não se copia.
 pub struct TransferKey([u8; 32]);
+
+impl Drop for TransferKey {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for TransferKey {}
 
 impl TransferKey {
     pub fn generate() -> Self {
@@ -59,12 +68,12 @@ pub struct Envelope {
 /// As duas chaves públicas entram na derivação para ligar a chave resultante a
 /// este par concreto — sem isso, o mesmo segredo poderia ser reaproveitado
 /// noutro contexto.
-fn wrap_key(shared: &[u8; 32], ephemeral: &[u8; 32], recipient: &[u8; 32]) -> [u8; 32] {
+fn wrap_key(shared: &[u8; 32], ephemeral: &[u8; 32], recipient: &[u8; 32]) -> Zeroizing<[u8; 32]> {
     let mut h = blake3::Hasher::new_derive_key("pombo-envelope-v1");
     h.update(shared);
     h.update(ephemeral);
     h.update(recipient);
-    *h.finalize().as_bytes()
+    Zeroizing::new(*h.finalize().as_bytes())
 }
 
 impl Envelope {
@@ -75,30 +84,40 @@ impl Envelope {
     /// venha a ter a chave estática dele reabre os envelopes que tiver
     /// guardado. O efémero só garante que o roubo da chave de quem envia não os
     /// abre.
-    pub fn seal(key: &TransferKey, recipient: &PublicIdentity) -> Self {
+    ///
+    /// Recusa uma chave de ordem baixa no destinatário: o segredo partilhado
+    /// seria zero, e qualquer um que visse o envelope abria-o.
+    pub fn seal(key: &TransferKey, recipient: &PublicIdentity) -> Result<Self> {
         let secret = EphemeralSecret::random_from_rng(&mut rand::rng());
         let ephemeral = XPublicKey::from(&secret).to_bytes();
-        let shared = secret.diffie_hellman(&recipient.encrypting_key()).to_bytes();
+        let partilhado = secret.diffie_hellman(&recipient.encrypting_key());
+        if !partilhado.was_contributory() {
+            return Err(Error::InvalidKey("a chave de cifra do destino não serve (ordem baixa)".into()));
+        }
+        let shared = Zeroizing::new(partilhado.to_bytes());
 
         let wrapping = wrap_key(&shared, &ephemeral, &recipient.encrypting);
-        let cipher = XChaCha20Poly1305::new((&wrapping).into());
+        let cipher = XChaCha20Poly1305::new((&*wrapping).into());
         let nonce: [u8; 24] = random_bytes();
 
         let sealed = cipher
             .encrypt(&XNonce::from(nonce), key.0.as_slice())
             .expect("selar 32 bytes não pode falhar");
 
-        Self { ephemeral, nonce, sealed }
+        Ok(Self { ephemeral, nonce, sealed })
     }
 
     /// Abre o envelope com a chave privada do destinatário.
     pub fn open(&self, me: &Identity) -> Result<TransferKey> {
-        let shared = me.dh_with(&XPublicKey::from(self.ephemeral));
+        // Um efémero de ordem baixa deixava quem o mandou escolher a chave.
+        let shared = me.dh_with(&XPublicKey::from(self.ephemeral)).map_err(|_| Error::Decrypt)?;
         let wrapping = wrap_key(&shared, &self.ephemeral, &me.public().encrypting);
 
-        let plain = XChaCha20Poly1305::new((&wrapping).into())
-            .decrypt(&XNonce::from(self.nonce), self.sealed.as_slice())
-            .map_err(|_| Error::Decrypt)?;
+        let plain = Zeroizing::new(
+            XChaCha20Poly1305::new((&*wrapping).into())
+                .decrypt(&XNonce::from(self.nonce), self.sealed.as_slice())
+                .map_err(|_| Error::Decrypt)?,
+        );
 
         let bytes: [u8; 32] = plain.as_slice().try_into().map_err(|_| Error::Decrypt)?;
         Ok(TransferKey(bytes))
@@ -219,7 +238,7 @@ mod tests {
         let destino = Identity::generate("telemóvel");
         let chave = TransferKey::generate();
 
-        let recuperada = Envelope::seal(&chave, &destino.public()).open(&destino).unwrap();
+        let recuperada = Envelope::seal(&chave, &destino.public()).unwrap().open(&destino).unwrap();
 
         // A prova é funcional: um bloco selado com a original abre com a recuperada.
         let selado = seal_chunk(&chave, 0, b"prova");
@@ -230,24 +249,49 @@ mod tests {
     fn envelope_de_outro_nao_abre() {
         let destino = Identity::generate("destino");
         let intruso = Identity::generate("intruso");
-        let env = Envelope::seal(&TransferKey::generate(), &destino.public());
+        let env = Envelope::seal(&TransferKey::generate(), &destino.public()).unwrap();
         assert!(env.open(&intruso).is_err());
     }
 
     #[test]
     fn envelope_adulterado_nao_abre() {
         let destino = Identity::generate("destino");
-        let mut env = Envelope::seal(&TransferKey::generate(), &destino.public());
+        let mut env = Envelope::seal(&TransferKey::generate(), &destino.public()).unwrap();
         env.ephemeral[0] ^= 1;
         assert!(env.open(&destino).is_err());
+    }
+
+    /// Para uma chave de ordem baixa não se sela (o segredo seria zero, e
+    /// qualquer um abria); um efémero de ordem baixa não se abre (CORE-7).
+    #[test]
+    fn chaves_de_ordem_baixa_recusam_se_dos_dois_lados() {
+        let mut falsa = Identity::generate("d").public();
+        let mut um = [0u8; 32];
+        um[0] = 1;
+        for baixa in [[0u8; 32], um] {
+            falsa.encrypting = baixa;
+            assert!(Envelope::seal(&TransferKey::generate(), &falsa).is_err());
+        }
+        let destino = Identity::generate("destino");
+        let mut env = Envelope::seal(&TransferKey::generate(), &destino.public()).unwrap();
+        env.ephemeral = [0; 32];
+        assert!(matches!(env.open(&destino), Err(Error::Decrypt)));
+    }
+
+    /// A chave da transferência apaga-se ao largar e não se copia (CORE-10).
+    #[test]
+    fn a_chave_da_transferencia_apaga_se_ao_largar() {
+        fn apaga<T: ZeroizeOnDrop>() {}
+        apaga::<TransferKey>();
+        assert!(std::mem::needs_drop::<TransferKey>());
     }
 
     #[test]
     fn cada_envelope_usa_um_efemero_novo() {
         // Um efémero repetido ligaria os envelopes uns aos outros.
         let d = Identity::generate("d").public();
-        let a = Envelope::seal(&TransferKey::generate(), &d);
-        let b = Envelope::seal(&TransferKey::generate(), &d);
+        let a = Envelope::seal(&TransferKey::generate(), &d).unwrap();
+        let b = Envelope::seal(&TransferKey::generate(), &d).unwrap();
         assert_ne!(a.ephemeral, b.ephemeral);
     }
 

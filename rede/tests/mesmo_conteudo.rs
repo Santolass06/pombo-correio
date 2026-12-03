@@ -235,7 +235,7 @@ async fn oferecer(app: &App) -> (Aceite, Vec<u8>, Identity) {
     let oferta = Oferta {
         versao: VERSAO,
         de: eu.public(),
-        envelope: Envelope::seal(&chave, &app.publica),
+        envelope: Envelope::seal(&chave, &app.publica).unwrap(),
         assinatura: eu.sign(&manifesto_selado),
         manifesto_selado,
         porta_resposta: 0,

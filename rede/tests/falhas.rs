@@ -238,7 +238,7 @@ fn oferta(eu: &Identity, chave: &TransferKey, para: &PublicIdentity, selado: Vec
     Oferta {
         versao: VERSAO,
         de: eu.public(),
-        envelope: Envelope::seal(chave, para),
+        envelope: Envelope::seal(chave, para).unwrap(),
         assinatura: eu.sign(&selado),
         manifesto_selado: selado,
         porta_resposta: 0,

@@ -277,9 +277,8 @@ async fn main() -> Result<()> {
             let ouvinte = entrar_por_convite(ouvinte, entrar, familia.clone());
             // As revogações chegam a quem está ligado sem esperar por uma
             // transferência.
-            let (segredo, publica) = eu.secret_bytes();
             tokio::spawn(troca::trocar_periodicamente(
-                Identity::from_secret_bytes(segredo, publica, eu.label.clone()),
+                eu.clone(),
                 familia.clone(),
                 dados.join("administracao"),
             ));

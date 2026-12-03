@@ -123,14 +123,15 @@ async fn desconhecido_e_recusado_ate_ser_aceite() {
 async fn aceite_que_muda_de_nome_passa_e_diz_como_se_chamava() {
     let r = Recetor::novo("nome").await;
     std::fs::create_dir_all(&r.raiz).unwrap();
-    let s = Identity::generate("x").secret_bytes();
-    let antes = Identity::from_secret_bytes(s.0, s.1, "Portátil");
+    let mut antes = Identity::generate("x");
+    antes.label = "Portátil".into();
     r.aceites.aceitar(&antes.public()).unwrap();
 
     for (n, nome) in ["Portátil", "Portátil da sala"].iter().enumerate() {
         let origem = r.raiz.join(format!("f{n}.bin"));
         std::fs::write(&origem, [n as u8; 100]).unwrap();
-        let eu = Identity::from_secret_bytes(s.0, s.1, *nome);
+        let mut eu = antes.clone();
+        eu.label = nome.to_string();
         enviar_de(&eu, &r, &origem).await.unwrap();
     }
     assert_eq!(r.ofertas(), [None, Some("Portátil".to_string())]);

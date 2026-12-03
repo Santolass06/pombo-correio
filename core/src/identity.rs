@@ -16,8 +16,28 @@
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use x25519_dalek::{PublicKey as XPublicKey, StaticSecret};
+use zeroize::Zeroizing;
 
 use crate::{Error, Result};
+
+/// O início do ficheiro de identidade no formato com soma (ver «Correções do
+/// core antes dos vetores» no PLANO). Sem ela, é o formato de antes.
+const MARCA: &[u8; 8] = b"POMBO-ID";
+const VERSAO_DO_FICHEIRO: u8 = 2;
+/// Marca, versão, as duas chaves.
+const CABECA: usize = MARCA.len() + 1 + 64;
+const SOMA: usize = 32;
+
+/// A soma que apanha um ficheiro estragado (não um atacante: esse recalcula-a).
+fn soma(bytes: &[u8]) -> [u8; SOMA] {
+    let mut h = blake3::Hasher::new_derive_key("pombo-identidade-v2");
+    h.update(bytes);
+    *h.finalize().as_bytes()
+}
+
+fn estragada(porque: &str) -> Error {
+    Error::InvalidKey(format!("identidade estragada ({porque}); não se substitui por outra"))
+}
 
 /// A parte pública de uma identidade — o que se troca ao emparelhar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +127,8 @@ fn trancar(caminho: &std::path::Path) -> Result<std::fs::File> {
 }
 
 /// Identidade completa, com as partes secretas. Nunca sai do dispositivo.
+/// Copiá-la não espalha segredos soltos: cada chave apaga-se ao largar.
+#[derive(Clone)]
 pub struct Identity {
     signing: SigningKey,
     secret: StaticSecret,
@@ -133,9 +155,10 @@ impl Identity {
         }
     }
 
-    /// Material secreto, para persistir. Trata-o como tal.
-    pub fn secret_bytes(&self) -> ([u8; 32], [u8; 32]) {
-        (self.signing.to_bytes(), self.secret.to_bytes())
+    /// Material secreto, só para gravar: apaga-se ao largar. Para outra
+    /// cópia da identidade, `clone`.
+    fn secret_bytes(&self) -> (Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>) {
+        (Zeroizing::new(self.signing.to_bytes()), Zeroizing::new(self.secret.to_bytes()))
     }
 
     pub fn public(&self) -> PublicIdentity {
@@ -152,8 +175,9 @@ impl Identity {
 
     /// Grava a identidade em disco.
     ///
-    /// Formato: 32 bytes de assinatura, 32 de cifra, e o nome a seguir. Sem
-    /// serializador nem cabeçalho — são dois campos de tamanho fixo e um resto.
+    /// Formato: `"POMBO-ID"`, a versão (`2`), 32 bytes de assinatura, 32 de
+    /// cifra, o nome, e uma soma de 32 bytes de tudo o que vem antes. Sem
+    /// serializador: são campos de tamanho fixo e um resto.
     ///
     /// Escreve-se ao lado e troca-se no fim: uma escrita que falhe a meio deixa
     /// a identidade antiga intacta. Em Unix o ficheiro nasce `0600`, antes de
@@ -161,10 +185,14 @@ impl Identity {
     pub fn save(&self, path: &std::path::Path) -> Result<()> {
         recusar_ligacao(path)?;
         let (s, e) = self.secret_bytes();
-        let mut bytes = Vec::with_capacity(64 + self.label.len());
-        bytes.extend_from_slice(&s);
-        bytes.extend_from_slice(&e);
+        let mut bytes = Zeroizing::new(Vec::with_capacity(CABECA + self.label.len() + SOMA));
+        bytes.extend_from_slice(MARCA);
+        bytes.push(VERSAO_DO_FICHEIRO);
+        bytes.extend_from_slice(&*s);
+        bytes.extend_from_slice(&*e);
         bytes.extend_from_slice(self.label.as_bytes());
+        let conferencia = soma(&bytes);
+        bytes.extend_from_slice(&conferencia);
 
         let novo = ao_lado(path, ".novo");
         // Sobra de uma gravação interrompida.
@@ -192,22 +220,43 @@ impl Identity {
         Ok(())
     }
 
-    /// Lê a identidade gravada por [`Identity::save`].
+    /// Lê a identidade gravada por [`Identity::save`] (ou no formato de antes,
+    /// sem marca nem soma).
     pub fn load(path: &std::path::Path) -> Result<Self> {
-        let bytes = std::fs::read(path)?;
-        if bytes.len() < 64 {
-            return Err(Error::InvalidKey(format!(
-                "ficheiro de identidade tem {} bytes, precisa de pelo menos 64",
-                bytes.len()
-            )));
-        }
+        Ok(Self::ler(path)?.0)
+    }
 
-        let signing: [u8; 32] = bytes[..32].try_into().expect("fatia de 32");
-        let secret: [u8; 32] = bytes[32..64].try_into().expect("fatia de 32");
-        let label = String::from_utf8(bytes[64..].to_vec())
+    /// A identidade, e se veio no formato de antes (para a regravar).
+    fn ler(path: &std::path::Path) -> Result<(Self, bool)> {
+        let bytes = Zeroizing::new(std::fs::read(path)?);
+        let (chaves, nome, antiga) = if let Some(resto) = bytes.strip_prefix(MARCA.as_slice()) {
+            if bytes.len() < CABECA + SOMA {
+                return Err(estragada("curta demais"));
+            }
+            if resto[0] != VERSAO_DO_FICHEIRO {
+                return Err(Error::InvalidKey(format!("ficheiro de identidade da versão {}, que esta não lê", resto[0])));
+            }
+            let (corpo, conferencia) = bytes.split_at(bytes.len() - SOMA);
+            if soma(corpo) != conferencia {
+                return Err(estragada("a soma não bate"));
+            }
+            (&corpo[MARCA.len() + 1..CABECA], &corpo[CABECA..], false)
+        } else {
+            if bytes.len() < 64 {
+                return Err(Error::InvalidKey(format!(
+                    "ficheiro de identidade tem {} bytes, precisa de pelo menos 64",
+                    bytes.len()
+                )));
+            }
+            (&bytes[..64], &bytes[64..], true)
+        };
+
+        let signing: [u8; 32] = chaves[..32].try_into().expect("fatia de 32");
+        let secret: [u8; 32] = chaves[32..].try_into().expect("fatia de 32");
+        let label = String::from_utf8(nome.to_vec())
             .map_err(|_| Error::InvalidKey("o nome não é UTF-8 válido".into()))?;
 
-        Ok(Self::from_secret_bytes(signing, secret, label))
+        Ok((Self::from_secret_bytes(signing, secret, label), antiga))
     }
 
     /// Lê a identidade se existir; gera-a e grava-a se não existir.
@@ -225,26 +274,27 @@ impl Identity {
         // identidades, e a segunda apagava a primeira.
         let _trinco = trancar(&ao_lado(path, ".trinco"))?;
         recusar_ligacao(path)?;
-        match Self::load(path) {
+        match Self::ler(path) {
             Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
                 let id = Self::generate(label);
                 id.save(path)?;
                 Ok(id)
             }
-            Ok(mut id) => {
+            Ok((mut id, antiga)) => {
                 // Uma cópia ou uma versão antiga podem tê-lo deixado legível.
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
                     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
                 }
-                if id.label != label {
+                // O formato de antes passa ao de agora (com soma).
+                if id.label != label || antiga {
                     id.label = label;
                     id.save(path)?;
                 }
                 Ok(id)
             }
-            outro => outro,
+            Err(e) => Err(e),
         }
     }
 
@@ -252,15 +302,22 @@ impl Identity {
     ///
     /// O resultado bruto nunca deve ser usado como chave — passa sempre por
     /// [`Identity::shared_key`], que aplica derivação.
-    fn dh(&self, peer: &XPublicKey) -> [u8; 32] {
-        self.secret.diffie_hellman(peer).to_bytes()
+    ///
+    /// Recusa uma chave de ordem baixa: o segredo seria público (zero), e quem
+    /// visse a troca derivava a chave.
+    fn dh(&self, peer: &XPublicKey) -> Result<Zeroizing<[u8; 32]>> {
+        let partilhado = self.secret.diffie_hellman(peer);
+        if !partilhado.was_contributory() {
+            return Err(Error::InvalidKey("chave X25519 de ordem baixa".into()));
+        }
+        Ok(Zeroizing::new(partilhado.to_bytes()))
     }
 
     /// Diffie-Hellman com uma chave pública avulsa.
     ///
     /// Usado pelo envelope, onde o outro lado é uma chave efémera que não
     /// pertence a nenhuma identidade conhecida.
-    pub(crate) fn dh_with(&self, peer: &XPublicKey) -> [u8; 32] {
+    pub(crate) fn dh_with(&self, peer: &XPublicKey) -> Result<Zeroizing<[u8; 32]>> {
         self.dh(peer)
     }
 
@@ -268,8 +325,8 @@ impl Identity {
     ///
     /// O `context` separa domínios: a chave que embrulha uma transferência não
     /// pode ser reutilizável noutro ponto do protocolo.
-    pub fn shared_key(&self, peer: &PublicIdentity, context: &str) -> [u8; 32] {
-        let shared = self.dh(&peer.encrypting_key());
+    pub fn shared_key(&self, peer: &PublicIdentity, context: &str) -> Result<[u8; 32]> {
+        let shared = self.dh(&peer.encrypting_key())?;
 
         // Ordenar as duas chaves públicas torna a derivação simétrica: ambos os
         // lados chegam ao mesmo valor sem negociar quem é "o primeiro".
@@ -277,11 +334,11 @@ impl Identity {
         let (a, b) = if mine <= theirs { (mine, theirs) } else { (theirs, mine) };
 
         let mut h = blake3::Hasher::new_derive_key("pombo-dh-v1");
-        h.update(&shared);
+        h.update(&*shared);
         h.update(context.as_bytes());
         h.update(&a);
         h.update(&b);
-        *h.finalize().as_bytes()
+        Ok(*h.finalize().as_bytes())
     }
 }
 
@@ -327,8 +384,8 @@ mod tests {
         let b = Identity::generate("b");
 
         assert_eq!(
-            a.shared_key(&b.public(), "transfer"),
-            b.shared_key(&a.public(), "transfer"),
+            a.shared_key(&b.public(), "transfer").unwrap(),
+            b.shared_key(&a.public(), "transfer").unwrap(),
             "os dois lados têm de derivar a mesma chave"
         );
     }
@@ -350,7 +407,7 @@ mod tests {
     fn a_chave_partilhada_nao_muda_entre_versoes() {
         let a = Identity::from_secret_bytes([1; 32], [2; 32], "a");
         let b = Identity::from_secret_bytes([3; 32], [4; 32], "b");
-        assert_eq!(hex::encode(a.shared_key(&b.public(), "teste")), "bc0817c399e02126fb484b9689e5eb5097507a6ffd68d29f67a94d09aa50b304");
+        assert_eq!(hex::encode(a.shared_key(&b.public(), "teste").unwrap()), "bc0817c399e02126fb484b9689e5eb5097507a6ffd68d29f67a94d09aa50b304");
     }
 
     #[test]
@@ -358,8 +415,8 @@ mod tests {
         let a = Identity::generate("a");
         let b = Identity::generate("b");
         assert_ne!(
-            a.shared_key(&b.public(), "transfer"),
-            a.shared_key(&b.public(), "pairing"),
+            a.shared_key(&b.public(), "transfer").unwrap(),
+            a.shared_key(&b.public(), "pairing").unwrap(),
         );
     }
 
@@ -367,7 +424,7 @@ mod tests {
     fn persistencia_preserva_a_identidade() {
         let id = Identity::generate("pi");
         let (s, e) = id.secret_bytes();
-        let restored = Identity::from_secret_bytes(s, e, "pi");
+        let restored = Identity::from_secret_bytes(*s, *e, "pi");
         assert_eq!(id.public(), restored.public());
     }
 
@@ -470,6 +527,62 @@ mod tests {
             Identity::load(&dir.join("nao-existe")),
             Err(Error::Io(_))
         ));
+    }
+
+    /// Um bit trocado nas chaves, ou 64 bytes quaisquer, já não se leem como
+    /// outra identidade; e quem lê não grava outra por cima (CORE-5).
+    #[test]
+    fn uma_identidade_estragada_nao_se_le_como_outra() {
+        let dir = Temp::novo("soma");
+        let path = dir.join("id");
+        Identity::generate("x").save(&path).unwrap();
+        let bom = std::fs::read(&path).unwrap();
+        assert!(bom.starts_with(MARCA));
+        for posicao in [CABECA - 64, CABECA - 33, CABECA - 1, bom.len() - 1] {
+            let mut mau = bom.clone();
+            mau[posicao] ^= 0x40;
+            std::fs::write(&path, &mau).unwrap();
+            assert!(Identity::load(&path).is_err(), "o byte {posicao} trocado leu-se");
+            assert!(Identity::load_or_create(&path, "x").is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), mau, "gravou por cima");
+        }
+        // A marca com lixo a seguir, ou uma versão que não se conhece.
+        let mut lixo = MARCA.to_vec();
+        lixo.extend_from_slice(&[0xAA; 100]);
+        std::fs::write(&path, &lixo).unwrap();
+        assert!(Identity::load(&path).is_err());
+    }
+
+    /// O formato de antes (64 bytes e o nome) lê-se, e o `load_or_create`
+    /// passa-o ao de agora sem mudar a identidade.
+    #[test]
+    fn o_formato_de_antes_le_se_e_passa_ao_novo() {
+        let dir = Temp::novo("antigo");
+        let path = dir.join("id");
+        let id = Identity::generate("Telemóvel");
+        let (s, e) = id.secret_bytes();
+        let mut antigo = s.to_vec();
+        antigo.extend_from_slice(&*e);
+        antigo.extend_from_slice("Telemóvel".as_bytes());
+        std::fs::write(&path, &antigo).unwrap();
+        assert_eq!(Identity::load(&path).unwrap().public(), id.public());
+        let aberta = Identity::load_or_create(&path, "Telemóvel").unwrap();
+        assert_eq!(aberta.public(), id.public());
+        assert!(std::fs::read(&path).unwrap().starts_with(MARCA), "não passou ao formato novo");
+        assert_eq!(Identity::load(&path).unwrap().public(), id.public());
+    }
+
+    /// Uma chave X25519 de ordem baixa não dá segredo (CORE-7).
+    #[test]
+    fn uma_chave_de_ordem_baixa_nao_da_segredo() {
+        let a = Identity::generate("a");
+        let mut falsa = Identity::generate("b").public();
+        falsa.encrypting = [0; 32];
+        assert!(a.shared_key(&falsa, "x").is_err());
+        let mut um = [0u8; 32];
+        um[0] = 1;
+        falsa.encrypting = um;
+        assert!(a.shared_key(&falsa, "x").is_err());
     }
 
     #[test]

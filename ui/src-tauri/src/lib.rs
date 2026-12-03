@@ -192,14 +192,6 @@ pub(crate) struct Vizinho {
 
 /// Cópia da identidade, para levar a uma tarefa em segundo plano.
 ///
-/// A `Identity` guarda material secreto e não é clonável de propósito — copiá-la
-/// à toa é como se espalham chaves por sítios onde não se lembra delas. Aqui é
-/// deliberado e localizado.
-pub(crate) fn copiar(eu: &Identity) -> Identity {
-    let (s, e) = eu.secret_bytes();
-    Identity::from_secret_bytes(s, e, eu.label.clone())
-}
-
 #[tauri::command]
 fn identidade(estado: tauri::State<'_, Estado>) -> Eu {
     Eu {
@@ -292,7 +284,7 @@ fn despachar(
     endereco: std::net::SocketAddr,
     confirmar: Option<String>,
 ) {
-    let eu = copiar(&app.state::<Estado>().eu);
+    let eu = app.state::<Estado>().eu.clone();
     let metricas = app.state::<Estado>().metricas.clone();
     let destinos = app.state::<Estado>().destinos.clone();
     let app = app.clone();
@@ -882,7 +874,7 @@ pub fn run() {
                 }
             });
             let (guardado, janela) = (rececao.clone(), app.handle().clone());
-            let recetor = copiar(&eu);
+            let recetor = eu.clone();
             let destino = dados.join("recebidos");
             let familia = Arc::new(pombo_correio_rede::familia::Familia::carregar(dados.join("familia.json")));
             // A janela mostra-o no topo (`familia_vista`); aqui fica para quem
@@ -897,7 +889,7 @@ pub fn run() {
             // As revogações chegam a quem está ligado sem esperar por uma
             // transferência.
             tauri::async_runtime::spawn(pombo_correio_rede::troca::trocar_periodicamente(
-                copiar(&eu),
+                eu.clone(),
                 familia.clone(),
                 dados.join("administracao"),
             ));
