@@ -71,7 +71,8 @@ pub fn anunciar(eu: &PublicIdentity, porta: u16) -> Result<Anuncio> {
     // Endereço vazio: a biblioteca deteta sozinha os das interfaces ativas.
     // Fixar um IP aqui partiria em qualquer máquina com Wi-Fi e cabo, ou com o
     // Tailscale a somar mais uma interface.
-    let info = ServiceInfo::new(SERVICO, &eu.label, &anfitriao, "", porta, propriedades)
+    // Uma identidade de antes do limite pode ter um nome comprido.
+    let info = ServiceInfo::new(SERVICO, &crate::nome::limitar(&eu.label), &anfitriao, "", porta, propriedades)
         .context("dados de anúncio inválidos")?
         .enable_addr_auto();
 
@@ -178,20 +179,27 @@ pub fn procurar(prazo: Duration, ignorar: Option<&str>) -> Result<Vec<Descoberto
     Ok(lista)
 }
 
+/// O endereço, se o que se escreveu já o for (com ou sem porta): então não há
+/// busca na rede.
+pub fn literal(destino: &str, porta_omissao: u16) -> Option<SocketAddr> {
+    destino
+        .parse::<SocketAddr>()
+        .ok()
+        .or_else(|| destino.parse::<std::net::IpAddr>().ok().map(|ip| SocketAddr::new(ip, porta_omissao)))
+}
+
 /// Traduz o que o utilizador escreveu num endereço.
 ///
 /// Um endereço literal usa-se tal e qual — é o que serve o Tailscale e tudo o
 /// que esteja fora da rede local. Só se recorre ao mDNS quando o que veio não
 /// se parece com um endereço, o que evita esperar pela rede à toa.
+///
+/// Não escreve no terminal (esta camada nunca escreve): quem quiser dizer «à
+/// procura de…» pergunta antes a [`literal`].
 pub fn resolver(destino: &str, porta_omissao: u16, ignorar: Option<&str>) -> Result<SocketAddr> {
-    if let Ok(a) = destino.parse::<SocketAddr>() {
+    if let Some(a) = literal(destino, porta_omissao) {
         return Ok(a);
     }
-    if let Ok(ip) = destino.parse::<std::net::IpAddr>() {
-        return Ok(SocketAddr::new(ip, porta_omissao));
-    }
-
-    println!("À procura de \"{destino}\" na rede local...");
     let encontrados = procurar(Duration::from_secs(3), ignorar)?;
 
     let iguais: Vec<_> = encontrados
@@ -200,10 +208,7 @@ pub fn resolver(destino: &str, porta_omissao: u16, ignorar: Option<&str>) -> Res
         .collect();
 
     match iguais.as_slice() {
-        [um] => {
-            println!("Encontrado: {} em {}", crate::mostravel(&um.nome), um.endereco);
-            Ok(um.endereco)
-        }
+        [um] => Ok(um.endereco),
         [] if encontrados.is_empty() => {
             anyhow::bail!(
                 "não encontrei \"{destino}\" nem nenhum outro dispositivo.\n\

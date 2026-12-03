@@ -40,7 +40,7 @@ pub fn para_quem_envia(r: Recusa) -> &'static str {
         Recusa::ManifestoInvalido => "o destino não conseguiu ler a descrição do ficheiro",
         Recusa::PorAceitar => "o destino ainda não aceitou este aparelho",
         Recusa::Ocupado => "o destino já está a receber este ficheiro noutra ligação — tenta daqui a pouco",
-        Recusa::Cheio => "o destino tem demasiadas transferências a decorrer — tenta daqui a pouco",
+        Recusa::Cheio => "o destino está ocupado (transferências ou pedidos a mais) — tenta daqui a pouco",
         Recusa::Desconhecida => "o destino já não estava à espera — envia de novo",
         Recusa::Cancelado => "cancelado no destino",
         Recusa::NaoGravou => "o destino não conseguiu gravar o ficheiro — tem espaço?",

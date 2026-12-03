@@ -135,3 +135,27 @@ async fn aceite_que_muda_de_nome_passa_e_diz_como_se_chamava() {
     }
     assert_eq!(r.ofertas(), [None, Some("Portátil".to_string())]);
 }
+
+/// Limite por endereço: dez recusas seguidas e o pedido seguinte leva «cheio»
+/// à entrada, sem cartão novo; uma oferta aceite não gasta.
+#[tokio::test(flavor = "multi_thread")]
+async fn recusas_a_mais_do_mesmo_endereco_esperam() {
+    let r = Recetor::novo("limite").await;
+    let origem = r.raiz.join("x.bin");
+    std::fs::create_dir_all(&r.raiz).unwrap();
+    std::fs::write(&origem, [1u8; 10]).unwrap();
+    let aceite = Identity::generate("Aceite");
+    r.aceites.aceitar(&aceite.public()).unwrap();
+    for _ in 0..3 {
+        assert_eq!(enviar_de(&aceite, &r, &origem).await.unwrap(), enviar::Desfecho::Enviado);
+    }
+    let estranho = Identity::generate("Estranho");
+    for _ in 0..10 {
+        let erro = enviar_de(&estranho, &r, &origem).await.unwrap_err();
+        assert!(erro.downcast_ref::<PorAceitar>().is_some(), "{erro:#}");
+    }
+    let erro = enviar_de(&estranho, &r, &origem).await.unwrap_err();
+    assert!(erro.downcast_ref::<PorAceitar>().is_none(), "não esperou: {erro:#}");
+    assert!(format!("{erro:#}").contains("ocupado"), "{erro:#}");
+    assert_eq!(r.pedidos().len(), 10, "o 11.º não chegou à janela");
+}

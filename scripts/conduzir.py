@@ -19,6 +19,7 @@ Como módulo, para outros ensaios:
         app.carregar("Família")
         app.espera_texto("Ainda não há família")
 """
+import http.client
 import json
 import os
 import re
@@ -35,6 +36,7 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BINARIO = os.path.join(RAIZ, "target/debug/pombo-correio-app")
 DRIVER = shutil.which("tauri-driver") or os.path.expanduser("~/.cargo/bin/tauri-driver")
 PORTA_DRIVER = 4444
+PORTA_NATIVA = 4445
 PORTA_APP = 53318
 CLI = os.path.join(RAIZ, "target/release/pombo")
 
@@ -102,16 +104,19 @@ class App:
     def _arrancar(self):
         self.sessao = None
         compilar()
-        if not livre(PORTA_DRIVER):
-            raise SystemExit(f"a porta {PORTA_DRIVER} está ocupada (outro tauri-driver?)")
+        for porta in (PORTA_DRIVER, PORTA_NATIVA):
+            if not livre(porta):
+                raise SystemExit(f"a porta {porta} está ocupada (outro tauri-driver?)")
         env = dict(os.environ, XDG_DATA_HOME=self.dados)
         # O que o driver e a app escrevem fica na pasta de dados do ensaio,
         # para se ver porque é que uma sessão caiu.
         self.registo = open(os.path.join(self.dados, "driver.log"), "wb")
         self.processos.append(subprocess.Popen(
-            [DRIVER, "--port", str(PORTA_DRIVER)], env=env,
+            [DRIVER, "--port", str(PORTA_DRIVER), "--native-port", str(PORTA_NATIVA)], env=env,
             stdout=self.registo, stderr=subprocess.STDOUT, start_new_session=True))
-        esperar(lambda: a_ouvir(PORTA_DRIVER), 20, "o tauri-driver")
+        # O tauri-driver e o WebKitWebDriver que ele arranca: sem o segundo à
+        # escuta, o pedido da sessão cai a meio.
+        esperar(lambda: a_ouvir(PORTA_DRIVER) and a_ouvir(PORTA_NATIVA), 20, "o tauri-driver")
         caps = {"capabilities": {"alwaysMatch": {"tauri:options": {"application": BINARIO}}}}
         self.sessao = self._pedir("POST", "/session", caps)["sessionId"]
         # A prova de que a interface carregou: as abas estão lá.
@@ -136,11 +141,20 @@ class App:
         pedido = urllib.request.Request(
             f"http://127.0.0.1:{PORTA_DRIVER}{caminho}", data=dados, method=metodo,
             headers={"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(pedido, timeout=120) as r:
-                return json.load(r)["value"]
-        except urllib.error.HTTPError as e:
-            raise AssertionError(f"WebDriver {metodo} {caminho}: {e.read().decode()[:400]}") from None
+        # O tauri-driver reaproveita a ligação ao WebKitWebDriver; se este a
+        # fechou entretanto, o pedido falha **ao ser enviado** («SendRequest»,
+        # no driver.log) e volta como ligação cortada, sem ter chegado à app.
+        # Repetir é seguro.
+        for tentativa in range(3):
+            try:
+                with urllib.request.urlopen(pedido, timeout=120) as r:
+                    return json.load(r)["value"]
+            except urllib.error.HTTPError as e:
+                raise AssertionError(f"WebDriver {metodo} {caminho}: {e.read().decode()[:400]}") from None
+            except (http.client.RemoteDisconnected, ConnectionResetError):
+                if tentativa == 2:
+                    raise
+                time.sleep(0.2)
 
     def _s(self, caminho, corpo=None, metodo="POST"):
         return self._pedir(metodo, f"/session/{self.sessao}{caminho}", corpo)
@@ -158,26 +172,36 @@ class App:
     def espera_texto(self, texto, segundos=10):
         return esperar(lambda: texto in self.texto(), segundos, f"«{texto}» no ecrã")
 
-    def _elemento(self, xpath, segundos=10):
-        def achar():
-            try:
-                return self._s("/element", {"using": "xpath", "value": xpath})
-            except AssertionError:
-                return None
-        el = esperar(achar, segundos, xpath)
-        return next(iter(el.values()))
-
     def carregar(self, texto, segundos=10):
-        """Carrega no botão ativo cujo texto contém `texto`."""
-        xpath = f"//button[contains(normalize-space(.), {json.dumps(texto, ensure_ascii=False)}) and not(@disabled)]"
-        self._s(f"/element/{self._elemento(xpath, segundos)}/click", {})
+        """Carrega no botão ativo cujo texto contém `texto`.
 
-    def escrever(self, rotulo, texto):
-        """Escreve no campo cujo rótulo contém `rotulo`."""
-        xpath = (f"//*[@id=//label[contains(normalize-space(.), {json.dumps(rotulo, ensure_ascii=False)})]/@for]")
-        el = self._elemento(xpath)
-        self._s(f"/element/{el}/clear", {})
-        self._s(f"/element/{el}/value", {"text": texto})
+        Pelo DOM (`click()`), não pelo clique nativo do WebDriver: esse, de vez
+        em quando, derrubava o WebKitWebDriver a meio («connection reset»), e o
+        ensaio caía sem nada ter falhado na app. O que se ensaia é a interface,
+        não o rato."""
+        xpath = f"//button[contains(normalize-space(.), {json.dumps(texto, ensure_ascii=False)}) and not(@disabled)]"
+        clicar = """const b = document.evaluate(arguments[0], document, null,
+                    XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+                    if (!b) return false; b.click(); return true;"""
+        esperar(lambda: self.js(clicar, xpath), segundos, xpath)
+
+    def escrever(self, rotulo, texto, exato=False):
+        """Escreve no campo cujo rótulo contém `rotulo` (ou é, com `exato`:
+        «Grupo 1» também está contido em «Grupo 12»).
+
+        Pelo DOM, como o `carregar`: o valor e o evento `input`, que é o que o
+        Svelte ouve. A escrita nativa do WebDriver, às vezes, não chegava ao
+        campo."""
+        r = json.dumps(rotulo, ensure_ascii=False)
+        condicao = f"normalize-space(.)={r}" if exato else f"contains(normalize-space(.), {r})"
+        xpath = f"//*[@id=//label[{condicao}]/@for]"
+        escrever = """const c = document.evaluate(arguments[0], document, null,
+                      XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+                      if (!c) return false;
+                      c.value = arguments[1];
+                      c.dispatchEvent(new Event('input', { bubbles: true }));
+                      return c.value === arguments[1];"""
+        esperar(lambda: self.js(escrever, xpath, texto), 10, xpath)
 
 
 # --- O ensaio da aba Família ---------------------------------------------------
@@ -203,12 +227,12 @@ def ensaio_familia():
         app.carregar("Já o escrevi")
         pedidos = app.js("return [...document.querySelectorAll('label[for^=grupo-]')]"
                          ".map(l => +l.textContent.replace(/\\D/g, ''))")
-        app.escrever(f"Grupo {pedidos[0]}", grupos[pedidos[0] - 1])
-        app.escrever(f"Grupo {pedidos[1]}", "00000")
+        app.escrever(f"Grupo {pedidos[0]}", grupos[pedidos[0] - 1], exato=True)
+        app.escrever(f"Grupo {pedidos[1]}", "00000", exato=True)
         app.carregar("Confirmar")
         app.espera_texto("não confere")
         verifica(True, "um grupo errado não passa")
-        app.escrever(f"Grupo {pedidos[1]}", grupos[pedidos[1] - 1].lower())
+        app.escrever(f"Grupo {pedidos[1]}", grupos[pedidos[1] - 1].lower(), exato=True)
         app.carregar("Confirmar")
         app.espera_texto("Também num ficheiro cifrado")
         verifica(not any(g in app.texto() for g in grupos), "o código já não está no ecrã")

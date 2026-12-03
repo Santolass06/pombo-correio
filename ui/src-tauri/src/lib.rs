@@ -26,7 +26,7 @@ use tauri::{Emitter, Manager};
 /// receções no mesmo painel.
 const CANAL: &str = "pombo";
 
-const PORTA: u16 = 53318;
+use pombo_correio_rede::PORTA_PADRAO as PORTA;
 
 struct Estado {
     eu: Identity,
@@ -839,7 +839,7 @@ fn nome_do_dispositivo(dados: &std::path::Path) -> String {
     if let Ok(nome) = std::fs::read_to_string(dados.join("nome-dispositivo"))
         && !nome.trim().is_empty()
     {
-        return nome.trim().to_string();
+        return pombo_correio_rede::nome::limitar(&nome);
     }
 
     // Só o Android lê o nome da pasta de dados.
@@ -977,6 +977,19 @@ mod testes {
 
     /// Um erro como o que o envio devolve.
     type Erro = Box<dyn std::error::Error + Send + Sync>;
+
+    /// O modelo do Tauri trazia um FileProvider com todo o armazenamento
+    /// externo e a cache (`path="."`), sem uso (android-4). Se voltar a ser
+    /// preciso, que seja com uma pasta própria e nunca a raiz.
+    #[test]
+    fn o_android_nao_partilha_pastas_inteiras() {
+        let android = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("gen/android/app/src/main");
+        let manifesto = std::fs::read_to_string(android.join("AndroidManifest.xml")).unwrap();
+        assert!(!manifesto.contains("FileProvider") || android.join("res/xml/file_paths.xml").exists());
+        if let Ok(caminhos) = std::fs::read_to_string(android.join("res/xml/file_paths.xml")) {
+            assert!(!caminhos.contains("path=\".\"") && !caminhos.contains("external-path"), "{caminhos}");
+        }
+    }
 
     #[test]
     fn so_se_avisa_quando_o_android_vai_mesmo_alterar_o_ficheiro() {

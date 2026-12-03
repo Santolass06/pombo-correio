@@ -105,7 +105,7 @@ pub(crate) fn gravar_novo(caminho: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Sincroniza a pasta, para a entrada nova não se perder num corte de energia.
 /// Só em Unix; noutros sistemas a pasta não se abre assim.
-fn sincronizar_pasta(caminho: &Path) {
+pub(crate) fn sincronizar_pasta(caminho: &Path) {
     #[cfg(unix)]
     if let Some(pasta) = caminho.parent().filter(|p| !p.as_os_str().is_empty()) {
         let _ = std::fs::File::open(pasta).and_then(|d| d.sync_all());

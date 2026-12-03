@@ -1,7 +1,9 @@
 //! Progresso de uma transferência, numa linha que se reescreve a si própria.
 
 use std::{
+    collections::HashMap,
     io::{IsTerminal, Write},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -60,6 +62,14 @@ impl Progresso {
         if s > 0.0 { self.bytes as f64 / s / 1e6 } else { 0.0 }
     }
 
+    /// Fecha a linha do `\r` sem resumo: a transferência não acabou bem, e a
+    /// mensagem seguinte não pode ficar colada à barra.
+    pub fn largar(&mut self) {
+        if self.visivel {
+            println!();
+        }
+    }
+
     /// Fecha a linha do `\r` e resume.
     pub fn fim(&mut self) {
         if !self.visivel {
@@ -71,5 +81,58 @@ impl Progresso {
             self.inicio.elapsed().as_secs_f64(),
             self.debito()
         );
+    }
+}
+
+/// Uma barra por transferência: várias podem correr ao mesmo tempo. Cada
+/// uma sai do mapa no fim, corra bem ou mal; um recetor de longa duração não
+/// acumula as que falharam.
+#[derive(Default)]
+pub struct Barras(Mutex<HashMap<String, Progresso>>);
+
+impl Barras {
+    pub fn abrir(&self, id: String, total: u32) {
+        self.0.lock().unwrap().insert(id, Progresso::novo(total));
+    }
+
+    pub fn passo(&self, id: String, feitos: u32, total: u32, bytes: u64) {
+        self.0.lock().unwrap().entry(id).or_insert_with(|| Progresso::novo(total)).passo(feitos, bytes);
+    }
+
+    /// Acabou bem: fecha com o resumo.
+    pub fn concluir(&self, id: &str) {
+        if let Some(mut p) = self.0.lock().unwrap().remove(id) {
+            p.fim();
+        }
+    }
+
+    /// Falhou ou foi cancelada: fecha a linha, sem resumo.
+    pub fn largar(&self, id: &str) {
+        if let Some(mut p) = self.0.lock().unwrap().remove(id) {
+            p.largar();
+        }
+    }
+
+    #[cfg(test)]
+    fn abertas(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn uma_transferencia_que_falha_ou_cancela_larga_a_barra() {
+        let b = Barras::default();
+        b.abrir("a".into(), 10);
+        b.passo("b".into(), 1, 10, 100);
+        b.passo("c".into(), 1, 10, 100);
+        assert_eq!(b.abertas(), 3);
+        b.largar("a");
+        b.largar("b");
+        b.concluir("c");
+        assert_eq!(b.abertas(), 0);
     }
 }

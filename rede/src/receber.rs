@@ -121,6 +121,8 @@ struct Estado {
     ouvinte: Ouvinte,
     prazos: Prazos,
     familia: Arc<crate::familia::Familia>,
+    /// Pedidos recusados por endereço (ver «Arrumações» no PLANO).
+    limite: crate::limite::Limite,
 }
 
 /// A posse de um identificador. Só quem a tem mexe no parcial, e ao ser largada
@@ -561,19 +563,19 @@ fn guardar_sem_substituir(
     let nome = nome_seguro(&manifesto.name);
     for n in 0..10_000 {
         let alvo = destino.join(nome_alternativo(&nome, n));
-        // Reservar o nome em exclusivo, e só então renomear por cima do que é
-        // nosso: `rename` sozinho substituiria o que lá estivesse.
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&alvo) {
-            Ok(_) => {
-                if let Err(e) = std::fs::rename(origem, &alvo) {
-                    let _ = std::fs::remove_file(&alvo);
-                    return Err(e);
-                }
+        match publicar_em(origem, &alvo) {
+            Ok(()) => {
+                // A entrada nova em disco: sem isto, um corte de energia podia
+                // desfazer a publicação depois de a anunciar.
+                crate::disco::sincronizar_pasta(&alvo);
                 return Ok(alvo);
             }
-            Err(_) if alvo.exists() => {
+            // Qualquer coisa com esse nome, também uma ligação simbólica
+            // quebrada (que `exists()` dava como livre e bloqueava o nome).
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 if mesmo_conteudo(&alvo, manifesto) {
                     std::fs::remove_file(origem)?;
+                    crate::disco::sincronizar_pasta(&alvo);
                     return Ok(alvo);
                 }
             }
@@ -581,6 +583,26 @@ fn guardar_sem_substituir(
         }
     }
     Err(std::io::Error::other("há demasiados ficheiros com este nome"))
+}
+
+/// Dá a `origem` o nome `alvo` sem substituir nada; `AlreadyExists` se o nome
+/// estiver tomado.
+///
+/// Uma ligação física é atómica e não deixa rasto se falhar. Onde não as há
+/// (Android, FAT numa pen), reserva-se o nome em exclusivo e muda-se o nome
+/// por cima do que é nosso: `rename` sozinho substituiria o que lá estivesse.
+/// Só neste caminho, um processo morto entre os dois passos deixa um ficheiro
+/// vazio com o nome final.
+fn publicar_em(origem: &std::path::Path, alvo: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::hard_link(origem, alvo) {
+        Ok(()) => return std::fs::remove_file(origem),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(e),
+        Err(_) => {}
+    }
+    std::fs::OpenOptions::new().write(true).create_new(true).open(alvo)?;
+    std::fs::rename(origem, alvo).inspect_err(|_| {
+        let _ = std::fs::remove_file(alvo);
+    })
 }
 
 /// Publica um de cada vez: dois ficheiros com o mesmo nome não podem disputar o
@@ -601,11 +623,9 @@ async fn identidade(State(e): State<Arc<Estado>>) -> Json<pombo_correio_core::id
     Json(e.eu.public())
 }
 
-async fn propor(
-    State(estado): State<Arc<Estado>>,
-    ConnectInfo(quem_envia): ConnectInfo<std::net::SocketAddr>,
-    Json(oferta): Json<Oferta>,
-) -> Result<Json<Aceite>, Recusada> {
+/// Confere e abre uma oferta até à decisão de a aceitar: tudo o que se faz
+/// antes de reservar. Um erro aqui gasta do limite do endereço.
+fn abrir_oferta(estado: &Estado, oferta: &Oferta) -> Result<(Manifest, TransferKey, Option<String>), Recusada> {
     if oferta.versao != VERSAO {
         return Err(recusa(Recusa::VersaoDiferente));
     }
@@ -653,6 +673,20 @@ async fn propor(
             return Err(recusa(Recusa::Interno));
         }
     };
+    Ok((manifesto, chave, nome_anterior))
+}
+
+async fn propor(
+    State(estado): State<Arc<Estado>>,
+    ConnectInfo(quem_envia): ConnectInfo<std::net::SocketAddr>,
+    Json(oferta): Json<Oferta>,
+) -> Result<Json<Aceite>, Recusada> {
+    // Antes de qualquer cifra: um endereço que só tem tido recusas espera.
+    if !estado.limite.pode(quem_envia.ip()) {
+        return Err(recusa(Recusa::Cheio));
+    }
+    let (manifesto, chave, nome_anterior) =
+        abrir_oferta(&estado, &oferta).inspect_err(|_| estado.limite.gastar(quem_envia.ip()))?;
 
     let id = hex::encode(manifesto.root);
     let reserva = Reserva::para_oferta(&estado, &id)?;
@@ -792,8 +826,14 @@ async fn cancelar_endpoint(
 /// da pessoa. 202: entregue, por decidir.
 async fn convite(
     State(estado): State<Arc<Estado>>,
+    ConnectInfo(quem): ConnectInfo<std::net::SocketAddr>,
     Json(corpo): Json<crate::protocolo::ListaEntregue>,
 ) -> Result<StatusCode, Recusada> {
+    // Quem convida ainda não é ninguém para este aparelho: gasta sempre.
+    if !estado.limite.pode(quem.ip()) {
+        return Err(recusa(Recusa::Cheio));
+    }
+    estado.limite.gastar(quem.ip());
     let convite = crate::troca::conferir_convite(&estado.eu.public(), &estado.familia, &corpo).map_err(recusa)?;
     (estado.ouvinte)(Evento::Convite(convite));
     Ok(StatusCode::ACCEPTED)
@@ -803,16 +843,23 @@ async fn convite(
 /// quando não há troca (sem família, outra, ou quem pede não é membro).
 async fn troca(
     State(estado): State<Arc<Estado>>,
+    ConnectInfo(quem): ConnectInfo<std::net::SocketAddr>,
     Json(corpo): Json<crate::protocolo::ListaEntregue>,
 ) -> Result<axum::response::Response, Recusada> {
     use axum::response::IntoResponse;
+    if !estado.limite.pode(quem.ip()) {
+        return Err(recusa(Recusa::Cheio));
+    }
     // Junta e grava em disco: fora do executor.
     let e = estado.clone();
     let resposta = tokio::task::spawn_blocking(move || crate::troca::atender_troca(&e.eu, &e.familia, &corpo))
         .await
-        .map_err(|_| recusa(Recusa::Interno))?
-        .map_err(recusa)?;
-    Ok(match resposta {
+        .map_err(|_| recusa(Recusa::Interno))?;
+    // Só a troca entre membros não gasta.
+    if !matches!(resposta, Ok(Some(_))) {
+        estado.limite.gastar(quem.ip());
+    }
+    Ok(match resposta.map_err(recusa)? {
         Some(lista) => Json(lista).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
     })
@@ -1115,6 +1162,7 @@ pub async fn servir_com_prazos(
         ouvinte: ouvinte.clone(),
         prazos,
         familia,
+        limite: Default::default(),
     });
 
     let app = Router::new()
@@ -1187,6 +1235,32 @@ mod tests {
             assert_eq!(s.as_u16(), estado, "{codigo:?}");
             assert_eq!(serde_json::to_value(&corpo).unwrap(), serde_json::json!({ "codigo": codigo }));
         }
+    }
+
+    /// Uma ligação simbólica quebrada com o nome final é um nome tomado: passa
+    /// ao seguinte, em vez de falhar para sempre (receber-7). E o que se
+    /// publica é o conteúdo, não um marcador vazio.
+    #[cfg(unix)]
+    #[test]
+    fn uma_ligacao_quebrada_no_nome_passa_ao_seguinte() {
+        let d = std::env::temp_dir().join(format!("pombo-publicar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let conteudo = vec![7u8; 3000];
+        let manifesto = Manifest::from_reader("foto.jpg", std::io::Cursor::new(conteudo.clone())).unwrap();
+        std::os::unix::fs::symlink(d.join("nao-existe"), d.join("foto.jpg")).unwrap();
+        let origem = d.join("x.parcial");
+        std::fs::write(&origem, &conteudo).unwrap();
+        let publicado = guardar_sem_substituir(&origem, &d, &manifesto).unwrap();
+        assert_eq!(publicado, d.join("foto (1).jpg"));
+        assert_eq!(std::fs::read(&publicado).unwrap(), conteudo);
+        assert!(!origem.exists());
+        assert!(std::fs::symlink_metadata(d.join("foto.jpg")).unwrap().file_type().is_symlink(), "não se mexe no que lá estava");
+        // O mesmo ficheiro outra vez: fica o que já lá está.
+        std::fs::write(&origem, &conteudo).unwrap();
+        assert_eq!(guardar_sem_substituir(&origem, &d, &manifesto).unwrap(), publicado);
+        assert!(!origem.exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

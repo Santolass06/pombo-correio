@@ -9,6 +9,7 @@
 
 pub mod aceites;
 pub mod descoberta;
+pub mod limite;
 pub mod destinos;
 mod disco;
 pub mod enviar;
@@ -256,5 +257,26 @@ mod testes_legivel {
         let longo = super::mostravel(&"x".repeat(10_000));
         assert_eq!(longo.chars().count(), super::MAIOR_NOME);
         assert!(longo.ends_with('…'));
+    }
+}
+
+#[cfg(test)]
+mod contrato {
+    /// Esta camada não escreve no terminal: comunica por `Evento`. Um
+    /// `println!` aqui partia a app sem consola, e com o `stdout` fechado
+    /// (`| head`) o `std` entra em pânico (já pago duas vezes).
+    #[test]
+    fn a_rede_nao_escreve_no_terminal() {
+        let pasta = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        for entrada in std::fs::read_dir(&pasta).unwrap() {
+            let caminho = entrada.unwrap().path();
+            let codigo = std::fs::read_to_string(&caminho).unwrap();
+            for proibido in ["println!", "print!(", "eprintln!", "eprint!(", "dbg!("] {
+                let achados = codigo.lines().filter(|l| l.contains(proibido) && !l.trim_start().starts_with("//")).count();
+                // Esta função nomeia-os, e é a única exceção.
+                let aqui = caminho.ends_with("lib.rs") as usize;
+                assert!(achados <= aqui, "{} usa {proibido}", caminho.display());
+            }
+        }
     }
 }

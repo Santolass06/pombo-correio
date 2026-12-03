@@ -1,7 +1,7 @@
 mod familia;
 mod progresso;
 
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -15,10 +15,9 @@ use pombo_correio_rede::{
     receber, sem_cancelamento,
 };
 
-use progresso::Progresso;
+use progresso::Barras;
 
-/// Porta por omissão. Fora dos intervalos reservados e fácil de decorar.
-const PORTA: u16 = 53318;
+use pombo_correio_rede::PORTA_PADRAO as PORTA;
 
 #[derive(Parser)]
 #[command(name = "pombo", about = "Envia ficheiros entre os dispositivos de casa")]
@@ -98,8 +97,7 @@ fn pasta_dados(escolhida: Option<std::path::PathBuf>) -> Result<std::path::PathB
 /// É só isto que distingue o CLI da interface gráfica — a lógica de
 /// transferência é a mesma nos dois.
 fn ouvinte_terminal() -> Ouvinte {
-    // Uma barra por transferência: várias podem correr ao mesmo tempo.
-    let barras: Arc<std::sync::Mutex<HashMap<String, Progresso>>> = Default::default();
+    let barras = Arc::new(Barras::default());
 
     Arc::new(move |e| match e {
         Evento::AEscutar { porta, anunciado } => {
@@ -143,7 +141,7 @@ fn ouvinte_terminal() -> Ouvinte {
             if retoma > 0 {
                 println!("  A retomar: {retoma} de {total} blocos já feitos");
             }
-            barras.lock().unwrap().insert(id, Progresso::novo(total));
+            barras.abrir(id, total);
         }
 
         Evento::Progresso {
@@ -155,32 +153,28 @@ fn ouvinte_terminal() -> Ouvinte {
             // própria velocidade de forma fiável a partir dos bytes.
             bytes_por_seg: _,
         } => {
-            let mut b = barras.lock().unwrap();
-            b.entry(id)
-                .or_insert_with(|| Progresso::novo(total))
-                .passo(feitos, bytes);
+            barras.passo(id, feitos, total, bytes);
         }
 
         Evento::Recebido { id, caminho } => {
-            if let Some(mut p) = barras.lock().unwrap().remove(&id) {
-                p.fim();
-            }
+            barras.concluir(&id);
             println!("  Recebido: {}", legivel(&caminho.display().to_string()));
         }
 
         Evento::Enviado { id } => {
-            if let Some(mut p) = barras.lock().unwrap().remove(&id) {
-                p.fim();
-            }
+            barras.concluir(&id);
             println!("Enviado.");
         }
 
         Evento::Cancelado { id } => {
-            barras.lock().unwrap().remove(&id);
-            println!("\n  Cancelado. O que já passou fica guardado — retomar continua a valer.");
+            barras.largar(&id);
+            println!("  Cancelado. O que já passou fica guardado — retomar continua a valer.");
         }
 
-        Evento::Falhou { erro, .. } => println!("  Falhou: {}", legivel(&erro)),
+        Evento::Falhou { id, erro } => {
+            barras.largar(&id);
+            println!("  Falhou: {}", legivel(&erro));
+        }
 
         Evento::Convite(c) => {
             let numero = c.de.safety_number();
@@ -226,6 +220,17 @@ fn explicar_confirmacao(p: &PorConfirmar, tentou: bool) {
 
 /// Lê a lista da família; se o ficheiro existir e não se ler, diz-se, porque as
 /// revogações que lá estão deixam de valer.
+/// Resolve o destino e diz o que faz: a `rede` não escreve no terminal.
+fn resolver_dizendo(destino: &str, eu: &str) -> Result<std::net::SocketAddr> {
+    if let Some(a) = descoberta::literal(destino, PORTA) {
+        return Ok(a);
+    }
+    println!("À procura de \"{}\" na rede local...", mostravel(destino));
+    let endereco = descoberta::resolver(destino, PORTA, Some(eu))?;
+    println!("Encontrado: {} em {endereco}", mostravel(destino));
+    Ok(endereco)
+}
+
 fn carregar_familia(dados: &std::path::Path) -> Familia {
     let familia = Familia::carregar(dados.join("familia.json"));
     if let Some(problema) = familia.problema() {
@@ -271,7 +276,7 @@ async fn main() -> Result<()> {
 
         Comando::Enviar { ficheiro, destino, confirmar } => {
             let fp = descoberta::impressao_curta(&eu.public());
-            let endereco = descoberta::resolver(&destino, PORTA, Some(&fp))?;
+            let endereco = resolver_dizendo(&destino, &fp)?;
             println!("A preparar {}...", ficheiro.display());
             let metricas = Metricas::no_diretorio(&dados);
             // Porta 0: o CLI a enviar não corre servidor, por isso quem recebe
@@ -342,7 +347,7 @@ async fn main() -> Result<()> {
 
         Comando::Familia { acao } => {
             let fp = descoberta::impressao_curta(&eu.public());
-            let resolver = |destino: &str| descoberta::resolver(destino, PORTA, Some(&fp));
+            let resolver = |destino: &str| resolver_dizendo(destino, &fp);
             familia::correr(acao, &eu, &dados, &carregar_familia(&dados), resolver).await
         }
 

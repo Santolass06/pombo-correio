@@ -5,12 +5,28 @@ use std::process::Command;
 /// Quando o sistema não diz o nome.
 const SEM_NOME: &str = "dispositivo";
 
+/// O maior nome, em bytes: o mDNS não aceita etiquetas de 64 ou mais (a
+/// biblioteca entra em pânico na thread dela, e o aparelho deixa de ser
+/// descoberto sem ninguém saber).
+pub const MAIOR_NOME: usize = 63;
+
+/// O nome sem espaços à volta e cortado a [`MAIOR_NOME`] bytes, sem partir
+/// um carácter.
+pub fn limitar(nome: &str) -> String {
+    let nome = nome.trim();
+    let mut fim = nome.len().min(MAIOR_NOME);
+    while !nome.is_char_boundary(fim) {
+        fim -= 1;
+    }
+    nome[..fim].trim_end().to_string()
+}
+
 /// A primeira fonte que diga alguma coisa. As outras já não se consultam.
 fn escolher(fontes: impl IntoIterator<Item = Option<String>>) -> String {
     fontes
         .into_iter()
         .flatten()
-        .map(|s| s.trim().to_string())
+        .map(|s| limitar(&s))
         .find(|s| !s.is_empty())
         .unwrap_or_else(|| SEM_NOME.into())
 }
@@ -56,6 +72,16 @@ mod testes {
     /// Corre na integração contínua de cada sistema: onde a leitura do nome falhe,
     /// todos os aparelhos dele se chamam o mesmo e o envio pelo nome não os
     /// distingue.
+    #[test]
+    fn um_nome_comprido_corta_se_sem_partir_caracteres() {
+        let longo = "á".repeat(40); // 80 bytes
+        let cortado = limitar(&longo);
+        assert!(cortado.len() <= MAIOR_NOME);
+        assert_eq!(cortado, "á".repeat(31));
+        assert_eq!(limitar("  Tablet da sala \n"), "Tablet da sala");
+        assert_eq!(escolher([Some("x".repeat(100))]).len(), MAIOR_NOME);
+    }
+
     #[test]
     fn este_sistema_diz_o_nome() {
         assert_ne!(do_sistema(), SEM_NOME);
