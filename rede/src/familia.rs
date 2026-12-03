@@ -73,6 +73,142 @@ struct Estado {
     /// O `maior_visto` que está em disco.
     visto_gravado: u64,
     pedidos_vistos: BTreeMap<IdDeAto, u64>,
+    /// O `familia.json` existe mas não se conseguiu ler ou seguir. Enquanto
+    /// for assim não se escreve por cima (as revogações que lá estão
+    /// perdiam-se de vez) e quem tem ecrã deve dizê-lo.
+    problema: Option<String>,
+    /// Como estava o ficheiro da última vez que se leu ou gravou: se mudar,
+    /// outro processo (o terminal, com a app aberta) escreveu lá.
+    marca: Option<Marca>,
+}
+
+impl Estado {
+    fn vazio() -> Self {
+        Self {
+            lista: None,
+            renovada: 0,
+            maior_visto: 0,
+            visto_gravado: 0,
+            pedidos_vistos: BTreeMap::new(),
+            problema: None,
+            marca: None,
+        }
+    }
+}
+
+/// O que se compara para saber se o ficheiro mudou desde que se leu.
+#[derive(Clone, PartialEq, Eq)]
+struct Marca {
+    tamanho: u64,
+    mudado: Option<SystemTime>,
+    /// A gravação é por troca de nome: um ficheiro novo tem outro inode.
+    #[cfg(unix)]
+    no: u64,
+}
+
+fn marca(caminho: &Path) -> Option<Marca> {
+    let m = std::fs::symlink_metadata(caminho).ok()?;
+    Some(Marca {
+        tamanho: m.len(),
+        mudado: m.modified().ok(),
+        #[cfg(unix)]
+        no: std::os::unix::fs::MetadataExt::ino(&m),
+    })
+}
+
+/// Tranca o `familia.json` entre processos (a app e o terminal) enquanto se
+/// lê e grava. Sem trinco possível, segue-se: a junção ao reler cobre o resto.
+fn trancar(caminho: &Path) -> Option<std::fs::File> {
+    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(caminho.with_extension("trava")).ok()?;
+    f.lock().ok()?;
+    Some(f)
+}
+
+/// O que está no disco, junto com o que está em memória: os atos de ambos
+/// (são assinados, a união é segura), a renovação mais recente, o maior
+/// instante, e cada pedido visto desde a primeira vez. Um disco com problema
+/// manda: não se escreve até se resolver.
+fn fundir(memoria: &Estado, disco: Estado) -> Estado {
+    let mut f = disco;
+    if f.problema.is_some() {
+        return f;
+    }
+    if let (Some(m), Some(d)) = (&memoria.lista, &mut f.lista)
+        && m.raiz() == d.raiz()
+        && d.juntar(m).is_ok()
+    {
+        f.renovada = f.renovada.max(memoria.renovada);
+        for (id, t) in &memoria.pedidos_vistos {
+            f.pedidos_vistos.entry(*id).and_modify(|v| *v = (*v).min(*t)).or_insert(*t);
+        }
+    }
+    f.maior_visto = f.maior_visto.max(memoria.maior_visto);
+    f
+}
+
+/// Lê o `familia.json` em `caminho`. Em falta: sem família. Dos atos, ficam
+/// os que valerem, com um problema se algum não valer.
+fn ler_do_disco(caminho: &Path) -> Estado {
+    let marca = marca(caminho);
+    let bytes = crate::disco::ler_com_limite(caminho, LIMITE_DA_LISTA);
+    Estado { marca, ..interpretar(caminho, std::fs::symlink_metadata(caminho).is_ok(), bytes) }
+}
+
+fn interpretar(caminho: &Path, existe: bool, bytes: Option<Vec<u8>>) -> Estado {
+    let lido: Option<Guardado> = bytes.and_then(|b| serde_json::from_slice(&b).ok());
+    let mut problema = (existe && lido.is_none()).then(|| {
+        format!("não consegui ler {}: a lista da família e as revogações não valem", caminho.display())
+    });
+    let g = lido.unwrap_or_default();
+    let mut lista = None;
+    if let Some(t) = g.lista {
+        // A raiz fixada ao entrar; num aparelho de administração, também
+        // a da chave dele.
+        let raiz_da_chave = raiz_da_administracao(&caminho.with_file_name("administracao"))
+            .or_else(|| ler_pino(&caminho.with_file_name(PINO)));
+        let nao_se_segue = |porque: &str| {
+            format!("{} {porque}: não se segue; para recomeçar, tira-o de lá", caminho.display())
+        };
+        match Lista::importar_contando(t, Rigor::OQueValer) {
+            Err(_) => problema = Some(nao_se_segue("não é uma lista que se leia")),
+            // Uma lista vazia da raiz fabrica-a qualquer um que conheça a
+            // chave pública: não é uma família (o mesmo que `seguir` recusa).
+            Ok((l, _)) if l.administradores(&Cumpridos::new()).is_empty() => {
+                problema = Some(nao_se_segue("tem uma lista sem administradores"));
+            }
+            // A raiz fixada diz de que família é: um ficheiro de outra não
+            // troca de família em silêncio.
+            Ok((l, _)) if raiz_da_chave.is_some_and(|r| r != l.raiz()) => {
+                problema = Some(nao_se_segue("é de outra família, não da que este aparelho fixou ao entrar"));
+            }
+            Ok((l, descartados)) => {
+                // Um ato que não vale pode ser uma revogação: gravar por
+                // cima apagava-a.
+                if descartados > 0 {
+                    problema = Some(format!(
+                        "{} tem atos que não valem ({descartados}): segue-se o resto, sem escrever por cima \
+                         (repara-se na aba Família, ou com pombo familia reparar)",
+                        caminho.display()
+                    ));
+                }
+                lista = Some(l);
+            }
+        }
+    }
+    let pedidos_vistos = g
+        .pedidos_vistos
+        .iter()
+        .filter_map(|(id, t)| Some((hex::decode(id).ok()?.try_into().ok()?, *t)))
+        .collect();
+    Estado {
+        lista,
+        renovada: g.renovada,
+        maior_visto: g.maior_visto,
+        visto_gravado: g.maior_visto,
+        pedidos_vistos,
+        problema,
+        marca: None,
+    }
 }
 
 impl Estado {
@@ -139,14 +275,13 @@ fn relogio() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// A família que este aparelho segue. Lê o `familia.json` ao abrir e
+/// volta a lê-lo sempre que outro processo o mudar (o terminal com a app
+/// aberta), juntando o que lá estiver ao que está em memória.
 pub struct Familia {
     /// `None`: só em memória.
     caminho: Option<PathBuf>,
     estado: Mutex<Estado>,
-    /// O `familia.json` existe mas não se conseguiu ler. Enquanto for assim
-    /// não se escreve por cima (as revogações que lá estão perdiam-se de vez)
-    /// e quem tem ecrã deve dizê-lo.
-    problema: Option<String>,
 }
 
 impl Familia {
@@ -156,106 +291,113 @@ impl Familia {
     /// se algum ato não valer, segue-se o resto, também com um problema (e sem
     /// escrever por cima, que apagava o ato de vez).
     pub fn carregar(caminho: PathBuf) -> Self {
-        let existe = std::fs::symlink_metadata(&caminho).is_ok();
-        let lido: Option<Guardado> = crate::disco::ler_com_limite(&caminho, LIMITE_DA_LISTA)
-            .and_then(|b| serde_json::from_slice(&b).ok());
-        let mut problema = (existe && lido.is_none()).then(|| {
-            format!("não consegui ler {}: a lista da família e as revogações não valem", caminho.display())
-        });
-        let g = lido.unwrap_or_default();
-        let mut lista = None;
-        if let Some(t) = g.lista {
-            // A raiz fixada ao entrar; num aparelho de administração, também
-            // a da chave dele.
-            let raiz_da_chave = raiz_da_administracao(&caminho.with_file_name("administracao"))
-                .or_else(|| ler_pino(&caminho.with_file_name(PINO)));
-            let nao_se_segue = |porque: &str| {
-                format!("{} {porque}: não se segue; para recomeçar, tira-o de lá", caminho.display())
-            };
-            match Lista::importar_contando(t, Rigor::OQueValer) {
-                Err(_) => problema = Some(nao_se_segue("não é uma lista que se leia")),
-                // Uma lista vazia da raiz fabrica-a qualquer um que conheça a
-                // chave pública: não é uma família (o mesmo que `seguir` recusa).
-                Ok((l, _)) if l.administradores(&Cumpridos::new()).is_empty() => {
-                    problema = Some(nao_se_segue("tem uma lista sem administradores"));
-                }
-                // A chave de administração deste aparelho diz de que família é:
-                // um ficheiro de outra não troca de família em silêncio.
-                Ok((l, _)) if raiz_da_chave.is_some_and(|r| r != l.raiz()) => {
-                    problema = Some(nao_se_segue("é de outra família, não da que este aparelho fixou ao entrar"));
-                }
-                Ok((l, descartados)) => {
-                    // Um ato que não vale pode ser uma revogação: gravar por
-                    // cima apagava-a.
-                    if descartados > 0 {
-                        problema = Some(format!(
-                            "{} tem {descartados} atos que não valem: segue-se o resto, sem escrever por cima \
-                             (para voltar a gravar: pombo familia reparar)",
-                            caminho.display()
-                        ));
-                    }
-                    lista = Some(l);
-                }
-            }
-        }
-        let pedidos_vistos = g
-            .pedidos_vistos
-            .iter()
-            .filter_map(|(id, t)| Some((hex::decode(id).ok()?.try_into().ok()?, *t)))
-            .collect();
-        let mut estado =
-            Estado { lista, renovada: g.renovada, maior_visto: g.maior_visto, visto_gravado: g.maior_visto, pedidos_vistos };
+        let mut estado = ler_do_disco(&caminho);
         // Sem mexer no maior instante visto: carregar não é olhar para a lista.
         let antes = estado.pedidos_vistos.len();
         estado.ver_pedidos(estado.maior_visto.max(relogio()));
         // A espera de um pedido conta da primeira vez que se viu, não de cada
         // arranque: grava-se já. Se falhar, conta-se de novo na próxima vez,
         // que é o lado seguro.
-        if estado.pedidos_vistos.len() > antes && problema.is_none() {
-            let _ = escrever(&caminho, &estado);
+        if estado.pedidos_vistos.len() > antes && estado.problema.is_none() {
+            let _trava = trancar(&caminho);
+            if escrever(&caminho, &estado).is_ok() {
+                estado.marca = marca(&caminho);
+            }
         }
-        Self { caminho: Some(caminho), estado: Mutex::new(estado), problema }
+        Self { caminho: Some(caminho), estado: Mutex::new(estado) }
+    }
+
+    /// O estado, relido e junto se o ficheiro mudou desde a última vez.
+    fn estado(&self) -> std::sync::MutexGuard<'_, Estado> {
+        let mut g = self.estado.lock().unwrap();
+        if let Some(c) = &self.caminho
+            && marca(c) != g.marca
+        {
+            let _trava = trancar(c);
+            let disco = ler_do_disco(c);
+            let no_disco = disco.lista.as_ref().map(Lista::ids);
+            let mut f = fundir(&g, disco);
+            // Quem gravou não tinha atos que esta memória tem (gravou um
+            // retrato antigo): voltam ao disco já, senão perdiam-se ao fechar.
+            if f.problema.is_none() && f.lista.as_ref().map(Lista::ids) != no_disco && escrever(c, &f).is_ok() {
+                f.visto_gravado = f.maior_visto;
+                f.marca = marca(c);
+            }
+            *g = f;
+        }
+        g
     }
 
     /// Repara um `familia.json` com atos que não valem: guarda-o tal como
     /// está ao lado (`familia.json.estragado-<instante>`) e grava só o que
-    /// vale. Devolve o caminho da cópia. Os atos estragados já não contavam;
-    /// os outros aparelhos voltam a mandar os verdadeiros na troca de listas.
-    pub fn reparar(caminho: &Path) -> Result<PathBuf> {
-        let familia = Self::carregar(caminho.to_path_buf());
-        let estado = familia.estado.lock().unwrap();
+    /// vale, nesta instância também. Devolve o caminho da cópia. Os atos
+    /// estragados já não contavam; os outros aparelhos voltam a mandar os
+    /// verdadeiros na troca de listas.
+    pub fn reparar(&self) -> Result<PathBuf> {
+        let caminho = self.caminho.as_ref().context("esta família não tem ficheiro")?;
+        let mut g = self.estado.lock().unwrap();
+        let _trava = trancar(caminho);
+        // Lido uma só vez: a cópia e a reparação são dos mesmos bytes.
+        let lida = marca(caminho);
+        let bytes = crate::disco::ler_com_limite(caminho, LIMITE_DA_LISTA);
+        let existe = lida.is_some();
+        let lido = Estado { marca: lida, ..interpretar(caminho, existe, bytes.clone()) };
         // Com atos descartados, e só aí, há lista **e** problema; um ficheiro
         // que não se lê, ou que não se segue, não tem nada que se salve.
-        if familia.problema.is_none() || estado.lista.is_none() {
-            bail!("{}", familia.problema.as_deref().unwrap_or("não há nada a reparar"));
+        if lido.problema.is_none() || lido.lista.is_none() {
+            let porque = lido.problema.clone().unwrap_or_else(|| "não há nada a reparar".into());
+            *g = lido;
+            bail!("{porque}");
         }
-        let original = crate::disco::ler_com_limite(caminho, LIMITE_DA_LISTA).context("o ficheiro mudou entretanto")?;
-        let copia = caminho.with_file_name(format!("familia.json.estragado-{}", relogio()));
+        let original = bytes.context("o ficheiro desapareceu entretanto")?;
+        let instante = relogio();
+        let copia = (0..100)
+            .map(|i| match i {
+                0 => caminho.with_file_name(format!("familia.json.estragado-{instante}")),
+                _ => caminho.with_file_name(format!("familia.json.estragado-{instante}-{i}")),
+            })
+            .find(|c| std::fs::symlink_metadata(c).is_err())
+            .context("já há cópias estragadas demais ao lado")?;
         crate::disco::gravar_novo(&copia, &original).with_context(|| format!("não consegui gravar {}", copia.display()))?;
-        escrever(caminho, &estado)?;
+        let mut limpo = Estado { problema: None, ..lido };
+        escrever(caminho, &limpo)?;
+        limpo.visto_gravado = limpo.maior_visto;
+        limpo.marca = marca(caminho);
+        *g = limpo;
         Ok(copia)
     }
 
     /// Sem família e sem disco: o que usam os testes e quem ainda não entrou.
     pub fn nenhuma() -> Self {
-        let estado =
-            Estado { lista: None, renovada: 0, maior_visto: 0, visto_gravado: 0, pedidos_vistos: BTreeMap::new() };
-        Self { caminho: None, estado: Mutex::new(estado), problema: None }
+        Self { caminho: None, estado: Mutex::new(Estado::vazio()) }
     }
 
     /// O `familia.json` existe mas não se leu: para mostrar a quem usa.
-    pub fn problema(&self) -> Option<&str> {
-        self.problema.as_deref()
+    pub fn problema(&self) -> Option<String> {
+        self.estado().problema.clone()
     }
 
     /// Grava `novo` e só depois o põe em memória: se a gravação falhar, fica
-    /// tudo como estava.
+    /// tudo como estava. Com o ficheiro trancado, e junto com o que outro
+    /// processo lá tenha gravado entretanto: não se apaga o ato de ninguém.
     fn trocar(&self, estado: &mut Estado, novo: Estado) -> Result<()> {
-        if let Some(problema) = &self.problema {
+        if let Some(problema) = &estado.problema {
             bail!("{problema}; não se escreve por cima");
         }
+        let mut novo = novo;
         if let Some(caminho) = &self.caminho {
+            let _trava = trancar(caminho);
+            if marca(caminho) != estado.marca {
+                novo = fundir(&novo, ler_do_disco(caminho));
+                if let Some(problema) = novo.problema.clone() {
+                    *estado = novo;
+                    bail!("{problema}; não se escreve por cima");
+                }
+                let agora = novo.maior_visto;
+                novo.ver_pedidos(agora);
+            }
             escrever(caminho, &novo)?;
+            novo.marca = marca(caminho);
         }
         *estado = Estado { visto_gravado: novo.maior_visto, ..novo };
         Ok(())
@@ -267,7 +409,7 @@ impl Familia {
     }
 
     fn pertenca_em(&self, quem: &PublicIdentity, sistema: u64) -> Pertenca {
-        let mut estado = self.estado.lock().unwrap();
+        let mut estado = self.estado();
         let agora = estado.agora(sistema);
         if agora >= estado.visto_gravado.saturating_add(GRAVAR_VISTO) && estado.lista.is_some() {
             // Só protege contra um relógio atrasado depois de reabrir; se a
@@ -291,7 +433,7 @@ impl Familia {
     }
 
     fn seguir_em(&self, lista: Lista, sistema: u64) -> Result<()> {
-        let mut estado = self.estado.lock().unwrap();
+        let mut estado = self.estado();
         if estado.lista.is_some() {
             bail!("este aparelho já está numa família");
         }
@@ -300,7 +442,7 @@ impl Familia {
         }
         // A raiz fica fixada antes da lista: se a lista não gravar, o pino
         // não serve de nada e a próxima entrada substitui-o.
-        if let (Some(caminho), None) = (&self.caminho, &self.problema) {
+        if let (Some(caminho), None) = (&self.caminho, &estado.problema) {
             crate::disco::gravar_inteiro(&caminho.with_file_name(PINO), hex::encode(lista.raiz()).as_bytes())
                 .context("não consegui fixar a raiz da família")?;
         }
@@ -319,7 +461,7 @@ impl Familia {
     }
 
     fn juntar_em(&self, lista: &Lista, sistema: u64) -> Result<usize> {
-        let mut estado = self.estado.lock().unwrap();
+        let mut estado = self.estado();
         let Some(atual) = &estado.lista else { bail!("este aparelho não está em nenhuma família") };
         let antes = atual.ids();
         let mut junta = atual.clone();
@@ -345,7 +487,7 @@ impl Familia {
         let Some(chave) = carregar_administracao(caminho_admin, &lista.raiz()) else { return Ok(false) };
         let eu = chave.publica();
         let cumpridos = {
-            let mut e = self.estado.lock().unwrap();
+            let mut e = self.estado();
             let agora = e.agora(sistema);
             e.cumpridos(agora)
         };
@@ -363,13 +505,24 @@ impl Familia {
 
     /// A lista que se segue.
     pub fn lista(&self) -> Option<Lista> {
-        self.estado.lock().unwrap().lista.clone()
+        self.estado().lista.clone()
+    }
+
+    /// A lista expirou neste aparelho (há lista, e já não está em dia).
+    pub fn expirada(&self) -> bool {
+        self.expirada_em(relogio())
+    }
+
+    fn expirada_em(&self, sistema: u64) -> bool {
+        let mut estado = self.estado();
+        let agora = estado.agora(sistema);
+        estado.lista.is_some() && !estado.em_dia(agora)
     }
 
     /// Quanto falta para a lista expirar: `None` sem família ou se nunca
     /// expira; zero se já expirou.
     pub fn resta(&self) -> Option<Duration> {
-        let mut estado = self.estado.lock().unwrap();
+        let mut estado = self.estado();
         let agora = estado.agora(relogio());
         let dias = estado.lista.as_ref()?.dias_de_validade(&estado.cumpridos(agora))?;
         let fim = estado.renovada.saturating_add(u64::from(dias) * DIA);
@@ -459,10 +612,10 @@ impl Familia {
     /// gravações, fica uma chave de administração sem família, inofensiva, que
     /// a próxima criação substitui.
     pub fn criar(&self, fundacao: Fundacao, caminho_admin: &Path) -> Result<()> {
-        if let Some(problema) = &self.problema {
+        if let Some(problema) = self.problema() {
             bail!("{problema}; não se escreve por cima");
         }
-        if self.estado.lock().unwrap().lista.is_some() {
+        if self.estado().lista.is_some() {
             bail!("este aparelho já está numa família");
         }
         let Fundacao { raiz, admin, lista } = fundacao;
@@ -478,7 +631,7 @@ impl Familia {
     }
 
     fn assinar_em(&self, chave: &ChaveDeFamilia, acao: Acao, sistema: u64) -> Result<()> {
-        let mut estado = self.estado.lock().unwrap();
+        let mut estado = self.estado();
         let agora = estado.agora(sistema);
         let Some(atual) = &estado.lista else { bail!("este aparelho não está em nenhuma família") };
         if let Some(porque) = atual.porque_nao(&chave.publica(), &acao, &estado.cumpridos(agora)) {
@@ -495,14 +648,14 @@ impl Familia {
 
     /// Os pedidos de retirada que já valem neste aparelho.
     pub fn cumpridos(&self) -> Cumpridos {
-        let mut estado = self.estado.lock().unwrap();
+        let mut estado = self.estado();
         let agora = estado.agora(relogio());
         estado.cumpridos(agora)
     }
 
     /// Quanto falta para o pedido `id` valer neste aparelho (zero se já vale).
     pub fn falta(&self, id: &IdDeAto) -> Option<Duration> {
-        let mut estado = self.estado.lock().unwrap();
+        let mut estado = self.estado();
         let agora = estado.agora(relogio());
         let visto = *estado.pedidos_vistos.get(id)?;
         let fim = visto.saturating_add(ESPERA_DA_RETIRADA.as_secs());
@@ -511,7 +664,7 @@ impl Familia {
 
     /// Se `chave` é a raiz da família que este aparelho segue.
     pub fn e_a_raiz(&self, chave: &Chave) -> bool {
-        self.estado.lock().unwrap().lista.as_ref().is_some_and(|l| &l.raiz() == chave)
+        self.estado().lista.as_ref().is_some_and(|l| &l.raiz() == chave)
     }
 }
 
@@ -619,14 +772,66 @@ mod tests {
         assert!(reaberta.juntar_em(&com_presenca(&reaberta, &m.admin, 1), T0 + 10 * DIA).is_err());
         assert_eq!(std::fs::read(&caminho).unwrap(), antes);
 
-        // Reparar: o ficheiro fica copiado tal como estava, e o novo só tem o
-        // que vale, e volta a gravar-se.
-        let copia = Familia::reparar(&caminho).unwrap();
+        // Reparar na instância aberta (a da app): o ficheiro fica copiado tal
+        // como estava, o novo só tem o que vale, e a própria instância deixa
+        // de ter o problema e volta a gravar.
+        let copia = reaberta.reparar().unwrap();
         assert_eq!(std::fs::read(&copia).unwrap(), antes);
-        let reparada = Familia::carregar(caminho.clone());
-        assert!(reparada.problema().is_none());
-        reparada.juntar_em(&com_presenca(&reparada, &m.admin, 1), T0 + 11 * DIA).unwrap();
-        assert!(Familia::reparar(&caminho).is_err(), "não há nada a reparar");
+        assert!(reaberta.problema().is_none());
+        reaberta.juntar_em(&com_presenca(&reaberta, &m.admin, 1), T0 + 11 * DIA).unwrap();
+        assert!(Familia::carregar(caminho.clone()).problema().is_none());
+        assert!(reaberta.reparar().is_err(), "não há nada a reparar");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A app aberta e o terminal na mesma pasta: o que um grava, o outro vê
+    /// e não apaga.
+    #[test]
+    fn dois_processos_no_mesmo_ficheiro_nao_perdem_atos_um_do_outro() {
+        let d = pasta("dois-processos");
+        let m = montagem();
+        let caminho = d.join("familia.json");
+        let app = Familia::carregar(caminho.clone());
+        app.seguir_em(m.lista.clone(), T0).unwrap();
+        assert!(matches!(app.pertenca_em(&m.tablet, T0), Pertenca::Membro { .. }));
+        // O terminal revoga o tablet.
+        let terminal = Familia::carregar(caminho.clone());
+        terminal
+            .assinar_em(&m.admin, Acao::Revogar { impressao: m.tablet.fingerprint(), nome: "Tablet".into() }, T0 + 1)
+            .unwrap();
+        // A app vê-o logo, sem reabrir...
+        assert_eq!(app.pertenca_em(&m.tablet, T0 + 2), Pertenca::Revogado);
+        // ...e a ação seguinte dela não o apaga.
+        app.assinar_em(&m.admin, Acao::Validade { dias: Some(30) }, T0 + 3).unwrap();
+        assert_eq!(Familia::carregar(caminho.clone()).pertenca_em(&m.tablet, T0 + 4), Pertenca::Revogado);
+        // Ao contrário também: o terminal com um retrato antigo grava, e o
+        // que a app tinha gravado depois volta a juntar-se.
+        let antigo = Familia::carregar(caminho.clone());
+        app.assinar_em(&m.admin, Acao::Validade { dias: Some(365) }, T0 + 5).unwrap();
+        antigo.assinar_em(&m.admin, Acao::Presenca, T0 + 6).unwrap();
+        let lida = Familia::carregar(caminho.clone()).lista().unwrap();
+        assert_eq!(lida.dias_de_validade(&Cumpridos::new()), Some(365), "a validade da app perdeu-se");
+        assert_eq!(lida.ultima_presenca(&m.admin.publica()), Some(T0 + 6));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Alguém grava por cima um retrato antigo, sem juntar (uma versão
+    /// anterior, uma cópia à mão): quem tem os atos em memória volta a
+    /// pô-los no disco ao dar pela mudança, sem esperar pela próxima ação.
+    #[test]
+    fn um_retrato_antigo_gravado_por_cima_e_curado_ao_ler() {
+        let d = pasta("curar");
+        let m = montagem();
+        let caminho = d.join("familia.json");
+        let app = Familia::carregar(caminho.clone());
+        app.seguir_em(m.lista.clone(), T0).unwrap();
+        let antes = std::fs::read(&caminho).unwrap();
+        app.assinar_em(&m.admin, Acao::Revogar { impressao: m.tablet.fingerprint(), nome: "Tablet".into() }, T0 + 1)
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&caminho, antes).unwrap();
+        assert_eq!(app.pertenca_em(&m.tablet, T0 + 2), Pertenca::Revogado);
+        assert_eq!(Familia::carregar(caminho.clone()).pertenca_em(&m.tablet, T0 + 3), Pertenca::Revogado);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -639,7 +844,7 @@ mod tests {
         let f = Familia::carregar(caminho.clone());
         f.seguir_em(m.lista, T0).unwrap();
         f.assinar_em(&m.raiz, Acao::Nomear { admin: outro.publica(), nome: "O".into() }, T0).unwrap();
-        f.assinar_em(&outro, Acao::PedirRetirada { admin: m.admin.publica(), nome: "A".into(), mantem: vec![] }, T0)
+        f.assinar_em(&outro, Acao::PedirRetirada { admin: m.admin.publica(), nome: "A".into(), mantem: vec![], alcance: vec![] }, T0)
             .unwrap();
         // Como um ficheiro copiado de outro aparelho, ou de uma versão anterior:
         // o pedido está lá, a hora a que se viu não.
@@ -669,7 +874,7 @@ mod tests {
         let f = Familia::carregar(d.join("familia.json"));
         f.seguir_em(m.lista, T0).unwrap();
         f.assinar_em(&raiz, Acao::Nomear { admin: outro.publica(), nome: "O".into() }, T0).unwrap();
-        let pedir = Acao::PedirRetirada { admin: m.admin.publica(), nome: "A".into(), mantem: vec![] };
+        let pedir = Acao::PedirRetirada { admin: m.admin.publica(), nome: "A".into(), mantem: vec![], alcance: vec![] };
         f.assinar_em(&outro, pedir.clone(), T0).unwrap();
         // Repetir o pedido não faz nada, e recusa-se.
         assert!(f.assinar_em(&outro, pedir, T0).is_err());
@@ -705,7 +910,7 @@ mod tests {
         f.seguir_em(lista.clone(), T0).unwrap();
         // O pedido foi assinado «há muito tempo», mas só chega agora.
         lista
-            .assinar(&outro, Acao::PedirRetirada { admin: m.admin.publica(), nome: "A".into(), mantem: vec![] }, 0)
+            .assinar(&outro, Acao::PedirRetirada { admin: m.admin.publica(), nome: "A".into(), mantem: vec![], alcance: vec![] }, 0)
             .unwrap();
         f.estado.lock().unwrap().agora(T0 + 100 * DIA);
         f.juntar(&lista).unwrap();
@@ -786,6 +991,17 @@ mod tests {
     }
 
     #[test]
+    fn expirada_diz_se_e_um_ato_de_quem_administra_ressuscita() {
+        let m = montagem();
+        let f = Familia::nenhuma();
+        f.seguir_em(m.lista, T0).unwrap();
+        assert!(!f.expirada_em(T0 + 90 * DIA));
+        assert!(f.expirada_em(T0 + 90 * DIA + 1));
+        f.juntar_em(&com_presenca(&f, &m.admin, 1), T0 + 100 * DIA).unwrap();
+        assert!(!f.expirada_em(T0 + 100 * DIA));
+    }
+
+    #[test]
     fn so_um_membro_renova_e_entrar_so_uma_vez() {
         let m = montagem();
         let f = Familia::nenhuma();
@@ -801,7 +1017,7 @@ mod tests {
         l.assinar(&m.raiz, Acao::Nomear { admin: outro.publica(), nome: "O".into() }, 0).unwrap();
         l.assinar(&outro, Acao::Presenca, 0).unwrap();
         let mantem = l.atos_de(&outro.publica());
-        l.assinar(&m.raiz, Acao::Retirar { admin: outro.publica(), nome: "O".into(), mantem }, 0).unwrap();
+        l.assinar(&m.raiz, Acao::Retirar { admin: outro.publica(), nome: "O".into(), mantem, alcance: vec![] }, 0).unwrap();
         let g = Familia::nenhuma();
         g.seguir_em(l.clone(), T0).unwrap();
         // Assinada pela biblioteca depois de retirado: entra, não conta, não renova.

@@ -98,7 +98,7 @@ impl EstadoDaFamilia {
             })
             .collect();
         Vista {
-            problema: self.familia.problema().map(str::to_string),
+            problema: self.familia.problema(),
             painel: self.familia.painel(&self.admin(), eu),
             convites,
         }
@@ -178,8 +178,24 @@ async fn agir(
 }
 
 #[tauri::command]
-pub(crate) fn familia_vista(app: AppHandle) -> Vista {
-    app.state::<EstadoDaFamilia>().vista(&app.state::<Estado>().eu.public())
+pub(crate) async fn familia_vista(app: AppHandle) -> Result<Vista, String> {
+    // Fora da thread da janela: a vista lê o disco e percorre a lista toda.
+    tauri::async_runtime::spawn_blocking(move || app.state::<EstadoDaFamilia>().vista(&app.state::<Estado>().eu.public()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Repara o `familia.json` com atos que não valem (ver
+/// [`Familia::reparar`]) e devolve a vista nova e onde ficou a cópia.
+#[tauri::command]
+pub(crate) async fn familia_reparar(app: AppHandle) -> Result<(Vista, String), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let estado = app.state::<EstadoDaFamilia>();
+        let copia = estado.familia.reparar().map_err(texto)?;
+        Ok((estado.vista(&app.state::<Estado>().eu.public()), copia.display().to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Gera a família a nascer e devolve o código. Ainda não grava nada.
@@ -187,7 +203,7 @@ pub(crate) fn familia_vista(app: AppHandle) -> Vista {
 pub(crate) fn familia_comecar(app: AppHandle) -> Result<Codigo, String> {
     let estado = app.state::<EstadoDaFamilia>();
     if let Some(problema) = estado.familia.problema() {
-        return Err(problema.into());
+        return Err(problema);
     }
     if estado.familia.lista().is_some() {
         return Err("este aparelho já está numa família".into());
@@ -270,10 +286,20 @@ fn gravar(app: &AppHandle, destino: &Destino, raiz: &ChaveDeFamilia, palavra_pas
     match destino {
         #[cfg(not(target_os = "android"))]
         Destino::Caminho(caminho) => pombo_correio_rede::familia::gravar_raiz_cifrada(caminho, raiz, palavra_passe),
+        // O SAF não troca nomes de forma atómica: escreve-se no documento
+        // final e relê-se para conferir. Se não conferir, quem chama apaga-o
+        // (não fica um backup vazio ou parcial com ar de bom).
         #[cfg(target_os = "android")]
         Destino::Documento(uri) => {
             use tauri_plugin_android_fs::AndroidFsExt;
-            Ok(app.android_fs().write(uri, raiz::cifrar(raiz, palavra_passe))?)
+            let afs = app.android_fs();
+            let bytes = raiz::cifrar(raiz, palavra_passe);
+            afs.write(uri, &bytes)?;
+            let relido = pombo_correio_rede::painel::ler_raiz_de(afs.open_file_readable(uri)?)?;
+            if relido != bytes {
+                bail!("o ficheiro gravado não confere com o que se escreveu");
+            }
+            Ok(())
         }
     }
 }
@@ -327,9 +353,10 @@ pub(crate) async fn familia_criar(app: AppHandle, palavra_passe: Option<String>)
             return Err(texto(e));
         }
         let aviso = match (destino, palavra_passe) {
-            (Some(d), Some(p)) => gravar(&app, &d, &raiz, &p)
-                .err()
-                .map(|e| format!("a família foi criada, mas o ficheiro não ({e:#}); o papel vale na mesma")),
+            (Some(d), Some(p)) => gravar(&app, &d, &raiz, &p).err().map(|e| {
+                largar(&app, d);
+                format!("a família foi criada, mas o ficheiro não ({e:#}); o papel vale na mesma")
+            }),
             _ => None,
         };
         Ok(Some(Criada { vista: estado.vista(&app.state::<Estado>().eu.public()), aviso }))

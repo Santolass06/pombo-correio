@@ -126,7 +126,7 @@ pub async fn correr(
         AcaoFamilia::Estado => estado(eu, dados, familia),
         AcaoFamilia::Registo => registo(eu, dados, familia),
         AcaoFamilia::Reparar => {
-            let copia = Familia::reparar(&dados.join("familia.json"))?;
+            let copia = familia.reparar()?;
             println!("Reparado. O ficheiro como estava ficou em {}.", copia.display());
             println!("Os atos estragados não contavam; os outros aparelhos voltam a trazê-los na troca de listas.");
             Ok(())
@@ -350,11 +350,13 @@ fn painel(eu: &Identity, dados: &Path, familia: &Familia) -> Result<Painel> {
 /// O único com este nome, ou cuja chave começa por `nome`; devolve a chave.
 fn escolher<'a>(candidatos: impl Iterator<Item = (&'a str, &'a str)>, nome: &str, o_que: &str) -> Result<String> {
     let nome_hex = nome.to_ascii_lowercase();
-    let mut achados: Vec<&str> = candidatos
+    // Por chave, não por vizinhos: o mesmo visado pode ter vários pedidos.
+    let achados: Vec<&str> = candidatos
         .filter(|(chave, n)| *n == nome || (nome.len() >= 4 && chave.starts_with(&nome_hex)))
         .map(|(chave, _)| chave)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
         .collect();
-    achados.dedup();
     match achados.as_slice() {
         [um] => Ok((*um).to_string()),
         [] => bail!("não há {o_que} «{}»; vê `pombo familia estado`", mostravel(nome)),
@@ -380,16 +382,18 @@ fn nomear(eu: &Identity, dados: &Path, familia: &Familia, ficheiro: Option<&Path
 /// raiz, do papel (`None`) ou do ficheiro.
 fn retirar(eu: &Identity, dados: &Path, familia: &Familia, nome: &str, raiz: Option<Option<&Path>>) -> Result<()> {
     let p = painel(eu, dados, familia)?;
-    let chave = escolher(p.administradores.iter().map(|a| (a.chave.as_str(), a.nome.as_str())), nome, "nenhum administrador")?;
-    let nome = &p.administradores.iter().find(|a| a.chave == chave).expect("escolhido da lista").nome;
+    // Com a raiz, também quem está na reserva.
+    let candidatos: Vec<_> = p.administradores.iter().chain(p.reserva.iter().filter(|_| raiz.is_some())).collect();
+    let chave = escolher(candidatos.iter().map(|a| (a.chave.as_str(), a.nome.as_str())), nome, "nenhum administrador")?;
+    let nome = &candidatos.iter().find(|a| a.chave == chave).expect("escolhido da lista").nome;
     let raiz = raiz.map(|f| ler_raiz(familia, f)).transpose()?;
     familia.retirar(&de_hex(&chave), raiz.as_ref(), &dados.join("administracao"))?;
     if raiz.is_some() {
         println!("«{nome}» deixou de ser administrador.");
     } else {
         println!("Pedido para retirar «{nome}».");
-        println!("Vale em cada aparelho 48 h depois de o ver, se «{nome}» não o cancelar.");
-        println!("Para tirar alguém na hora (um aparelho roubado), usa a raiz: --raiz.");
+        println!("Vale em cada aparelho 48 h depois de o ver, se «{nome}» não o cancelar (pode fazê-lo em qualquer altura).");
+        println!("Contra a vontade dele, ou na hora (um aparelho roubado), só com a raiz: --raiz.");
     }
     Ok(())
 }
@@ -431,6 +435,10 @@ fn validade(dados: &Path, familia: &Familia, dias: &str) -> Result<()> {
     };
     familia.mudar_validade(dias, &dados.join("administracao"))?;
     println!("Validade mudada.");
+    if dias.is_none() {
+        println!("Atenção: sem validade, um aparelho que nunca receba uma revogação continua a aceitar o revogado.");
+        println!("  A revogação passa a depender de os aparelhos trocarem listas.");
+    }
     Ok(())
 }
 
@@ -467,8 +475,12 @@ fn frase(l: &Linha) -> String {
 }
 
 fn registo(eu: &Identity, dados: &Path, familia: &Familia) -> Result<()> {
-    for l in painel(eu, dados, familia)?.registo {
-        println!("{}  {}", data(l.quando), frase(&l));
+    let p = painel(eu, dados, familia)?;
+    for l in &p.registo {
+        println!("{}  {}", data(l.quando), frase(l));
+    }
+    if p.registo_total > p.registo.len() {
+        println!("(as {} mais recentes de {})", p.registo.len(), p.registo_total);
     }
     Ok(())
 }
@@ -480,7 +492,12 @@ fn estado(eu: &Identity, dados: &Path, familia: &Familia) -> Result<()> {
     };
     println!("Família {}", p.familia);
     match p.resta_dias {
+        _ if p.expirada => {
+            println!("  A lista EXPIROU neste aparelho: os membros já não são aceites (as revogações continuam).");
+            println!("  Volta a valer quando chegar um ato novo de um administrador (troca de listas).");
+        }
         None => println!("  A lista não expira."),
+        Some(1) => println!("  A lista vale mais 1 dia."),
         Some(d) => println!("  A lista vale mais {d} dias."),
     }
     println!("  Administradores:");
@@ -488,11 +505,18 @@ fn estado(eu: &Identity, dados: &Path, familia: &Familia) -> Result<()> {
         let este = if a.este { "  (este aparelho)" } else { "" };
         println!("    {}  {}{este}", a.nome, &a.chave[..8]);
     }
+    if !p.reserva.is_empty() {
+        println!("  Na reserva (entra quando um dos três sair; a raiz pode retirá-lo):");
+        for a in &p.reserva {
+            println!("    {}  {}", a.nome, &a.chave[..8]);
+        }
+    }
     for x in &p.pedidos {
-        let situacao = match (x.cancelado, x.falta_horas) {
-            (true, _) => "cancelado".to_string(),
-            (false, Some(h)) => format!("vale daqui a {h} h, se ninguém cancelar"),
-            (false, None) => "já vale neste aparelho".into(),
+        let situacao = match (x.cancelado, x.nao_se_aplica, x.falta_horas) {
+            (true, _, _) => "cancelado".to_string(),
+            (_, true, _) => "já não se aplica (quem pediu ou o visado saiu entretanto)".into(),
+            (_, _, Some(h)) => format!("vale daqui a {h} h, se ninguém cancelar"),
+            (_, _, None) => "já vale neste aparelho".into(),
         };
         println!("  Pedido de {} para retirar {}: {situacao}.", x.autor, x.nome);
         if x.contra_mim {
@@ -511,6 +535,12 @@ fn estado(eu: &Identity, dados: &Path, familia: &Familia) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn o_mesmo_visado_em_pedidos_afastados_e_um_so() {
+        let candidatos = [("aaaa1111", "Tablet"), ("bbbb2222", "Telefone"), ("aaaa1111", "Tablet")];
+        assert_eq!(super::escolher(candidatos.into_iter(), "Tablet", "nada").unwrap(), "aaaa1111");
+    }
+
     #[test]
     fn datas() {
         assert_eq!(super::data(0), "1970-01-01");

@@ -86,6 +86,15 @@ mod testes_recusa {
         assert!(!e_por_aceitar(403, None));
     }
 
+    /// Arame: o 401 é dívida de compatibilidade (o RFC 9110 guarda-o para
+    /// credenciais e exige `WWW-Authenticate`). Vive só até à reinstalação
+    /// única, que muda a versão do protocolo. Quando este teste falhar, tira-se
+    /// o 401 (passa a 403, com o código) e este teste com ele.
+    #[test]
+    fn o_401_antigo_sai_na_reinstalacao() {
+        assert_eq!(VERSAO, 2, "mudou a versão: é a reinstalação; tira o 401 «por aceitar» (PLANO, Transição)");
+    }
+
     #[test]
     fn um_aceite_que_nao_bate_com_a_oferta_e_recusado() {
         let manifesto = Manifest::from_reader("f", std::io::Cursor::new(vec![1u8; 3 << 20])).unwrap();

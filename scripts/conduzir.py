@@ -6,8 +6,10 @@ faz o que diz, e não só que o processo arrancou.
     python3 -I scripts/conduzir.py            # o ensaio da aba Família
 
 Usa o `tauri-driver` (cargo install tauri-driver) e o `WebKitWebDriver` do
-sistema; fala o protocolo WebDriver por HTTP, sem mais dependências. Corre o
-binário debug da app, que carrega a interface do Vite (arranca-o se preciso).
+sistema; fala o protocolo WebDriver por HTTP, sem mais dependências. Compila
+primeiro a app em debug **com a interface embutida** (`tauri build --debug`):
+a de `tauri dev` carregava a interface de quem estivesse na porta do Vite, que
+podia ser outra árvore.
 Cada sessão tem a sua pasta de dados (XDG_DATA_HOME) em /var/tmp: os dados
 verdadeiros da app nunca se tocam.
 
@@ -33,7 +35,6 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BINARIO = os.path.join(RAIZ, "target/debug/pombo-correio-app")
 DRIVER = shutil.which("tauri-driver") or os.path.expanduser("~/.cargo/bin/tauri-driver")
 PORTA_DRIVER = 4444
-PORTA_VITE = 5173
 PORTA_APP = 53318
 CLI = os.path.join(RAIZ, "target/release/pombo")
 
@@ -66,6 +67,21 @@ def esperar(condicao, segundos, o_que):
     raise AssertionError(f"ao fim de {segundos} s, nada de {o_que}")
 
 
+_compilado = False
+
+
+def compilar():
+    """A app debug com a interface desta árvore embutida, uma vez por corrida."""
+    global _compilado
+    if _compilado:
+        return
+    r = subprocess.run(["npm", "run", "tauri", "build", "--", "--debug", "--no-bundle"],
+                       cwd=os.path.join(RAIZ, "ui"), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"a compilação da app falhou:\n{r.stderr[-2000:]}")
+    _compilado = True
+
+
 class App:
     """Uma sessão WebDriver com a app, numa pasta de dados só sua."""
 
@@ -85,13 +101,7 @@ class App:
 
     def _arrancar(self):
         self.sessao = None
-        if not os.path.exists(BINARIO):
-            raise SystemExit("falta o binário debug: cd ui && npm run tauri build -- --debug --no-bundle")
-        if not a_ouvir(PORTA_VITE):
-            self.processos.append(subprocess.Popen(
-                ["npm", "run", "dev"], cwd=os.path.join(RAIZ, "ui"),
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
-            esperar(lambda: a_ouvir(PORTA_VITE), 60, "o Vite")
+        compilar()
         if not livre(PORTA_DRIVER):
             raise SystemExit(f"a porta {PORTA_DRIVER} está ocupada (outro tauri-driver?)")
         env = dict(os.environ, XDG_DATA_HOME=self.dados)

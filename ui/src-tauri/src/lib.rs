@@ -949,6 +949,7 @@ pub fn run() {
             aceitar_aparelho,
             recusar_aparelho,
             familia::familia_vista,
+            familia::familia_reparar,
             familia::familia_comecar,
             familia::familia_confirmar,
             familia::familia_sugerir,

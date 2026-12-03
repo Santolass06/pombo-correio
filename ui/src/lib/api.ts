@@ -150,7 +150,9 @@ export type PedidoVisto = {
   visado: string;
   nome: string;
   cancelado: boolean;
-  /** Horas que faltam para valer neste aparelho; `null` se já vale ou foi cancelado. */
+  /** Já não pode valer: quem pediu ou o visado saiu entretanto. */
+  nao_se_aplica: boolean;
+  /** Horas que faltam para valer neste aparelho; `null` se já vale, foi cancelado ou não se aplica. */
   falta_horas: number | null;
   contra_mim: boolean;
 };
@@ -174,12 +176,19 @@ export type Linha = {
 export type Painel = {
   familia: string;
   resta_dias: number | null;
+  /** A lista expirou neste aparelho: os membros já não são aceites. */
+  expirada: boolean;
   validade: number | null;
   administradores: AdminVisto[];
+  /** Nomeados à espera de um lugar (raro); a raiz pode retirá-los. */
+  reserva: AdminVisto[];
   pedidos: PedidoVisto[];
   membros: Aparelho[];
   revogados: Aparelho[];
+  /** As linhas mais recentes (no máximo 200). */
   registo: Linha[];
+  /** Quantas linhas tem o registo inteiro. */
+  registo_total: number;
   administro: boolean;
 };
 export type ConviteVisto = { impressao: string; nome: string; numero_seguranca: string };
@@ -195,6 +204,8 @@ export type Raiz =
   | { tipo: "ficheiro"; palavra_passe: string };
 
 export const familiaVista = () => invoke<VistaDaFamilia>("familia_vista");
+/** Repara um familia.json com atos que não valem; devolve a vista e onde ficou a cópia. */
+export const familiaReparar = () => invoke<[VistaDaFamilia, string]>("familia_reparar");
 export const familiaComecar = () =>
   invoke<{ grupos: string[]; pedir: [number, number] }>("familia_comecar");
 export const familiaConfirmar = (escritos: [string, string]) =>

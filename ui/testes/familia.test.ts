@@ -20,3 +20,8 @@ test("datas em UTC", () => {
   assert.equal(data(0), "1970-01-01");
   assert.equal(data(951_782_400), "2000-02-29");
 });
+
+test("um instante absurdo, assinado por outro, não parte a data", () => {
+  assert.equal(data(18446744073709551615), "?");
+  assert.equal(data(253_402_300_799), "9999-12-31");
+});

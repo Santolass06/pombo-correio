@@ -39,9 +39,9 @@ export const textos = {
     semFamilia: {
       titulo: "Ainda não há família",
       corpo:
-        "Numa família, os aparelhos de casa aceitam-se uns aos outros sem ser preciso comparar " +
-        "números a cada um. Quem cria fica administrador, e recebe um código para guardar em papel: " +
-        "é a raiz, que recupera a família se este aparelho se perder.",
+        "Numa família, os aparelhos de casa aceitam-se uns aos outros: compara-se o número uma vez, " +
+        "ao inscrever cada aparelho, e não a cada par. Quem cria fica administrador, e recebe um " +
+        "código para guardar em papel: é a raiz, que recupera a família se este aparelho se perder.",
       criar: "Criar família",
     },
     codigo: {
@@ -72,27 +72,44 @@ export const textos = {
     desistir: "Desistir",
     validade: {
       titulo: "Validade da lista",
-      resta: (d: number) => `Vale mais ${d} dias neste aparelho.`,
+      resta: (d: number) => `Vale mais ${d} ${d === 1 ? "dia" : "dias"} neste aparelho.`,
+      expirada:
+        "Expirou neste aparelho: os membros já não são aceites (as revogações continuam). " +
+        "Volta a valer quando chegar um ato novo de um administrador — basta um aparelho de " +
+        "administração abrir a app e trocar a lista com este.",
       nuncaExpira: "Não expira.",
+      nuncaAviso:
+        "Sem validade, um aparelho que nunca receba uma revogação continua a aceitar o revogado: " +
+        "a revogação passa a depender de os aparelhos trocarem listas.",
       opcao: (d: number | null) => (d === null ? "Nunca" : `${d} dias`),
     },
     administradores: "Administradores",
+    reserva: "Na reserva (entra quando um dos três sair)",
+    soARaizTira:
+      "Um pedido sai ao fim de 48 h se o visado não o cancelar; o visado pode cancelá-lo em qualquer " +
+      "altura. Contra a vontade dele, só a raiz retira.",
     esteAparelho: "este aparelho",
     pedidos: "Pedidos de retirada",
     pedido: (autor: string, nome: string) => `${autor} pediu para retirar ${nome}`,
     faltam: (h: number) => `vale daqui a ${h} h, se ninguém cancelar`,
     jaVale: "já vale neste aparelho",
+    naoSeAplica: "já não se aplica (quem pediu ou o visado saiu entretanto)",
     cancelado: "cancelado",
     membros: "Membros",
     revogados: "Revogados",
     registoTitulo: "Registo",
+    registoCortado: (n: number, total: number) => `As ${n} mais recentes de ${total}.`,
+    reparar: "Reparar (guarda uma cópia do ficheiro como está)",
+    reparado: (copia: string) => `Reparado. O ficheiro como estava ficou em ${copia}.`,
     acoes: {
       pedirRetirada: "Pedir retirada",
       retirarJa: "Retirar já (com a raiz)",
       cancelar: "Cancelar",
       cancelarComRaiz: "Cancelar (com a raiz)",
       revogar: "Revogar",
-      revogarConfirma: "Revogar para sempre?",
+      revogarConfirma: (nome: string) => `Revogar ${nome} para sempre?`,
+      revogarNota:
+        "Revogar um aparelho não retira um administrador: a chave de administração é outra, e tira-se com «Retirar».",
       nomearEste: "Tornar este aparelho administrador (com a raiz)",
     },
     convite: {

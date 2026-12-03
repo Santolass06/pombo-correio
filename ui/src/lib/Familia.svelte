@@ -15,6 +15,7 @@
     familiaNomearEste,
     familiaQuemE,
     familiaRecusarConvite,
+    familiaReparar,
     familiaRetirar,
     familiaRevogar,
     familiaSugerir,
@@ -104,9 +105,11 @@
     }
   }
 
-  /** Corre uma ação, com o botão desligado e o erro à vista. */
+  /** Corre uma ação, com o botão desligado e o erro à vista. Qualquer ação
+   * desarma o «Revogar» que estivesse à espera do segundo toque. */
   async function correr(f: () => Promise<void>) {
     erro = "";
+    aRevogar = null;
     ocupado = true;
     try {
       await f();
@@ -204,20 +207,37 @@
       mostrar(await f());
     });
 
+  let desarmar: ReturnType<typeof setTimeout> | undefined;
+
   function revogar(impressao: string) {
     if (aRevogar !== impressao) {
       aRevogar = impressao;
+      // O segundo toque tem de vir logo: armado para sempre, um clique
+      // distraído mais tarde revogava sem aviso.
+      clearTimeout(desarmar);
+      desarmar = setTimeout(() => (aRevogar = null), 8000);
       return;
     }
-    aRevogar = null;
     agir(() => familiaRevogar(impressao));
   }
+
+  const reparar = () =>
+    correr(async () => {
+      const [v, copia] = await familiaReparar();
+      mostrar(v);
+      aviso = t.reparado(copia);
+    });
 </script>
 
 {#if vista?.problema}
   <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
     <strong>{t.problema}</strong>
     <div class="card-meta text-muted">{vista.problema}</div>
+    {#if vista.painel}
+      <button class="btn btn-secondary" style="margin-top: var(--space-3)" disabled={ocupado} onclick={reparar}>
+        {t.reparar}
+      </button>
+    {/if}
   </div>
 {/if}
 
@@ -357,9 +377,14 @@
   <div class="lista">
     <div class="card elev-sm">
       <div class="card-title">{t.aba} {p.familia}</div>
-      <div class="card-meta text-muted">
-        {p.resta_dias === null ? t.validade.nuncaExpira : t.validade.resta(p.resta_dias)}
-      </div>
+      {#if p.expirada}
+        <div class="card-meta" role="alert"><strong>{t.validade.expirada}</strong></div>
+      {:else}
+        <div class="card-meta text-muted">
+          {p.resta_dias === null ? t.validade.nuncaExpira : t.validade.resta(p.resta_dias)}
+        </div>
+      {/if}
+      {#if p.validade === null}<div class="card-meta text-muted">{t.validade.nuncaAviso}</div>{/if}
       <div class="card-meta text-muted">{t.outros}</div>
       {#if p.administro}
         <div class="linha" style="margin-top: var(--space-3); flex-wrap: wrap">
@@ -392,6 +417,16 @@
           {/if}
         </div>
       {/each}
+      {#if p.reserva.length > 0}
+        <div class="card-meta text-muted" style="margin-top: var(--space-3)">{t.reserva}</div>
+        {#each p.reserva as a (a.chave)}
+          <div class="linha" style="margin-top: var(--space-2)">
+            <span class="cresce trunca">{a.nome} <code class="text-muted">{a.chave.slice(0, 8)}</code></span>
+            <button class="btn btn-ghost" disabled={ocupado}
+              onclick={() => comRaiz(a.nome, (r) => familiaRetirar(a.chave, r))}>{t.acoes.retirarJa}</button>
+          </div>
+        {/each}
+      {/if}
       {#if !p.administro}
         <button class="btn btn-secondary" style="margin-top: var(--space-3)" disabled={ocupado}
           onclick={() => comRaiz(t.acoes.nomearEste, (r) => familiaNomearEste(r))}>{t.acoes.nomearEste}</button>
@@ -401,17 +436,18 @@
     {#if p.pedidos.length > 0}
       <div class="card elev-sm">
         <div class="card-title">{t.pedidos}</div>
+        <div class="card-meta text-muted">{t.soARaizTira}</div>
         {#each p.pedidos as x (x.id)}
           <div class="linha" style="margin-top: var(--space-2); flex-wrap: wrap">
             <span class="cresce">
               {t.pedido(x.autor, x.nome)}:
-              <span class="text-muted">{x.cancelado ? t.cancelado : x.falta_horas !== null ? t.faltam(x.falta_horas) : t.jaVale}</span>
+              <span class="text-muted">{x.cancelado ? t.cancelado : x.nao_se_aplica ? t.naoSeAplica : x.falta_horas !== null ? t.faltam(x.falta_horas) : t.jaVale}</span>
             </span>
             {#if x.contra_mim}
               <button class="btn btn-primary" disabled={ocupado} onclick={() => agir(() => familiaCancelar(null, null))}>
                 {t.acoes.cancelar}
               </button>
-            {:else if !x.cancelado}
+            {:else if !x.cancelado && !x.nao_se_aplica}
               <button class="btn btn-ghost" disabled={ocupado}
                 onclick={() => comRaiz(x.nome, (r) => familiaCancelar(x.visado, r))}>{t.acoes.cancelarComRaiz}</button>
             {/if}
@@ -429,10 +465,11 @@
           {#if p.administro && !m.este}
             <button class="btn {aRevogar === m.impressao ? 'btn-primary' : 'btn-ghost'}" disabled={ocupado}
               onclick={() => revogar(m.impressao)}>
-              {aRevogar === m.impressao ? t.acoes.revogarConfirma : t.acoes.revogar}
+              {aRevogar === m.impressao ? t.acoes.revogarConfirma(m.nome) : t.acoes.revogar}
             </button>
           {/if}
         </div>
+        {#if aRevogar === m.impressao}<div class="card-meta text-muted">{t.acoes.revogarNota}</div>{/if}
       {/each}
       {#if p.revogados.length > 0}
         <div class="card-meta text-muted" style="margin-top: var(--space-3)">
@@ -468,6 +505,9 @@
 
     <div class="card elev-sm">
       <div class="card-title">{t.registoTitulo}</div>
+      {#if p.registo_total > p.registo.length}
+        <div class="card-meta text-muted">{t.registoCortado(p.registo.length, p.registo_total)}</div>
+      {/if}
       {#each p.registo as l, i (i)}
         <div class="card-meta" style="margin-top: var(--space-1)">
           <span class="text-muted">{data(l.quando)}</span> {frase(l, t.registo)}

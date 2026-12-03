@@ -117,9 +117,9 @@ changes (revocations, new members, validity) spread with use. Only members
 swap; a revoked device gets nothing. The list's validity restarts only when a
 new action from the root or an administrator arrives; administrator devices
 sign a small "presence" action once a week (when started, and before a swap),
-so a family stays valid while an administrator device is used. Do not run
-`pombo familia …` while `pombo receber` is running on the same data folder:
-stop the receiver first.
+so a family stays valid while an administrator device is used. `pombo familia …`
+can run while `pombo receber` or the app uses the same data folder: each one
+merges the other's changes from disk before writing.
 
 `criar` shows the family's root key as 14 groups of 5 characters, to write down
 on paper, then asks for two of them back before saving anything. The root key

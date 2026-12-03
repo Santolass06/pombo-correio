@@ -38,8 +38,11 @@ pub struct PedidoVisto {
     pub visado: String,
     pub nome: String,
     pub cancelado: bool,
-    /// Horas que faltam para valer neste aparelho; `None` se já vale ou foi
-    /// cancelado.
+    /// Já não pode valer: quem pediu ou o visado saiu entretanto, ou o visado
+    /// ficaria o último.
+    pub nao_se_aplica: bool,
+    /// Horas que faltam para valer neste aparelho; `None` se já vale, foi
+    /// cancelado ou não se aplica.
     pub falta_horas: Option<u64>,
     /// É contra este aparelho: pode cancelá-lo.
     pub contra_mim: bool,
@@ -77,19 +80,34 @@ pub struct Painel {
     pub familia: String,
     /// Dias que a lista ainda vale neste aparelho; `None` se não expira.
     pub resta_dias: Option<u64>,
+    /// A lista expirou neste aparelho: os membros já não são aceites (as
+    /// revogações continuam). Recomeça com um ato novo de um administrador.
+    pub expirada: bool,
     /// A validade escolhida, em dias; `None` é nunca.
     pub validade: Option<u32>,
     pub administradores: Vec<AdminVisto>,
+    /// Nomeados à espera de um lugar (raro); a raiz pode retirá-los.
+    pub reserva: Vec<AdminVisto>,
     pub pedidos: Vec<PedidoVisto>,
     pub membros: Vec<Aparelho>,
     pub revogados: Vec<Aparelho>,
-    /// Do mais recente para o mais antigo.
+    /// Do mais recente para o mais antigo, no máximo [`LINHAS_DO_REGISTO`].
     pub registo: Vec<Linha>,
+    /// Quantas linhas tem o registo inteiro.
+    pub registo_total: usize,
     /// Este aparelho é administrador em funções.
     pub administro: bool,
 }
 
 const DIA: u64 = 24 * 60 * 60;
+
+/// Quantas linhas do registo vão no painel: o registo nunca encolhe, e uma
+/// lista grande não pode congelar quem a mostra.
+pub const LINHAS_DO_REGISTO: usize = 200;
+
+/// O maior `quando` que se mostra (31-12-9999): é assinado por quem assina,
+/// e um valor absurdo não pode partir quem formata datas.
+const MAIOR_QUANDO: u64 = 253_402_300_799;
 
 /// Lê um ficheiro da raiz de `leitor`, no máximo o tamanho que um pode ter.
 pub fn ler_raiz_de(leitor: impl std::io::Read) -> Result<Vec<u8>> {
@@ -152,47 +170,62 @@ impl Familia {
         let minha = self.minha_chave(caminho_admin).map(|k| k.publica());
         let nomes = nomes_dos_administradores(&lista);
         let nome_de = |k: &Chave| nomes.get(k).cloned().unwrap_or_else(|| hex::encode(&k[..4]));
-        let administradores: Vec<AdminVisto> = lista
-            .administradores(&cumpridos)
-            .into_iter()
-            .map(|(k, nome)| AdminVisto { chave: hex::encode(k), nome: mostravel(&nome), este: Some(k) == minha })
-            .collect();
-        let pedidos = lista
-            .pedidos()
-            .into_iter()
+        let em_funcoes = lista.administradores(&cumpridos);
+        let visto = |(k, nome): (Chave, String)| AdminVisto { chave: hex::encode(k), nome: mostravel(&nome), este: Some(k) == minha };
+        let administradores: Vec<AdminVisto> = em_funcoes.clone().into_iter().map(visto).collect();
+        let reserva = lista.reserva(&cumpridos).into_iter().map(visto).collect();
+        // Calculados uma vez: o registo consulta-os por linha.
+        let todos_os_pedidos = lista.pedidos();
+        let pedidos = todos_os_pedidos
+            .iter()
             .map(|p| {
-                let falta = if p.cancelado { None } else { self.falta(&p.id).filter(|f| !f.is_zero()) };
+                let cumprido = cumpridos.contains(&p.id);
+                let visado_em_funcoes = em_funcoes.contains_key(&p.admin);
+                // Cumprido e o visado ainda lá, ou por cumprir sem quem pediu
+                // ou sem o visado em funções: a vista ignora-o.
+                let nao_se_aplica = !p.cancelado
+                    && if cumprido {
+                        visado_em_funcoes
+                    } else {
+                        !visado_em_funcoes || !em_funcoes.contains_key(&p.autor) || em_funcoes.len() < 2
+                    };
+                let falta = if p.cancelado || nao_se_aplica { None } else { self.falta(&p.id).filter(|f| !f.is_zero()) };
                 PedidoVisto {
                     id: hex::encode(p.id),
                     autor: nome_de(&p.autor),
                     visado: hex::encode(p.admin),
                     nome: mostravel(&p.nome),
                     cancelado: p.cancelado,
+                    nao_se_aplica,
                     falta_horas: falta.map(|f| f.as_secs().div_ceil(3600)),
-                    contra_mim: !p.cancelado && Some(p.admin) == minha,
+                    contra_mim: !p.cancelado && !nao_se_aplica && Some(p.admin) == minha,
                 }
             })
             .collect();
+        let nome_do_pedido: std::collections::BTreeMap<_, _> =
+            todos_os_pedidos.iter().map(|p| (p.id, mostravel(&p.nome))).collect();
         let este = eu.fingerprint();
         let aparelho = |i: &Impressao, nome: &str| Aparelho { impressao: hex::encode(i), nome: mostravel(nome), este: *i == este };
         let membros = lista.membros(&cumpridos).iter().map(|(i, n)| aparelho(i, n)).collect();
         let revogados_set = lista.revogados(&cumpridos);
+        let mut ja_postos = std::collections::BTreeSet::new();
         let mut revogados: Vec<Aparelho> = Vec::new();
-        for e in lista.registo() {
+        let atos = lista.registo();
+        for e in &atos {
             if let Acao::Revogar { impressao, nome } = &e.acao
                 && revogados_set.contains(impressao)
-                && !revogados.iter().any(|a| a.impressao == hex::encode(impressao))
+                && ja_postos.insert(*impressao)
             {
                 revogados.push(aparelho(impressao, nome));
             }
         }
-        let registo = lista
-            .registo()
+        // As presenças são uma por semana e por administrador: encheriam o
+        // registo sem dizer nada a quem o lê.
+        let visiveis: Vec<_> = atos.iter().rev().filter(|e| !matches!(e.acao, Acao::Presenca)).collect();
+        let registo_total = visiveis.len();
+        let registo = visiveis
             .into_iter()
-            .rev()
-            // As presenças são uma por semana e por administrador: encheriam o
-            // registo sem dizer nada a quem o lê.
-            .filter(|e| !matches!(e.acao, Acao::Presenca))
+            .take(LINHAS_DO_REGISTO)
             .map(|e| {
                 let autor = (e.autor != lista.raiz()).then(|| nome_de(&e.autor));
                 let alvo = match &e.acao {
@@ -202,24 +235,26 @@ impl Familia {
                     | Acao::Retirar { nome, .. }
                     | Acao::PedirRetirada { nome, .. } => mostravel(nome),
                     Acao::Validade { dias } => dias.map_or_else(|| "nunca".into(), |d| d.to_string()),
-                    Acao::CancelarRetirada { pedido } => {
-                        lista.pedidos().into_iter().find(|p| p.id == *pedido).map_or_else(String::new, |p| mostravel(&p.nome))
-                    }
+                    Acao::CancelarRetirada { pedido } => nome_do_pedido.get(pedido).cloned().unwrap_or_default(),
                     Acao::Presenca | Acao::Desconhecida => String::new(),
                 };
-                Linha { quando: e.quando, autor, acao: nome_da_acao(&e.acao), alvo }
+                Linha { quando: e.quando.min(MAIOR_QUANDO), autor, acao: nome_da_acao(&e.acao), alvo }
             })
             .collect();
+        let resta = self.resta();
         Some(Painel {
             familia: hex::encode(&lista.raiz()[..8]),
-            resta_dias: self.resta().map(|r| r.as_secs().div_ceil(DIA)),
+            resta_dias: resta.map(|r| r.as_secs().div_ceil(DIA)),
+            expirada: self.expirada(),
             validade: lista.dias_de_validade(&cumpridos),
             administro: administradores.iter().any(|a| a.este),
             administradores,
+            reserva,
             pedidos,
             membros,
             revogados,
             registo,
+            registo_total,
         })
     }
 
@@ -277,13 +312,21 @@ impl Familia {
     /// pedido assinado pela chave deste aparelho, que espera 48 h.
     pub fn retirar(&self, admin: &Chave, raiz: Option<&ChaveDeFamilia>, caminho_admin: &Path) -> Result<()> {
         let lista = self.lista().context("este aparelho não está em nenhuma família")?;
-        let nome = lista.administradores(&self.cumpridos()).remove(admin).context("não é administrador")?;
+        let cumpridos = self.cumpridos();
+        let mut candidatos = lista.administradores(&cumpridos);
+        // Quem está na reserva só a raiz o tira.
+        if raiz.is_some() {
+            candidatos.extend(lista.reserva(&cumpridos));
+        }
+        let nome = candidatos.remove(admin).context("não é administrador")?;
         let mantem = lista.atos_de(admin);
+        // As revogações do retirado só alcançam os aparelhos conhecidos agora.
+        let alcance = lista.alcance(&cumpridos);
         match raiz {
-            Some(raiz) => self.assinar(raiz, Acao::Retirar { admin: *admin, nome, mantem }),
+            Some(raiz) => self.assinar(raiz, Acao::Retirar { admin: *admin, nome, mantem, alcance }),
             None => {
                 let eu = self.chave_de_quem_administra(caminho_admin)?;
-                self.assinar(&eu, Acao::PedirRetirada { admin: *admin, nome, mantem })
+                self.assinar(&eu, Acao::PedirRetirada { admin: *admin, nome, mantem, alcance })
             }
         }
     }
@@ -368,6 +411,64 @@ mod tests {
         }
     }
 
+    /// 10 000 revogações e um `quando` absurdo: o painel sai depressa, com o
+    /// registo cortado, e a data não passa de 9999.
+    #[test]
+    fn uma_lista_grande_ou_hostil_nao_congela_nem_parte_o_painel() {
+        let casa = Casa::nova("grande");
+        let chave = casa.familia.minha_chave(&casa.admin()).unwrap();
+        let mut l = casa.familia.lista().unwrap();
+        for i in 0..10_000u32 {
+            let mut impressao = [0u8; 32];
+            impressao[..4].copy_from_slice(&i.to_be_bytes());
+            l.assinar(&chave, Acao::Revogar { impressao, nome: format!("n{i}") }, 1).unwrap();
+        }
+        l.assinar(&chave, Acao::Validade { dias: Some(365) }, u64::MAX).unwrap();
+        casa.familia.juntar(&l).unwrap();
+        let inicio = std::time::Instant::now();
+        let p = casa.painel();
+        let demorou = inicio.elapsed();
+        assert!(demorou < std::time::Duration::from_secs(3), "o painel levou {demorou:?}");
+        assert_eq!(p.revogados.len(), 10_000);
+        assert_eq!(p.registo.len(), LINHAS_DO_REGISTO);
+        assert_eq!(p.registo_total, 10_003);
+        assert_eq!(p.registo[0].quando, MAIOR_QUANDO);
+    }
+
+    /// B pede a retirada de A; a raiz retira B antes: o pedido já não vale, e
+    /// o painel não conta horas para ele.
+    #[test]
+    fn um_pedido_que_ja_nao_pode_valer_diz_se() {
+        let casa = Casa::nova("nao-se-aplica");
+        let b = ChaveDeFamilia::gerar();
+        casa.familia.assinar(&casa.raiz, Acao::Nomear { admin: b.publica(), nome: "B".into() }).unwrap();
+        let a = casa.painel().administradores.into_iter().find(|x| x.este).unwrap().chave;
+        let a: Chave = hex::decode(a).unwrap().try_into().unwrap();
+        casa.familia
+            .assinar(&b, Acao::PedirRetirada { admin: a, nome: "A".into(), mantem: vec![], alcance: vec![] })
+            .unwrap();
+        assert!(!casa.painel().pedidos[0].nao_se_aplica);
+        assert!(casa.painel().pedidos[0].contra_mim);
+        casa.familia
+            .assinar(&casa.raiz, Acao::Retirar { admin: b.publica(), nome: "B".into(), mantem: vec![], alcance: vec![] })
+            .unwrap();
+        let p = casa.painel();
+        assert!(p.pedidos[0].nao_se_aplica && p.pedidos[0].falta_horas.is_none() && !p.pedidos[0].contra_mim);
+    }
+
+    #[test]
+    fn a_reserva_aparece_no_painel() {
+        let casa = Casa::nova("reserva");
+        let mut l = casa.familia.lista().unwrap();
+        for nome in ["B", "C", "D"] {
+            l.assinar(&casa.raiz, Acao::Nomear { admin: ChaveDeFamilia::gerar().publica(), nome: nome.into() }, 1).unwrap();
+        }
+        casa.familia.juntar(&l).unwrap();
+        let p = casa.painel();
+        assert_eq!(p.administradores.len(), 3);
+        assert_eq!(p.reserva.iter().map(|a| a.nome.as_str()).collect::<Vec<_>>(), ["D"]);
+    }
+
     #[test]
     fn o_painel_de_uma_familia_nova() {
         let c = Casa::nova("nova");
@@ -431,6 +532,12 @@ mod tests {
         assert_eq!(c.familia.cancelar_pedidos(&[0; 32], None, &outra.join("administracao")).unwrap(), 1);
         assert!(c.painel().pedidos[0].cancelado);
 
+        // Outro pedido, que a raiz cancela (o visado não precisa de estar).
+        c.familia.retirar(&visado, None, &c.admin()).unwrap();
+        assert_eq!(c.familia.cancelar_pedidos(&visado, Some(&c.raiz), &c.admin()).unwrap(), 1);
+        assert!(c.painel().pedidos.iter().all(|x| x.cancelado));
+        assert_eq!(c.painel().administradores.len(), 2);
+
         // Com a raiz, na hora.
         c.familia.retirar(&visado, Some(&c.raiz), &c.admin()).unwrap();
         assert_eq!(c.painel().administradores.len(), 1);
@@ -459,6 +566,19 @@ mod tests {
         let outra = c.pasta.join("outro-administracao");
         assert!(familia.nomear_este(&c.raiz, "Outro", &outra).is_err());
         assert!(!outra.exists(), "ficou uma chave que a lista não tem");
+    }
+
+    /// O outro lado do D5: a lista grava, a chave não. Fica um administrador
+    /// sem chave na lista, que a raiz retira, e o erro diz como.
+    #[test]
+    fn nomear_que_nao_grava_a_chave_diz_como_sair() {
+        let c = Casa::nova("chave-falha");
+        // Uma pasta no lugar do ficheiro da chave: gravar falha.
+        let outra = c.pasta.join("outra-administracao");
+        std::fs::create_dir_all(outra.join("x")).unwrap();
+        let erro = c.familia.nomear_este(&c.raiz, "Outro", &outra).unwrap_err().to_string();
+        assert!(erro.contains("retira-o com a raiz"), "{erro}");
+        assert_eq!(c.painel().administradores.len(), 2, "a nomeação ficou na lista");
     }
 
     #[test]

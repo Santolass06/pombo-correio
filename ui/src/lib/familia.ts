@@ -26,5 +26,9 @@ export function frase(l: Linha, t: typeof textos.familia.registo): string {
   }
 }
 
-/** A data (UTC) de um instante em segundos, AAAA-MM-DD. */
-export const data = (segundos: number) => new Date(segundos * 1000).toISOString().slice(0, 10);
+/** A data (UTC) de um instante em segundos, AAAA-MM-DD; «?» se não for uma
+ * data que se mostre (o instante vem assinado por outro aparelho). */
+export function data(segundos: number): string {
+  const d = new Date(segundos * 1000);
+  return Number.isNaN(d.getTime()) ? "?" : d.toISOString().slice(0, 10);
+}

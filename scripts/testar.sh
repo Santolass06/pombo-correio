@@ -59,8 +59,7 @@ if [ "${1:-}" != --rapido ]; then
   passo "app: a interface a sério, conduzida por WebDriver"
   if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && { command -v tauri-driver || [ -x ~/.cargo/bin/tauri-driver ]; } >/dev/null \
      && command -v WebKitWebDriver >/dev/null && command -v python3 >/dev/null; then
-    (cd ui && npm run tauri build -- --debug --no-bundle)
-    python3 -I scripts/conduzir.py
+    python3 -I scripts/conduzir.py   # compila a app com a interface embutida
   else
     echo "  SALTADO: precisa de ecrã, tauri-driver, WebKitWebDriver e python3"
   fi

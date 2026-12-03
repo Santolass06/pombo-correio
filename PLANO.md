@@ -1602,8 +1602,11 @@ guardam-se **para sempre** depois de vistas e nunca expiram com a lista. Só a
 **Retirar um administrador:**
 
 - Por outro administrador: pedido assinado, com **espera de 48 h** (com teste).
-  Todos os administradores são avisados e o visado pode cancelar. Trava um
-  administrador desonesto e um aparelho de administração roubado.
+  Todos os administradores são avisados e o visado pode cancelar **em qualquer
+  altura**, também depois das 48 h. É uma **saída negociada**: serve para quem
+  sai de acordo, ou para quem não está a usar o aparelho. **Contra a vontade do
+  visado, só a raiz retira** — também um administrador desonesto ou um aparelho
+  de administração roubado (que pode sempre cancelar o pedido).
 - Pela raiz: **na hora**, sem espera. É o caminho para um telemóvel roubado ou um
   computador avariado: num aparelho novo, com o código em papel, retira-se o
   administrador perdido e nomeia-se o aparelho novo.
@@ -1739,8 +1742,10 @@ pública que sai do código tem de ser a raiz da família que o aparelho segue.
 raiz (para se saber de que família é sem a palavra-passe), os parâmetros do
 Argon2id (64 MiB, 3 passos, 1 via), o sal (16 bytes), o nonce (24) e a chave
 cifrada com XChaCha20-Poly1305. O cabeçalho entra como dados associados: mudar
-os parâmetros ou a chave pública estraga a decifragem. Ao ler, parâmetros acima
-de 1 GiB ou 10 passos recusam-se (um ficheiro hostil não prende o aparelho).
+os parâmetros ou a chave pública estraga a decifragem. Ao ler, recusa-se mais
+de 4 vezes o que se grava — memória acima de 256 MiB, trabalho (memória ×
+passos) acima de 768 MiB·passos, ou mais de 4 vias —, para um ficheiro hostil
+não prender o aparelho.
 Grava-se `0600`, nunca por cima de um ficheiro que já exista.
 
 *Palavra-passe.* A sugerida são 6 palavras da lista longa da EFF (7776
@@ -1855,6 +1860,15 @@ administrador roubada revoga mesmo depois de retirada (a ordem é de quem
 assina, e não separa o antes do depois); quem foi revogado assim volta com
 outra identidade. Revogar a mais custa disponibilidade; desfazer uma revogação
 custava segurança.
+
+**Limite ao preço (decidido a 2026-12-03, revisão do painel):** os atos de
+retirada levam `alcance`, os aparelhos (membros e revogados) que quem retira
+conhecia ao assinar. Uma revogação de uma chave já retirada só conta contra
+esses: a chave roubada não revoga quem se inscreveu depois de ela sair. Contra
+quem já lá estava continua a contar (não se sabe se veio antes ou depois). Uma
+lista anterior sem `alcance` lê-se vazia: a chave retirada deixa de revogar
+alguém, o que só desfaz revogações dessa chave assinadas *depois* da saída — as
+de antes estão no `alcance` de quem a retirou, se as conhecia.
 
 *Quem é administrador* (deriva da lista e dos pedidos cumpridos neste
 aparelho): os nomeados pela raiz, menos os retirados pela raiz; depois, os
@@ -2018,6 +2032,39 @@ inscrição); exportar a raiz de papel para ficheiro na app (o terminal faz).
   `blocos` passa a anunciar (e a entregar o aviso assinado) antes de
   responder. O teste `cancelar_reflete_nos_dois_lados_pelo_canal` falhava
   cerca de 1 vez em 10–15; depois, 80 em 80 (loopback).
+
+**Revisão de `painel` (2026-12-03), corrigida no ramo `inscricao`.** Sem
+quebra criptográfica. Decidido com o dono: as 48 h são uma saída negociada (o
+texto mudou, o protocolo não) e as revogações de um retirado limitam-se ao
+`alcance` (ver «Administradores»). Corrigido:
+- *P1 (maior):* app e terminal no mesmo `familia.json` já não perdem atos um do
+  outro. Ao ler, a `Familia` vê se o ficheiro mudou (tamanho, data, inode) e
+  junta-o ao que tem; se a memória tinha atos que o disco não, regrava-o. A
+  escrita faz-se com uma tranca (`familia.trava`) e junta primeiro o disco, se
+  mudou. Teste com duas instâncias no mesmo ficheiro.
+- *P2:* o `quando` mostrado limita-se a 31-12-9999 e a data na interface dá
+  «?» se não se formatar (um `u64::MAX` assinado partia a aba).
+- *P3:* o painel deixou de ser quadrático (revogados por conjunto, pedidos
+  calculados uma vez) e leva só as 200 linhas mais recentes do registo, com o
+  total; a vista lê-se fora da thread da janela. 10 000 revogações: abaixo de
+  3 s em debug (teste).
+- *P4:* «expirada» à vista na app e no terminal, com o que a faz voltar.
+- *P5:* «Reparar» também na app, no cartão do problema.
+- *P6:* no Android, o ficheiro da raiz relê-se depois de escrito; se falhar ou
+  não conferir, apaga-se. *Compilado (clippy para arm64), não provado em
+  aparelho.*
+- *P7:* um pedido cujo autor ou visado saiu, ou que deixaria o último, diz «já
+  não se aplica» e não conta horas.
+- *P8:* «Nunca» mostra o aviso, na app e no terminal.
+- *P9:* a reserva vê-se, e a raiz retira-a antes de entrar.
+- *P10–P12:* revogar avisa que não retira a chave de administração e nomeia o
+  aparelho; o segundo toque desarma com outra ação ou ao fim de 8 s; o
+  terminal escolhe por chave sem duplicados; plurais.
+- *P13:* o `conduzir.py` compila a app com a interface embutida, em vez de
+  carregar a de quem estiver na porta do Vite.
+- *P14:* `quick-xml` atualizado (`cargo update -p plist`).
+- *P16, P17:* testes da chave que não grava depois da lista e do cancelamento
+  pela raiz.
 
 #### Entrar na família
 
@@ -2353,6 +2400,11 @@ Os aparelhos em uso real ficam como estão até ao fim do S7; depois há **uma
 única** reinstalação (identidades novas, assinatura nova) e os vetores de
 compatibilidade fixam-se nessa altura — depois do S7b (nomes em inglês) e do
 S7c (envelope híbrido pós-quântico), que mudam o fio e a identidade.
+
+Na reinstalação sai a compatibilidade que só servia os aparelhos de agora: o
+401 sem código para «por aceitar» (o RFC 9110 guarda o 401 para credenciais;
+passa a 403 com o código). Um teste-arame
+(`o_401_antigo_sai_na_reinstalacao`) falha quando a versão do protocolo mudar.
 
 #### Fica para depois
 
