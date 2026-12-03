@@ -56,6 +56,15 @@ if [ "${1:-}" != --rapido ]; then
     echo "  SALTADO: sem python3 para o teste no terminal (eco e Ctrl+C)"
   fi
 
+  passo "app: a interface a sério, conduzida por WebDriver"
+  if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && { command -v tauri-driver || [ -x ~/.cargo/bin/tauri-driver ]; } >/dev/null \
+     && command -v WebKitWebDriver >/dev/null && command -v python3 >/dev/null; then
+    (cd ui && npm run tauri build -- --debug --no-bundle)
+    python3 -I scripts/conduzir.py
+  else
+    echo "  SALTADO: precisa de ecrã, tauri-driver, WebKitWebDriver e python3"
+  fi
+
   passo "rede simulada: atraso, perdas e cortes"
   if unshare -rn true 2>/dev/null; then
     scripts/rede-simulada.sh

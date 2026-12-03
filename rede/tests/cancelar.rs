@@ -43,6 +43,9 @@ impl Registo {
     fn ouvinte(self: &Arc<Self>) -> pombo_correio_rede::Ouvinte {
         let eu = self.clone();
         Arc::new(move |e: Evento| {
+            if let Evento::Falhou { erro, .. } = &e {
+                eu.tipos.lock().unwrap().push(format!("falhou: {erro}"));
+            }
             let nome = match e {
                 Evento::AEscutar { .. } => "a_escutar",
                 Evento::Oferta { .. } => "oferta",
@@ -288,7 +291,7 @@ async fn cancelar_reflete_nos_dois_lados_pelo_canal() {
 
     // O essencial: A soube que foi cancelado — pelo canal à parte, não pela
     // ligação cortada. É exatamente o que faltava.
-    assert!(reg_a.viu("cancelado"), "quem envia não deu por o cancelamento do outro lado");
+    assert!(reg_a.viu("cancelado"), "quem envia não deu por o cancelamento do outro lado: {:?}", reg_a.tipos.lock().unwrap());
     assert!(!reg_a.viu("enviado"), "quem envia deu por concluído apesar de cancelado");
 }
 

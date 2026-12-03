@@ -1848,6 +1848,81 @@ duas ordens. `scripts/familia.sh` faz o percurso com dois aparelhos na mesma
 máquina, passando a lista por cópia. Verificado em loopback e só nesta
 máquina; a lista não viaja ainda entre aparelhos.
 
+#### Painel da família na app (desenho, 2026-12-03, ramo `painel`)
+
+Uma aba nova, **Família**. A lógica fica na `rede` (como o resto: a app e o
+terminal só diferem no que mostram): `familia::Painel` é o retrato para
+mostrar — validade, administradores, pedidos e quanto falta, membros,
+revogados, registo de ações, se este aparelho administra e o problema do
+`familia.json` — e as ações (nomear este aparelho, pedir ou fazer a retirada,
+cancelar, revogar, mudar a validade) passam a funções da `rede` que o terminal
+também usa. O `pombo familia estado` passa a mostrar o `Painel`; `pombo
+familia registo` mostra o registo; `revogar` e `validade` entram no terminal.
+
+*Ecrãs:*
+- **Sem família:** o que é, e «Criar família». Criar mostra o código (14
+  grupos numerados) e o aviso; «Já o escrevi» pede dois grupos ao acaso;
+  depois, opcional, «Guardar também num ficheiro cifrado» (palavra-passe
+  sugerida ou escolhida, escrita duas vezes). A fundação vive no Rust entre os
+  passos; desistir larga-a e não fica nada.
+- **Problema no `familia.json`:** aviso no topo da app e na aba (o L11).
+- **Com família:** validade; administradores (este aparelho marcado); pedidos
+  com as horas que faltam; membros; revogados; registo. Quem administra vê os
+  botões: pedir a retirada, revogar (em dois toques: é para sempre), validade,
+  cancelar um pedido contra si. Com a raiz (código escrito, ou ficheiro e
+  palavra-passe): nomear este aparelho, retirar já, cancelar um pedido.
+
+*A raiz e os ficheiros na app.* O código e a palavra-passe passam pela ponte
+(são texto pequeno; os bytes de ficheiros continuam a não passar). O Rust
+abre os seletores — o diálogo do sistema no desktop, o seletor do Android no
+Android — e lê ou grava ele próprio: ler o ficheiro da raiz guarda-o no Rust
+até à palavra-passe chegar; gravar escolhe o sítio **antes** de criar a
+família, cria, e só então escreve (no Android, se criar falhar, apaga o
+documento vazio que o seletor criou).
+
+*O que cada lado observa:* só este aparelho. Os outros sabem das mudanças
+quando a lista lhes chegar (ramo da inscrição); o painel di-lo.
+
+*Falhas:*
+- desistir a meio da criação, ou fechar a app: a fundação perde-se, nada
+  gravado (como no terminal);
+- o seletor de gravar cancelado: pergunta-se antes de criar, por isso nada
+  muda; o ficheiro escolhido já existe (desktop): recusa-se, nada muda;
+- a escrita do ficheiro falha depois de criar: a família existe, diz-se que o
+  papel vale e que o ficheiro não ficou;
+- a raiz é de outra família, ou a palavra-passe está errada: diz-se, nada muda;
+- uma ação que não faria nada: a mensagem do `porque_nao`, nada muda.
+
+*Fica de fora:* inscrever aparelhos e fazer a lista chegar aos outros (ramo da
+inscrição); exportar a raiz de papel para ficheiro na app (o terminal faz).
+
+**Como ficou (2026-12-03, ramo `painel`).**
+- `rede::painel`: `Painel` e as ações (`nomear_este`, `retirar`,
+  `cancelar_pedidos`, `revogar`, `mudar_validade`, a raiz do papel ou do
+  ficheiro, a leitura com limite do ficheiro). O terminal passou a usá-las;
+  `pombo familia revogar`, `validade` e `registo` são novos.
+- O `porque_nao` recusa também a validade fora das opções ou igual à atual, e
+  revogar ou inscrever um aparelho já revogado.
+- A app: aba Família (`ui/src/lib/Familia.svelte`) e `ui/src-tauri/src/familia.rs`;
+  o problema do `familia.json` fica à vista em todas as abas. Revogar pede dois
+  toques. Sair da aba larga a família a nascer e o ficheiro da raiz escolhido.
+- `scripts/conduzir.py` conduz a app por WebDriver (`tauri-driver` com o
+  `WebKitWebDriver`), numa pasta de dados de ensaio: carrega em botões pelo
+  texto, escreve, lê o ecrã. Corre no `testar.sh` quando há ecrã. Ensaia criar
+  (grupo errado recusado, o código sai do ecrã), a validade, o registo e o
+  aviso de um `familia.json` estragado.
+- *Onde está provado:* desktop Linux, numa só máquina, build debug. O seletor
+  de gravar e de abrir (diálogo nativo e o do Android) não se conduz por
+  WebDriver: o caminho com ficheiro cifrado na app só está compilado (também
+  para Android), não ensaiado. Fica para os aparelhos.
+- *De passagem, uma corrida no cancelamento de uma oferta ainda sem blocos:*
+  com o botão carregado e o ciclo da oferta por o ver (fatias de 100 ms), o
+  `PUT` dos blocos que chegasse nesse intervalo levava o 409 com quem envia a
+  mandar o corpo; a ligação caía-lhe antes de o ler, e concluía «falhou». O
+  `blocos` passa a anunciar (e a entregar o aviso assinado) antes de
+  responder. O teste `cancelar_reflete_nos_dois_lados_pelo_canal` falhava
+  cerca de 1 vez em 10–15; depois, 80 em 80 (loopback).
+
 #### Entrar na família
 
 No S7, em pessoa ou por telefone: o aparelho novo mostra um QR ou o número; o
@@ -2190,7 +2265,7 @@ relatório, fora do repositório.
       do painel.
 - [x] Administradores: nomear, retirar com espera, cancelar, último protegido.
       Só no terminal; a lista ainda não viaja (ramo da inscrição).
-- [ ] Painel de administração na app (não no relay: um relay comprometido não
+- [x] Painel de administração na app (não no relay: um relay comprometido não
       pode inscrever ninguém) e registo de ações.
 - [ ] Inscrição por QR ou número; troca de listas em cada contacto.
 

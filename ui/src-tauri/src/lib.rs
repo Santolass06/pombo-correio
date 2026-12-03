@@ -9,6 +9,8 @@
 
 use std::sync::Arc;
 
+mod familia;
+
 use pombo_correio_core::identity::{Identity, PublicIdentity};
 use pombo_correio_rede::{
     Cancelar, Cancelaveis, Evento, Metricas, descoberta,
@@ -499,8 +501,7 @@ async fn enviar_android(app: tauri::AppHandle, destino: Vizinho) -> Result<(), S
             }
         })
         .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e)?;
+        .map_err(|e| e.to_string())??;
 
         let Some((uri, nome)) = escolha else {
             return Ok(()); // cancelado, sem erro
@@ -856,12 +857,12 @@ pub fn run() {
             let recetor = copiar(&eu);
             let destino = dados.join("recebidos");
             let familia = Arc::new(pombo_correio_rede::familia::Familia::carregar(dados.join("familia.json")));
-            // Só se vê a correr pelo terminal: a janela não tem registo. O aviso
-            // a sério é do ecrã de família (ramo do painel); entretanto vale a
-            // salvaguarda de não escrever por cima.
+            // A janela mostra-o no topo (`familia_vista`); aqui fica para quem
+            // corre a app pelo terminal.
             if let Some(problema) = familia.problema() {
                 eprintln!("Atenção: {problema}.");
             }
+            app.manage(familia::EstadoDaFamilia::novo(familia.clone(), dados.clone()));
             let aceites = Arc::new(Aceites::carregar(dados.join("aceites.json")).com_familia(familia.clone()));
             let decide = aceites.clone();
             // O mesmo registo serve as receções e os envios, para o botão de
@@ -914,7 +915,20 @@ pub fn run() {
             pendencias,
             desistir_do_envio,
             aceitar_aparelho,
-            recusar_aparelho
+            recusar_aparelho,
+            familia::familia_vista,
+            familia::familia_comecar,
+            familia::familia_confirmar,
+            familia::familia_sugerir,
+            familia::familia_avaliar,
+            familia::familia_desistir,
+            familia::familia_criar,
+            familia::familia_abrir_ficheiro,
+            familia::familia_nomear_este,
+            familia::familia_retirar,
+            familia::familia_cancelar,
+            familia::familia_revogar,
+            familia::familia_validade
         ])
         .run(tauri::generate_context!())
         .expect("a aplicação não arrancou");

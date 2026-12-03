@@ -33,4 +33,92 @@ export const textos = {
     nao: "Desistir",
     sim: "Já aceitou — tentar de novo",
   },
+  familia: {
+    aba: "Família",
+    problema: "Atenção à família",
+    semFamilia: {
+      titulo: "Ainda não há família",
+      corpo:
+        "Numa família, os aparelhos de casa aceitam-se uns aos outros sem ser preciso comparar " +
+        "números a cada um. Quem cria fica administrador, e recebe um código para guardar em papel: " +
+        "é a raiz, que recupera a família se este aparelho se perder.",
+      criar: "Criar família",
+    },
+    codigo: {
+      titulo: "Escreve este código em papel",
+      corpo:
+        "É a raiz da família. Guarda o papel num sítio seguro: quem o tiver manda na família, e " +
+        "sem ele não se recupera um aparelho de administração perdido. Não lhe tires fotografia.",
+      escrito: "Já o escrevi",
+    },
+    confirmar: {
+      titulo: "Confirma que ficou bem copiado",
+      grupo: (n: number) => `Grupo ${n}`,
+      botao: "Confirmar",
+    },
+    ficheiro: {
+      titulo: "Também num ficheiro cifrado? (opcional)",
+      corpo:
+        "Um ficheiro com a raiz, protegido por uma palavra-passe. Serve de segunda cópia, numa pen " +
+        "ou noutro aparelho. Se escolheres, a app pergunta onde o gravar.",
+      quero: "Guardar também num ficheiro",
+      sugerida: "Palavra-passe sugerida (podes usar outra):",
+      palavraPasse: "Palavra-passe",
+      repetir: "Outra vez",
+      diferentes: "As duas não são iguais.",
+      criar: "Criar família",
+      aCriar: "A criar...",
+    },
+    desistir: "Desistir",
+    validade: {
+      titulo: "Validade da lista",
+      resta: (d: number) => `Vale mais ${d} dias neste aparelho.`,
+      nuncaExpira: "Não expira.",
+      opcao: (d: number | null) => (d === null ? "Nunca" : `${d} dias`),
+    },
+    administradores: "Administradores",
+    esteAparelho: "este aparelho",
+    pedidos: "Pedidos de retirada",
+    pedido: (autor: string, nome: string) => `${autor} pediu para retirar ${nome}`,
+    faltam: (h: number) => `vale daqui a ${h} h, se ninguém cancelar`,
+    jaVale: "já vale neste aparelho",
+    cancelado: "cancelado",
+    membros: "Membros",
+    revogados: "Revogados",
+    registoTitulo: "Registo",
+    acoes: {
+      pedirRetirada: "Pedir retirada",
+      retirarJa: "Retirar já (com a raiz)",
+      cancelar: "Cancelar",
+      cancelarComRaiz: "Cancelar (com a raiz)",
+      revogar: "Revogar",
+      revogarConfirma: "Revogar para sempre?",
+      nomearEste: "Tornar este aparelho administrador (com a raiz)",
+    },
+    outros:
+      "As mudanças valem já neste aparelho. Os outros sabem delas quando receberem a lista.",
+    raiz: {
+      titulo: "A raiz da família",
+      papel: "Código em papel",
+      ficheiro: "Ficheiro cifrado",
+      codigo: "Os 14 grupos (espaços e hífenes à vontade)",
+      escolher: "Escolher o ficheiro",
+      escolhido: "Ficheiro escolhido: é desta família.",
+      palavraPasse: "Palavra-passe do ficheiro",
+      continuar: "Continuar",
+      aAbrir: "A abrir (demora um pouco, de propósito)...",
+    },
+    registo: {
+      raiz: "a raiz",
+      nomear: (q: string, a: string) => `${q} nomeou ${a} administrador`,
+      inscrever: (q: string, a: string) => `${q} inscreveu ${a}`,
+      revogar: (q: string, a: string) => `${q} revogou ${a}`,
+      validade: (q: string, d: string) => `${q} mudou a validade para ${d} dias`,
+      nuncaExpira: (q: string) => `${q} pôs a lista a não expirar`,
+      retirar: (q: string, a: string) => `${q} retirou ${a} de administrador`,
+      pedirRetirada: (q: string, a: string) => `${q} pediu para retirar ${a}`,
+      cancelarRetirada: (q: string, a: string) => `${q} cancelou o pedido contra ${a}`,
+      desconhecida: (q: string) => `${q} assinou um ato que esta versão não conhece`,
+    },
+  },
 };

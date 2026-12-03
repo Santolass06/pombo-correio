@@ -794,6 +794,18 @@ async fn blocos(
     ConnectInfo(quem_envia): ConnectInfo<std::net::SocketAddr>,
     corpo: Body,
 ) -> Result<&'static str, Recusada> {
+    // O botão carregado e o ciclo da oferta ainda sem o ver (só o vê de 100 em
+    // 100 ms): anuncia-se aqui, e **antes** de responder. O 409 sai com quem
+    // envia ainda a mandar o corpo, e a ligação pode cair-lhe antes de o ler;
+    // com o aviso já entregue, o sinal dele está ligado e conclui «cancelado»
+    // em vez de «falhou».
+    let por_anunciar = matches!(
+        estado.em_curso.lock().unwrap().get(&id),
+        Some(Fase::Pendente(p)) if p.sessao == sessao && !p.anunciado && p.cancelar.load(std::sync::atomic::Ordering::Relaxed)
+    );
+    if por_anunciar {
+        anunciar_cancelamento(&estado, &id, &sessao).await;
+    }
     let (reserva, proposta) = Reserva::para_blocos(&estado, &id, &sessao)?;
     // Numa tarefa própria: se a ligação cair, o hyper larga este pedido, e a
     // receção tem de chegar na mesma ao seu fim e dizê-lo.

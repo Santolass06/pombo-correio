@@ -18,11 +18,13 @@
     partilhaPendente,
     pendencias,
     tamanhoLegivel,
+    familiaVista,
     type Eu,
     type Evento,
     type Partilhado,
     type Vizinho,
   } from "./lib/api";
+  import Familia from "./lib/Familia.svelte";
   import { juntar, type Rececao } from "./lib/rececao";
   import { textos } from "./lib/textos";
   import { aplicar, type Transferencia } from "./lib/transferencias";
@@ -32,7 +34,9 @@
   let aProcurar = $state(false);
   let rececao = $state<Rececao>({ estado: "a_arrancar" });
   let transferencias = $state<Transferencia[]>([]);
-  let aba = $state<"dispositivos" | "transferencias" | "definicoes">("dispositivos");
+  let aba = $state<"dispositivos" | "transferencias" | "familia" | "definicoes">("dispositivos");
+  /** O `familia.json` não se lê ou não se segue: fica à vista em todas as abas. */
+  let problemaDaFamilia = $state<string | null>(null);
   let tema = $state<"auto" | "light" | "dark">("auto");
   let aviso = $state("");
   /** Fica até a pessoa o fechar: os avisos passageiros não lhe passam por cima. */
@@ -63,6 +67,7 @@
       // Os cartões à espera de uma pessoa sobrevivem a recarregar a janela.
       for (const p of await pendencias()) trata(p);
       eu = await identidade();
+      problemaDaFamilia = (await familiaVista()).problema;
       procurar();
       verPartilha();
     })().catch((erro) => (aviso = String(erro)));
@@ -248,6 +253,9 @@
       Transferências{emCurso.length ? ` (${emCurso.length})` : ""}
     </button>
     <button
+      class="seg-opt btn" role="tab" aria-selected={aba === "familia"}
+      onclick={() => (aba = "familia")}>{textos.familia.aba}</button>
+    <button
       class="seg-opt btn" role="tab" aria-selected={aba === "definicoes"}
       onclick={() => (aba = "definicoes")}>Definições</button>
   </div>
@@ -256,6 +264,13 @@
     <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
       <strong>Este dispositivo não está a receber.</strong>
       <div class="card-meta text-muted">{rececao.erro}</div>
+    </div>
+  {/if}
+
+  {#if problemaDaFamilia && aba !== "familia"}
+    <div class="card elev-sm linha" role="alert" style="margin-bottom: var(--space-4)">
+      <span class="cresce"><strong>{textos.familia.problema}:</strong> {problemaDaFamilia}</span>
+      <button class="btn btn-ghost" onclick={() => (aba = "familia")}>{textos.familia.aba}</button>
     </div>
   {/if}
 
@@ -410,6 +425,9 @@
         {/each}
       </div>
     {/if}
+
+  {:else if aba === "familia"}
+    <Familia aoMudar={(v) => (problemaDaFamilia = v.problema)} />
 
   {:else}
     <h2 style="margin-top:0">Definições</h2>

@@ -21,3 +21,6 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 pombo-correio-core = { workspace = true }
 pombo-correio-rede = { workspace = true }
 tauri-plugin-android-fs = "29.0.0"
+anyhow = "1.0.104"
+hex = "0.4.3"
+zeroize = "1.9.2"

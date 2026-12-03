@@ -136,3 +136,76 @@ export function tamanhoLegivel(bytes: number): string {
   }
   return `${n.toFixed(n < 10 ? 1 : 0)} ${u[i]}`;
 }
+
+// --- Família ----------------------------------------------------------------
+// O código da raiz e as palavras-passe passam por aqui (texto pequeno); os
+// ficheiros não: os seletores abrem-se no Rust, que lê e grava.
+
+export type AdminVisto = { chave: string; nome: string; este: boolean };
+export type PedidoVisto = {
+  id: string;
+  autor: string;
+  visado: string;
+  nome: string;
+  cancelado: boolean;
+  /** Horas que faltam para valer neste aparelho; `null` se já vale ou foi cancelado. */
+  falta_horas: number | null;
+  contra_mim: boolean;
+};
+export type Aparelho = { impressao: string; nome: string; este: boolean };
+export type Linha = {
+  /** Segundos desde 1970, pelo relógio de quem assinou. */
+  quando: number;
+  /** `null`: foi a raiz. */
+  autor: string | null;
+  acao:
+    | "nomear"
+    | "inscrever"
+    | "revogar"
+    | "validade"
+    | "retirar"
+    | "pedir_retirada"
+    | "cancelar_retirada"
+    | "desconhecida";
+  alvo: string;
+};
+export type Painel = {
+  familia: string;
+  resta_dias: number | null;
+  validade: number | null;
+  administradores: AdminVisto[];
+  pedidos: PedidoVisto[];
+  membros: Aparelho[];
+  revogados: Aparelho[];
+  registo: Linha[];
+  administro: boolean;
+};
+export type VistaDaFamilia = { problema: string | null; painel: Painel | null };
+/** De onde vem a raiz: o papel, ou o ficheiro já escolhido com `familiaAbrirFicheiro`. */
+export type Raiz =
+  | { tipo: "papel"; codigo: string }
+  | { tipo: "ficheiro"; palavra_passe: string };
+
+export const familiaVista = () => invoke<VistaDaFamilia>("familia_vista");
+export const familiaComecar = () =>
+  invoke<{ grupos: string[]; pedir: [number, number] }>("familia_comecar");
+export const familiaConfirmar = (escritos: [string, string]) =>
+  invoke<void>("familia_confirmar", { escritos });
+export const familiaSugerir = () => invoke<string>("familia_sugerir");
+export const familiaAvaliar = (palavraPasse: string) =>
+  invoke<string | null>("familia_avaliar", { palavraPasse });
+export const familiaDesistir = () => invoke<void>("familia_desistir");
+/** `null`: a pessoa desistiu do seletor e nada mudou. */
+export const familiaCriar = (palavraPasse: string | null) =>
+  invoke<{ vista: VistaDaFamilia; aviso: string | null } | null>("familia_criar", { palavraPasse });
+/** `false`: a pessoa desistiu do seletor. */
+export const familiaAbrirFicheiro = () => invoke<boolean>("familia_abrir_ficheiro");
+export const familiaNomearEste = (raiz: Raiz) => invoke<VistaDaFamilia>("familia_nomear_este", { raiz });
+export const familiaRetirar = (admin: string, raiz: Raiz | null) =>
+  invoke<VistaDaFamilia>("familia_retirar", { admin, raiz });
+export const familiaCancelar = (visado: string | null, raiz: Raiz | null) =>
+  invoke<VistaDaFamilia>("familia_cancelar", { visado, raiz });
+export const familiaRevogar = (impressao: string) =>
+  invoke<VistaDaFamilia>("familia_revogar", { impressao });
+export const familiaValidade = (dias: number | null) =>
+  invoke<VistaDaFamilia>("familia_validade", { dias });

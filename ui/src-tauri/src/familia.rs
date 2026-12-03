@@ -1,0 +1,361 @@
+//! A aba Família: a ponte entre a janela e `rede::painel`.
+//!
+//! O código da raiz e as palavras-passe passam pela ponte (texto pequeno); os
+//! ficheiros não: os seletores abrem-se daqui, e é o Rust que lê e grava.
+
+use std::{path::PathBuf, sync::Mutex};
+
+use anyhow::{Context, Result, bail};
+use pombo_correio_core::{
+    familia::ChaveDeFamilia,
+    identity::PublicIdentity,
+    raiz,
+};
+use pombo_correio_rede::{
+    familia::{Familia, Fundacao},
+    painel::Painel,
+};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use tauri::{AppHandle, Manager};
+use zeroize::Zeroizing;
+
+use crate::Estado;
+
+/// O nome que o seletor sugere para o ficheiro da raiz.
+const NOME_DO_FICHEIRO: &str = "raiz.pombo";
+
+pub(crate) struct EstadoDaFamilia {
+    pub(crate) familia: Arc<Familia>,
+    dados: PathBuf,
+    /// A família a nascer, entre mostrar o código e criar, com os grupos a
+    /// confirmar. Só em memória: fechar a app larga-a.
+    fundacao: Mutex<Option<(Fundacao, [usize; 2])>>,
+    /// O ficheiro da raiz escolhido, à espera da palavra-passe.
+    ficheiro: Mutex<Option<Vec<u8>>>,
+}
+
+impl EstadoDaFamilia {
+    pub(crate) fn novo(familia: Arc<Familia>, dados: PathBuf) -> Self {
+        Self { familia, dados, fundacao: Mutex::default(), ficheiro: Mutex::default() }
+    }
+
+    fn admin(&self) -> PathBuf {
+        self.dados.join("administracao")
+    }
+
+    fn vista(&self, eu: &PublicIdentity) -> Vista {
+        Vista {
+            problema: self.familia.problema().map(str::to_string),
+            painel: self.familia.painel(&self.admin(), eu),
+        }
+    }
+
+    fn raiz(&self, raiz: Raiz) -> Result<ChaveDeFamilia> {
+        match raiz {
+            Raiz::Papel { codigo } => self.familia.raiz_do_papel(&Zeroizing::new(codigo)),
+            Raiz::Ficheiro { palavra_passe } => {
+                let palavra_passe = Zeroizing::new(palavra_passe);
+                let bytes = self.ficheiro.lock().unwrap().clone().context("escolhe primeiro o ficheiro da raiz")?;
+                self.familia.raiz_do_ficheiro(&bytes, &palavra_passe)
+            }
+        }
+    }
+}
+
+/// O que a aba mostra.
+#[derive(Serialize)]
+pub(crate) struct Vista {
+    /// O `familia.json` não se lê ou não se segue: aviso para o topo da app.
+    problema: Option<String>,
+    /// `None` sem família.
+    painel: Option<Painel>,
+}
+
+/// De onde vem a raiz, para os atos que a pedem.
+#[derive(Deserialize)]
+#[serde(tag = "tipo", rename_all = "snake_case")]
+pub(crate) enum Raiz {
+    /// Os 14 grupos do papel.
+    Papel { codigo: String },
+    /// O ficheiro escolhido antes com `familia_abrir_ficheiro`.
+    Ficheiro { palavra_passe: String },
+}
+
+/// O código para passar a papel, e os dois grupos a pedir de volta.
+#[derive(Serialize)]
+pub(crate) struct Codigo {
+    grupos: Vec<String>,
+    pedir: [usize; 2],
+}
+
+/// O que resultou de criar.
+#[derive(Serialize)]
+pub(crate) struct Criada {
+    vista: Vista,
+    /// A família existe, mas o ficheiro não ficou.
+    aviso: Option<String>,
+}
+
+fn texto(e: anyhow::Error) -> String {
+    format!("{e:#}")
+}
+
+fn chave(hex: &str) -> Result<[u8; 32]> {
+    hex::decode(hex).ok().and_then(|v| v.try_into().ok()).context("chave inválida")
+}
+
+/// Corre `f` fora da thread da interface (o Argon2 da raiz demora, de
+/// propósito) e devolve a vista nova.
+async fn agir(
+    app: AppHandle,
+    f: impl FnOnce(&EstadoDaFamilia) -> Result<()> + Send + 'static,
+) -> Result<Vista, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let estado = app.state::<EstadoDaFamilia>();
+        f(&estado).map_err(texto)?;
+        // A raiz do ficheiro já serviu: não fica à espera de outra vez.
+        *estado.ficheiro.lock().unwrap() = None;
+        Ok(estado.vista(&app.state::<Estado>().eu.public()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) fn familia_vista(app: AppHandle) -> Vista {
+    app.state::<EstadoDaFamilia>().vista(&app.state::<Estado>().eu.public())
+}
+
+/// Gera a família a nascer e devolve o código. Ainda não grava nada.
+#[tauri::command]
+pub(crate) fn familia_comecar(app: AppHandle) -> Result<Codigo, String> {
+    let estado = app.state::<EstadoDaFamilia>();
+    if let Some(problema) = estado.familia.problema() {
+        return Err(problema.into());
+    }
+    if estado.familia.lista().is_some() {
+        return Err("este aparelho já está numa família".into());
+    }
+    let fundacao = Fundacao::nova(&app.state::<Estado>().eu.public()).map_err(texto)?;
+    let grupos = raiz::para_papel(fundacao.raiz()).to_vec();
+    let pedir = raiz::grupos_para_confirmar();
+    *estado.fundacao.lock().unwrap() = Some((fundacao, pedir));
+    Ok(Codigo { grupos, pedir })
+}
+
+/// Confere os dois grupos que se pediram, pela ordem de `pedir`.
+#[tauri::command]
+pub(crate) fn familia_confirmar(app: AppHandle, escritos: [String; 2]) -> Result<(), String> {
+    let estado = app.state::<EstadoDaFamilia>();
+    let guardada = estado.fundacao.lock().unwrap();
+    let (fundacao, pedir) = guardada.as_ref().ok_or("começa de novo: a família a criar perdeu-se")?;
+    let grupos = raiz::para_papel(fundacao.raiz());
+    for (indice, escrito) in pedir.iter().zip(&escritos) {
+        if !raiz::grupo_confere(&grupos, *indice, escrito) {
+            return Err(format!("o grupo {indice} não confere; vê o que escreveste no papel"));
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn familia_sugerir() -> String {
+    raiz::sugerir().to_string()
+}
+
+/// Porque é que a palavra-passe não serve, ou `None` se serve.
+#[tauri::command]
+pub(crate) fn familia_avaliar(palavra_passe: String) -> Option<String> {
+    raiz::aceitavel(&Zeroizing::new(palavra_passe)).err()
+}
+
+/// Larga a família a nascer e o ficheiro escolhido.
+#[tauri::command]
+pub(crate) fn familia_desistir(app: AppHandle) {
+    let estado = app.state::<EstadoDaFamilia>();
+    *estado.fundacao.lock().unwrap() = None;
+    *estado.ficheiro.lock().unwrap() = None;
+}
+
+/// Onde gravar o ficheiro da raiz, escolhido antes de criar.
+enum Destino {
+    #[cfg(not(target_os = "android"))]
+    Caminho(PathBuf),
+    #[cfg(target_os = "android")]
+    Documento(tauri_plugin_android_fs::FsUri),
+}
+
+/// Abre o seletor de gravar. `None` se a pessoa desistiu.
+fn escolher_destino(app: &AppHandle) -> Result<Option<Destino>> {
+    #[cfg(not(target_os = "android"))]
+    {
+        use tauri_plugin_dialog::DialogExt;
+        let Some(escolhido) = app.dialog().file().set_file_name(NOME_DO_FICHEIRO).blocking_save_file() else {
+            return Ok(None);
+        };
+        let caminho = escolhido.into_path().context("o seletor não deu um caminho")?;
+        // O diálogo pode ter perguntado se substitui; a raiz nunca se grava
+        // por cima (podia ser a única cópia de outra).
+        if std::fs::symlink_metadata(&caminho).is_ok() {
+            bail!("{} já existe; escolhe outro nome", caminho.display());
+        }
+        Ok(Some(Destino::Caminho(caminho)))
+    }
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_android_fs::AndroidFsExt;
+        let uri = app.android_fs().picker().save_file(None, NOME_DO_FICHEIRO, Some("application/octet-stream"), false)?;
+        Ok(uri.map(Destino::Documento))
+    }
+}
+
+fn gravar(app: &AppHandle, destino: &Destino, raiz: &ChaveDeFamilia, palavra_passe: &str) -> Result<()> {
+    let _ = app;
+    match destino {
+        #[cfg(not(target_os = "android"))]
+        Destino::Caminho(caminho) => pombo_correio_rede::familia::gravar_raiz_cifrada(caminho, raiz, palavra_passe),
+        #[cfg(target_os = "android")]
+        Destino::Documento(uri) => {
+            use tauri_plugin_android_fs::AndroidFsExt;
+            Ok(app.android_fs().write(uri, raiz::cifrar(raiz, palavra_passe))?)
+        }
+    }
+}
+
+/// Larga o destino que não chegou a servir. No Android o seletor já criou um
+/// documento vazio; no desktop não há nada.
+fn largar(app: &AppHandle, destino: Destino) {
+    let _ = app;
+    match destino {
+        #[cfg(not(target_os = "android"))]
+        Destino::Caminho(_) => {}
+        #[cfg(target_os = "android")]
+        Destino::Documento(uri) => {
+            use tauri_plugin_android_fs::AndroidFsExt;
+            let _ = app.android_fs().remove_file(&uri);
+        }
+    }
+}
+
+/// Cria a família a nascer. Com `palavra_passe`, escolhe primeiro onde gravar
+/// o ficheiro cifrado e só o grava depois de a família existir. `None` se a
+/// pessoa desistiu do seletor: nada mudou, e a família a nascer continua.
+#[tauri::command]
+pub(crate) async fn familia_criar(app: AppHandle, palavra_passe: Option<String>) -> Result<Option<Criada>, String> {
+    let palavra_passe = palavra_passe.map(Zeroizing::new);
+    tauri::async_runtime::spawn_blocking(move || {
+        let estado = app.state::<EstadoDaFamilia>();
+        if let Some(p) = &palavra_passe
+            && let Err(porque) = raiz::aceitavel(p)
+        {
+            return Err(porque);
+        }
+        let destino = match &palavra_passe {
+            None => None,
+            Some(_) => match escolher_destino(&app).map_err(texto)? {
+                None => return Ok(None),
+                d => d,
+            },
+        };
+        let Some((fundacao, _)) = estado.fundacao.lock().unwrap().take() else {
+            if let Some(d) = destino {
+                largar(&app, d);
+            }
+            return Err("começa de novo: a família a criar perdeu-se".into());
+        };
+        let raiz = ChaveDeFamilia::de_bytes(fundacao.raiz().bytes());
+        if let Err(e) = estado.familia.criar(fundacao, &estado.admin()) {
+            if let Some(d) = destino {
+                largar(&app, d);
+            }
+            return Err(texto(e));
+        }
+        let aviso = match (destino, palavra_passe) {
+            (Some(d), Some(p)) => gravar(&app, &d, &raiz, &p)
+                .err()
+                .map(|e| format!("a família foi criada, mas o ficheiro não ({e:#}); o papel vale na mesma")),
+            _ => None,
+        };
+        Ok(Some(Criada { vista: estado.vista(&app.state::<Estado>().eu.public()), aviso }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Abre o seletor, lê o ficheiro da raiz e confere que é desta família, sem
+/// palavra-passe. Fica guardado até ao ato que a pedir. `false` se a pessoa
+/// desistiu do seletor.
+#[tauri::command]
+pub(crate) async fn familia_abrir_ficheiro(app: AppHandle) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = {
+            #[cfg(not(target_os = "android"))]
+            {
+                use tauri_plugin_dialog::DialogExt;
+                let Some(escolhido) = app.dialog().file().blocking_pick_file() else { return Ok(false) };
+                let caminho = escolhido.into_path().context("o seletor não deu um caminho")?;
+                pombo_correio_rede::painel::ler_ficheiro_da_raiz(&caminho)?
+            }
+            #[cfg(target_os = "android")]
+            {
+                use tauri_plugin_android_fs::AndroidFsExt;
+                let afs = app.android_fs();
+                let Some(uri) = afs.picker().pick_file(None, &[], false)? else { return Ok(false) };
+                pombo_correio_rede::painel::ler_raiz_de(afs.open_file_readable(&uri)?)?
+            }
+        };
+        let estado = app.state::<EstadoDaFamilia>();
+        estado.familia.conferir_ficheiro_da_raiz(&bytes)?;
+        *estado.ficheiro.lock().unwrap() = Some(bytes);
+        Ok(true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(texto)
+}
+
+/// Com a raiz, este aparelho passa a administrador.
+#[tauri::command]
+pub(crate) async fn familia_nomear_este(app: AppHandle, raiz: Raiz) -> Result<Vista, String> {
+    let nome = app.state::<Estado>().eu.label.clone();
+    agir(app, move |e| e.familia.nomear_este(&e.raiz(raiz)?, &nome, &e.admin())).await
+}
+
+/// Retira um administrador: com a raiz na hora, sem ela um pedido.
+#[tauri::command]
+pub(crate) async fn familia_retirar(app: AppHandle, admin: String, raiz: Option<Raiz>) -> Result<Vista, String> {
+    agir(app, move |e| {
+        let raiz = raiz.map(|r| e.raiz(r)).transpose()?;
+        e.familia.retirar(&chave(&admin)?, raiz.as_ref(), &e.admin())
+    })
+    .await
+}
+
+/// Cancela os pedidos contra `visado` (com a raiz) ou contra este aparelho.
+#[tauri::command]
+pub(crate) async fn familia_cancelar(app: AppHandle, visado: Option<String>, raiz: Option<Raiz>) -> Result<Vista, String> {
+    agir(app, move |e| {
+        let raiz = raiz.map(|r| e.raiz(r)).transpose()?;
+        let visado = match (&raiz, visado) {
+            (Some(_), Some(v)) => chave(&v)?,
+            (Some(_), None) => bail!("diz contra quem"),
+            (None, _) => [0; 32],
+        };
+        match e.familia.cancelar_pedidos(&visado, raiz.as_ref(), &e.admin())? {
+            0 => bail!("não há pedidos por cancelar"),
+            _ => Ok(()),
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn familia_revogar(app: AppHandle, impressao: String) -> Result<Vista, String> {
+    agir(app, move |e| e.familia.revogar(&chave(&impressao)?, &e.admin())).await
+}
+
+#[tauri::command]
+pub(crate) async fn familia_validade(app: AppHandle, dias: Option<u32>) -> Result<Vista, String> {
+    agir(app, move |e| e.familia.mudar_validade(dias, &e.admin())).await
+}

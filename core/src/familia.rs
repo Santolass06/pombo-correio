@@ -620,6 +620,13 @@ impl Lista {
             Acao::Inscrever { .. } | Acao::Revogar { .. } | Acao::Validade { .. } if raiz => {
                 Some("a raiz só nomeia e retira administradores")
             }
+            Acao::Inscrever { impressao, .. } | Acao::Revogar { impressao, .. }
+                if self.revogados(cumpridos).contains(impressao) =>
+            {
+                Some("esse aparelho foi revogado, e é para sempre")
+            }
+            Acao::Validade { dias: Some(d) } if !VALIDADES.contains(d) => Some("a validade é 30, 90 ou 365 dias, ou nunca"),
+            Acao::Validade { dias } if *dias == self.dias_de_validade(cumpridos) => Some("a validade já é essa"),
             _ => None,
         }
     }
@@ -930,6 +937,18 @@ mod tests {
         assert!(l.porque_nao(&ana, &pedir(carlos.publica()), &NADA).is_some(), "pedido repetido");
         assert!(l.porque_nao(&ana, &Acao::CancelarRetirada { pedido }, &NADA).is_some(), "só o visado");
         assert!(l.porque_nao(&carlos.publica(), &Acao::CancelarRetirada { pedido }, &NADA).is_none());
+
+        // Validade: fora das opções, ou a que já está.
+        assert!(l.porque_nao(&ana, &Acao::Validade { dias: Some(7) }, &NADA).is_some());
+        assert!(l.porque_nao(&ana, &Acao::Validade { dias: Some(VALIDADE_POR_OMISSAO) }, &NADA).is_some());
+        assert!(l.porque_nao(&ana, &Acao::Validade { dias: None }, &NADA).is_none());
+        // Um revogado não se revoga nem se inscreve outra vez.
+        l.assinar(&f.ana, inscrever(5), 61).unwrap();
+        let revogar = Acao::Revogar { impressao: [5; 32], nome: "x".into() };
+        assert!(l.porque_nao(&ana, &revogar, &NADA).is_none());
+        l.assinar(&f.ana, revogar.clone(), 62).unwrap();
+        assert!(l.porque_nao(&ana, &revogar, &NADA).is_some(), "revogar duas vezes");
+        assert!(l.porque_nao(&ana, &inscrever(5), &NADA).is_some(), "inscrever um revogado");
     }
 
     #[test]

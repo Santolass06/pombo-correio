@@ -131,7 +131,7 @@ echo "== administradores (a lista passa de um aparelho ao outro por cópia; a tr
 copia() { mkdir -p "$D/$2" && cp "$D/$1/familia.json" "$D/$2/familia.json"; }
 # A chave do outro administrador, tal como o `estado` a mostra.
 chave_do_outro() { pombo "$1" familia estado | awk '/Administradores:/{f=1;next} /^  [^ ]/{f=0} f && !/este aparelho/ {print $NF}' | head -n1; }
-EU=$(pombo a familia estado | awk '/este aparelho/ {print $(NF-2)}')
+EU=$(pombo a familia estado | awk '/este aparelho/ {print $(NF-2); exit}')
 pombo a familia retirar "$EU" 2>&1 | grep -q 'último' && certo "o último não se retira" || errado "retirou o último"
 pombo a familia nomear <<<"$CODIGO" 2>&1 | grep -q 'já é administrador' && certo "não nomeia quem já é" || errado "nomeou outra vez"
 copia a c
@@ -150,6 +150,17 @@ copia c a
 pombo a familia retirar "$C" --raiz <<<"$CODIGO" | grep -q 'deixou de ser administrador' \
   && certo "a raiz retira na hora" || errado "a raiz não retirou"
 [ -z "$(chave_do_outro a)" ] && certo "só fica um administrador" || errado "o retirado continua"
+
+echo "== revogar, validade e registo"
+pombo a familia revogar ninguem 2>&1 | grep -q 'não há nenhum membro' && certo "revogar quem não é membro recusa-se" || errado "revogou um desconhecido"
+pombo a familia validade 7 2>&1 | grep -q 'a validade é 30, 90, 365' && certo "validade fora das opções recusa-se" || errado "aceitou 7 dias"
+pombo a familia validade 365 | grep -q 'mudada' && certo "validade mudada" || errado "validade falhou"
+pombo a familia validade 365 2>&1 | grep -qi 'já' && certo "a mesma validade outra vez recusa-se" || errado "repetiu a validade"
+REG=$(pombo a familia registo)
+head -n1 <<<"$REG" | grep -q 'mudou a validade para 365 dias' && certo "o registo começa pelo mais recente" || errado "registo: $REG"
+grep -q 'a raiz retirou' <<<"$REG" && grep -q 'cancelou o pedido contra' <<<"$REG" \
+  && certo "o registo tem a retirada e o cancelamento" || errado "registo: $REG"
+grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}  ' <<<"$REG" && certo "cada linha tem a data" || errado "registo sem datas"
 
 echo
 [ $falhas = 0 ] && echo "TUDO CERTO" || echo "$falhas verificações falharam"

@@ -13,6 +13,7 @@ pub mod destinos;
 mod disco;
 pub mod enviar;
 pub mod familia;
+pub mod painel;
 pub mod metricas;
 pub mod nome;
 pub mod protocolo;
