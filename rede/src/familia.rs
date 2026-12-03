@@ -24,6 +24,10 @@ use pombo_correio_core::{
 use serde::{Deserialize, Serialize};
 
 const DIA: u64 = 24 * 60 * 60;
+/// Maior `familia.json` que se lê ou grava. A lista só cresce (nenhum ato se
+/// apaga) e cada ato tem um nome limitado: isto dá dezenas de milhares de atos.
+/// Não é o limite dos registos de confiança, que não guardam revogações.
+const LIMITE_DA_LISTA: u64 = 16 << 20;
 /// De quanto em quanto se grava o maior instante visto só por se ter olhado
 /// para a lista. Um relógio atrasado depois de um arranque ganha no máximo isto.
 const GRAVAR_VISTO: u64 = 60 * 60;
@@ -79,31 +83,52 @@ pub struct Familia {
     /// `None`: só em memória.
     caminho: Option<PathBuf>,
     estado: Mutex<Estado>,
+    /// O `familia.json` existe mas não se conseguiu ler. Enquanto for assim
+    /// não se escreve por cima (as revogações que lá estão perdiam-se de vez)
+    /// e quem tem ecrã deve dizê-lo.
+    problema: Option<String>,
 }
 
 impl Familia {
-    /// Lê a lista. Em falta ou ilegível: sem família. Dos atos, ficam os que
-    /// valerem — um ficheiro tocado não leva as revogações todas consigo.
+    /// Lê a lista. Em falta: sem família. Dos atos, ficam os que valerem — um
+    /// ficheiro tocado não leva as revogações todas consigo. Se existir mas não
+    /// se conseguir ler, fica-se sem família **e** com um [`Familia::problema`].
     pub fn carregar(caminho: PathBuf) -> Self {
-        let g: Guardado = crate::disco::ler(&caminho)
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let existe = std::fs::symlink_metadata(&caminho).is_ok();
+        let lido: Option<Guardado> = crate::disco::ler_com_limite(&caminho, LIMITE_DA_LISTA)
+            .and_then(|b| serde_json::from_slice(&b).ok());
+        let problema = (existe && lido.is_none()).then(|| {
+            format!("não consegui ler {}: a lista da família e as revogações não valem", caminho.display())
+        });
+        let g = lido.unwrap_or_default();
         let lista = g.lista.and_then(|t| Lista::importar(t, Rigor::OQueValer).ok());
         let estado = Estado { lista, renovada: g.renovada, maior_visto: g.maior_visto, visto_gravado: g.maior_visto };
-        Self { caminho: Some(caminho), estado: Mutex::new(estado) }
+        Self { caminho: Some(caminho), estado: Mutex::new(estado), problema }
     }
 
     /// Sem família e sem disco: o que usam os testes e quem ainda não entrou.
     pub fn nenhuma() -> Self {
         let estado = Estado { lista: None, renovada: 0, maior_visto: 0, visto_gravado: 0 };
-        Self { caminho: None, estado: Mutex::new(estado) }
+        Self { caminho: None, estado: Mutex::new(estado), problema: None }
+    }
+
+    /// O `familia.json` existe mas não se leu: para mostrar a quem usa.
+    pub fn problema(&self) -> Option<&str> {
+        self.problema.as_deref()
     }
 
     /// Grava `novo` e só depois o põe em memória: se a gravação falhar, fica
     /// tudo como estava.
     fn trocar(&self, estado: &mut Estado, novo: Estado) -> Result<()> {
+        if let Some(problema) = &self.problema {
+            bail!("{problema}; não se escreve por cima");
+        }
         if let Some(caminho) = &self.caminho {
             let bytes = serde_json::to_vec_pretty(&novo.guardado())?;
+            // Gravar o que depois não se lê perdia a lista no arranque seguinte.
+            if bytes.len() as u64 > LIMITE_DA_LISTA {
+                bail!("a lista da família ficaria grande demais para ler");
+            }
             crate::disco::gravar_inteiro(caminho, &bytes)
                 .with_context(|| format!("não consegui gravar {}", caminho.display()))?;
         }
@@ -119,7 +144,7 @@ impl Familia {
     fn pertenca_em(&self, quem: &PublicIdentity, sistema: u64) -> Pertenca {
         let mut estado = self.estado.lock().unwrap();
         let agora = estado.agora(sistema);
-        if agora >= estado.visto_gravado + GRAVAR_VISTO && estado.lista.is_some() {
+        if agora >= estado.visto_gravado.saturating_add(GRAVAR_VISTO) && estado.lista.is_some() {
             // Só protege contra um relógio atrasado depois de reabrir; se a
             // gravação falhar, a memória já tem o valor e segue-se.
             let novo = Estado { lista: estado.lista.clone(), ..*estado };
@@ -132,25 +157,24 @@ impl Familia {
         }
     }
 
-    /// Passa a seguir `lista`. Sem família ainda, fixa a raiz e a contagem
-    /// começa agora; com a mesma raiz, junta e renova. Outra raiz recusa-se: a
-    /// família só se troca saindo dela.
+    /// Entra na família desta `lista`: fixa a raiz e a contagem começa agora.
+    /// Só sem família ainda, e com pelo menos um administrador nomeado pela raiz
+    /// (uma lista vazia fabrica-a qualquer um que conheça a chave pública da
+    /// raiz). Já numa família, usa-se [`Familia::juntar`], que não renova.
     pub fn seguir(&self, lista: Lista) -> Result<()> {
         self.seguir_em(lista, relogio())
     }
 
     fn seguir_em(&self, lista: Lista, sistema: u64) -> Result<()> {
         let mut estado = self.estado.lock().unwrap();
+        if estado.lista.is_some() {
+            bail!("este aparelho já está numa família");
+        }
+        if lista.administradores().is_empty() {
+            bail!("a lista não tem nenhum administrador nomeado pela raiz");
+        }
         let agora = estado.agora(sistema);
-        let junta = match &estado.lista {
-            None => lista,
-            Some(atual) => {
-                let mut junta = atual.clone();
-                junta.juntar(&lista)?;
-                junta
-            }
-        };
-        let novo = Estado { lista: Some(junta), renovada: agora, ..*estado };
+        let novo = Estado { lista: Some(lista), renovada: agora, ..*estado };
         self.trocar(&mut estado, novo)
     }
 
@@ -168,16 +192,19 @@ impl Familia {
         Ok(novos)
     }
 
-    /// A contagem recomeça: houve contacto com um membro com a lista em dia.
-    pub fn renovar(&self) -> Result<()> {
-        self.renovar_em(relogio())
+    /// A contagem recomeça por contacto com `par`, que quem chama autenticou
+    /// (a identidade com que a ligação foi feita). Só vale se `par` for agora
+    /// membro desta lista: não revogado e com a lista ainda em dia. Uma lista
+    /// expirada não se ressuscita assim; só voltando a entrar.
+    pub fn renovar(&self, par: &PublicIdentity) -> Result<()> {
+        self.renovar_em(par, relogio())
     }
 
-    fn renovar_em(&self, sistema: u64) -> Result<()> {
-        let mut estado = self.estado.lock().unwrap();
-        if estado.lista.is_none() {
-            bail!("este aparelho não está em nenhuma família");
+    fn renovar_em(&self, par: &PublicIdentity, sistema: u64) -> Result<()> {
+        if !matches!(self.pertenca_em(par, sistema), Pertenca::Membro { .. }) {
+            bail!("só um membro com a lista em dia renova a lista");
         }
+        let mut estado = self.estado.lock().unwrap();
         let agora = estado.agora(sistema);
         let novo = Estado { lista: estado.lista.clone(), renovada: agora, ..*estado };
         self.trocar(&mut estado, novo)
@@ -194,7 +221,7 @@ impl Familia {
         let mut estado = self.estado.lock().unwrap();
         let agora = estado.agora(relogio());
         let dias = estado.lista.as_ref()?.dias_de_validade()?;
-        let fim = estado.renovada + u64::from(dias) * DIA;
+        let fim = estado.renovada.saturating_add(u64::from(dias) * DIA);
         Some(Duration::from_secs(fim.saturating_sub(agora)))
     }
 }
@@ -235,13 +262,44 @@ mod tests {
         f.seguir_em(m.lista, T0).unwrap();
         let membro = |t| matches!(f.pertenca_em(&m.tablet, t), Pertenca::Membro { .. });
 
-        assert!(membro(T0 + 90 * DIA));
-        assert!(!membro(T0 + 90 * DIA + 1));
-        // Já se viu um instante depois do fim: atrasar o relógio não ressuscita.
+        // Renovar por um membro, ainda em dia, recomeça a contagem.
+        f.renovar_em(&m.tablet, T0 + 89 * DIA).unwrap();
+        assert!(membro(T0 + 179 * DIA));
+        assert!(!membro(T0 + 179 * DIA + 1));
+        // Já se viu um instante depois do fim: atrasar o relógio não ressuscita,
+        // e o contacto com um membro também não (já não o é).
         assert!(!membro(T0));
-        // Renovar recomeça a contagem a partir do maior instante visto.
-        f.renovar_em(T0).unwrap();
-        assert!(membro(T0 + 180 * DIA));
+        assert!(f.renovar_em(&m.tablet, T0).is_err());
+        assert!(!membro(T0));
+    }
+
+    #[test]
+    fn so_um_membro_renova_e_entrar_so_uma_vez() {
+        let m = montagem();
+        let f = Familia::nenhuma();
+        // Uma lista vazia da mesma raiz fabrica-a qualquer um: não serve para entrar.
+        assert!(f.seguir_em(Lista::nova(m.lista.raiz()), T0).is_err());
+        f.seguir_em(m.lista.clone(), T0).unwrap();
+        // Já dentro, entrar outra vez (mesmo com a mesma lista) não renova.
+        assert!(f.seguir_em(m.lista.clone(), T0 + 80 * DIA).is_err());
+        // Um estranho não renova.
+        let estranho = Identity::generate("Estranho").public();
+        assert!(f.renovar_em(&estranho, T0 + 80 * DIA).is_err());
+        assert!(!matches!(f.pertenca_em(&m.tablet, T0 + 91 * DIA), Pertenca::Membro { .. }));
+    }
+
+    #[test]
+    fn valores_extremos_no_ficheiro_nao_rebentam() {
+        let m = montagem();
+        let f = Familia::nenhuma();
+        f.seguir_em(m.lista, T0).unwrap();
+        {
+            let mut e = f.estado.lock().unwrap();
+            e.visto_gravado = u64::MAX;
+            e.renovada = u64::MAX;
+        }
+        drop(f.pertenca_em(&m.tablet, u64::MAX));
+        let _ = f.resta();
     }
 
     #[test]
@@ -271,6 +329,7 @@ mod tests {
         let f = Familia::nenhuma();
         f.seguir_em(m.lista.clone(), T0).unwrap();
         assert!(f.seguir_em(montagem().lista, T0).is_err());
+        assert!(f.juntar(&montagem().lista).is_err(), "juntou uma lista de outra família");
 
         let mut mais = m.lista.clone();
         mais.assinar(&m.admin, Acao::Inscrever { impressao: [5; 32], nome: "x".into() }, 0).unwrap();
@@ -278,6 +337,36 @@ mod tests {
         assert_eq!(f.juntar(&mais).unwrap(), 0);
         // A contagem continua a ser a de T0.
         assert!(!matches!(f.pertenca_em(&m.tablet, T0 + 91 * DIA), Pertenca::Membro { .. }));
+    }
+
+    #[test]
+    fn uma_lista_grande_le_se_e_um_ficheiro_ilegivel_nao_se_apaga() {
+        let dir = std::env::temp_dir().join(format!("pombo-familia-grande-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let caminho = dir.join("familia.json");
+        // Mais de 1 MiB, o limite dos outros registos.
+        let mut m = montagem();
+        for i in 0..2500u32 {
+            let mut impressao = [0u8; 32];
+            impressao[..4].copy_from_slice(&i.to_be_bytes());
+            let nome = format!("{i:>120}");
+            m.lista.assinar(&m.admin, Acao::Revogar { impressao, nome }, 0).unwrap();
+        }
+        Familia::carregar(caminho.clone()).seguir_em(m.lista, T0).unwrap();
+        assert!(std::fs::metadata(&caminho).unwrap().len() > 1 << 20);
+        let f = Familia::carregar(caminho.clone());
+        assert!(f.problema().is_none());
+        assert_eq!(f.lista().unwrap().revogados().len(), 2500);
+
+        // Ilegível: sem família, com o problema à vista, e nada por cima.
+        std::fs::write(&caminho, b"lixo").unwrap();
+        let f = Familia::carregar(caminho.clone());
+        assert!(f.problema().is_some());
+        assert!(f.seguir_em(montagem().lista, T0).is_err());
+        assert_eq!(std::fs::read(&caminho).unwrap(), b"lixo");
+        // Em falta não é problema: é só não estar numa família.
+        assert!(Familia::carregar(dir.join("nenhum.json")).problema().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

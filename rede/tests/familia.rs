@@ -166,13 +166,16 @@ async fn um_revogado_nao_entrega_mesmo_aceite_a_mao() {
 #[tokio::test(flavor = "multi_thread")]
 async fn nao_se_cifra_para_um_destino_revogado_mesmo_confirmado() {
     let mut casa = Casa::nova();
-    let (telemovel, roubado) = (Identity::generate("Telemóvel"), Identity::generate("Roubado"));
+    // O revogado escolhe o próprio nome: uma marca de direção que o faria
+    // parecer outra coisa.
+    let (telemovel, roubado) = (Identity::generate("Telemóvel"), Identity::generate("Roubado\u{202e}gnp.exe"));
     casa.revogar(&roubado.public());
     let r = Recetor::novo("destino-revogado", roubado, Aceites::em_memoria()).await;
 
     let destinos = Destinos::em_memoria().com_familia(casa.familia());
     let erro = enviar_de(&telemovel, &r, &destinos, Some(&r.eu.safety_number())).await.unwrap_err();
     assert!(erro.downcast_ref::<Revogado>().is_some(), "{erro:#}");
+    assert!(erro.to_string().contains("«Roubado?gnp.exe»"), "o nome chegou cru: {erro}");
     // O destino não chegou a ver oferta nenhuma.
     assert!(!r.eventos.lock().unwrap().iter().any(|e| matches!(e, Evento::PorAceitar { .. } | Evento::Oferta { .. })));
     assert_eq!(r.recebidos(), 0);

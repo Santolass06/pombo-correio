@@ -31,6 +31,9 @@ const DOMINIO: &[u8] = b"pombo-familia-v1\0";
 pub const VALIDADES: [u32; 3] = [30, 90, 365];
 /// A validade quando nenhum administrador escolheu.
 pub const VALIDADE_POR_OMISSAO: u32 = 90;
+/// Maior nome num ato, em caracteres. A lista só cresce; um nome sem limite
+/// fazia-a crescer sem limite.
+pub const MAIOR_NOME: usize = 120;
 
 /// Bytes em hexadecimal no JSON, que se leem e comparam à vista.
 mod hexa {
@@ -177,6 +180,18 @@ pub struct Lista {
     atos: BTreeMap<[u8; 32], (Ato, Entrada)>,
 }
 
+/// Se o autor de `e` pode fazer aquela ação, nesta família com estes
+/// administradores.
+fn pode(raiz: &Chave, admins: &BTreeSet<Chave>, e: &Entrada) -> bool {
+    let nome_bom = |nome: &str| nome.chars().count() <= MAIOR_NOME;
+    match &e.acao {
+        Acao::Nomear { nome, .. } => e.autor == *raiz && nome_bom(nome),
+        Acao::Inscrever { nome, .. } | Acao::Revogar { nome, .. } => admins.contains(&e.autor) && nome_bom(nome),
+        Acao::Validade { dias } => admins.contains(&e.autor) && dias.is_none_or(|d| VALIDADES.contains(&d)),
+        Acao::Desconhecida => e.autor == *raiz || admins.contains(&e.autor),
+    }
+}
+
 fn erro(motivo: impl Into<String>) -> Error {
     Error::Familia(motivo.into())
 }
@@ -228,16 +243,8 @@ impl Lista {
                 _ => None,
             })
             .collect();
-        let pode = |e: &Entrada| match &e.acao {
-            Acao::Nomear { .. } => e.autor == t.raiz,
-            Acao::Inscrever { .. } | Acao::Revogar { .. } => admins.contains(&e.autor),
-            Acao::Validade { dias } => {
-                admins.contains(&e.autor) && dias.is_none_or(|d| VALIDADES.contains(&d))
-            }
-            Acao::Desconhecida => e.autor == t.raiz || admins.contains(&e.autor),
-        };
         let antes = abertos.len();
-        abertos.retain(|_, (_, e)| pode(e));
+        abertos.retain(|_, (_, e)| pode(&t.raiz, &admins, e));
         if rigor == Rigor::Tudo && abertos.len() != antes {
             return Err(erro("ato de quem não o podia fazer"));
         }
@@ -265,15 +272,27 @@ impl Lista {
     /// Assina e acrescenta um ato. `quando`: segundos desde 1970, só para
     /// mostrar. Recusa se `chave` não puder fazer esta ação.
     pub fn assinar(&mut self, chave: &ChaveDeFamilia, acao: Acao, quando: u64) -> Result<Ato> {
-        let ordem = self.atos.values().map(|(_, e)| e.ordem).max().unwrap_or(0) + 1;
+        let ordem = self
+            .atos
+            .values()
+            .map(|(_, e)| e.ordem)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(|| erro("a ordem dos atos chegou ao fim"))?;
         let corpo = serde_json::to_string(&Corpo { familia: self.raiz, ordem, quando, acao })
             .map_err(|e| erro(e.to_string()))?;
         let mut mensagem = DOMINIO.to_vec();
         mensagem.extend_from_slice(corpo.as_bytes());
         let ato = Ato { corpo, autor: chave.publica(), assinatura: chave.0.sign(&mensagem).to_bytes() };
-        let mut com = self.exportar();
-        com.atos.push(ato.clone());
-        *self = Self::importar(com, Rigor::Tudo)?;
+        // Só o ato novo se confere: os outros já foram conferidos ao entrar, e
+        // voltar a verificá-los todos a cada assinatura crescia com o quadrado.
+        let entrada = abrir(&self.raiz, &ato)?;
+        let admins: BTreeSet<Chave> = self.administradores().into_keys().collect();
+        if !pode(&self.raiz, &admins, &entrada) {
+            return Err(erro("ato de quem não o podia fazer"));
+        }
+        self.atos.insert(ato.id(), (ato.clone(), entrada));
         Ok(ato)
     }
 
@@ -461,6 +480,52 @@ mod tests {
         t.atos.extend(a.exportar().atos);
         assert!(Lista::importar(t, Rigor::Tudo).is_err());
         assert!(outra.clone().juntar(&a).is_err());
+    }
+
+    /// Assina um corpo à mão, para fabricar atos que `assinar` não faria.
+    fn ato_a_mao(chave: &ChaveDeFamilia, raiz: Chave, ordem: u64, acao: Acao) -> Ato {
+        let corpo = serde_json::to_string(&Corpo { familia: raiz, ordem, quando: 0, acao }).unwrap();
+        let mut mensagem = DOMINIO.to_vec();
+        mensagem.extend_from_slice(corpo.as_bytes());
+        Ato { corpo, autor: chave.publica(), assinatura: chave.0.sign(&mensagem).to_bytes() }
+    }
+
+    #[test]
+    fn nomes_grandes_demais_nao_entram() {
+        let f = familia();
+        let mut l = f.lista.clone();
+        let longo = Acao::Inscrever { impressao: [1; 32], nome: "x".repeat(MAIOR_NOME + 1) };
+        assert!(l.assinar(&f.ana, longo, 1).is_err());
+        l.assinar(&f.ana, Acao::Inscrever { impressao: [1; 32], nome: "x".repeat(MAIOR_NOME) }, 1).unwrap();
+    }
+
+    #[test]
+    fn a_ordem_no_fim_nao_da_a_volta() {
+        let f = familia();
+        let mut t = f.lista.exportar();
+        t.atos.push(ato_a_mao(&f.ana, f.raiz.publica(), u64::MAX, inscrever(1)));
+        let mut l = Lista::importar(t, Rigor::Tudo).unwrap();
+        assert!(l.assinar(&f.ana, inscrever(2), 1).is_err());
+    }
+
+    /// Uma assinatura que só a verificação branda aceita: a chave do autor é o
+    /// ponto neutro (ordem baixa), e com R neutro e s = 0 «confere» com
+    /// qualquer mensagem. Mesmo que a raiz a tenha nomeado por engano, os atos
+    /// dela não podem valer.
+    #[test]
+    fn so_vale_a_verificacao_estrita() {
+        let f = familia();
+        let mut neutro = [0u8; 32];
+        neutro[0] = 1;
+        let mut l = f.lista.clone();
+        l.assinar(&f.raiz, Acao::Nomear { admin: neutro, nome: "neutro".into() }, 1).unwrap();
+        let corpo = serde_json::to_string(&Corpo { familia: f.raiz.publica(), ordem: 9, quando: 0, acao: inscrever(1) }).unwrap();
+        let mut assinatura = [0u8; 64];
+        assinatura[0] = 1;
+        let mut t = l.exportar();
+        t.atos.push(Ato { corpo, autor: neutro, assinatura });
+        assert!(Lista::importar(t.clone(), Rigor::Tudo).is_err());
+        assert_eq!(Lista::importar(t, Rigor::OQueValer).unwrap().pertenca(&[1; 32]), Pertenca::Fora);
     }
 
     #[test]

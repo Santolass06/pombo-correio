@@ -201,7 +201,7 @@ pub fn resolver(destino: &str, porta_omissao: u16, ignorar: Option<&str>) -> Res
 
     match iguais.as_slice() {
         [um] => {
-            println!("Encontrado: {} em {}", crate::legivel(&um.nome), um.endereco);
+            println!("Encontrado: {} em {}", crate::mostravel(&um.nome), um.endereco);
             Ok(um.endereco)
         }
         [] if encontrados.is_empty() => {
@@ -212,7 +212,7 @@ pub fn resolver(destino: &str, porta_omissao: u16, ignorar: Option<&str>) -> Res
             )
         }
         [] => {
-            let nomes: Vec<_> = encontrados.iter().map(|d| crate::legivel(&d.nome)).collect();
+            let nomes: Vec<_> = encontrados.iter().map(|d| crate::mostravel(&d.nome)).collect();
             anyhow::bail!(
                 "não encontrei \"{destino}\". Estão à espera: {}",
                 nomes.join(", ")

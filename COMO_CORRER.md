@@ -211,8 +211,11 @@ On the command line, `--dados FOLDER` picks another one.
 
 Inside: `identidade` (private keys, `0600` on Unix), `aceites.json` (devices
 accepted to send here), `destinos.json` (destinations whose safety number was
-confirmed) and `recebidos/` (received files). A `conhecidos.json` left by an
-older version is no longer used.
+confirmed), `familia.json` (the family list, once the device belongs to one;
+there is no way to create a family yet) and `recebidos/` (received files). If
+`familia.json` exists but cannot be read, the program says so at startup and
+does not write over it. A `conhecidos.json` left by an older version is no
+longer used.
 
 Deleting `identidade` creates a new device as far as the others are concerned, and
 the safety number changes: it has to be accepted again before it can send, and

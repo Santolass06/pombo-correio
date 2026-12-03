@@ -147,7 +147,7 @@ pub struct PorAceitar {
 
 impl std::fmt::Display for PorAceitar {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "«{}» ainda não aceitou este aparelho", crate::legivel(&self.destino.label))
+        write!(f, "«{}» ainda não aceitou este aparelho", crate::mostravel(&self.destino.label))
     }
 }
 

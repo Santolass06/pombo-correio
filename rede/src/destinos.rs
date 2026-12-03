@@ -55,7 +55,8 @@ pub struct Revogado {
 
 impl std::fmt::Display for Revogado {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "«{}» foi revogado pela família; não se envia para ele", self.quem.label)
+        // O nome escolhe-o o revogado: limpo, para não se fazer passar por outra coisa.
+        write!(f, "«{}» foi revogado pela família; não se envia para ele", crate::mostravel(&self.quem.label))
     }
 }
 

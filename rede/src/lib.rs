@@ -150,6 +150,19 @@ pub fn legivel(texto: &str) -> String {
         .collect()
 }
 
+/// Maior nome (de aparelho ou de ficheiro) que se mostra.
+pub const MAIOR_NOME: usize = 120;
+
+/// Um nome vindo da rede, pronto a mostrar: [`legivel`] e com limite, para um
+/// nome enorme não arrastar a janela nem o terminal.
+pub fn mostravel(nome: &str) -> String {
+    let limpo = legivel(nome);
+    if limpo.chars().count() <= MAIOR_NOME {
+        return limpo;
+    }
+    limpo.chars().take(MAIOR_NOME - 1).chain(std::iter::once('…')).collect()
+}
+
 /// A origem mais comum: um caminho no disco (desktop, CLI).
 pub struct FonteCaminho(pub std::path::PathBuf);
 
@@ -227,5 +240,8 @@ mod testes_legivel {
     fn tira_o_que_manda_no_terminal_e_deixa_o_resto() {
         assert_eq!(super::legivel("a\u{1b}[2Jb\rc\nd\u{202e}e"), "a?[2Jb?c?d?e");
         assert_eq!(super::legivel("férias — praia (1).jpg 📷"), "férias — praia (1).jpg 📷");
+        let longo = super::mostravel(&"x".repeat(10_000));
+        assert_eq!(longo.chars().count(), super::MAIOR_NOME);
+        assert!(longo.ends_with('…'));
     }
 }

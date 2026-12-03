@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use pombo_correio_core::identity::Identity;
 use pombo_correio_rede::{
-    Evento, Metricas, Ouvinte, descoberta, enviar, legivel, nome,
+    Evento, Metricas, Ouvinte, descoberta, enviar, legivel, mostravel, nome,
     aceites::Aceites,
     familia::Familia,
     destinos::{Destinos, PorConfirmar},
@@ -103,8 +103,8 @@ fn ouvinte_terminal() -> Ouvinte {
             let numero = de.safety_number();
             println!(
                 "\n  Recusado: \"{}\" quis enviar {} ({:.1} MB), mas ainda não foi aceite.",
-                legivel(&de.label),
-                legivel(&ficheiro),
+                mostravel(&de.label),
+                mostravel(&ficheiro),
                 tamanho as f64 / 1e6
             );
             println!("  Compara este número com o que esse aparelho mostra:");
@@ -113,7 +113,7 @@ fn ouvinte_terminal() -> Ouvinte {
         }
 
         Evento::Destino { quem } => {
-            println!("Destino: {} — {}", legivel(&quem.label), quem.safety_number());
+            println!("Destino: {} — {}", mostravel(&quem.label), quem.safety_number());
         }
 
         Evento::Oferta {
@@ -126,9 +126,9 @@ fn ouvinte_terminal() -> Ouvinte {
             retoma,
             total,
         } => {
-            println!("\n  {} ({:.1} MB)", legivel(&ficheiro), tamanho as f64 / 1e6);
+            println!("\n  {} ({:.1} MB)", mostravel(&ficheiro), tamanho as f64 / 1e6);
             if let Some(antes) = nome_anterior {
-                println!("  (este dispositivo chamava-se \"{}\")", legivel(&antes));
+                println!("  (este dispositivo chamava-se \"{}\")", mostravel(&antes));
             }
             if retoma > 0 {
                 println!("  A retomar: {retoma} de {total} blocos já feitos");
@@ -176,7 +176,7 @@ fn ouvinte_terminal() -> Ouvinte {
 
 /// Nada saiu: diz que número comparar e como repetir.
 fn explicar_confirmacao(p: &PorConfirmar, tentou: bool) {
-    let nome = legivel(&p.quem.label);
+    let nome = mostravel(&p.quem.label);
     let numero = p.quem.safety_number();
     if p.mudou {
         println!("ATENÇÃO: \"{nome}\" já foi confirmado, mas com outra chave.");
@@ -189,6 +189,16 @@ fn explicar_confirmacao(p: &PorConfirmar, tentou: bool) {
     println!("  Compara este número com o que o destino mostra (pombo identidade, ou Definições na app):");
     println!("    {numero}");
     println!("  Se for igual, repete com: --confirmar \"{numero}\"");
+}
+
+/// Lê a lista da família; se o ficheiro existir e não se ler, diz-se, porque as
+/// revogações que lá estão deixam de valer.
+fn carregar_familia(dados: &std::path::Path) -> Familia {
+    let familia = Familia::carregar(dados.join("familia.json"));
+    if let Some(problema) = familia.problema() {
+        eprintln!("Atenção: {problema}.");
+    }
+    familia
 }
 
 #[tokio::main]
@@ -205,7 +215,7 @@ async fn main() -> Result<()> {
             println!("  Número de segurança: {}", eu.public().safety_number());
             println!("  A guardar em {}", dados.join("recebidos").display());
 
-            let familia = Arc::new(Familia::carregar(dados.join("familia.json")));
+            let familia = Arc::new(carregar_familia(&dados));
             let aceites = Arc::new(Aceites::carregar(dados.join("aceites.json")).com_familia(familia));
             for numero in &aceitar {
                 aceites.aceitar_numero(numero);
@@ -229,7 +239,7 @@ async fn main() -> Result<()> {
             let metricas = Metricas::no_diretorio(&dados);
             // Porta 0: o CLI a enviar não corre servidor, por isso quem recebe
             // não o pode avisar de um cancelamento — mas o Ctrl+C basta.
-            let familia = Arc::new(Familia::carregar(dados.join("familia.json")));
+            let familia = Arc::new(carregar_familia(&dados));
             let destinos = Destinos::carregar(dados.join("destinos.json")).com_familia(familia);
             let porteiro = |quem: &_| destinos.conferir(quem, confirmar.as_deref());
             let envio =
@@ -273,7 +283,7 @@ async fn main() -> Result<()> {
             }
 
             for d in &achados {
-                println!("  {}  —  {}", legivel(&d.nome), d.endereco);
+                println!("  {}  —  {}", mostravel(&d.nome), d.endereco);
             }
             Ok(())
         }

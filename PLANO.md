@@ -1611,7 +1611,9 @@ renovada, pelo relógio do aparelho, e o maior instante já visto; o «agora» �
 maior dos dois, por isso um relógio atrasado não estica a validade (adiantado,
 encurta-a — o lado seguro). Por omissão, 90 dias. Expirada, os inscritos
 deixam de ser aceites por ela; as revogações continuam. Renovar é chamado pela
-troca de listas (ramo da inscrição) e pelo relay (S8). O tempo desde o arranque
+troca de listas (ramo da inscrição) e pelo relay (S8), e só vale com um par que
+seja membro desta lista, em dia; entrar (`seguir`) só sem família e com uma
+lista que tenha administrador; juntar nunca renova. O tempo desde o arranque
 do Android fica por fazer.
 
 *Revogações para sempre.* Nenhum ato se apaga: a junção só acrescenta. A
@@ -1788,6 +1790,35 @@ Corrigido:
 - O ficheiro era lido por inteiro antes de pedir a confirmação; agora pede-se a
   identidade primeiro.
 - A espera da ponte ganhou testes (`Esperas`).
+
+**Revisão de `lista-assinada` (2026-12-03), corrigida no ramo
+`cancelamento-assinado`.** Um agente reviu `dbe3198`; sem bloqueador no que está
+ligado. Corrigido:
+- `seguir` renovava com qualquer lista da mesma raiz, até uma vazia, sem
+  assinatura nenhuma. Agora entrar é só sem família e com administrador;
+  `juntar` não renova; `renovar(par)` exige que `par` seja membro desta lista,
+  em dia, e uma lista expirada não se ressuscita por contacto.
+- O nome de um destino revogado chegava cru ao terminal e à janela: o
+  `mostravel` passou para a `rede` e serve os erros, o terminal e a janela.
+- `familia.json` tinha o limite de 1 MiB dos outros registos, e por cima disso
+  lia-se como «sem família», calado. Agora tem limite próprio (16 MiB), cada
+  nome de ato tem no máximo 120 caracteres, nunca se grava o que não se leria,
+  e um ficheiro que existe e não se lê dá um aviso ao arrancar e não se
+  escreve por cima. Na app o aviso só vai para o registo: o ecrã é do painel.
+- Somas sem saturação com valores extremos; a ordem dos atos no fim dá erro.
+- Teste que prende o `verify_strict` (a branda aceitaria uma chave neutra).
+- `assinar` voltava a verificar a lista inteira a cada ato; confere só o novo.
+- COMO_CORRER e README atualizados.
+
+**Para decidir no ramo da inscrição:**
+- Renovar por contacto com um membro em dia deixa um aparelho revogado noutro
+  lado — mas ainda membro na nossa lista, que não sabe da revogação — renovar
+  a nossa lista a cada encontro, e a validade deixa de o cortar. Alternativas:
+  renovar só com atos novos de administradores, ou um ato de «presença» que o
+  aparelho de um administrador assine de tempos a tempos.
+- A raiz fica-se pelo `familia.json`: outro ficheiro no arranque troca de
+  família sem cerimónia. A inscrição deve fixá-la noutro sítio e dizer o que
+  faz a um `familia.json` de outra família.
 
 **Revisão de `recusas-por-codigo` (2026-12-02), corrigida no ramo
 `lista-assinada`.** Um agente reviu `ea66059`; sem bloqueador de segurança.

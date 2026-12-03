@@ -653,19 +653,7 @@ fn do_recetor(guardado: &EstadoDaRececao, pedidos: &Pedidos, e: Evento) -> Optio
     }
 }
 
-/// Maior nome (de aparelho ou de ficheiro) que se mostra.
-const MAIOR_NOME: usize = 120;
-
-/// Um nome vindo da rede, pronto a mostrar: sem caracteres de controlo nem
-/// marcas de direção (que o fariam parecer outro, como no terminal) e com
-/// limite, para um nome enorme não arrastar a janela.
-fn mostravel(nome: &str) -> String {
-    let limpo = pombo_correio_rede::legivel(nome);
-    if limpo.chars().count() <= MAIOR_NOME {
-        return limpo;
-    }
-    limpo.chars().take(MAIOR_NOME - 1).chain(std::iter::once('…')).collect()
-}
+use pombo_correio_rede::mostravel;
 
 /// Os acontecimentos, na forma que a interface consome.
 ///
@@ -868,6 +856,11 @@ pub fn run() {
             let recetor = copiar(&eu);
             let destino = dados.join("recebidos");
             let familia = Arc::new(pombo_correio_rede::familia::Familia::carregar(dados.join("familia.json")));
+            // Ainda não há ecrã de família (é do painel de administração): por
+            // agora fica no registo da app.
+            if let Some(problema) = familia.problema() {
+                eprintln!("Atenção: {problema}.");
+            }
             let aceites = Arc::new(Aceites::carregar(dados.join("aceites.json")).com_familia(familia.clone()));
             let decide = aceites.clone();
             // O mesmo registo serve as receções e os envios, para o botão de
@@ -1133,7 +1126,7 @@ mod testes {
         assert_eq!(mostravel("foto\u{202e}gnp.exe"), "foto?gnp.exe");
         assert_eq!(mostravel("a\nb"), "a?b");
         let longo = mostravel(&"x".repeat(10_000));
-        assert_eq!(longo.chars().count(), MAIOR_NOME);
+        assert_eq!(longo.chars().count(), pombo_correio_rede::MAIOR_NOME);
         assert!(longo.ends_with('…'));
         // O que chega ao cartão de aceitação já vem limpo.
         let mut quem = Identity::generate("x").public();

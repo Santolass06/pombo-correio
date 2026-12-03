@@ -142,11 +142,13 @@ software may block the program, which is not signed yet.
 
 ## Roadmap
 
-In the order set out in [PLANO.md](PLANO.md): trust between devices (accepting
-each other locally, or a family managed by administrators who enrol and revoke
-devices), a self-hosted relay so it works away from home, sending by link
-or QR code to people without the app (iPhone included), remote help tools and,
-last, visual polish. None of this exists yet.
+In the order set out in [PLANO.md](PLANO.md): trust between devices, a
+self-hosted relay so it works away from home, sending by link or QR code to
+people without the app (iPhone included), remote help tools and, last, visual
+polish. Of trust, local acceptance already works (each side compares the other's
+safety number); the family managed by administrators who enrol and revoke
+devices has its signed list and checks in place, but no way yet to create a
+family or enrol a device. The rest does not exist yet.
 
 ## Code
 

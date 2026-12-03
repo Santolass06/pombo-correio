@@ -62,6 +62,11 @@ pub(crate) fn gravar_inteiro(caminho: &Path, bytes: &[u8]) -> std::io::Result<()
 /// uma versão antiga, legível por todos, fica só para o dono (como a
 /// identidade ao carregar).
 pub(crate) fn ler(caminho: &Path) -> Option<Vec<u8>> {
+    ler_com_limite(caminho, LIMITE)
+}
+
+/// Como [`ler`], com outro limite.
+pub(crate) fn ler_com_limite(caminho: &Path, limite: u64) -> Option<Vec<u8>> {
     if ligacao(caminho) {
         return None;
     }
@@ -72,8 +77,8 @@ pub(crate) fn ler(caminho: &Path) -> Option<Vec<u8>> {
         let _ = ficheiro.set_permissions(std::fs::Permissions::from_mode(0o600));
     }
     let mut bytes = Vec::new();
-    ficheiro.take(LIMITE + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 <= LIMITE).then_some(bytes)
+    ficheiro.take(limite + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= limite).then_some(bytes)
 }
 
 /// Um registo de impressão digital → nome, como o guardam `destinos.json` e
