@@ -260,8 +260,12 @@ impl Familia {
         if let Some(porque) = lista.porque_nao(&raiz.publica(), &acao, &cumpridos) {
             bail!("{porque}");
         }
-        gravar_administracao(caminho_admin, &lista.raiz(), &nova)?;
-        self.assinar(raiz, acao)
+        // A lista primeiro: se falhar, não fica uma chave que ninguém nomeou
+        // (nem por cima de uma antiga). Se depois falhar a chave, fica um
+        // administrador sem chave, que a raiz retira.
+        self.assinar(raiz, acao)?;
+        gravar_administracao(caminho_admin, &lista.raiz(), &nova)
+            .context("este aparelho foi nomeado, mas a chave não ficou gravada; retira-o com a raiz e nomeia de novo")
     }
 
     /// Retira o administrador `admin`: com a `raiz`, na hora; sem ela, um
@@ -426,6 +430,30 @@ mod tests {
         c.familia.retirar(&visado, Some(&c.raiz), &c.admin()).unwrap();
         assert_eq!(c.painel().administradores.len(), 1);
         assert_eq!(c.painel().registo[0].acao, "retirar");
+    }
+
+    #[test]
+    fn nomear_que_nao_grava_a_lista_nao_deixa_chave_orfa() {
+        let c = Casa::nova("orfa");
+        // Um ato estragado no ficheiro: a lista não se grava por cima.
+        let caminho = c.pasta.join("familia.json");
+        let mut g: serde_json::Value = serde_json::from_slice(&std::fs::read(&caminho).unwrap()).unwrap();
+        // A inscrição (estragar a nomeação deixava sem família, e o erro seria outro).
+        let i = g["lista"]["atos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|a| a["corpo"].as_str().unwrap().contains("\"inscrever\""))
+            .unwrap();
+        let assinatura = g["lista"]["atos"][i]["assinatura"].as_str().unwrap().to_string();
+        let trocada = format!("{}{}", if assinatura.starts_with('0') { '1' } else { '0' }, &assinatura[1..]);
+        g["lista"]["atos"][i]["assinatura"] = trocada.into();
+        std::fs::write(&caminho, serde_json::to_vec(&g).unwrap()).unwrap();
+        let familia = Familia::carregar(caminho);
+        assert!(familia.problema().is_some_and(|p| p.contains("não valem")));
+        let outra = c.pasta.join("outro-administracao");
+        assert!(familia.nomear_este(&c.raiz, "Outro", &outra).is_err());
+        assert!(!outra.exists(), "ficou uma chave que a lista não tem");
     }
 
     #[test]

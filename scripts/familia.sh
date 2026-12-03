@@ -162,6 +162,25 @@ grep -q 'a raiz retirou' <<<"$REG" && grep -q 'cancelou o pedido contra' <<<"$RE
   && certo "o registo tem a retirada e o cancelamento" || errado "registo: $REG"
 grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}  ' <<<"$REG" && certo "cada linha tem a data" || errado "registo sem datas"
 
+echo "== FIFO no familia.json e reparar"
+mkdir -p "$D/f" && mkfifo "$D/f/familia.json"
+timeout 5 "$BINARIO" --dados "$D/f" familia estado >/dev/null 2>&1; rc=$?
+[ $rc != 124 ] && certo "um FIFO no familia.json não prende" || errado "preso no FIFO"
+copia a r
+python3 -I - "$D/r/familia.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+g = json.load(open(p))
+a = next(a for a in g["lista"]["atos"] if '"validade"' in a["corpo"])
+a["assinatura"] = ("1" if a["assinatura"][0] == "0" else "0") + a["assinatura"][1:]
+json.dump(g, open(p, "w"))
+PY
+pombo r familia estado 2>&1 | grep -q 'pombo familia reparar' && certo "o aviso diz como reparar" || errado "o aviso não diz como sair"
+pombo r familia reparar | grep -q 'Reparado' && ls "$D/r"/familia.json.estragado-* >/dev/null 2>&1 \
+  && certo "reparar guarda a cópia e grava o que vale" || errado "reparar falhou"
+! pombo r familia estado 2>&1 | grep -q 'não valem' && certo "depois de reparar já não há aviso" || errado "o aviso continua"
+pombo r familia reparar 2>&1 | grep -q 'nada a reparar' && certo "reparar outra vez não faz nada" || errado "reparou duas vezes"
+
 echo
 [ $falhas = 0 ] && echo "TUDO CERTO" || echo "$falhas verificações falharam"
 [ $falhas = 0 ]

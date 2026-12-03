@@ -96,6 +96,10 @@ destination has not accepted this device yet.
 ./target/release/pombo familia retirar NAME                 # request removing an administrator (48 h wait)
 ./target/release/pombo familia retirar NAME --raiz          # remove an administrator now, with the root
 ./target/release/pombo familia cancelar                     # cancel requests to remove this device
+./target/release/pombo familia revogar NAME                 # revoke a member, for good
+./target/release/pombo familia validade 365                 # how long the list stays valid: 30, 90, 365 or nunca
+./target/release/pombo familia registo                      # the family's log of actions
+./target/release/pombo familia reparar                      # keep a copy of a damaged familia.json and rewrite the valid part
 ```
 
 `criar` shows the family's root key as 14 groups of 5 characters, to write down
@@ -116,7 +120,8 @@ request: it takes effect on each device 48 hours after that device first saw
 it, unless the administrator concerned cancels it, which they can do at any
 time (even later, and then they are back). The root removes an administrator
 at once and for good, which is the way to deal with a lost or stolen device.
-The last administrator can never be removed. Lists do not travel between
+The last administrator can never be removed. Revocations made by an
+administrator always stand, even after that administrator is removed. Lists do not travel between
 devices yet, so for now these only change this device's copy; enrolling
 devices is not there yet either.
 

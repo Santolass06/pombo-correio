@@ -288,6 +288,10 @@ struct Vista {
     administradores: Vec<(Chave, String)>,
     /// Os retirados, com os atos deles que continuam a contar.
     retirados: BTreeMap<Chave, BTreeSet<IdDeAto>>,
+    /// Quem esteve em funções em algum momento: as revogações destes contam
+    /// sempre, saiam como sairem (revogar é para sempre, e um `mantem` vazio
+    /// não a desfaz).
+    revogam: BTreeSet<Chave>,
 }
 
 fn erro(motivo: impl Into<String>) -> Error {
@@ -387,8 +391,10 @@ impl Lista {
             .map(|(_, e)| e.ordem)
             .max()
             .unwrap_or(0)
-            .checked_add(1)
-            .ok_or_else(|| erro("a ordem dos atos chegou ao fim"))?;
+            // Um ato com a ordem no fim (que um administrador pode assinar à
+            // mão) não congela a lista: os seguintes ficam também no fim, e o
+            // desempate é pela identidade do ato, como entre quaisquer iguais.
+            .saturating_add(1);
         let corpo = serde_json::to_string(&Corpo { familia: self.raiz, ordem, quando, acao })
             .map_err(|e| erro(e.to_string()))?;
         let mut mensagem = DOMINIO.to_vec();
@@ -453,6 +459,11 @@ impl Lista {
         let mut ativos: Vec<(Chave, String)> = Vec::new();
         let mut retirados: BTreeMap<Chave, BTreeSet<IdDeAto>> = BTreeMap::new();
         let mut para_sempre: BTreeSet<Chave> = BTreeSet::new();
+        let mut revogam: BTreeSet<Chave> = BTreeSet::new();
+        // Em funções são os três primeiros **naquele instante**: um quarto
+        // nomeado espera na reserva e não pede nem sofre retiradas.
+        let em_funcoes =
+            |ativos: &[(Chave, String)], k: &Chave| ativos.iter().take(MAXIMO_DE_ADMINISTRADORES).any(|(a, _)| a == k);
         for (id, e) in self.por_ordem() {
             let ativo = |ativos: &[(Chave, String)], k: &Chave| ativos.iter().any(|(a, _)| a == k);
             match &e.acao {
@@ -472,8 +483,8 @@ impl Lista {
                 Acao::PedirRetirada { admin, mantem, .. }
                     if cumpridos.contains(id)
                         && !cancelados.contains(id)
-                        && ativo(&ativos, &e.autor)
-                        && ativo(&ativos, admin)
+                        && em_funcoes(&ativos, &e.autor)
+                        && em_funcoes(&ativos, admin)
                         && ativos.len() > 1 =>
                 {
                     ativos.retain(|(a, _)| a != admin);
@@ -481,19 +492,22 @@ impl Lista {
                 }
                 _ => {}
             }
+            revogam.extend(ativos.iter().take(MAXIMO_DE_ADMINISTRADORES).map(|(a, _)| *a));
         }
         ativos.truncate(MAXIMO_DE_ADMINISTRADORES);
         // Um retirado que voltou (pedido cancelado depois) volta a contar todo.
         retirados.retain(|k, _| !ativos.iter().any(|(a, _)| a == k));
-        Vista { administradores: ativos, retirados }
+        Vista { administradores: ativos, retirados, revogam }
     }
 
     /// Os atos que contam para o estado: da raiz, de administradores em
-    /// funções e, dos retirados, só os de `mantem`.
+    /// funções, as revogações de quem alguma vez esteve em funções e, dos
+    /// outros atos dos retirados, só os de `mantem`.
     fn contam<'a>(&'a self, vista: &'a Vista) -> impl Iterator<Item = (&'a IdDeAto, &'a Entrada)> + 'a {
         self.por_ordem().into_iter().filter(move |(id, e)| {
             e.autor == self.raiz
                 || vista.administradores.iter().any(|(a, _)| *a == e.autor)
+                || (matches!(e.acao, Acao::Revogar { .. }) && vista.revogam.contains(&e.autor))
                 || vista.retirados.get(&e.autor).is_some_and(|m| m.contains(*id))
         })
     }
@@ -795,12 +809,94 @@ mod tests {
     }
 
     #[test]
-    fn a_ordem_no_fim_nao_da_a_volta() {
+    fn a_ordem_no_fim_nao_da_a_volta_nem_congela_a_lista() {
         let f = familia();
         let mut t = f.lista.exportar();
         t.atos.push(ato_a_mao(&f.ana, f.raiz.publica(), u64::MAX, inscrever(1)));
         let mut l = Lista::importar(t, Rigor::Tudo).unwrap();
-        assert!(l.assinar(&f.ana, inscrever(2), 1).is_err());
+        // Continua a poder-se assinar, também a raiz, e o ato novo fica no fim.
+        let ato = l.assinar(&f.rui, inscrever(2), 1).unwrap();
+        assert_eq!(abrir(&f.raiz.publica(), &ato).unwrap().ordem, u64::MAX);
+        l.assinar(&f.raiz, Acao::Retirar { admin: f.ana.publica(), nome: "A".into(), mantem: vec![] }, 2).unwrap();
+        assert!(matches!(l.pertenca(&[2; 32], &NADA), Pertenca::Membro { .. }));
+        assert_eq!(admins(&l, &NADA), [f.rui.publica()]);
+    }
+
+    /// Quatro nomeados, o quarto na reserva: `d`.
+    fn com_reserva() -> (Familia, ChaveDeFamilia) {
+        let mut f = familia();
+        let carlos = ChaveDeFamilia::gerar();
+        let d = ChaveDeFamilia::gerar();
+        f.lista.assinar(&f.raiz, Acao::Nomear { admin: carlos.publica(), nome: "C".into() }, 3).unwrap();
+        f.lista.assinar(&f.raiz, Acao::Nomear { admin: d.publica(), nome: "D".into() }, 4).unwrap();
+        (f, d)
+    }
+
+    fn pedir_contra(k: Chave) -> Acao {
+        Acao::PedirRetirada { admin: k, nome: "x".into(), mantem: vec![] }
+    }
+
+    #[test]
+    fn o_quarto_nomeado_nao_retira_ninguem() {
+        let (mut f, d) = com_reserva();
+        let antes = admins(&f.lista, &NADA);
+        assert_eq!(antes.len(), 3);
+        assert!(!antes.contains(&d.publica()));
+        // Assinado pela biblioteca (só `pode`), como um cliente feito à mão.
+        let pedido = f.lista.assinar(&d, pedir_contra(f.ana.publica()), 5).unwrap().id();
+        let cumprido: Cumpridos = [pedido].into();
+        assert_eq!(admins(&f.lista, &cumprido), antes, "o quarto retirou alguém e entrou");
+    }
+
+    #[test]
+    fn um_pedido_contra_o_quarto_nao_o_tira_da_reserva() {
+        let (mut f, d) = com_reserva();
+        let contra_d = f.lista.assinar(&f.ana, pedir_contra(d.publica()), 5).unwrap().id();
+        // A sai pela raiz: o quarto entra, porque o pedido contra ele não valeu.
+        f.lista.assinar(&f.raiz, Acao::Retirar { admin: f.ana.publica(), nome: "A".into(), mantem: vec![] }, 6).unwrap();
+        assert!(admins(&f.lista, &[contra_d].into()).contains(&d.publica()));
+    }
+
+    #[test]
+    fn quem_volta_por_cancelamento_desloca_o_substituto_para_a_reserva() {
+        // A sai por um pedido de R; a raiz nomeia C e D; D pede a retirada de
+        // R. A cancela o pedido contra si e volta: A, R e C ficam em funções,
+        // D é o quarto, e o pedido que D fez não vale.
+        let mut f = familia();
+        let (carlos, d) = (ChaveDeFamilia::gerar(), ChaveDeFamilia::gerar());
+        let contra_a = f.lista.assinar(&f.rui, pedir_contra(f.ana.publica()), 3).unwrap().id();
+        f.lista.assinar(&f.raiz, Acao::Nomear { admin: carlos.publica(), nome: "C".into() }, 4).unwrap();
+        f.lista.assinar(&f.raiz, Acao::Nomear { admin: d.publica(), nome: "D".into() }, 5).unwrap();
+        let de_d = f.lista.assinar(&d, pedir_contra(f.rui.publica()), 6).unwrap().id();
+        let cumpridos: Cumpridos = [contra_a, de_d].into();
+        let com_a_fora = admins(&f.lista, &cumpridos);
+        assert!(!com_a_fora.contains(&f.ana.publica()));
+        f.lista.assinar(&f.ana, Acao::CancelarRetirada { pedido: contra_a }, 7).unwrap();
+        let depois = admins(&f.lista, &cumpridos);
+        assert_eq!(depois.len(), 3);
+        for quem in [f.ana.publica(), f.rui.publica(), carlos.publica()] {
+            assert!(depois.contains(&quem));
+        }
+    }
+
+    #[test]
+    fn um_mantem_vazio_nao_desfaz_uma_revogacao() {
+        let mut f = familia();
+        f.lista.assinar(&f.ana, inscrever(7), 3).unwrap();
+        f.lista.assinar(&f.ana, revogar(7), 4).unwrap();
+        // R inscreve-o de novo (pela biblioteca) e pede a retirada de A sem nada a manter.
+        f.lista.assinar(&f.rui, inscrever(7), 5).unwrap();
+        let pedido = f.lista.assinar(&f.rui, pedir_contra(f.ana.publica()), 6).unwrap().id();
+        let cumprido: Cumpridos = [pedido].into();
+        assert_eq!(admins(&f.lista, &cumprido), [f.rui.publica()]);
+        assert_eq!(f.lista.pertenca(&[7; 32], &cumprido), Pertenca::Revogado);
+        // O mesmo com a raiz.
+        f.lista.assinar(&f.raiz, Acao::Retirar { admin: f.ana.publica(), nome: "A".into(), mantem: vec![] }, 7).unwrap();
+        assert_eq!(f.lista.pertenca(&[7; 32], &NADA), Pertenca::Revogado);
+        // Uma inscrição de A sem `mantem` deixa de contar; a revogação, não.
+        let mut t = f.lista.exportar();
+        t.atos.push(ato_a_mao(&f.ana, f.raiz.publica(), 2, inscrever(8)));
+        assert_eq!(Lista::importar(t, Rigor::Tudo).unwrap().pertenca(&[8; 32], &NADA), Pertenca::Fora);
     }
 
     /// Uma assinatura que só a verificação branda aceita: a chave do autor é o
@@ -839,14 +935,20 @@ mod tests {
         let mantem = l.atos_de(&f.rui.publica());
         l.assinar(&f.raiz, Acao::Retirar { admin: f.rui.publica(), nome: "R".into(), mantem }, 2).unwrap();
         assert_eq!(admins(&l, &NADA), [f.ana.publica()]);
-        // O que ele inscreveu antes fica; o que assinar depois, mesmo com ordem
-        // antiga, entra na lista mas não conta.
+        // O que ele inscreveu antes fica; o que inscrever depois, mesmo com
+        // ordem antiga, entra na lista mas não conta.
         let mut t = l.exportar();
         t.atos.push(ato_a_mao(&f.rui, f.raiz.publica(), 1, inscrever(2)));
-        t.atos.push(ato_a_mao(&f.rui, f.raiz.publica(), 1, revogar(1)));
         let l = Lista::importar(t, Rigor::Tudo).unwrap();
         assert!(matches!(l.pertenca(&[1; 32], &NADA), Pertenca::Membro { .. }));
         assert_eq!(l.pertenca(&[2; 32], &NADA), Pertenca::Fora);
+        // Uma revogação dele conta sempre, mesmo assinada depois: a ordem é de
+        // quem assina e não separa o antes do depois. Revogar a mais custa um
+        // aparelho que volta a entrar com outra identidade; desfazer uma
+        // revogação deixava entrar um aparelho roubado (decidido a 2026-12-03).
+        let mut t = l.exportar();
+        t.atos.push(ato_a_mao(&f.rui, f.raiz.publica(), 1, revogar(1)));
+        assert_eq!(Lista::importar(t, Rigor::Tudo).unwrap().pertenca(&[1; 32], &NADA), Pertenca::Revogado);
         // A mesma chave não volta.
         let mut volta = l.clone();
         volta.assinar(&f.raiz, Acao::Nomear { admin: f.rui.publica(), nome: "R".into() }, 3).unwrap();

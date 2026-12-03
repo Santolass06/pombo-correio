@@ -1779,7 +1779,17 @@ desconhecidas e passa-as adiante):
 `mantem` é a lista dos atos do visado que continuam a valer: os que quem
 retira tinha quando assinou. Os outros, incluindo os que ele assine depois com
 uma ordem antiga, ficam na lista (a junção é união) mas não contam: um ladrão
-com a chave de um administrador retirado não inscreve nem revoga nada.
+com a chave de um administrador retirado não inscreve nada.
+
+**Exceção, as revogações (decidido a 2026-12-03, achado D3 da revisão):** as
+revogações de quem alguma vez esteve em funções contam sempre, com ou sem
+`mantem`. Sem isto, um administrador desonesto pedia a retirada de outro com
+`mantem` vazio e desfazia-lhe as revogações: um aparelho roubado voltava a
+ser membro se o visado não estivesse lá para cancelar. O preço: uma chave de
+administrador roubada revoga mesmo depois de retirada (a ordem é de quem
+assina, e não separa o antes do depois); quem foi revogado assim volta com
+outra identidade. Revogar a mais custa disponibilidade; desfazer uma revogação
+custava segurança.
 
 *Quem é administrador* (deriva da lista e dos pedidos cumpridos neste
 aparelho): os nomeados pela raiz, menos os retirados pela raiz; depois, os
@@ -1847,6 +1857,27 @@ pedido que chega tarde, começa quando chega; as ações novas juntam-se nas
 duas ordens. `scripts/familia.sh` faz o percurso com dois aparelhos na mesma
 máquina, passando a lista por cópia. Verificado em loopback e só nesta
 máquina; a lista não viaja ainda entre aparelhos.
+
+**Revisão de `administradores` (2026-12-03), corrigida no ramo `painel`.** Sem
+quebra criptográfica. Corrigido:
+- *D1 (alta):* o pedido de retirada decide-se com os três em funções
+  **naquele instante**. Um quarto nomeado, ou alguém que voltou a ser quarto
+  depois de outro cancelar, não pede nem sofre retiradas. Antes, a vista
+  cortava para três só no fim, e o quarto retirava alguém e entrava; o
+  terminal recusava, mas a lista assinada aceitava. Testes: quarto autor,
+  pedido contra o quarto, despromoção depois de um cancelamento; a mutação
+  que tira a verificação do autor passa a ser apanhada.
+- *D2:* a espera de um pedido que chega no ficheiro grava-se ao abrir; já não
+  recomeça a cada arranque.
+- *D3:* as revogações sobrevivem sempre à retirada (ver acima).
+- *D4:* a ordem satura em vez de dar erro: um ato com a ordem no fim já não
+  congela a lista (nem a raiz conseguia assinar).
+- *D5:* `nomear` assina a lista antes de gravar a chave: uma falha a meio já
+  não deixa uma chave órfã, nem por cima de uma antiga.
+- *D6:* `disco::ler_com_limite` só abre ficheiros normais: um FIFO no
+  `familia.json` ou no `administracao` já não prende.
+- *D7:* `pombo familia reparar` guarda o `familia.json` tal como está ao lado
+  e grava só os atos que valem. O aviso diz como sair.
 
 #### Painel da família na app (desenho, 2026-12-03, ramo `painel`)
 

@@ -102,6 +102,16 @@ impl Estado {
     }
 }
 
+/// Grava o estado em `caminho`, de uma vez.
+fn escrever(caminho: &Path, estado: &Estado) -> Result<()> {
+    let bytes = serde_json::to_vec_pretty(&estado.guardado())?;
+    // Gravar o que depois não se lê perdia a lista no arranque seguinte.
+    if bytes.len() as u64 > LIMITE_DA_LISTA {
+        bail!("a lista da família ficaria grande demais para ler");
+    }
+    crate::disco::gravar_inteiro(caminho, &bytes).with_context(|| format!("não consegui gravar {}", caminho.display()))
+}
+
 fn relogio() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -153,7 +163,8 @@ impl Familia {
                     // cima apagava-a.
                     if descartados > 0 {
                         problema = Some(format!(
-                            "{} tem {descartados} atos que não valem: segue-se o resto, sem escrever por cima",
+                            "{} tem {descartados} atos que não valem: segue-se o resto, sem escrever por cima \
+                             (para voltar a gravar: pombo familia reparar)",
                             caminho.display()
                         ));
                     }
@@ -169,8 +180,34 @@ impl Familia {
         let mut estado =
             Estado { lista, renovada: g.renovada, maior_visto: g.maior_visto, visto_gravado: g.maior_visto, pedidos_vistos };
         // Sem mexer no maior instante visto: carregar não é olhar para a lista.
+        let antes = estado.pedidos_vistos.len();
         estado.ver_pedidos(estado.maior_visto.max(relogio()));
+        // A espera de um pedido conta da primeira vez que se viu, não de cada
+        // arranque: grava-se já. Se falhar, conta-se de novo na próxima vez,
+        // que é o lado seguro.
+        if estado.pedidos_vistos.len() > antes && problema.is_none() {
+            let _ = escrever(&caminho, &estado);
+        }
         Self { caminho: Some(caminho), estado: Mutex::new(estado), problema }
+    }
+
+    /// Repara um `familia.json` com atos que não valem: guarda-o tal como
+    /// está ao lado (`familia.json.estragado-<instante>`) e grava só o que
+    /// vale. Devolve o caminho da cópia. Os atos estragados já não contavam;
+    /// os outros aparelhos voltam a mandar os verdadeiros na troca de listas.
+    pub fn reparar(caminho: &Path) -> Result<PathBuf> {
+        let familia = Self::carregar(caminho.to_path_buf());
+        let estado = familia.estado.lock().unwrap();
+        // Com atos descartados, e só aí, há lista **e** problema; um ficheiro
+        // que não se lê, ou que não se segue, não tem nada que se salve.
+        if familia.problema.is_none() || estado.lista.is_none() {
+            bail!("{}", familia.problema.as_deref().unwrap_or("não há nada a reparar"));
+        }
+        let original = crate::disco::ler_com_limite(caminho, LIMITE_DA_LISTA).context("o ficheiro mudou entretanto")?;
+        let copia = caminho.with_file_name(format!("familia.json.estragado-{}", relogio()));
+        crate::disco::gravar_novo(&copia, &original).with_context(|| format!("não consegui gravar {}", copia.display()))?;
+        escrever(caminho, &estado)?;
+        Ok(copia)
     }
 
     /// Sem família e sem disco: o que usam os testes e quem ainda não entrou.
@@ -192,13 +229,7 @@ impl Familia {
             bail!("{problema}; não se escreve por cima");
         }
         if let Some(caminho) = &self.caminho {
-            let bytes = serde_json::to_vec_pretty(&novo.guardado())?;
-            // Gravar o que depois não se lê perdia a lista no arranque seguinte.
-            if bytes.len() as u64 > LIMITE_DA_LISTA {
-                bail!("a lista da família ficaria grande demais para ler");
-            }
-            crate::disco::gravar_inteiro(caminho, &bytes)
-                .with_context(|| format!("não consegui gravar {}", caminho.display()))?;
+            escrever(caminho, &novo)?;
         }
         *estado = Estado { visto_gravado: novo.maior_visto, ..novo };
         Ok(())
@@ -529,6 +560,44 @@ mod tests {
         let _ = reaberta.pertenca_em(&m.tablet, T0 + 10 * DIA);
         assert!(reaberta.renovar_em(&m.tablet, T0 + 10 * DIA).is_err());
         assert_eq!(std::fs::read(&caminho).unwrap(), antes);
+
+        // Reparar: o ficheiro fica copiado tal como estava, e o novo só tem o
+        // que vale, e volta a gravar-se.
+        let copia = Familia::reparar(&caminho).unwrap();
+        assert_eq!(std::fs::read(&copia).unwrap(), antes);
+        let reparada = Familia::carregar(caminho.clone());
+        assert!(reparada.problema().is_none());
+        reparada.renovar_em(&m.tablet, T0 + 11 * DIA).unwrap();
+        assert!(Familia::reparar(&caminho).is_err(), "não há nada a reparar");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_espera_de_um_pedido_que_chega_no_ficheiro_grava_se_ao_abrir() {
+        let d = pasta("pedido-no-ficheiro");
+        let m = montagem();
+        let outro = ChaveDeFamilia::gerar();
+        let caminho = d.join("familia.json");
+        let f = Familia::carregar(caminho.clone());
+        f.seguir_em(m.lista, T0).unwrap();
+        f.assinar_em(&m.raiz, Acao::Nomear { admin: outro.publica(), nome: "O".into() }, T0).unwrap();
+        f.assinar_em(&outro, Acao::PedirRetirada { admin: m.admin.publica(), nome: "A".into(), mantem: vec![] }, T0)
+            .unwrap();
+        // Como um ficheiro copiado de outro aparelho, ou de uma versão anterior:
+        // o pedido está lá, a hora a que se viu não.
+        let mut g: serde_json::Value = serde_json::from_slice(&std::fs::read(&caminho).unwrap()).unwrap();
+        g.as_object_mut().unwrap().remove("pedidos_vistos");
+        std::fs::write(&caminho, serde_json::to_vec(&g).unwrap()).unwrap();
+
+        let visto = |caminho: &Path| -> Option<u64> {
+            let g: serde_json::Value = serde_json::from_slice(&std::fs::read(caminho).unwrap()).unwrap();
+            g["pedidos_vistos"].as_object()?.values().next()?.as_u64()
+        };
+        drop(Familia::carregar(caminho.clone()));
+        let primeira = visto(&caminho).expect("abrir não gravou quando se viu o pedido");
+        // Abrir outra vez não recomeça a contagem.
+        drop(Familia::carregar(caminho.clone()));
+        assert_eq!(visto(&caminho), Some(primeira));
         let _ = std::fs::remove_dir_all(&d);
     }
 

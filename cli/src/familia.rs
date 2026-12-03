@@ -83,6 +83,9 @@ pub enum AcaoFamilia {
     Estado,
     /// Mostra o registo de ações da família, do mais recente.
     Registo,
+    /// Repara um familia.json com atos que não valem: guarda-o ao lado, tal
+    /// como está, e grava só o que vale.
+    Reparar,
 }
 
 pub fn correr(acao: AcaoFamilia, eu: &Identity, dados: &Path, familia: &Familia) -> Result<()> {
@@ -100,6 +103,12 @@ pub fn correr(acao: AcaoFamilia, eu: &Identity, dados: &Path, familia: &Familia)
         AcaoFamilia::Validade { dias } => validade(dados, familia, &dias),
         AcaoFamilia::Estado => estado(eu, dados, familia),
         AcaoFamilia::Registo => registo(eu, dados, familia),
+        AcaoFamilia::Reparar => {
+            let copia = Familia::reparar(&dados.join("familia.json"))?;
+            println!("Reparado. O ficheiro como estava ficou em {}.", copia.display());
+            println!("Os atos estragados não contavam; os outros aparelhos voltam a trazê-los na troca de listas.");
+            Ok(())
+        }
     }
 }
 

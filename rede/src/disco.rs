@@ -124,7 +124,9 @@ pub(crate) fn ler(caminho: &Path) -> Option<Vec<u8>> {
 
 /// Como [`ler`], com outro limite.
 pub(crate) fn ler_com_limite(caminho: &Path, limite: u64) -> Option<Vec<u8>> {
-    if ligacao(caminho) {
+    // Só um ficheiro normal: nem ligação simbólica, nem um FIFO, que prendia
+    // quem o abrisse à espera de alguém a escrever.
+    if !std::fs::symlink_metadata(caminho).is_ok_and(|m| m.is_file()) {
         return None;
     }
     let ficheiro = std::fs::File::open(caminho).ok()?;
@@ -245,6 +247,16 @@ mod tests {
         let d = pasta("grande");
         let f = d.join("r.json");
         std::fs::write(&f, vec![b' '; LIMITE as usize + 1]).unwrap();
+        assert!(ler(&f).is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn um_fifo_le_se_como_nada_sem_prender() {
+        let d = pasta("fifo");
+        let f = d.join("familia.json");
+        assert!(std::process::Command::new("mkfifo").arg(&f).status().unwrap().success());
         assert!(ler(&f).is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
