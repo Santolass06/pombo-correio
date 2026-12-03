@@ -10,5 +10,6 @@ pub mod crypto;
 pub mod error;
 pub mod familia;
 pub mod identity;
+pub mod raiz;
 
 pub use error::{Error, Result};

@@ -48,6 +48,9 @@ if [ "${1:-}" != --rapido ]; then
   cargo build --release -p pombo-correio
   scripts/processos.sh
 
+  passo "família: criar, papel, ficheiro cifrado"
+  scripts/familia.sh
+
   passo "rede simulada: atraso, perdas e cortes"
   if unshare -rn true 2>/dev/null; then
     scripts/rede-simulada.sh

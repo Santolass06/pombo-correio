@@ -84,6 +84,30 @@ remembered. In the app both sides get a card with the number instead.
 cancelled, 3 if the destination still has to be confirmed and 4 if the
 destination has not accepted this device yet.
 
+### Family
+
+```sh
+./target/release/pombo familia criar                        # create a family, this device as administrator
+./target/release/pombo familia criar --ficheiro root.pombo  # also save the root key, password-encrypted
+./target/release/pombo familia raiz                         # check a root key typed from paper
+./target/release/pombo familia raiz --ficheiro root.pombo --exportar new.pombo
+./target/release/pombo familia estado                       # the family this device follows
+```
+
+`criar` shows the family's root key as 14 groups of 5 characters, to write down
+on paper, then asks for two of them back before saving anything. The root key
+is never stored on the device: whoever holds the paper (or the file and its
+password) controls the family, so keep it away from the devices. Giving up at
+the confirmation leaves no family behind.
+
+The paper code and passwords are read from standard input, never from
+arguments (they would stay in the shell history). On Unix the password is not
+echoed; where echo cannot be turned off the program says so first. The
+suggested password is six words from the EFF list; one of your own needs at
+least 16 characters and is refused if it is easy to guess. Encrypted files are
+never written over an existing file. Appointing and removing administrators
+and enrolling devices are not there yet.
+
 Both sides need the same wire format version; otherwise the refusal tells you to
 update the older app.
 
@@ -124,6 +148,7 @@ scripts/testar.sh --fuzz 120 # needs cargo-fuzz and Rust nightly
 | properties that hold for any input | `core/tests/propriedades.rs` |
 | interface logic | `cd ui && npm test` |
 | real processes, `kill -9`, resuming | `scripts/processos.sh` (or `--remoto HOST IP`) |
+| `pombo familia`: paper code, confirmation, encrypted file | `scripts/familia.sh` |
 | delay, loss and silent cuts (Linux only, simulated) | `scripts/rede-simulada.sh` |
 | fuzzing of what arrives from the network | `rede/fuzz/` |
 | Linux x64 and ARM64, Windows, macOS, Android build | `.github/workflows/testes.yml`, run on demand: `gh workflow run testes` |
@@ -211,8 +236,9 @@ On the command line, `--dados FOLDER` picks another one.
 
 Inside: `identidade` (private keys, `0600` on Unix), `aceites.json` (devices
 accepted to send here), `destinos.json` (destinations whose safety number was
-confirmed), `familia.json` (the family list, once the device belongs to one;
-there is no way to create a family yet) and `recebidos/` (received files). If
+confirmed), `familia.json` (the family list, once the device belongs to one),
+`administracao` (this device's administrator key, if it created the family;
+`0600`) and `recebidos/` (received files). If
 `familia.json` exists but cannot be read, the program says so at startup and
 does not write over it. A `conhecidos.json` left by an older version is no
 longer used.

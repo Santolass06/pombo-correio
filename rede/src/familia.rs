@@ -11,14 +11,15 @@
 //! ato se apaga: as revogações vistas ficam para sempre.
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, bail};
 use pombo_correio_core::{
-    familia::{Lista, Pertenca, Rigor, Transporte},
+    familia::{Acao, Chave, ChaveDeFamilia, Lista, Pertenca, Rigor, Transporte},
+    raiz,
     identity::PublicIdentity,
 };
 use serde::{Deserialize, Serialize};
@@ -226,6 +227,98 @@ impl Familia {
     }
 }
 
+/// Uma família acabada de fundar, ainda só em memória: a raiz, a chave de
+/// administração deste aparelho e a lista em que a raiz a nomeia e ela inscreve
+/// este aparelho. Nada se grava até [`Familia::criar`]; se se desistir antes, a
+/// raiz perde-se e não fica família nenhuma.
+pub struct Fundacao {
+    raiz: ChaveDeFamilia,
+    admin: ChaveDeFamilia,
+    lista: Lista,
+}
+
+impl Fundacao {
+    /// Funda uma família com `eu` como primeiro aparelho e administrador.
+    pub fn nova(eu: &PublicIdentity) -> Result<Self> {
+        let raiz = ChaveDeFamilia::gerar();
+        let admin = ChaveDeFamilia::gerar();
+        let nome = crate::mostravel(&eu.label);
+        let mut lista = Lista::nova(raiz.publica());
+        let agora = relogio();
+        lista.assinar(&raiz, Acao::Nomear { admin: admin.publica(), nome: nome.clone() }, agora)?;
+        lista.assinar(&admin, Acao::Inscrever { impressao: eu.fingerprint(), nome }, agora)?;
+        Ok(Self { raiz, admin, lista })
+    }
+
+    /// A raiz, para a passar a papel ou a ficheiro antes de [`Familia::criar`].
+    pub fn raiz(&self) -> &ChaveDeFamilia {
+        &self.raiz
+    }
+}
+
+const FORMATO_ADMIN: &str = "pombo-administracao-v1";
+
+/// A chave de administração em disco, com a raiz da família a que pertence.
+#[derive(Serialize, Deserialize)]
+struct Administracao {
+    formato: String,
+    raiz: String,
+    chave: String,
+}
+
+/// Lê a chave de administração de `caminho`, se for desta `raiz`.
+pub fn carregar_administracao(caminho: &Path, raiz: &Chave) -> Option<ChaveDeFamilia> {
+    let a: Administracao = serde_json::from_slice(&crate::disco::ler(caminho)?).ok()?;
+    if a.formato != FORMATO_ADMIN || a.raiz != hex::encode(raiz) {
+        return None;
+    }
+    let bytes: [u8; 32] = hex::decode(&a.chave).ok()?.try_into().ok()?;
+    Some(ChaveDeFamilia::de_bytes(bytes))
+}
+
+/// Grava a raiz cifrada com `palavra_passe` num ficheiro novo: nunca por cima de
+/// outro, que podia ser a única cópia de uma chave.
+pub fn gravar_raiz_cifrada(caminho: &Path, chave: &ChaveDeFamilia, palavra_passe: &str) -> Result<()> {
+    crate::disco::gravar_novo(caminho, &raiz::cifrar(chave, palavra_passe)).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            anyhow::anyhow!("{} já existe; escolhe outro nome", caminho.display())
+        } else {
+            anyhow::Error::new(e).context(format!("não consegui gravar {}", caminho.display()))
+        }
+    })
+}
+
+impl Familia {
+    /// Grava a família fundada: primeiro a chave de administração em
+    /// `caminho_admin`, depois a lista. Só sem família ainda. A raiz não se grava
+    /// e apaga-se da memória ao sair daqui. Se o programa morrer entre as duas
+    /// gravações, fica uma chave de administração sem família, inofensiva, que
+    /// a próxima criação substitui.
+    pub fn criar(&self, fundacao: Fundacao, caminho_admin: &Path) -> Result<()> {
+        if let Some(problema) = &self.problema {
+            bail!("{problema}; não se escreve por cima");
+        }
+        if self.estado.lock().unwrap().lista.is_some() {
+            bail!("este aparelho já está numa família");
+        }
+        let Fundacao { raiz, admin, lista } = fundacao;
+        drop(raiz);
+        let guardada = Administracao {
+            formato: FORMATO_ADMIN.into(),
+            raiz: hex::encode(lista.raiz()),
+            chave: hex::encode(admin.bytes()),
+        };
+        crate::disco::gravar_inteiro(caminho_admin, &serde_json::to_vec_pretty(&guardada)?)
+            .with_context(|| format!("não consegui gravar {}", caminho_admin.display()))?;
+        self.seguir(lista)
+    }
+
+    /// Se `chave` é a raiz da família que este aparelho segue.
+    pub fn e_a_raiz(&self, chave: &Chave) -> bool {
+        self.estado.lock().unwrap().lista.as_ref().is_some_and(|l| &l.raiz() == chave)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,6 +347,38 @@ mod tests {
     }
 
     const T0: u64 = 1_800_000_000;
+
+    #[test]
+    fn criar_grava_a_administracao_e_a_lista_e_so_uma_vez() {
+        let d = std::env::temp_dir().join(format!("pombo-criar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let eu = Identity::generate("Portátil").public();
+        let f = Familia::carregar(d.join("familia.json"));
+        let fundacao = Fundacao::nova(&eu).unwrap();
+        let raiz = fundacao.raiz().publica();
+        let segredo = hex::encode(fundacao.raiz().bytes());
+        f.criar(fundacao, &d.join("administracao")).unwrap();
+
+        // A lista sobrevive a reabrir; este aparelho é membro; a raiz confere.
+        let reaberta = Familia::carregar(d.join("familia.json"));
+        assert!(matches!(reaberta.pertenca(&eu), Pertenca::Membro { .. }));
+        assert!(reaberta.e_a_raiz(&raiz));
+        assert!(!reaberta.e_a_raiz(&ChaveDeFamilia::gerar().publica()));
+        // A chave de administração é a nomeada pela raiz, e só abre para ela.
+        let admin = carregar_administracao(&d.join("administracao"), &raiz).unwrap();
+        assert!(reaberta.lista().unwrap().administradores().contains_key(&admin.publica()));
+        assert!(carregar_administracao(&d.join("administracao"), &[0; 32]).is_none());
+        // A raiz não ficou em claro em lado nenhum.
+        for ficheiro in std::fs::read_dir(&d).unwrap() {
+            let bytes = std::fs::read(ficheiro.unwrap().path()).unwrap();
+            assert!(!String::from_utf8_lossy(&bytes).contains(&segredo));
+        }
+        // Criar outra vez, já com família, não mexe na administração.
+        let antes = std::fs::read(d.join("administracao")).unwrap();
+        assert!(reaberta.criar(Fundacao::nova(&eu).unwrap(), &d.join("administracao")).is_err());
+        assert_eq!(std::fs::read(d.join("administracao")).unwrap(), antes);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn expira_por_duracao_e_o_relogio_para_tras_nao_estica() {

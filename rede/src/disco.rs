@@ -57,6 +57,27 @@ pub(crate) fn gravar_inteiro(caminho: &Path, bytes: &[u8]) -> std::io::Result<()
     Ok(())
 }
 
+/// Grava `bytes` num ficheiro que **ainda não existe** (nunca por cima de
+/// outro, nem através de uma ligação simbólica), `0600` em Unix. Para o que se
+/// leva do aparelho, como o ficheiro da raiz: escrever por cima podia apagar a
+/// única cópia de uma chave.
+pub(crate) fn gravar_novo(caminho: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut opcoes = std::fs::OpenOptions::new();
+    opcoes.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opcoes.mode(0o600);
+    }
+    let mut f = opcoes.open(caminho)?;
+    if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
+        drop(f);
+        let _ = std::fs::remove_file(caminho);
+        return Err(e);
+    }
+    Ok(())
+}
+
 /// Lê um registo. Em falta, ilegível, ligação simbólica ou maior do que
 /// [`LIMITE`]: `None`, que quem chama trata como vazio. Em Unix, um registo de
 /// uma versão antiga, legível por todos, fica só para o dono (como a
@@ -158,6 +179,25 @@ mod tests {
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert_eq!(ler(&f).unwrap(), b"{}");
         assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn gravar_novo_nunca_escreve_por_cima() {
+        let d = pasta("novo");
+        let f = d.join("raiz.pombo");
+        gravar_novo(&f, b"primeiro").unwrap();
+        assert_eq!(gravar_novo(&f, b"segundo").unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&f).unwrap(), b"primeiro");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+            let alvo = d.join("alvo");
+            std::os::unix::fs::symlink(&alvo, d.join("ligacao")).unwrap();
+            assert!(gravar_novo(&d.join("ligacao"), b"x").is_err());
+            assert!(!alvo.exists());
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

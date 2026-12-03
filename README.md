@@ -147,10 +147,16 @@ self-hosted relay so it works away from home, sending by link or QR code to
 people without the app (iPhone included), remote help tools and, last, visual
 polish. Of trust, local acceptance already works (each side compares the other's
 safety number); the family managed by administrators who enrol and revoke
-devices has its signed list and checks in place, but no way yet to create a
-family or enrol a device. The rest does not exist yet.
+devices has its signed list and checks in place, and a family can be created
+from the command line (`pombo familia criar`), with its root key on paper or in
+a password-encrypted file; enrolling other devices does not exist yet. The rest
+does not exist yet.
 
 ## Code
+
+The password suggestions use the EFF large wordlist
+(<https://www.eff.org/dice>), licensed CC BY 3.0; see
+[core/src/palavras/ORIGEM.md](core/src/palavras/ORIGEM.md).
 
 Code, comments and the internal development documents are in European Portuguese.
 

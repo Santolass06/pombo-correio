@@ -1,3 +1,4 @@
+mod familia;
 mod progresso;
 
 use std::{collections::HashMap, sync::Arc};
@@ -56,6 +57,11 @@ enum Comando {
     Dispositivos,
     /// Mostra a identidade deste dispositivo.
     Identidade,
+    /// A família: criar, usar a raiz, ver o estado.
+    Familia {
+        #[command(subcommand)]
+        acao: familia::AcaoFamilia,
+    },
 }
 
 /// Onde ficam a identidade e os ficheiros recebidos.
@@ -287,6 +293,8 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
+
+        Comando::Familia { acao } => familia::correr(acao, &eu, &dados, &carregar_familia(&dados)),
 
         Comando::Identidade => {
             println!("{}", eu.label);

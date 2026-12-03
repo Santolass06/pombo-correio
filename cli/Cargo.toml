@@ -15,3 +15,4 @@ clap = { version = "4.6.4", features = ["derive"] }
 pombo-correio-core = { workspace = true }
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "fs", "io-util", "net", "signal"] }
 pombo-correio-rede = { workspace = true }
+zeroize = "1.9.2"

@@ -36,7 +36,7 @@ pub const VALIDADE_POR_OMISSAO: u32 = 90;
 pub const MAIOR_NOME: usize = 120;
 
 /// Bytes em hexadecimal no JSON, que se leem e comparam à vista.
-mod hexa {
+pub(crate) mod hexa {
     use serde::{Deserialize, Deserializer, Serializer, de::Error};
 
     pub fn serialize<S: Serializer, const N: usize>(b: &[u8; N], s: S) -> Result<S::Ok, S::Error> {
@@ -55,6 +55,13 @@ mod hexa {
 /// Uma chave de assinatura da família: a da raiz ou a de um administrador.
 /// Separada da identidade do aparelho.
 pub struct ChaveDeFamilia(SigningKey);
+
+/// Só mostra a chave pública: a secreta nunca vai parar a um registo.
+impl std::fmt::Debug for ChaveDeFamilia {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ChaveDeFamilia({})", hex::encode(self.publica()))
+    }
+}
 
 impl ChaveDeFamilia {
     pub fn gerar() -> Self {
