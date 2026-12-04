@@ -13,13 +13,13 @@ fuzz_target!(|bytes: &[u8]| {
     if m.validate().is_err() {
         return;
     }
-    let mut soma = 0u64;
+    let mut checksum = 0u64;
     for i in 0..m.expected_chunks() {
         let n = m.plain_len(i).expect("índice dentro do total");
         assert!(n <= CHUNK_SIZE);
-        soma += n as u64;
+        checksum += n as u64;
     }
-    assert_eq!(soma, m.size);
+    assert_eq!(checksum, m.size);
     assert!(m.plain_len(m.expected_chunks()).is_none());
     let _ = m.verify_chunk(0, b"x");
 });

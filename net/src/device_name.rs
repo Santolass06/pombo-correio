@@ -3,87 +3,87 @@
 use std::process::Command;
 
 /// Quando o sistema não diz o nome.
-const SEM_NOME: &str = "dispositivo";
+const NO_NAME: &str = "dispositivo";
 
 /// O maior nome, em bytes: o mDNS não aceita etiquetas de 64 ou mais (a
 /// biblioteca entra em pânico na thread dela, e o aparelho deixa de ser
 /// descoberto sem ninguém saber).
-pub const MAIOR_NOME: usize = 63;
+pub const MAX_NAME: usize = 63;
 
 /// O nome sem espaços à volta e cortado a [`MAIOR_NOME`] bytes, sem partir
 /// um carácter.
-pub fn limitar(nome: &str) -> String {
-    let nome = nome.trim();
-    let mut fim = nome.len().min(MAIOR_NOME);
-    while !nome.is_char_boundary(fim) {
-        fim -= 1;
+pub fn limit_to(name: &str) -> String {
+    let name = name.trim();
+    let mut end = name.len().min(MAX_NAME);
+    while !name.is_char_boundary(end) {
+        end -= 1;
     }
-    nome[..fim].trim_end().to_string()
+    name[..end].trim_end().to_string()
 }
 
 /// A primeira fonte que diga alguma coisa. As outras já não se consultam.
-fn escolher(fontes: impl IntoIterator<Item = Option<String>>) -> String {
-    fontes
+fn choose(sources: impl IntoIterator<Item = Option<String>>) -> String {
+    sources
         .into_iter()
         .flatten()
-        .map(|s| limitar(&s))
+        .map(|s| limit_to(&s))
         .find(|s| !s.is_empty())
-        .unwrap_or_else(|| SEM_NOME.into())
+        .unwrap_or_else(|| NO_NAME.into())
 }
 
-fn comando(programa: &str, argumentos: &[&str]) -> Option<String> {
-    let saida = Command::new(programa).args(argumentos).output().ok()?;
-    saida.status.success().then(|| String::from_utf8(saida.stdout).ok()).flatten()
+fn command(program: &str, arguments: &[&str]) -> Option<String> {
+    let output = Command::new(program).args(arguments).output().ok()?;
+    output.status.success().then(|| String::from_utf8(output.stdout).ok()).flatten()
 }
 
 /// O nome que o sistema dá a esta máquina. O Android não o expõe a código
 /// nativo; a app lê-o à parte.
-pub fn do_sistema() -> String {
-    let fontes: &[fn() -> Option<String>] = if cfg!(windows) {
+pub fn from_system() -> String {
+    let sources: &[fn() -> Option<String>] = if cfg!(windows) {
         &[|| std::env::var("COMPUTERNAME").ok()]
     } else if cfg!(target_os = "macos") {
         // Não há `/etc/hostname`; o primeiro é o nome que está nas Definições.
         &[
-            || comando("/usr/sbin/scutil", &["--get", "ComputerName"]),
-            || comando("/bin/hostname", &["-s"]),
+            || command("/usr/sbin/scutil", &["--get", "ComputerName"]),
+            || command("/bin/hostname", &["-s"]),
         ]
     } else if cfg!(target_os = "android") {
-        &[|| comando("getprop", &["ro.product.model"])]
+        &[|| command("getprop", &["ro.product.model"])]
     } else {
         &[
             || std::fs::read_to_string("/etc/hostname").ok(),
             || std::fs::read_to_string("/proc/sys/kernel/hostname").ok(),
         ]
     };
-    escolher(fontes.iter().map(|f| f()))
+    choose(sources.iter().map(|f| f()))
 }
 
 #[cfg(test)]
-mod testes {
+mod tests {
     use super::*;
 
     #[test]
-    fn ganha_a_primeira_fonte_que_diga_alguma_coisa() {
+    fn the_first_source_that_says_something_wins() {
         let s = |t: &str| Some(t.to_string());
-        assert_eq!(escolher([None, s("  \n"), s("azul\n"), s("verde")]), "azul");
-        assert_eq!(escolher([None, s("")]), SEM_NOME);
+        assert_eq!(choose([None, s("  \n"), s("azul\n"), s("verde")]), "azul");
+        assert_eq!(choose([None, s("")]), NO_NAME);
     }
 
     /// Corre na integração contínua de cada sistema: onde a leitura do nome falhe,
     /// todos os aparelhos dele se chamam o mesmo e o envio pelo nome não os
     /// distingue.
     #[test]
-    fn um_nome_comprido_corta_se_sem_partir_caracteres() {
-        let longo = "á".repeat(40); // 80 bytes
-        let cortado = limitar(&longo);
-        assert!(cortado.len() <= MAIOR_NOME);
-        assert_eq!(cortado, "á".repeat(31));
-        assert_eq!(limitar("  Tablet da sala \n"), "Tablet da sala");
-        assert_eq!(escolher([Some("x".repeat(100))]).len(), MAIOR_NOME);
+    fn a_long_name_is_cut_without_breaking_characters() {
+        let long = "á".repeat(40); // 80 bytes
+        let cut = limit_to(&long);
+        assert!(cut.len() <= MAX_NAME);
+        assert_eq!(cut, "á".repeat(31));
+        assert_eq!(limit_to("  Tablet da sala \n"), "Tablet da sala");
+        assert_eq!(choose([Some("x".repeat(100))]).len(), MAX_NAME);
     }
 
     #[test]
-    fn este_sistema_diz_o_nome() {
-        assert_ne!(do_sistema(), SEM_NOME);
+    fn this_system_says_its_name() {
+        assert_ne!(from_system(), NO_NAME);
     }
 }

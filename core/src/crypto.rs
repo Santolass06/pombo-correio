@@ -90,11 +90,11 @@ impl Envelope {
     pub fn seal(key: &TransferKey, recipient: &PublicIdentity) -> Result<Self> {
         let secret = EphemeralSecret::random_from_rng(&mut rand::rng());
         let ephemeral = XPublicKey::from(&secret).to_bytes();
-        let partilhado = secret.diffie_hellman(&recipient.encrypting_key());
-        if !partilhado.was_contributory() {
+        let shared_item = secret.diffie_hellman(&recipient.encrypting_key());
+        if !shared_item.was_contributory() {
             return Err(Error::InvalidKey("a chave de cifra do destino não serve (ordem baixa)".into()));
         }
-        let shared = Zeroizing::new(partilhado.to_bytes());
+        let shared = Zeroizing::new(shared_item.to_bytes());
 
         let wrapping = wrap_key(&shared, &ephemeral, &recipient.encrypting);
         let cipher = XChaCha20Poly1305::new((&*wrapping).into());
@@ -186,16 +186,16 @@ pub fn open_manifest(key: &TransferKey, sealed: &[u8]) -> Result<Vec<u8>> {
     open_with(key, AAD_MANIFEST, sealed)
 }
 
-const AAD_LISTA: &[u8] = b"pombo-lista-v1";
+const AAD_LIST: &[u8] = b"pombo-lista-v1";
 
 /// Sela a lista da família para quem a recebe: traz os nomes dos aparelhos,
 /// as impressões e as chaves de administração, que não são de terceiros.
 pub fn seal_list(key: &TransferKey, plaintext: &[u8]) -> Vec<u8> {
-    seal_with(key, AAD_LISTA, plaintext)
+    seal_with(key, AAD_LIST, plaintext)
 }
 
 pub fn open_list(key: &TransferKey, sealed: &[u8]) -> Result<Vec<u8>> {
-    open_with(key, AAD_LISTA, sealed)
+    open_with(key, AAD_LIST, sealed)
 }
 
 #[cfg(test)]
@@ -203,42 +203,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bloco_selado_reabre_igual() {
+    fn sealed_chunk_reopens_identical() {
         let k = TransferKey::generate();
-        let dados = b"uma foto qualquer";
-        assert_eq!(open_chunk(&k, 7, &seal_chunk(&k, 7, dados)).unwrap(), dados);
+        let data_dir = b"uma foto qualquer";
+        assert_eq!(open_chunk(&k, 7, &seal_chunk(&k, 7, data_dir)).unwrap(), data_dir);
     }
 
     #[test]
-    fn chave_errada_nao_abre() {
-        let selado = seal_chunk(&TransferKey::generate(), 0, b"x");
-        assert!(open_chunk(&TransferKey::generate(), 0, &selado).is_err());
+    fn wrong_key_does_not_open() {
+        let sealed = seal_chunk(&TransferKey::generate(), 0, b"x");
+        assert!(open_chunk(&TransferKey::generate(), 0, &sealed).is_err());
     }
 
     #[test]
-    fn indice_errado_nao_abre() {
+    fn wrong_index_does_not_open() {
         // O que impede trocar blocos de posição já selados.
         let k = TransferKey::generate();
         assert!(open_chunk(&k, 1, &seal_chunk(&k, 0, b"x")).is_err());
     }
 
     #[test]
-    fn bloco_adulterado_nao_abre() {
+    fn tampered_chunk_does_not_open() {
         let k = TransferKey::generate();
-        let mut selado = seal_chunk(&k, 0, b"conteudo importante");
-        let ultimo = selado.len() - 1;
-        selado[ultimo] ^= 1;
-        assert!(open_chunk(&k, 0, &selado).is_err());
+        let mut sealed = seal_chunk(&k, 0, b"conteudo importante");
+        let last = sealed.len() - 1;
+        sealed[last] ^= 1;
+        assert!(open_chunk(&k, 0, &sealed).is_err());
     }
 
     #[test]
-    fn selado_truncado_nao_rebenta() {
+    fn truncated_sealed_does_not_crash() {
         let k = TransferKey::generate();
         assert!(open_chunk(&k, 0, b"curto").is_err());
     }
 
     #[test]
-    fn selar_duas_vezes_da_resultados_diferentes() {
+    fn sealing_twice_gives_different_results() {
         // Nonce aleatório por bloco: dois selos do mesmo conteúdo não podem
         // coincidir, senão dava para inferir repetições dentro do ficheiro.
         let k = TransferKey::generate();
@@ -246,61 +246,61 @@ mod tests {
     }
 
     #[test]
-    fn envelope_entrega_a_chave_ao_destinatario() {
-        let destino = Identity::generate("telemóvel");
-        let chave = TransferKey::generate();
+    fn envelope_delivers_the_key_to_the_recipient() {
+        let destination = Identity::generate("telemóvel");
+        let key = TransferKey::generate();
 
-        let recuperada = Envelope::seal(&chave, &destino.public()).unwrap().open(&destino).unwrap();
+        let recovered = Envelope::seal(&key, &destination.public()).unwrap().open(&destination).unwrap();
 
         // A prova é funcional: um bloco selado com a original abre com a recuperada.
-        let selado = seal_chunk(&chave, 0, b"prova");
-        assert_eq!(open_chunk(&recuperada, 0, &selado).unwrap(), b"prova");
+        let sealed = seal_chunk(&key, 0, b"prova");
+        assert_eq!(open_chunk(&recovered, 0, &sealed).unwrap(), b"prova");
     }
 
     #[test]
-    fn envelope_de_outro_nao_abre() {
-        let destino = Identity::generate("destino");
-        let intruso = Identity::generate("intruso");
-        let env = Envelope::seal(&TransferKey::generate(), &destino.public()).unwrap();
-        assert!(env.open(&intruso).is_err());
+    fn someone_elses_envelope_does_not_open() {
+        let destination = Identity::generate("destino");
+        let intruder = Identity::generate("intruso");
+        let env = Envelope::seal(&TransferKey::generate(), &destination.public()).unwrap();
+        assert!(env.open(&intruder).is_err());
     }
 
     #[test]
-    fn envelope_adulterado_nao_abre() {
-        let destino = Identity::generate("destino");
-        let mut env = Envelope::seal(&TransferKey::generate(), &destino.public()).unwrap();
+    fn tampered_envelope_does_not_open() {
+        let destination = Identity::generate("destino");
+        let mut env = Envelope::seal(&TransferKey::generate(), &destination.public()).unwrap();
         env.ephemeral[0] ^= 1;
-        assert!(env.open(&destino).is_err());
+        assert!(env.open(&destination).is_err());
     }
 
     /// Para uma chave de ordem baixa não se sela (o segredo seria zero, e
     /// qualquer um abria); um efémero de ordem baixa não se abre (CORE-7).
     #[test]
-    fn chaves_de_ordem_baixa_recusam_se_dos_dois_lados() {
-        let mut falsa = Identity::generate("d").public();
-        let mut um = [0u8; 32];
-        um[0] = 1;
-        for baixa in [[0u8; 32], um] {
-            falsa.encrypting = baixa;
-            assert!(Envelope::seal(&TransferKey::generate(), &falsa).is_err());
+    fn low_order_keys_are_rejected_on_both_sides() {
+        let mut fake = Identity::generate("d").public();
+        let mut one = [0u8; 32];
+        one[0] = 1;
+        for low in [[0u8; 32], one] {
+            fake.encrypting = low;
+            assert!(Envelope::seal(&TransferKey::generate(), &fake).is_err());
         }
-        let destino = Identity::generate("destino");
-        let mut env = Envelope::seal(&TransferKey::generate(), &destino.public()).unwrap();
+        let destination = Identity::generate("destino");
+        let mut env = Envelope::seal(&TransferKey::generate(), &destination.public()).unwrap();
         env.ephemeral = [0; 32];
-        assert!(matches!(env.open(&destino), Err(Error::Decrypt)));
+        assert!(matches!(env.open(&destination), Err(Error::Decrypt)));
     }
 
     /// A chave da transferência apaga-se ao largar e não se copia (CORE-10).
     #[test]
-    fn a_chave_da_transferencia_apaga_se_ao_largar() {
-        fn apaga<T: ZeroizeOnDrop>() {}
-        apaga::<TransferKey>();
+    fn the_transfer_key_is_wiped_on_drop() {
+        fn wipes<T: ZeroizeOnDrop>() {}
+        wipes::<TransferKey>();
         assert!(std::mem::needs_drop::<TransferKey>());
     }
 
     /// Um manifesto selado não se abre como lista, nem o contrário.
     #[test]
-    fn a_lista_e_o_manifesto_tem_dominios_separados() {
+    fn the_list_and_the_manifest_have_separate_domains() {
         let k = TransferKey::generate();
         assert_eq!(open_list(&k, &seal_list(&k, b"l")).unwrap(), b"l");
         assert!(open_list(&k, &seal_manifest(&k, b"m")).is_err());
@@ -308,7 +308,7 @@ mod tests {
     }
 
     #[test]
-    fn cada_envelope_usa_um_efemero_novo() {
+    fn each_envelope_uses_a_new_ephemeral_key() {
         // Um efémero repetido ligaria os envelopes uns aos outros.
         let d = Identity::generate("d").public();
         let a = Envelope::seal(&TransferKey::generate(), &d).unwrap();
@@ -317,14 +317,14 @@ mod tests {
     }
 
     #[test]
-    fn manifesto_selado_reabre_igual() {
+    fn sealed_manifest_reopens_identical() {
         let k = TransferKey::generate();
         let m = b"{\"name\":\"ferias.mp4\"}";
         assert_eq!(open_manifest(&k, &seal_manifest(&k, m)).unwrap(), m);
     }
 
     #[test]
-    fn manifesto_nao_passa_por_bloco_nem_o_contrario() {
+    fn a_manifest_does_not_pass_as_a_chunk_nor_the_reverse() {
         // Domínios separados: nenhum dos dois pode ser aceite no lugar do outro.
         let k = TransferKey::generate();
         assert!(open_chunk(&k, 0, &seal_manifest(&k, b"x")).is_err());
@@ -332,9 +332,9 @@ mod tests {
     }
 
     #[test]
-    fn overhead_anunciado_corresponde_ao_real() {
+    fn announced_overhead_matches_the_real_one() {
         let k = TransferKey::generate();
-        let dados = vec![0u8; 1000];
-        assert_eq!(seal_chunk(&k, 0, &dados).len(), dados.len() + SEAL_OVERHEAD);
+        let data_dir = vec![0u8; 1000];
+        assert_eq!(seal_chunk(&k, 0, &data_dir).len(), data_dir.len() + SEAL_OVERHEAD);
     }
 }

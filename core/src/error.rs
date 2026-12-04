@@ -21,7 +21,7 @@ pub enum Error {
     BadManifest(String),
 
     #[error("lista da família: {0}")]
-    Familia(String),
+    Family(String),
 
     #[error(transparent)]
     Io(#[from] std::io::Error),

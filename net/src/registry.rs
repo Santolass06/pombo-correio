@@ -13,73 +13,73 @@ use std::sync::{Arc, Mutex, atomic::Ordering::Relaxed};
 use pombo_correio_core::identity::PublicIdentity;
 
 use crate::{
-    Cancelar, Evento, Ouvinte,
-    protocol::{Cancelamento, Lado},
+    Cancel, Event, Listener,
+    protocol::{Cancellation, Side},
 };
 
-struct Inscrito {
-    lado: Lado,
+struct Registered {
+    side: Side,
     id: String,
     /// Ver [`crate::protocol::Aceite::sessao`].
-    sessao: String,
+    session: String,
     /// O outro lado: quem pode mandar parar.
     par: PublicIdentity,
-    sinal: Cancelar,
+    signal_value: Cancel,
 }
 
 /// O que se fez com um aviso do outro lado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Avisado {
+pub(crate) enum Warned {
     /// Conferiu: a transferência vai parar.
-    Parou,
+    Stopped,
     /// Há essa transferência, mas o aviso não vem de quem está do outro lado.
-    NaoConfere,
+    Mismatch,
     /// Não há transferência com esse identificador e sessão (já acabou, ou
     /// nunca houve).
-    Ninguem,
+    Nobody,
 }
 
 /// Registo dos sinais de cancelamento do que está a decorrer, partilhado entre o
 /// servidor (que ouve os avisos do outro lado), os envios e os botões.
 #[derive(Clone, Default)]
-pub struct Cancelaveis(Arc<Mutex<Vec<Inscrito>>>);
+pub struct Cancellables(Arc<Mutex<Vec<Registered>>>);
 
-impl Cancelaveis {
-    pub(crate) fn inscrever(&self, lado: Lado, id: &str, sessao: &str, par: &PublicIdentity, sinal: &Cancelar) {
-        self.0.lock().unwrap().push(Inscrito {
-            lado,
+impl Cancellables {
+    pub(crate) fn enroll(&self, side: Side, id: &str, session: &str, par: &PublicIdentity, signal_value: &Cancel) {
+        self.0.lock().unwrap().push(Registered {
+            side,
             id: id.to_string(),
-            sessao: sessao.to_string(),
+            session: session.to_string(),
             par: par.clone(),
-            sinal: sinal.clone(),
+            signal_value: signal_value.clone(),
         });
     }
 
     /// Retira a transferência a que este sinal pertence, e nenhuma outra.
-    pub(crate) fn retirar(&self, sinal: &Cancelar) {
-        self.0.lock().unwrap().retain(|i| !Arc::ptr_eq(&i.sinal, sinal));
+    pub(crate) fn remove(&self, signal_value: &Cancel) {
+        self.0.lock().unwrap().retain(|i| !Arc::ptr_eq(&i.signal_value, signal_value));
     }
 
     /// Aviso vindo do outro lado: para a transferência desta sessão se vier
     /// assinado por quem está do outro lado dela.
-    pub(crate) fn avisado(&self, id: &str, sessao: &str, aviso: &Cancelamento) -> Avisado {
-        let mut visto = Avisado::Ninguem;
-        for i in self.0.lock().unwrap().iter().filter(|i| i.id == id && i.sessao == sessao) {
-            if aviso.confere(&i.par, i.lado.outro(), id, sessao) {
-                i.sinal.store(true, Relaxed);
-                visto = Avisado::Parou;
-            } else if visto == Avisado::Ninguem {
-                visto = Avisado::NaoConfere;
+    pub(crate) fn warned(&self, id: &str, session: &str, notice: &Cancellation) -> Warned {
+        let mut seen = Warned::Nobody;
+        for i in self.0.lock().unwrap().iter().filter(|i| i.id == id && i.session == session) {
+            if notice.verify(&i.par, i.side.other(), id, session) {
+                i.signal_value.store(true, Relaxed);
+                seen = Warned::Stopped;
+            } else if seen == Warned::Nobody {
+                seen = Warned::Mismatch;
             }
         }
-        visto
+        seen
     }
 
     /// O botão de cancelar de quem recebe. Não toca num envio do mesmo conteúdo.
-    pub fn cancelar_rececao(&self, id: &str) {
+    pub fn cancel_reception(&self, id: &str) {
         for i in self.0.lock().unwrap().iter() {
-            if i.id == id && i.lado == Lado::Rececao {
-                i.sinal.store(true, Relaxed);
+            if i.id == id && i.side == Side::Reception {
+                i.signal_value.store(true, Relaxed);
             }
         }
     }
@@ -88,23 +88,23 @@ impl Cancelaveis {
     /// ao sinal dele: inscreve-o quando a transferência é aceite e retira-o
     /// quando acaba. O destino, que é quem pode avisar, é o do `Evento::Destino`
     /// que o envio dá antes da oferta.
-    pub fn acompanhar_envio(&self, sinal: Cancelar, ouvinte: Ouvinte) -> Ouvinte {
-        let registo = self.clone();
-        let destino: Mutex<Option<PublicIdentity>> = Mutex::new(None);
-        Arc::new(move |e: Evento| {
+    pub fn follow_send(&self, signal_value: Cancel, listener: Listener) -> Listener {
+        let log = self.clone();
+        let destination: Mutex<Option<PublicIdentity>> = Mutex::new(None);
+        Arc::new(move |e: Event| {
             match &e {
-                Evento::Destino { quem } => *destino.lock().unwrap() = Some(quem.clone()),
-                Evento::Oferta { id, sessao, .. } => {
-                    if let Some(par) = destino.lock().unwrap().as_ref() {
-                        registo.inscrever(Lado::Envio, id, sessao, par, &sinal)
+                Event::Destination { who } => *destination.lock().unwrap() = Some(who.clone()),
+                Event::Offer { id, session, .. } => {
+                    if let Some(par) = destination.lock().unwrap().as_ref() {
+                        log.enroll(Side::Sending, id, session, par, &signal_value)
                     }
                 }
-                Evento::Enviado { .. } | Evento::Cancelado { .. } | Evento::Falhou { .. } => {
-                    registo.retirar(&sinal)
+                Event::Sent { .. } | Event::Cancelled { .. } | Event::Failed { .. } => {
+                    log.remove(&signal_value)
                 }
                 _ => {}
             }
-            ouvinte(e)
+            listener(e)
         })
     }
 }

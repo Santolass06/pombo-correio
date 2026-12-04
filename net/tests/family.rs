@@ -8,185 +8,185 @@ use std::{
 };
 
 use pombo_correio_core::{
-    family::{Acao, ChaveDeFamilia, Lista},
+    family::{Action, FamilyKey, List},
     identity::{Identity, PublicIdentity},
 };
 use pombo_correio_net::{
-    Evento, Metricas,
-    trusted::Aceites,
-    destinations::{Destinos, Revogado},
-    send::{self, PorAceitar},
-    family::Familia,
-    receive, sem_cancelamento,
+    Event, Metrics,
+    trusted::Trusted,
+    destinations::{Destinations, Revoked},
+    send::{self, NotYetAccepted},
+    family::Family,
+    receive, no_cancellation,
 };
 
 /// Uma família com um administrador.
-struct Casa {
-    admin: ChaveDeFamilia,
-    lista: Lista,
+struct Home {
+    admin: FamilyKey,
+    list: List,
 }
 
-impl Casa {
-    fn nova() -> Self {
-        let raiz = ChaveDeFamilia::gerar();
-        let admin = ChaveDeFamilia::gerar();
-        let mut lista = Lista::nova(raiz.publica());
-        lista
-            .assinar(
-                &raiz,
-                Acao::Nomear {
-                    admin: admin.publica(),
-                    nome: "A".into(),
-                    aparelho: None,
+impl Home {
+    fn new() -> Self {
+        let root = FamilyKey::generate();
+        let admin = FamilyKey::generate();
+        let mut list = List::new(root.public());
+        list
+            .sign(
+                &root,
+                Action::Appoint {
+                    admin: admin.public(),
+                    name: "A".into(),
+                    device: None,
                 },
                 0,
             )
             .unwrap();
-        Self { admin, lista }
+        Self { admin, list }
     }
 
-    fn inscrever(&mut self, quem: &PublicIdentity) {
-        let acao = Acao::Inscrever { impressao: quem.fingerprint(), nome: quem.label.clone() };
-        self.lista.assinar(&self.admin, acao, 0).unwrap();
+    fn enroll(&mut self, who: &PublicIdentity) {
+        let action = Action::Enroll { fingerprint: who.fingerprint(), name: who.label.clone() };
+        self.list.sign(&self.admin, action, 0).unwrap();
     }
 
-    fn revogar(&mut self, quem: &PublicIdentity) {
-        let acao = Acao::Revogar { impressao: quem.fingerprint(), nome: quem.label.clone() };
-        self.lista.assinar(&self.admin, acao, 0).unwrap();
+    fn revoke(&mut self, who: &PublicIdentity) {
+        let action = Action::Revoke { fingerprint: who.fingerprint(), name: who.label.clone() };
+        self.list.sign(&self.admin, action, 0).unwrap();
     }
 
-    fn familia(&self) -> Arc<Familia> {
-        let f = Familia::nenhuma();
-        f.seguir(self.lista.clone()).unwrap();
+    fn family(&self) -> Arc<Family> {
+        let f = Family::none();
+        f.follow(self.list.clone()).unwrap();
         Arc::new(f)
     }
 }
 
-struct Recetor {
-    raiz: PathBuf,
-    porta: u16,
-    eu: PublicIdentity,
-    eventos: Arc<Mutex<Vec<Evento>>>,
+struct Receiver {
+    root: PathBuf,
+    port: u16,
+    me: PublicIdentity,
+    events: Arc<Mutex<Vec<Event>>>,
 }
 
-impl Drop for Recetor {
+impl Drop for Receiver {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.raiz);
+        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 
-impl Recetor {
-    async fn novo(nome: &str, eu: Identity, aceites: Aceites) -> Self {
-        let raiz = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("familia-{nome}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&raiz);
-        std::fs::create_dir_all(&raiz).unwrap();
-        let aceites = Arc::new(aceites);
-        let eventos: Arc<Mutex<Vec<Evento>>> = Default::default();
-        let guarda = eventos.clone();
-        let porta = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-        let publica = eu.public();
-        tokio::spawn(receive::servir(
-            eu,
-            raiz.join("recebidos"),
-            Arc::new(move |quem| aceites.entrada(quem)),
-            porta,
-            Arc::new(move |e| guarda.lock().unwrap().push(e)),
+impl Receiver {
+    async fn new(name: &str, me: Identity, trusted: Trusted) -> Self {
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("familia-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let trusted = Arc::new(trusted);
+        let events: Arc<Mutex<Vec<Event>>> = Default::default();
+        let guard = events.clone();
+        let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        let public = me.public();
+        tokio::spawn(receive::serve(
+            me,
+            root.join("recebidos"),
+            Arc::new(move |who| trusted.item(who)),
+            port,
+            Arc::new(move |e| guard.lock().unwrap().push(e)),
             Default::default(),
-            Metricas::desligada(),
+            Metrics::off(),
         ));
         for _ in 0..100 {
-            if eventos.lock().unwrap().iter().any(|e| matches!(e, Evento::AEscutar { .. })) {
-                return Self { raiz, porta, eu: publica, eventos };
+            if events.lock().unwrap().iter().any(|e| matches!(e, Event::Listening { .. })) {
+                return Self { root, port, me: public, events };
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         panic!("o recetor não arrancou");
     }
 
-    fn houve_pedido(&self) -> bool {
-        self.eventos.lock().unwrap().iter().any(|e| matches!(e, Evento::PorAceitar { .. }))
+    fn was_requested(&self) -> bool {
+        self.events.lock().unwrap().iter().any(|e| matches!(e, Event::NotYetAccepted { .. }))
     }
 
-    fn recebidos(&self) -> usize {
-        std::fs::read_dir(self.raiz.join("recebidos")).map_or(0, |d| d.count())
+    fn received(&self) -> usize {
+        std::fs::read_dir(self.root.join("recebidos")).map_or(0, |d| d.count())
     }
 }
 
-async fn enviar_de(
-    eu: &Identity,
-    r: &Recetor,
-    destinos: &Destinos,
-    confirmar: Option<&str>,
-) -> anyhow::Result<send::Desfecho> {
-    let origem = r.raiz.join(format!("de-{}.bin", eu.label));
-    std::fs::write(&origem, [5u8; 500]).unwrap();
-    send::enviar(
-        eu,
-        &origem,
-        ([127, 0, 0, 1], r.porta).into(),
-        pombo_correio_net::silencio(),
-        sem_cancelamento(),
-        &Metricas::desligada(),
+async fn send_from(
+    me: &Identity,
+    r: &Receiver,
+    destinations: &Destinations,
+    confirm: Option<&str>,
+) -> anyhow::Result<send::Outcome> {
+    let source_path = r.root.join(format!("de-{}.bin", me.label));
+    std::fs::write(&source_path, [5u8; 500]).unwrap();
+    send::send(
+        me,
+        &source_path,
+        ([127, 0, 0, 1], r.port).into(),
+        pombo_correio_net::silence(),
+        no_cancellation(),
+        &Metrics::off(),
         0,
-        &|quem| destinos.conferir(quem, confirmar),
+        &|who| destinations.verify(who, confirm),
     )
     .await
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn um_membro_passa_sem_pergunta_nem_comparacao() {
-    let mut casa = Casa::nova();
-    let (telemovel, tablet) = (Identity::generate("Telemóvel"), Identity::generate("Tablet"));
-    casa.inscrever(&telemovel.public());
-    casa.inscrever(&tablet.public());
+async fn a_member_passes_without_question_or_comparison() {
+    let mut home = Home::new();
+    let (phone, tablet) = (Identity::generate("Telemóvel"), Identity::generate("Tablet"));
+    home.enroll(&phone.public());
+    home.enroll(&tablet.public());
 
-    let r = Recetor::novo("membro", tablet, Aceites::em_memoria().com_familia(casa.familia())).await;
+    let r = Receiver::new("membro", tablet, Trusted::in_memory().with_family(home.family())).await;
     // Quem envia não confirmou o tablet à mão; quem recebe não aceitou o telemóvel.
-    let destinos = Destinos::em_memoria().com_familia(casa.familia());
-    assert_eq!(enviar_de(&telemovel, &r, &destinos, None).await.unwrap(), send::Desfecho::Enviado);
-    assert!(!r.houve_pedido());
-    assert_eq!(r.recebidos(), 1);
+    let destinations = Destinations::in_memory().with_family(home.family());
+    assert_eq!(send_from(&phone, &r, &destinations, None).await.unwrap(), send::Outcome::Sent);
+    assert!(!r.was_requested());
+    assert_eq!(r.received(), 1);
 
     // Quem não está na lista continua a ser perguntado.
-    let visita = Identity::generate("Visita");
-    let erro = enviar_de(&visita, &r, &Destinos::em_memoria(), Some(&r.eu.safety_number())).await.unwrap_err();
-    assert!(erro.downcast_ref::<PorAceitar>().is_some(), "{erro:#}");
+    let visit = Identity::generate("Visita");
+    let error = send_from(&visit, &r, &Destinations::in_memory(), Some(&r.me.safety_number())).await.unwrap_err();
+    assert!(error.downcast_ref::<NotYetAccepted>().is_some(), "{error:#}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn um_revogado_nao_entrega_mesmo_aceite_a_mao() {
-    let mut casa = Casa::nova();
-    let (roubado, tablet) = (Identity::generate("Roubado"), Identity::generate("Tablet"));
-    casa.inscrever(&roubado.public());
-    casa.revogar(&roubado.public());
+async fn a_revoked_device_does_not_deliver_even_if_accepted_by_hand() {
+    let mut home = Home::new();
+    let (stolen, tablet) = (Identity::generate("Roubado"), Identity::generate("Tablet"));
+    home.enroll(&stolen.public());
+    home.revoke(&stolen.public());
 
-    let aceites = Aceites::em_memoria().com_familia(casa.familia());
-    aceites.aceitar(&roubado.public()).unwrap();
-    let r = Recetor::novo("revogado", tablet, aceites).await;
+    let trusted = Trusted::in_memory().with_family(home.family());
+    trusted.accept(&stolen.public()).unwrap();
+    let r = Receiver::new("revogado", tablet, trusted).await;
 
-    let erro = enviar_de(&roubado, &r, &Destinos::em_memoria(), Some(&r.eu.safety_number()))
+    let error = send_from(&stolen, &r, &Destinations::in_memory(), Some(&r.me.safety_number()))
         .await
         .expect_err("o revogado entregou");
-    assert!(erro.to_string().contains("revogado pela família"), "{erro:#}");
+    assert!(error.to_string().contains("revogado pela família"), "{error:#}");
     // Nem cartão para quem recebe, nem nada em disco.
-    assert!(!r.houve_pedido());
-    assert_eq!(r.recebidos(), 0);
+    assert!(!r.was_requested());
+    assert_eq!(r.received(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn nao_se_cifra_para_um_destino_revogado_mesmo_confirmado() {
-    let mut casa = Casa::nova();
+async fn no_encryption_for_a_revoked_destination_even_if_confirmed() {
+    let mut home = Home::new();
     // O revogado escolhe o próprio nome: uma marca de direção que o faria
     // parecer outra coisa.
-    let (telemovel, roubado) = (Identity::generate("Telemóvel"), Identity::generate("Roubado\u{202e}gnp.exe"));
-    casa.revogar(&roubado.public());
-    let r = Recetor::novo("destino-revogado", roubado, Aceites::em_memoria()).await;
+    let (phone, stolen) = (Identity::generate("Telemóvel"), Identity::generate("Roubado\u{202e}gnp.exe"));
+    home.revoke(&stolen.public());
+    let r = Receiver::new("destino-revogado", stolen, Trusted::in_memory()).await;
 
-    let destinos = Destinos::em_memoria().com_familia(casa.familia());
-    let erro = enviar_de(&telemovel, &r, &destinos, Some(&r.eu.safety_number())).await.unwrap_err();
-    assert!(erro.downcast_ref::<Revogado>().is_some(), "{erro:#}");
-    assert!(erro.to_string().contains("«Roubado?gnp.exe»"), "o nome chegou cru: {erro}");
+    let destinations = Destinations::in_memory().with_family(home.family());
+    let error = send_from(&phone, &r, &destinations, Some(&r.me.safety_number())).await.unwrap_err();
+    assert!(error.downcast_ref::<Revoked>().is_some(), "{error:#}");
+    assert!(error.to_string().contains("«Roubado?gnp.exe»"), "o nome chegou cru: {error}");
     // O destino não chegou a ver oferta nenhuma.
-    assert!(!r.eventos.lock().unwrap().iter().any(|e| matches!(e, Evento::PorAceitar { .. } | Evento::Oferta { .. })));
-    assert_eq!(r.recebidos(), 0);
+    assert!(!r.events.lock().unwrap().iter().any(|e| matches!(e, Event::NotYetAccepted { .. } | Event::Offer { .. })));
+    assert_eq!(r.received(), 0);
 }

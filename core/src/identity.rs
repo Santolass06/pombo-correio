@@ -22,21 +22,21 @@ use crate::{Error, Result};
 
 /// O início do ficheiro de identidade no formato com soma (ver «Correções do
 /// core antes dos vetores» no PLANO). Sem ela, é o formato de antes.
-const MARCA: &[u8; 8] = b"POMBO-ID";
-const VERSAO_DO_FICHEIRO: u8 = 2;
+const MAGIC: &[u8; 8] = b"POMBO-ID";
+const FILE_VERSION: u8 = 2;
 /// Marca, versão, as duas chaves.
-const CABECA: usize = MARCA.len() + 1 + 64;
-const SOMA: usize = 32;
+const HEADER: usize = MAGIC.len() + 1 + 64;
+const CHECKSUM: usize = 32;
 
 /// A soma que apanha um ficheiro estragado (não um atacante: esse recalcula-a).
-fn soma(bytes: &[u8]) -> [u8; SOMA] {
+fn checksum(bytes: &[u8]) -> [u8; CHECKSUM] {
     let mut h = blake3::Hasher::new_derive_key("pombo-identidade-v2");
     h.update(bytes);
     *h.finalize().as_bytes()
 }
 
-fn estragada(porque: &str) -> Error {
-    Error::InvalidKey(format!("identidade estragada ({porque}); não se substitui por outra"))
+fn broken(why: &str) -> Error {
+    Error::InvalidKey(format!("identidade estragada ({why}); não se substitui por outra"))
 }
 
 /// A parte pública de uma identidade — o que se troca ao emparelhar.
@@ -95,16 +95,16 @@ impl PublicIdentity {
     }
 }
 
-fn ao_lado(caminho: &std::path::Path, sufixo: &str) -> std::path::PathBuf {
-    let mut nome = caminho.as_os_str().to_owned();
-    nome.push(sufixo);
-    nome.into()
+fn beside(path: &std::path::Path, suffix: &str) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
 }
 
 /// Uma ligação simbólica no lugar da identidade levaria o segredo para outro
 /// sítio, ou traria de lá outra identidade.
-fn recusar_ligacao(caminho: &std::path::Path) -> Result<()> {
-    if std::fs::symlink_metadata(caminho).is_ok_and(|m| m.is_symlink()) {
+fn reject_link(path: &std::path::Path) -> Result<()> {
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink()) {
         return Err(Error::Io(std::io::Error::other(
             "o ficheiro de identidade é uma ligação simbólica",
         )));
@@ -114,15 +114,15 @@ fn recusar_ligacao(caminho: &std::path::Path) -> Result<()> {
 
 /// Tranca até o ficheiro devolvido ser largado. Onde o sistema não saiba
 /// trancar, segue-se sem trinco.
-fn trancar(caminho: &std::path::Path) -> Result<std::fs::File> {
-    let ficheiro = std::fs::OpenOptions::new()
+fn lock_file(path: &std::path::Path) -> Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(false)
-        .open(caminho)?;
-    match ficheiro.lock() {
+        .open(path)?;
+    match file.lock() {
         Err(e) if e.kind() != std::io::ErrorKind::Unsupported => Err(e.into()),
-        _ => Ok(ficheiro),
+        _ => Ok(file),
     }
 }
 
@@ -183,20 +183,20 @@ impl Identity {
     /// a identidade antiga intacta. Em Unix o ficheiro nasce `0600`, antes de
     /// levar o segredo.
     pub fn save(&self, path: &std::path::Path) -> Result<()> {
-        recusar_ligacao(path)?;
+        reject_link(path)?;
         let (s, e) = self.secret_bytes();
-        let mut bytes = Zeroizing::new(Vec::with_capacity(CABECA + self.label.len() + SOMA));
-        bytes.extend_from_slice(MARCA);
-        bytes.push(VERSAO_DO_FICHEIRO);
+        let mut bytes = Zeroizing::new(Vec::with_capacity(HEADER + self.label.len() + CHECKSUM));
+        bytes.extend_from_slice(MAGIC);
+        bytes.push(FILE_VERSION);
         bytes.extend_from_slice(&*s);
         bytes.extend_from_slice(&*e);
         bytes.extend_from_slice(self.label.as_bytes());
-        let conferencia = soma(&bytes);
-        bytes.extend_from_slice(&conferencia);
+        let check = checksum(&bytes);
+        bytes.extend_from_slice(&check);
 
-        let novo = ao_lado(path, ".novo");
+        let new = beside(path, ".novo");
         // Sobra de uma gravação interrompida.
-        match std::fs::remove_file(&novo) {
+        match std::fs::remove_file(&new) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
         }
@@ -209,12 +209,12 @@ impl Identity {
         }
 
         use std::io::Write;
-        let escrito = opts.open(&novo).and_then(|mut f| {
+        let written = opts.open(&new).and_then(|mut f| {
             f.write_all(&bytes)?;
             f.sync_all()
         });
-        if let Err(e) = escrito.and_then(|()| std::fs::rename(&novo, path)) {
-            let _ = std::fs::remove_file(&novo);
+        if let Err(e) = written.and_then(|()| std::fs::rename(&new, path)) {
+            let _ = std::fs::remove_file(&new);
             return Err(e.into());
         }
         Ok(())
@@ -223,24 +223,24 @@ impl Identity {
     /// Lê a identidade gravada por [`Identity::save`] (ou no formato de antes,
     /// sem marca nem soma).
     pub fn load(path: &std::path::Path) -> Result<Self> {
-        Ok(Self::ler(path)?.0)
+        Ok(Self::read(path)?.0)
     }
 
     /// A identidade, e se veio no formato de antes (para a regravar).
-    fn ler(path: &std::path::Path) -> Result<(Self, bool)> {
+    fn read(path: &std::path::Path) -> Result<(Self, bool)> {
         let bytes = Zeroizing::new(std::fs::read(path)?);
-        let (chaves, nome, antiga) = if let Some(resto) = bytes.strip_prefix(MARCA.as_slice()) {
-            if bytes.len() < CABECA + SOMA {
-                return Err(estragada("curta demais"));
+        let (keys, name, old) = if let Some(rest) = bytes.strip_prefix(MAGIC.as_slice()) {
+            if bytes.len() < HEADER + CHECKSUM {
+                return Err(broken("curta demais"));
             }
-            if resto[0] != VERSAO_DO_FICHEIRO {
-                return Err(Error::InvalidKey(format!("ficheiro de identidade da versão {}, que esta não lê", resto[0])));
+            if rest[0] != FILE_VERSION {
+                return Err(Error::InvalidKey(format!("ficheiro de identidade da versão {}, que esta não lê", rest[0])));
             }
-            let (corpo, conferencia) = bytes.split_at(bytes.len() - SOMA);
-            if soma(corpo) != conferencia {
-                return Err(estragada("a soma não bate"));
+            let (body, check) = bytes.split_at(bytes.len() - CHECKSUM);
+            if checksum(body) != check {
+                return Err(broken("a soma não bate"));
             }
-            (&corpo[MARCA.len() + 1..CABECA], &corpo[CABECA..], false)
+            (&body[MAGIC.len() + 1..HEADER], &body[HEADER..], false)
         } else {
             if bytes.len() < 64 {
                 return Err(Error::InvalidKey(format!(
@@ -251,12 +251,12 @@ impl Identity {
             (&bytes[..64], &bytes[64..], true)
         };
 
-        let signing: [u8; 32] = chaves[..32].try_into().expect("fatia de 32");
-        let secret: [u8; 32] = chaves[32..].try_into().expect("fatia de 32");
-        let label = String::from_utf8(nome.to_vec())
+        let signing: [u8; 32] = keys[..32].try_into().expect("fatia de 32");
+        let secret: [u8; 32] = keys[32..].try_into().expect("fatia de 32");
+        let label = String::from_utf8(name.to_vec())
             .map_err(|_| Error::InvalidKey("o nome não é UTF-8 válido".into()))?;
 
-        Ok((Self::from_secret_bytes(signing, secret, label), antiga))
+        Ok((Self::from_secret_bytes(signing, secret, label), old))
     }
 
     /// Lê a identidade se existir; gera-a e grava-a se não existir.
@@ -272,15 +272,15 @@ impl Identity {
         }
         // Um de cada vez: dois arranques ao mesmo tempo geravam duas
         // identidades, e a segunda apagava a primeira.
-        let _trinco = trancar(&ao_lado(path, ".trinco"))?;
-        recusar_ligacao(path)?;
-        match Self::ler(path) {
+        let _latch = lock_file(&beside(path, ".trinco"))?;
+        reject_link(path)?;
+        match Self::read(path) {
             Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
                 let id = Self::generate(label);
                 id.save(path)?;
                 Ok(id)
             }
-            Ok((mut id, antiga)) => {
+            Ok((mut id, old)) => {
                 // Uma cópia ou uma versão antiga podem tê-lo deixado legível.
                 #[cfg(unix)]
                 {
@@ -288,7 +288,7 @@ impl Identity {
                     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
                 }
                 // O formato de antes passa ao de agora (com soma).
-                if id.label != label || antiga {
+                if id.label != label || old {
                     id.label = label;
                     id.save(path)?;
                 }
@@ -306,11 +306,11 @@ impl Identity {
     /// Recusa uma chave de ordem baixa: o segredo seria público (zero), e quem
     /// visse a troca derivava a chave.
     fn dh(&self, peer: &XPublicKey) -> Result<Zeroizing<[u8; 32]>> {
-        let partilhado = self.secret.diffie_hellman(peer);
-        if !partilhado.was_contributory() {
+        let shared_item = self.secret.diffie_hellman(peer);
+        if !shared_item.was_contributory() {
             return Err(Error::InvalidKey("chave X25519 de ordem baixa".into()));
         }
-        Ok(Zeroizing::new(partilhado.to_bytes()))
+        Ok(Zeroizing::new(shared_item.to_bytes()))
     }
 
     /// Diffie-Hellman com uma chave pública avulsa.
@@ -347,7 +347,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn assinatura_valida_e_deteta_adulteracao() {
+    fn signature_verifies_and_detects_tampering() {
         let id = Identity::generate("portátil");
         let pubk = id.public();
         let sig = id.sign("olá".as_bytes());
@@ -362,24 +362,24 @@ mod tests {
     /// O ponto neutro como chave, R neutro e s = 0: a verificação branda
     /// aceita isto para qualquer mensagem.
     #[test]
-    fn so_vale_a_verificacao_estrita() {
-        let mut neutro = [0u8; 32];
-        neutro[0] = 1;
-        let falsa = PublicIdentity { verifying: neutro, encrypting: [0; 32], label: "neutro".into() };
-        let mut assinatura = [0u8; 64];
-        assinatura[0] = 1;
-        assert!(falsa.verify(b"qualquer coisa", &assinatura).is_err());
+    fn only_strict_verification_counts() {
+        let mut neutral = [0u8; 32];
+        neutral[0] = 1;
+        let fake = PublicIdentity { verifying: neutral, encrypting: [0; 32], label: "neutro".into() };
+        let mut signature = [0u8; 64];
+        signature[0] = 1;
+        assert!(fake.verify(b"qualquer coisa", &signature).is_err());
     }
 
     #[test]
-    fn outra_identidade_nao_valida_a_assinatura() {
+    fn another_identity_does_not_verify_the_signature() {
         let a = Identity::generate("a");
         let b = Identity::generate("b");
         assert!(b.public().verify(b"x", &a.sign(b"x")).is_err());
     }
 
     #[test]
-    fn dh_converge_dos_dois_lados() {
+    fn dh_converges_on_both_sides() {
         let a = Identity::generate("a");
         let b = Identity::generate("b");
 
@@ -391,27 +391,27 @@ mod tests {
     }
 
     #[test]
-    fn identidade_estragada_nao_e_substituida_por_outra() {
+    fn broken_identity_is_not_replaced_by_another() {
         // Criar uma nova por cima apagaria as chaves: o aparelho passava a ser
         // outro, sem ninguém perceber porquê.
         let dir = std::env::temp_dir().join(format!("pombo-estragada-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let ficheiro = dir.join("identidade");
-        std::fs::write(&ficheiro, b"curto demais").unwrap();
-        assert!(Identity::load_or_create(&ficheiro, "x").is_err());
-        assert_eq!(std::fs::read(&ficheiro).unwrap(), b"curto demais");
+        let file = dir.join("identidade");
+        std::fs::write(&file, b"curto demais").unwrap();
+        assert!(Identity::load_or_create(&file, "x").is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"curto demais");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn a_chave_partilhada_nao_muda_entre_versoes() {
+    fn the_shared_key_does_not_change_between_versions() {
         let a = Identity::from_secret_bytes([1; 32], [2; 32], "a");
         let b = Identity::from_secret_bytes([3; 32], [4; 32], "b");
         assert_eq!(hex::encode(a.shared_key(&b.public(), "teste").unwrap()), "bc0817c399e02126fb484b9689e5eb5097507a6ffd68d29f67a94d09aa50b304");
     }
 
     #[test]
-    fn contextos_diferentes_dao_chaves_diferentes() {
+    fn different_contexts_give_different_keys() {
         let a = Identity::generate("a");
         let b = Identity::generate("b");
         assert_ne!(
@@ -421,7 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn persistencia_preserva_a_identidade() {
+    fn persistence_keeps_the_identity() {
         let id = Identity::generate("pi");
         let (s, e) = id.secret_bytes();
         let restored = Identity::from_secret_bytes(*s, *e, "pi");
@@ -429,7 +429,7 @@ mod tests {
     }
 
     #[test]
-    fn safety_number_tem_forma_legivel() {
+    fn safety_number_has_a_readable_form() {
         let n = Identity::generate("x").public().safety_number();
         let groups: Vec<_> = n.split(' ').collect();
         assert_eq!(groups.len(), 6);
@@ -440,8 +440,8 @@ mod tests {
     struct Temp(std::path::PathBuf);
 
     impl Temp {
-        fn novo(nome: &str) -> Self {
-            let d = std::env::temp_dir().join(format!("pombo-teste-{nome}-{}", std::process::id()));
+        fn new(name: &str) -> Self {
+            let d = std::env::temp_dir().join(format!("pombo-teste-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&d);
             std::fs::create_dir_all(&d).unwrap();
             Self(d)
@@ -458,23 +458,23 @@ mod tests {
     }
 
     #[test]
-    fn identidade_sobrevive_a_ida_ao_disco() {
-        let dir = Temp::novo("disco");
+    fn identity_survives_the_round_trip_to_disk() {
+        let dir = Temp::new("disco");
         let path = dir.join("id");
 
         let original = Identity::generate("PC da sala");
         original.save(&path).unwrap();
 
-        let lida = Identity::load(&path).unwrap();
-        assert_eq!(original.public(), lida.public());
-        assert_eq!(lida.label, "PC da sala");
+        let read_back = Identity::load(&path).unwrap();
+        assert_eq!(original.public(), read_back.public());
+        assert_eq!(read_back.label, "PC da sala");
     }
 
     #[test]
-    fn nome_com_acentos_sobrevive() {
+    fn name_with_accents_survives() {
         // O nome vai em bruto no fim do ficheiro; se o corte fosse por bytes
         // mal contados, um acento partia a leitura.
-        let dir = Temp::novo("acentos");
+        let dir = Temp::new("acentos");
         let path = dir.join("id");
 
         Identity::generate("Telemóvel azul").save(&path).unwrap();
@@ -483,36 +483,36 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn ficheiro_de_identidade_fica_0600() {
+    fn identity_file_is_0600() {
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = Temp::novo("perms");
+        let dir = Temp::new("perms");
         let path = dir.join("id");
         Identity::generate("x").save(&path).unwrap();
 
-        let modo = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(modo, 0o600, "material secreto legível por terceiros");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "material secreto legível por terceiros");
     }
 
     #[test]
-    fn load_or_create_reusa_as_chaves_e_atualiza_o_nome() {
-        let dir = Temp::novo("criar");
+    fn load_or_create_reuses_keys_and_updates_the_name() {
+        let dir = Temp::new("criar");
         let path = dir.join("sub/dir/id");
 
-        let primeira = Identity::load_or_create(&path, "antigo").unwrap();
+        let first = Identity::load_or_create(&path, "antigo").unwrap();
         // Segunda chamada com nome diferente — como quem renomeou o dispositivo.
-        let segunda = Identity::load_or_create(&path, "novo nome").unwrap();
+        let second = Identity::load_or_create(&path, "novo nome").unwrap();
 
         // As chaves não mudam: o dispositivo continua o mesmo para os outros.
-        assert_eq!(primeira.public().fingerprint(), segunda.public().fingerprint());
+        assert_eq!(first.public().fingerprint(), second.public().fingerprint());
         // Mas o nome atualiza, e fica gravado.
-        assert_eq!(segunda.label, "novo nome");
+        assert_eq!(second.label, "novo nome");
         assert_eq!(Identity::load(&path).unwrap().label, "novo nome");
     }
 
     #[test]
-    fn ficheiro_truncado_e_recusado() {
-        let dir = Temp::novo("truncado");
+    fn truncated_file_is_rejected() {
+        let dir = Temp::new("truncado");
         let path = dir.join("id");
         std::fs::write(&path, b"demasiado curto").unwrap();
 
@@ -520,9 +520,9 @@ mod tests {
     }
 
     #[test]
-    fn ficheiro_inexistente_da_erro_de_io() {
+    fn missing_file_gives_io_error() {
         // load_or_create depende de distinguir este caso dos outros erros.
-        let dir = Temp::novo("ausente");
+        let dir = Temp::new("ausente");
         assert!(matches!(
             Identity::load(&dir.join("nao-existe")),
             Err(Error::Io(_))
@@ -532,61 +532,61 @@ mod tests {
     /// Um bit trocado nas chaves, ou 64 bytes quaisquer, já não se leem como
     /// outra identidade; e quem lê não grava outra por cima (CORE-5).
     #[test]
-    fn uma_identidade_estragada_nao_se_le_como_outra() {
-        let dir = Temp::novo("soma");
+    fn a_broken_identity_does_not_read_as_another() {
+        let dir = Temp::new("soma");
         let path = dir.join("id");
         Identity::generate("x").save(&path).unwrap();
-        let bom = std::fs::read(&path).unwrap();
-        assert!(bom.starts_with(MARCA));
-        for posicao in [CABECA - 64, CABECA - 33, CABECA - 1, bom.len() - 1] {
-            let mut mau = bom.clone();
-            mau[posicao] ^= 0x40;
-            std::fs::write(&path, &mau).unwrap();
-            assert!(Identity::load(&path).is_err(), "o byte {posicao} trocado leu-se");
+        let good = std::fs::read(&path).unwrap();
+        assert!(good.starts_with(MAGIC));
+        for position in [HEADER - 64, HEADER - 33, HEADER - 1, good.len() - 1] {
+            let mut bad = good.clone();
+            bad[position] ^= 0x40;
+            std::fs::write(&path, &bad).unwrap();
+            assert!(Identity::load(&path).is_err(), "o byte {position} trocado leu-se");
             assert!(Identity::load_or_create(&path, "x").is_err());
-            assert_eq!(std::fs::read(&path).unwrap(), mau, "gravou por cima");
+            assert_eq!(std::fs::read(&path).unwrap(), bad, "gravou por cima");
         }
         // A marca com lixo a seguir, ou uma versão que não se conhece.
-        let mut lixo = MARCA.to_vec();
-        lixo.extend_from_slice(&[0xAA; 100]);
-        std::fs::write(&path, &lixo).unwrap();
+        let mut garbage = MAGIC.to_vec();
+        garbage.extend_from_slice(&[0xAA; 100]);
+        std::fs::write(&path, &garbage).unwrap();
         assert!(Identity::load(&path).is_err());
     }
 
     /// O formato de antes (64 bytes e o nome) lê-se, e o `load_or_create`
     /// passa-o ao de agora sem mudar a identidade.
     #[test]
-    fn o_formato_de_antes_le_se_e_passa_ao_novo() {
-        let dir = Temp::novo("antigo");
+    fn the_old_format_is_read_and_moves_to_the_new_one() {
+        let dir = Temp::new("antigo");
         let path = dir.join("id");
         let id = Identity::generate("Telemóvel");
         let (s, e) = id.secret_bytes();
-        let mut antigo = s.to_vec();
-        antigo.extend_from_slice(&*e);
-        antigo.extend_from_slice("Telemóvel".as_bytes());
-        std::fs::write(&path, &antigo).unwrap();
+        let mut old = s.to_vec();
+        old.extend_from_slice(&*e);
+        old.extend_from_slice("Telemóvel".as_bytes());
+        std::fs::write(&path, &old).unwrap();
         assert_eq!(Identity::load(&path).unwrap().public(), id.public());
-        let aberta = Identity::load_or_create(&path, "Telemóvel").unwrap();
-        assert_eq!(aberta.public(), id.public());
-        assert!(std::fs::read(&path).unwrap().starts_with(MARCA), "não passou ao formato novo");
+        let opened = Identity::load_or_create(&path, "Telemóvel").unwrap();
+        assert_eq!(opened.public(), id.public());
+        assert!(std::fs::read(&path).unwrap().starts_with(MAGIC), "não passou ao formato novo");
         assert_eq!(Identity::load(&path).unwrap().public(), id.public());
     }
 
     /// Uma chave X25519 de ordem baixa não dá segredo (CORE-7).
     #[test]
-    fn uma_chave_de_ordem_baixa_nao_da_segredo() {
+    fn a_low_order_key_gives_no_secret() {
         let a = Identity::generate("a");
-        let mut falsa = Identity::generate("b").public();
-        falsa.encrypting = [0; 32];
-        assert!(a.shared_key(&falsa, "x").is_err());
-        let mut um = [0u8; 32];
-        um[0] = 1;
-        falsa.encrypting = um;
-        assert!(a.shared_key(&falsa, "x").is_err());
+        let mut fake = Identity::generate("b").public();
+        fake.encrypting = [0; 32];
+        assert!(a.shared_key(&fake, "x").is_err());
+        let mut one = [0u8; 32];
+        one[0] = 1;
+        fake.encrypting = one;
+        assert!(a.shared_key(&fake, "x").is_err());
     }
 
     #[test]
-    fn fingerprint_cobre_a_chave_de_cifra() {
+    fn fingerprint_covers_the_encryption_key() {
         // Trocar só a chave de cifra tem de mudar a impressão digital, senão o
         // emparelhamento verificado em voz alta não protege contra substituição.
         let mut p = Identity::generate("x").public();

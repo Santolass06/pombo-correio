@@ -13,10 +13,10 @@ mod family;
 
 use pombo_correio_core::identity::{Identity, PublicIdentity};
 use pombo_correio_net::{
-    Cancelar, Cancelaveis, Evento, Metricas, discovery,
-    trusted::Aceites,
-    destinations::{Destinos, PorConfirmar},
-    send::{self, PorAceitar},
+    Cancel, Cancellables, Event, Metrics, discovery,
+    trusted::Trusted,
+    destinations::{Destinations, ToConfirm},
+    send::{self, NotYetAccepted},
     device_name, receive, exchange,
 };
 use serde::{Deserialize, Serialize};
@@ -24,38 +24,38 @@ use tauri::{Emitter, Manager};
 
 /// Nome do acontecimento na WebView. Um só canal: a interface junta envios e
 /// receções no mesmo painel.
-const CANAL: &str = "pombo";
+const CHANNEL: &str = "pombo";
 
-use pombo_correio_net::PORTA_PADRAO as PORTA;
+use pombo_correio_net::DEFAULT_PORT as PORT;
 
-struct Estado {
-    eu: Identity,
+struct State {
+    me: Identity,
     /// Sinais de cancelamento de tudo o que está a decorrer. Partilhado com o
     /// servidor de receção, que é quem ouve os avisos do outro lado.
-    cancelaveis: Cancelaveis,
+    cancellables: Cancellables,
     /// O sinal de cada envio a decorrer, pela chave do cartão.
-    envios: std::sync::Mutex<std::collections::HashMap<String, Cancelar>>,
+    sends: std::sync::Mutex<std::collections::HashMap<String, Cancel>>,
     /// Registo de métricas, partilhado com o servidor e com cada envio.
-    metricas: Metricas,
-    rececao: EstadoDaRececao,
+    metrics: Metrics,
+    reception: ReceptionState,
     /// Para quem já se confirmou o número de segurança.
-    destinos: Arc<Destinos>,
+    destinations: Arc<Destinations>,
     /// Envios parados à espera de uma pessoa.
-    esperas: std::sync::Mutex<Esperas>,
+    waits: std::sync::Mutex<Waits>,
     /// De quem este aparelho recebe.
-    aceites: Arc<Aceites>,
+    trusted: Arc<Trusted>,
     /// Aparelhos que quiseram enviar e esperam que a pessoa decida.
-    pedidos: Pedidos,
+    requests: Requests,
 }
 
 /// Mais pedidos de aceitação à espera do que isto, e os seguintes ignoram-se até
 /// a pessoa decidir alguns: um aparelho estranho na rede não enche a janela.
-const MAXIMO_DE_PEDIDOS: usize = 32;
+const MAX_REQUESTS: usize = 32;
 
 /// Pela impressão digital em hexadecimal: um pedido por aparelho, por muito que
 /// ele insista. Guarda-se o aviso dado à janela, para o repetir se ela
 /// recarregar.
-type Pedidos = Arc<std::sync::Mutex<std::collections::HashMap<String, (PublicIdentity, ParaInterface)>>>;
+type Requests = Arc<std::sync::Mutex<std::collections::HashMap<String, (PublicIdentity, ToInterface)>>>;
 
 /// Envios parados à espera de uma pessoa — de quem envia comparar o número do
 /// destino, ou de o destino aceitar este aparelho —, **um por destino**: dois
@@ -64,87 +64,87 @@ type Pedidos = Arc<std::sync::Mutex<std::collections::HashMap<String, (PublicIde
 /// a abrir o seletor) e com o aviso dado à janela, para o repetir se ela
 /// recarregar.
 #[derive(Default)]
-struct Esperas {
+struct Waits {
     /// Impressão digital do destino → espera.
-    por_destino: std::collections::HashMap<String, Espera>,
+    per_destination: std::collections::HashMap<String, Wait>,
 }
 
-struct Espera {
-    chave: String,
-    fontes: Vec<Box<dyn pombo_correio_net::Fonte>>,
-    endereco: std::net::SocketAddr,
-    aviso: ParaInterface,
+struct Wait {
+    key: String,
+    sources: Vec<Box<dyn pombo_correio_net::Source>>,
+    address: std::net::SocketAddr,
+    notice: ToInterface,
 }
 
 /// Porque é que um envio parou à espera de uma pessoa.
-enum Motivo<'a> {
-    Confirmar(&'a PorConfirmar),
-    Aceitacao(&'a PorAceitar),
+enum Reason<'a> {
+    Confirm(&'a ToConfirm),
+    Acceptance(&'a NotYetAccepted),
 }
 
-impl Motivo<'_> {
-    fn de<'e>(e: &'e (dyn std::error::Error + Send + Sync + 'static)) -> Option<Motivo<'e>> {
-        e.downcast_ref::<PorConfirmar>()
-            .map(Motivo::Confirmar)
-            .or_else(|| e.downcast_ref::<PorAceitar>().map(Motivo::Aceitacao))
+impl Reason<'_> {
+    fn from<'e>(e: &'e (dyn std::error::Error + Send + Sync + 'static)) -> Option<Reason<'e>> {
+        e.downcast_ref::<ToConfirm>()
+            .map(Reason::Confirm)
+            .or_else(|| e.downcast_ref::<NotYetAccepted>().map(Reason::Acceptance))
     }
 
-    fn destino(&self) -> &PublicIdentity {
+    fn destination(&self) -> &PublicIdentity {
         match self {
-            Motivo::Confirmar(p) => &p.quem,
-            Motivo::Aceitacao(p) => &p.destino,
+            Reason::Confirm(p) => &p.who,
+            Reason::Acceptance(p) => &p.destination,
         }
     }
 
-    fn aviso(&self, chave: &str, eu: &PublicIdentity) -> ParaInterface {
+    fn notice(&self, key: &str, me: &PublicIdentity) -> ToInterface {
         match self {
-            Motivo::Confirmar(p) => ParaInterface::PorConfirmar {
-                chave: chave.into(),
-                nome: mostravel(&p.quem.label),
-                numero_seguranca: p.quem.safety_number(),
-                mudou: p.mudou,
+            Reason::Confirm(p) => ToInterface::ToConfirm {
+                key: key.into(),
+                name: displayable(&p.who.label),
+                safety_number: p.who.safety_number(),
+                changed: p.changed,
             },
-            Motivo::Aceitacao(p) => ParaInterface::AEsperaDeAceitacao {
-                chave: chave.into(),
-                nome: mostravel(&p.destino.label),
-                meu_numero: eu.safety_number(),
+            Reason::Acceptance(p) => ToInterface::AwaitingAcceptance {
+                key: key.into(),
+                name: displayable(&p.destination.label),
+                my_number: me.safety_number(),
             },
         }
     }
 }
 
-impl Esperas {
+impl Waits {
     /// Põe `fontes` à espera, juntas às que já esperassem pelo mesmo destino.
     /// Devolve o aviso a dar à janela: o motivo pode ter mudado (comparado o
     /// número, falta agora ser aceite), mas a chave fica a mesma.
-    fn guardar(
+    fn keep(
         &mut self,
-        motivo: &Motivo,
-        eu: &PublicIdentity,
-        fontes: Vec<Box<dyn pombo_correio_net::Fonte>>,
-        endereco: std::net::SocketAddr,
-    ) -> ParaInterface {
-        let impressao = pombo_correio_net::trusted::impressao(motivo.destino());
-        let espera = self.por_destino.entry(impressao.clone()).or_insert_with(|| Espera {
-            chave: format!("espera-{impressao}"),
-            fontes: Vec::new(),
-            endereco,
-            aviso: ParaInterface::Rececao(Rececao::AArrancar),
+        reason: &Reason,
+        me: &PublicIdentity,
+        sources: Vec<Box<dyn pombo_correio_net::Source>>,
+        address: std::net::SocketAddr,
+    ) -> ToInterface {
+        let fingerprint = pombo_correio_net::trusted::fingerprint(reason.destination());
+        let wait = self.per_destination.entry(fingerprint.clone()).or_insert_with(|| Wait {
+            key: format!("espera-{fingerprint}"),
+            sources: Vec::new(),
+            address,
+            notice: ToInterface::Reception(Reception::Starting),
         });
-        espera.fontes.extend(fontes);
-        espera.endereco = endereco;
-        espera.aviso = motivo.aviso(&espera.chave, eu);
-        espera.aviso.clone()
+        wait.sources.extend(sources);
+        wait.address = address;
+        wait.notice = reason.notice(&wait.key, me);
+        wait.notice.clone()
     }
 
     /// Tira a espera desta chave, com todos os ficheiros.
-    fn tirar(&mut self, chave: &str) -> Option<Espera> {
-        let impressao = self.por_destino.iter().find(|(_, e)| e.chave == chave)?.0.clone();
-        self.por_destino.remove(&impressao)
+    fn take_out(&mut self, key: &str) -> Option<Wait> {
+        let fingerprint = self.per_destination.iter().find(|(_, e)| e.key == key)?.0.clone();
+        self.per_destination.remove(&fingerprint)
     }
 
-    fn avisos(&self) -> impl Iterator<Item = ParaInterface> + '_ {
-        self.por_destino.values().map(|e| e.aviso.clone())
+    fn notices(&self) -> impl Iterator<Item = ToInterface> + '_ {
+        self.per_destination.values().map(|e| e.notice.clone())
     }
 }
 
@@ -152,31 +152,36 @@ impl Esperas {
 /// aplicação, muitas vezes antes de a janela estar a ouvir.
 #[derive(Serialize, Clone, Default, Debug, PartialEq)]
 #[serde(tag = "estado", rename_all = "snake_case")]
-enum Rececao {
+enum Reception {
     #[default]
-    AArrancar,
-    AEscuta { porta: u16, anunciado: bool },
-    Falhou { erro: String },
+    #[serde(rename = "a_arrancar")]
+    Starting,
+    #[serde(rename = "a_escuta")]
+    Listening { #[serde(rename = "porta")] port: u16, #[serde(rename = "anunciado")] announced: bool },
+    #[serde(rename = "falhou")]
+    Failed { #[serde(rename = "erro")] error: String },
 }
 
-type EstadoDaRececao = Arc<std::sync::Mutex<Rececao>>;
+type ReceptionState = Arc<std::sync::Mutex<Reception>>;
 
 /// Guarda o novo estado e devolve o aviso a dar à janela.
-fn anotar(guardado: &EstadoDaRececao, novo: Rececao) -> ParaInterface {
-    *guardado.lock().unwrap() = novo.clone();
-    ParaInterface::Rececao(novo)
+fn record(saved: &ReceptionState, new: Reception) -> ToInterface {
+    *saved.lock().unwrap() = new.clone();
+    ToInterface::Reception(new)
 }
 
 #[tauri::command]
-fn estado_da_rececao(estado: tauri::State<'_, Estado>) -> Rececao {
-    estado.rececao.lock().unwrap().clone()
+fn reception_state(state: tauri::State<'_, State>) -> Reception {
+    state.reception.lock().unwrap().clone()
 }
 
 /// Como a interface vê este dispositivo.
 #[derive(Serialize)]
-struct Eu {
-    nome: String,
-    numero_seguranca: String,
+struct Me {
+    #[serde(rename = "nome")]
+    name: String,
+    #[serde(rename = "numero_seguranca")]
+    safety_number: String,
 }
 
 /// Como a interface vê um dispositivo encontrado na rede.
@@ -184,40 +189,43 @@ struct Eu {
 /// Também volta para cá tal e qual quando se envia: é o que permite aproveitar
 /// o endereço já descoberto em vez de o procurar de novo.
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Vizinho {
-    nome: String,
-    endereco: String,
-    impressao: Option<String>,
+pub(crate) struct Neighbor {
+    #[serde(rename = "nome")]
+    name: String,
+    #[serde(rename = "endereco")]
+    address: String,
+    #[serde(rename = "impressao")]
+    fingerprint: Option<String>,
 }
 
 /// Cópia da identidade, para levar a uma tarefa em segundo plano.
 ///
 #[tauri::command]
-fn identidade(estado: tauri::State<'_, Estado>) -> Eu {
-    Eu {
-        nome: estado.eu.label.clone(),
-        numero_seguranca: estado.eu.public().safety_number(),
+fn identity(state: tauri::State<'_, State>) -> Me {
+    Me {
+        name: state.me.label.clone(),
+        safety_number: state.me.public().safety_number(),
     }
 }
 
 /// Procura na rede local. Demora alguns segundos, por isso sai da thread da
 /// interface — senão a janela congelava enquanto procura.
 #[tauri::command]
-async fn dispositivos(estado: tauri::State<'_, Estado>) -> Result<Vec<Vizinho>, String> {
+async fn devices(state: tauri::State<'_, State>) -> Result<Vec<Neighbor>, String> {
     // Sem a própria impressão digital não se filtra o próprio dispositivo, que
     // também se anuncia na rede.
-    let fp = discovery::impressao_curta(&estado.eu.public());
+    let fp = discovery::short_fingerprint(&state.me.public());
     tokio::task::spawn_blocking(move || {
-        discovery::procurar(std::time::Duration::from_secs(3), Some(&fp))
+        discovery::search(std::time::Duration::from_secs(3), Some(&fp))
     })
         .await
         .map_err(|e| e.to_string())?
         .map(|v| {
             v.into_iter()
-                .map(|d| Vizinho {
-                    nome: d.nome,
-                    endereco: d.endereco.to_string(),
-                    impressao: d.impressao,
+                .map(|d| Neighbor {
+                    name: d.name,
+                    address: d.address.to_string(),
+                    fingerprint: d.fingerprint,
                 })
                 .collect()
         })
@@ -229,13 +237,13 @@ async fn dispositivos(estado: tauri::State<'_, Estado>) -> Result<Vec<Vizinho>, 
 /// O endereço vem como dica e confirma-se num instante; só se não servir é que
 /// se procura. Sem isto pagava-se a janela inteira da descoberta antes de cada
 /// envio — e no Android antes mesmo de o seletor de ficheiros abrir.
-pub(crate) async fn endereco_de(app: &tauri::AppHandle, destino: &Vizinho) -> Result<std::net::SocketAddr, String> {
-    let fp = discovery::impressao_curta(&app.state::<Estado>().eu.public());
-    discovery::resolver_com_dica(
-        destino.endereco.parse().ok(),
-        &destino.nome,
-        destino.impressao.as_deref(),
-        PORTA,
+pub(crate) async fn address_of(app: &tauri::AppHandle, destination: &Neighbor) -> Result<std::net::SocketAddr, String> {
+    let fp = discovery::short_fingerprint(&app.state::<State>().me.public());
+    discovery::resolve_with_hint(
+        destination.address.parse().ok(),
+        &destination.name,
+        destination.fingerprint.as_deref(),
+        PORT,
         Some(&fp),
     )
     .await
@@ -248,18 +256,18 @@ pub(crate) async fn endereco_de(app: &tauri::AppHandle, destino: &Vizinho) -> Re
 ///
 /// Compilado em toda a parte para a regra ter teste onde é cómodo corrê-lo.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-fn alerta_de_localizacao(sem_permissao: bool, nomes: &[String]) -> Option<String> {
+fn location_alert(no_permission: bool, names: &[String]) -> Option<String> {
     const MULTIMEDIA: &[&str] = &[
         "jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "tif", "tiff", "dng", "mp4", "m4v",
         "mov", "3gp", "mkv", "webm",
     ];
-    let afetado = nomes.iter().any(|n| {
+    let affected = names.iter().any(|n| {
         std::path::Path::new(n)
             .extension()
             .and_then(|e| e.to_str())
             .is_some_and(|e| MULTIMEDIA.iter().any(|m| e.eq_ignore_ascii_case(m)))
     });
-    (sem_permissao && afetado).then(|| {
+    (no_permission && affected).then(|| {
         "O Android vai retirar a localização destas fotos ou vídeos, por isso não chegam \
          iguais ao original. Para irem completos, permite «Fotos e vídeos» nas definições \
          da app e envia de novo."
@@ -278,80 +286,80 @@ fn alerta_de_localizacao(sem_permissao: bool, nomes: &[String]) -> Option<String
 /// janela recebe o número para comparar. `confirmar` é o número que a pessoa
 /// disse ser igual; confere-se dentro do envio, com a identidade que o destino
 /// apresentar então.
-fn despachar(
+fn dispatch(
     app: &tauri::AppHandle,
-    fontes: Vec<Box<dyn pombo_correio_net::Fonte>>,
-    endereco: std::net::SocketAddr,
-    confirmar: Option<String>,
+    sources: Vec<Box<dyn pombo_correio_net::Source>>,
+    address: std::net::SocketAddr,
+    confirm: Option<String>,
 ) {
-    let eu = app.state::<Estado>().eu.clone();
-    let metricas = app.state::<Estado>().metricas.clone();
-    let destinos = app.state::<Estado>().destinos.clone();
+    let me = app.state::<State>().me.clone();
+    let metrics = app.state::<State>().metrics.clone();
+    let destinations = app.state::<State>().destinations.clone();
     let app = app.clone();
 
     #[cfg(target_os = "android")]
     {
-        let sem_permissao = app
+        let no_permission = app
             .path()
             .app_data_dir()
             .is_ok_and(|d| d.join("sem-localizacao").exists());
-        let nomes: Vec<String> = fontes.iter().map(|f| f.nome()).collect();
-        if let Some(texto) = alerta_de_localizacao(sem_permissao, &nomes) {
-            let _ = app.emit(CANAL, ParaInterface::Alerta { texto });
+        let names: Vec<String> = sources.iter().map(|f| f.name()).collect();
+        if let Some(text) = location_alert(no_permission, &names) {
+            let _ = app.emit(CHANNEL, ToInterface::Alert { text });
         }
     }
 
     tauri::async_runtime::spawn(async move {
-        let visto: std::sync::Mutex<Option<PublicIdentity>> = Default::default();
-        let porteiro = |quem: &PublicIdentity| {
-            *visto.lock().unwrap() = Some(quem.clone());
-            destinos.conferir(quem, confirmar.as_deref())
+        let seen: std::sync::Mutex<Option<PublicIdentity>> = Default::default();
+        let gatekeeper = |who: &PublicIdentity| {
+            *seen.lock().unwrap() = Some(who.clone());
+            destinations.verify(who, confirm.as_deref())
         };
-        let mut enviou = false;
-        let mut fila = fontes.into_iter();
-        while let Some(fonte) = fila.next() {
-            let cancelar: Cancelar = Default::default();
-            let chave = chave_de_envio();
-            let estado = app.state::<Estado>();
-            estado.envios.lock().unwrap().insert(chave.clone(), cancelar.clone());
-            let ouvinte = estado
-                .cancelaveis
-                .acompanhar_envio(cancelar.clone(), ouvinte_de_envio(app.clone(), chave.clone()));
+        let mut sent = false;
+        let mut queue = sources.into_iter();
+        while let Some(source) = queue.next() {
+            let cancel: Cancel = Default::default();
+            let key = send_key();
+            let state = app.state::<State>();
+            state.sends.lock().unwrap().insert(key.clone(), cancel.clone());
+            let listener = state
+                .cancellables
+                .follow_send(cancel.clone(), send_listener(app.clone(), key.clone()));
             // A app corre servidor na PORTA, por isso quem recebe pode avisá-la
             // de um cancelamento por esse endereço.
-            let envio = send::enviar_fonte(
-                &eu,
-                fonte.as_ref(),
-                endereco,
-                ouvinte.clone(),
-                cancelar,
-                &metricas,
-                PORTA,
-                &porteiro,
+            let outgoing = send::send_source(
+                &me,
+                source.as_ref(),
+                address,
+                listener.clone(),
+                cancel,
+                &metrics,
+                PORT,
+                &gatekeeper,
             )
             .await;
-            app.state::<Estado>().envios.lock().unwrap().remove(&chave);
-            match &envio {
-                Err(e) if let Some(motivo) = Motivo::de(e.as_ref()) => {
+            app.state::<State>().sends.lock().unwrap().remove(&key);
+            match &outgoing {
+                Err(e) if let Some(reason) = Reason::from(e.as_ref()) => {
                     // Este e os que vinham a seguir esperam pela pessoa.
-                    let fontes = std::iter::once(fonte).chain(fila).collect();
-                    let estado = app.state::<Estado>();
-                    let aviso = estado.esperas.lock().unwrap().guardar(&motivo, &eu.public(), fontes, endereco);
-                    let _ = app.emit(CANAL, aviso);
+                    let sources = std::iter::once(source).chain(queue).collect();
+                    let state = app.state::<State>();
+                    let notice = state.waits.lock().unwrap().keep(&reason, &me.public(), sources, address);
+                    let _ = app.emit(CHANNEL, notice);
                     return;
                 }
                 // Só chega aqui um erro anterior ao envio propriamente dito —
                 // ligar ou abrir a origem. A partir do aceite, o próprio
                 // `enviar` fecha a transferência por evento.
-                Err(e) => ouvinte(Evento::Falhou { id: String::new(), erro: e.to_string() }),
-                Ok(d) => enviou |= *d == send::Desfecho::Enviado,
+                Err(e) => listener(Event::Failed { id: String::new(), error: e.to_string() }),
+                Ok(d) => sent |= *d == send::Outcome::Sent,
             }
         }
         // Depois dos envios, troca-se a lista da família (uma vez por lote).
-        let quem = visto.lock().unwrap().clone();
-        if enviou && let Some(quem) = quem {
-            let estado = app.state::<family::EstadoDaFamilia>();
-            if let Err(e) = exchange::trocar(&eu, &estado.familia, &estado.admin(), endereco, &quem).await {
+        let who = seen.lock().unwrap().clone();
+        if sent && let Some(who) = who {
+            let state = app.state::<family::FamilyState>();
+            if let Err(e) = exchange::exchange(&me, &state.family, &state.admin(), address, &who).await {
                 eprintln!("A troca da lista da família falhou: {e:#}");
             }
         }
@@ -360,13 +368,13 @@ fn despachar(
 
 /// Envia um ficheiro escolhido pelo diálogo do desktop.
 #[tauri::command]
-async fn enviar_ficheiro(
+async fn send_file(
     app: tauri::AppHandle,
-    ficheiro: std::path::PathBuf,
-    destino: Vizinho,
+    file: std::path::PathBuf,
+    destination: Neighbor,
 ) -> Result<(), String> {
-    let endereco = endereco_de(&app, &destino).await?;
-    despachar(&app, vec![Box::new(pombo_correio_net::FonteCaminho(ficheiro))], endereco, None);
+    let address = address_of(&app, &destination).await?;
+    dispatch(&app, vec![Box::new(pombo_correio_net::PathSource(file))], address, None);
     Ok(())
 }
 
@@ -374,14 +382,14 @@ async fn enviar_ficheiro(
 /// pergunta ao arrancar, porque os avisos dados antes de ela ouvir (ou antes de
 /// recarregar) perderam-se.
 #[tauri::command]
-fn pendencias(estado: tauri::State<'_, Estado>) -> Vec<ParaInterface> {
-    todas_as_pendencias(&estado.esperas.lock().unwrap(), &estado.pedidos)
+fn pending(state: tauri::State<'_, State>) -> Vec<ToInterface> {
+    all_pending(&state.waits.lock().unwrap(), &state.requests)
 }
 
-fn todas_as_pendencias(esperas: &Esperas, pedidos: &Pedidos) -> Vec<ParaInterface> {
-    let mut todas: Vec<ParaInterface> = esperas.avisos().collect();
-    todas.extend(pedidos.lock().unwrap().values().map(|(_, aviso)| aviso.clone()));
-    todas
+fn all_pending(waits: &Waits, requests: &Requests) -> Vec<ToInterface> {
+    let mut all_of: Vec<ToInterface> = waits.notices().collect();
+    all_of.extend(requests.lock().unwrap().values().map(|(_, notice)| notice.clone()));
+    all_of
 }
 
 /// Retoma um envio que estava à espera. `numero`: o do destino, que a pessoa
@@ -389,59 +397,59 @@ fn todas_as_pendencias(esperas: &Esperas, pedidos: &Pedidos) -> Vec<ParaInterfac
 /// apresentar agora, não com a de antes. Sem número, só repete (o destino
 /// entretanto aceitou este aparelho, espera-se).
 #[tauri::command]
-fn retomar_envio(app: tauri::AppHandle, chave: String, numero: Option<String>) -> Result<(), String> {
-    let espera = app.state::<Estado>().esperas.lock().unwrap().tirar(&chave);
-    let Some(Espera { fontes, endereco, .. }) = espera else {
+fn resume_send(app: tauri::AppHandle, key: String, number: Option<String>) -> Result<(), String> {
+    let wait = app.state::<State>().waits.lock().unwrap().take_out(&key);
+    let Some(Wait { sources, address, .. }) = wait else {
         return Err("este envio já não está à espera".into());
     };
-    despachar(&app, fontes, endereco, numero);
+    dispatch(&app, sources, address, number);
     Ok(())
 }
 
 /// A pessoa comparou o número e aceita o aparelho que quis enviar. Quem envia
 /// tem de repetir.
 #[tauri::command]
-fn aceitar_aparelho(estado: tauri::State<'_, Estado>, impressao: String) -> Result<(), String> {
-    aceitar_pedido(&estado.pedidos, &estado.aceites, &impressao)
+fn accept_device(state: tauri::State<'_, State>, fingerprint: String) -> Result<(), String> {
+    accept_request(&state.requests, &state.trusted, &fingerprint)
 }
 
 /// O pedido só sai depois de a aceitação ficar gravada: se a gravação falhar,
 /// continua à espera, e a janela pode voltar a tentar.
-fn aceitar_pedido(pedidos: &Pedidos, aceites: &Aceites, impressao: &str) -> Result<(), String> {
-    let Some((quem, _)) = pedidos.lock().unwrap().get(impressao).cloned() else {
+fn accept_request(requests: &Requests, trusted: &Trusted, fingerprint: &str) -> Result<(), String> {
+    let Some((who, _)) = requests.lock().unwrap().get(fingerprint).cloned() else {
         return Err("este pedido já não está à espera".into());
     };
-    aceites.aceitar(&quem).map_err(|e| format!("{e:#}"))?;
-    pedidos.lock().unwrap().remove(impressao);
+    trusted.accept(&who).map_err(|e| format!("{e:#}"))?;
+    requests.lock().unwrap().remove(fingerprint);
     Ok(())
 }
 
 /// Não aceita, por agora. Se o aparelho voltar a tentar, volta a perguntar.
 #[tauri::command]
-fn recusar_aparelho(estado: tauri::State<'_, Estado>, impressao: String) {
-    estado.pedidos.lock().unwrap().remove(&impressao);
+fn reject_device(state: tauri::State<'_, State>, fingerprint: String) {
+    state.requests.lock().unwrap().remove(&fingerprint);
 }
 
 /// Desiste de um envio que esperava por uma pessoa, com todos os ficheiros.
 #[tauri::command]
-fn desistir_do_envio(estado: tauri::State<'_, Estado>, chave: String) {
-    estado.esperas.lock().unwrap().tirar(&chave);
+fn give_up_send(state: tauri::State<'_, State>, key: String) {
+    state.waits.lock().unwrap().take_out(&key);
 }
 
 /// Chave do cartão de um envio. Cada um tem a sua: o identificador de
 /// transferência não distingue o mesmo ficheiro a ir para dois destinos.
-fn chave_de_envio() -> String {
-    static PROXIMO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    format!("envio-{}", PROXIMO.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+fn send_key() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    format!("envio-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
 
 /// Há no máximo uma receção por identificador, por isso ele basta para a chave.
-const PREFIXO_RECECAO: &str = "rececao-";
+const RECEPTION_PREFIX: &str = "rececao-";
 
 /// Ouvinte de um envio: reencaminha para a WebView, com a chave dele.
-fn ouvinte_de_envio(app: tauri::AppHandle, chave: String) -> pombo_correio_net::Ouvinte {
-    Arc::new(move |e: Evento| {
-        let _ = app.emit(CANAL, para_interface(e, Some(&chave)));
+fn send_listener(app: tauri::AppHandle, key: String) -> pombo_correio_net::Listener {
+    Arc::new(move |e: Event| {
+        let _ = app.emit(CHANNEL, to_interface(e, Some(&key)));
     })
 }
 
@@ -449,18 +457,18 @@ fn ouvinte_de_envio(app: tauri::AppHandle, chave: String) -> pombo_correio_net::
 /// plugin resolve num `std::fs::File`. Reabre a cada chamada (o `enviar` lê a
 /// origem duas vezes: manifesto e streaming).
 #[cfg(target_os = "android")]
-struct FonteAndroid {
+struct AndroidSource {
     app: tauri::AppHandle,
     uri: tauri_plugin_android_fs::FsUri,
-    nome: String,
+    name: String,
 }
 
 #[cfg(target_os = "android")]
-impl pombo_correio_net::Fonte for FonteAndroid {
-    fn nome(&self) -> String {
-        self.nome.clone()
+impl pombo_correio_net::Source for AndroidSource {
+    fn name(&self) -> String {
+        self.name.clone()
     }
-    fn abrir(&self) -> std::io::Result<std::fs::File> {
+    fn open(&self) -> std::io::Result<std::fs::File> {
         use tauri_plugin_android_fs::AndroidFsExt;
         self.app
             .android_fs()
@@ -473,10 +481,10 @@ impl pombo_correio_net::Fonte for FonteAndroid {
 /// devolve um `content://`), e envia. Comando separado do `enviar_ficheiro`
 /// porque o Android não trabalha com caminhos.
 #[tauri::command]
-async fn enviar_android(app: tauri::AppHandle, destino: Vizinho) -> Result<(), String> {
+async fn send_android(app: tauri::AppHandle, destination: Neighbor) -> Result<(), String> {
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (app, destino);
+        let _ = (app, destination);
         Err("só no Android".into())
     }
     #[cfg(target_os = "android")]
@@ -486,12 +494,12 @@ async fn enviar_android(app: tauri::AppHandle, destino: Vizinho) -> Result<(), S
         // Antes do seletor, de propósito: se o destino já lá não estiver, mais
         // vale dizê-lo do que deixar escolher um ficheiro para nada. Custa
         // milissegundos enquanto a dica servir.
-        let endereco = endereco_de(&app, &destino).await?;
+        let address = address_of(&app, &destination).await?;
 
         // O seletor é bloqueante (abre uma atividade e espera), por isso fora da
         // thread da interface.
         let app_sel = app.clone();
-        let escolha = tokio::task::spawn_blocking(move || {
+        let choice = tokio::task::spawn_blocking(move || {
             let afs = app_sel.android_fs();
             let uri = afs
                 .picker()
@@ -499,8 +507,8 @@ async fn enviar_android(app: tauri::AppHandle, destino: Vizinho) -> Result<(), S
                 .map_err(|e| e.to_string())?;
             match uri {
                 Some(uri) => {
-                    let nome = afs.get_name(&uri).unwrap_or_else(|_| "ficheiro".into());
-                    Ok::<_, String>(Some((uri, nome)))
+                    let name = afs.get_name(&uri).unwrap_or_else(|_| "ficheiro".into());
+                    Ok::<_, String>(Some((uri, name)))
                 }
                 None => Ok(None), // o utilizador cancelou o seletor
             }
@@ -508,26 +516,27 @@ async fn enviar_android(app: tauri::AppHandle, destino: Vizinho) -> Result<(), S
         .await
         .map_err(|e| e.to_string())??;
 
-        let Some((uri, nome)) = escolha else {
+        let Some((uri, name)) = choice else {
             return Ok(()); // cancelado, sem erro
         };
 
-        despachar(&app, vec![Box::new(FonteAndroid { app: app.clone(), uri, nome })], endereco, None);
+        dispatch(&app, vec![Box::new(AndroidSource { app: app.clone(), uri, name })], address, None);
         Ok(())
     }
 }
 
 /// Um ficheiro que outra app partilhou para cá, à espera de destino.
 #[derive(Serialize, Deserialize, Clone)]
-struct Partilhado {
+struct SharedItem {
     uri: String,
-    nome: String,
+    #[serde(rename = "nome")]
+    name: String,
 }
 
 /// Só `content://`: um `file://` seria aberto com as permissões desta app, e
 /// há um que leva à identidade.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-fn partilhavel(uri: &str) -> bool {
+fn shareable(uri: &str) -> bool {
     uri.starts_with("content://")
 }
 
@@ -541,15 +550,15 @@ fn partilhavel(uri: &str) -> bool {
 /// nenhum — mas fica compilada em toda a parte para a regra "consome uma vez"
 /// ter teste onde é cómodo corrê-lo.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-fn consumir_pendentes(caminho: &std::path::Path) -> Vec<String> {
-    let Ok(texto) = std::fs::read_to_string(caminho) else {
+fn take_pending(path: &std::path::Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
-    let _ = std::fs::remove_file(caminho);
-    texto
+    let _ = std::fs::remove_file(path);
+    text
         .lines()
         .map(str::trim)
-        .filter(|l| partilhavel(l))
+        .filter(|l| shareable(l))
         .map(str::to_string)
         .collect()
 }
@@ -559,7 +568,7 @@ fn consumir_pendentes(caminho: &std::path::Path) -> Vec<String> {
 /// A interface pergunta ao montar e sempre que a janela volta a ficar visível —
 /// é por aí que entra uma partilha com a app já aberta.
 #[tauri::command]
-fn partilha_pendente(app: tauri::AppHandle) -> Vec<Partilhado> {
+fn pending_share(app: tauri::AppHandle) -> Vec<SharedItem> {
     #[cfg(not(target_os = "android"))]
     {
         // Só o Android tem folha de partilha; no desktop não há nada à espera.
@@ -570,17 +579,17 @@ fn partilha_pendente(app: tauri::AppHandle) -> Vec<Partilhado> {
     {
         use tauri_plugin_android_fs::{AndroidFsExt, FsUri};
 
-        let Ok(dados) = app.path().app_data_dir() else {
+        let Ok(data_dir) = app.path().app_data_dir() else {
             return Vec::new();
         };
         let afs = app.android_fs();
-        consumir_pendentes(&dados.join("partilha-pendente"))
+        take_pending(&data_dir.join("partilha-pendente"))
             .into_iter()
             .map(|uri| {
-                let nome = afs
+                let name = afs
                     .get_name(&FsUri::from_uri(uri.clone()))
                     .unwrap_or_else(|_| "ficheiro".into());
-                Partilhado { uri, nome }
+                SharedItem { uri, name }
             })
             .collect()
     }
@@ -591,36 +600,36 @@ fn partilha_pendente(app: tauri::AppHandle) -> Vec<Partilhado> {
 /// Os URIs vêm da interface, e não do disco: o ficheiro já foi consumido em
 /// `partilha_pendente`, de propósito.
 #[tauri::command]
-async fn enviar_partilhados(
+async fn send_shared(
     app: tauri::AppHandle,
-    destino: Vizinho,
-    ficheiros: Vec<Partilhado>,
+    destination: Neighbor,
+    files: Vec<SharedItem>,
 ) -> Result<(), String> {
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (app, destino, ficheiros);
+        let _ = (app, destination, files);
         Err("só no Android".into())
     }
     #[cfg(target_os = "android")]
     {
-        if ficheiros.is_empty() {
+        if files.is_empty() {
             return Ok(());
         }
-        if !ficheiros.iter().all(|f| partilhavel(&f.uri)) {
+        if !files.iter().all(|f| shareable(&f.uri)) {
             return Err("só se enviam ficheiros que outra app tenha partilhado".into());
         }
-        let endereco = endereco_de(&app, &destino).await?;
-        let fontes = ficheiros
+        let address = address_of(&app, &destination).await?;
+        let sources = files
             .into_iter()
             .map(|f| {
-                Box::new(FonteAndroid {
+                Box::new(AndroidSource {
                     app: app.clone(),
                     uri: tauri_plugin_android_fs::FsUri::from_uri(f.uri),
-                    nome: f.nome,
-                }) as Box<dyn pombo_correio_net::Fonte>
+                    name: f.name,
+                }) as Box<dyn pombo_correio_net::Source>
             })
             .collect();
-        despachar(&app, fontes, endereco, None);
+        dispatch(&app, sources, address, None);
         Ok(())
     }
 }
@@ -628,46 +637,46 @@ async fn enviar_partilhados(
 /// Manda parar um envio a decorrer. Silencioso se já terminou — a interface
 /// pode carregar em cancelar mesmo no instante em que a transferência acaba.
 #[tauri::command]
-fn cancelar(estado: tauri::State<'_, Estado>, chave: String) {
-    if let Some(sinal) = estado.envios.lock().unwrap().get(&chave) {
-        sinal.store(true, std::sync::atomic::Ordering::Relaxed);
-    } else if let Some(id) = chave.strip_prefix(PREFIXO_RECECAO) {
-        estado.cancelaveis.cancelar_rececao(id);
+fn cancel(state: tauri::State<'_, State>, key: String) {
+    if let Some(signal_value) = state.sends.lock().unwrap().get(&key) {
+        signal_value.store(true, std::sync::atomic::Ordering::Relaxed);
+    } else if let Some(id) = key.strip_prefix(RECEPTION_PREFIX) {
+        state.cancellables.cancel_reception(id);
     }
 }
 
 /// Os acontecimentos do servidor de receção, prontos para a janela. O estado
 /// fica guardado antes de seguir, para quem perguntar depois.
 /// O aviso a dar à janela; `None` se o acontecimento não merece um.
-fn do_recetor(
-    guardado: &EstadoDaRececao,
-    pedidos: &Pedidos,
-    convites: &family::Convites,
-    e: Evento,
-) -> Option<ParaInterface> {
+fn of_receiver(
+    saved: &ReceptionState,
+    requests: &Requests,
+    invitations: &family::Invitations,
+    e: Event,
+) -> Option<ToInterface> {
     match e {
-        Evento::Convite(ref c) => {
-            family::guardar_convite(convites, c.clone()).then(|| para_interface(e, None))
+        Event::Invitation(ref c) => {
+            family::keep_invitation(invitations, c.clone()).then(|| to_interface(e, None))
         }
-        Evento::AEscutar { porta, anunciado } => {
-            Some(anotar(guardado, Rececao::AEscuta { porta, anunciado }))
+        Event::Listening { port, announced } => {
+            Some(record(saved, Reception::Listening { port, announced }))
         }
-        Evento::PorAceitar { ref de, .. } => {
-            let impressao = pombo_correio_net::trusted::impressao(de);
-            let mut pedidos = pedidos.lock().unwrap();
-            if pedidos.len() >= MAXIMO_DE_PEDIDOS && !pedidos.contains_key(&impressao) {
+        Event::NotYetAccepted { ref from, .. } => {
+            let fingerprint = pombo_correio_net::trusted::fingerprint(from);
+            let mut requests = requests.lock().unwrap();
+            if requests.len() >= MAX_REQUESTS && !requests.contains_key(&fingerprint) {
                 return None;
             }
-            let quem = de.clone();
-            let aviso = para_interface(e, None);
-            pedidos.insert(impressao, (quem, aviso.clone()));
-            Some(aviso)
+            let who = from.clone();
+            let notice = to_interface(e, None);
+            requests.insert(fingerprint, (who, notice.clone()));
+            Some(notice)
         }
-        e => Some(para_interface(e, None)),
+        e => Some(to_interface(e, None)),
     }
 }
 
-use pombo_correio_net::mostravel;
+use pombo_correio_net::displayable;
 
 /// Os acontecimentos, na forma que a interface consome.
 ///
@@ -676,169 +685,194 @@ use pombo_correio_net::mostravel;
 /// só em vez de espalhada pelo TypeScript.
 #[derive(Serialize, Clone)]
 #[serde(tag = "tipo")]
-enum ParaInterface {
+enum ToInterface {
     #[serde(rename = "rececao")]
-    Rececao(Rececao),
+    Reception(Reception),
 
     #[serde(rename = "oferta")]
-    Oferta {
-        chave: String,
+    Offer {
+        #[serde(rename = "chave")]
+        key: String,
         id: String,
-        envio: bool,
-        de: String,
-        numero_seguranca: String,
-        ficheiro: String,
-        tamanho: u64,
-        nome_anterior: Option<String>,
-        retoma: u32,
+        #[serde(rename = "envio")]
+        outgoing: bool,
+        #[serde(rename = "de")]
+        from: String,
+        #[serde(rename = "numero_seguranca")]
+        safety_number: String,
+        #[serde(rename = "ficheiro")]
+        file: String,
+        #[serde(rename = "tamanho")]
+        size: u64,
+        #[serde(rename = "nome_anterior")]
+        previous_name: Option<String>,
+        #[serde(rename = "retoma")]
+        resume: u32,
         total: u32,
     },
 
     /// Um envio parou antes de sair: falta comparar o número do destino.
     #[serde(rename = "por_confirmar")]
-    PorConfirmar {
-        chave: String,
-        nome: String,
-        numero_seguranca: String,
+    ToConfirm {
+        #[serde(rename = "chave")]
+        key: String,
+        #[serde(rename = "nome")]
+        name: String,
+        #[serde(rename = "numero_seguranca")]
+        safety_number: String,
         /// Já se confirmou um aparelho com este nome, mas com outra chave.
-        mudou: bool,
+        #[serde(rename = "mudou")]
+        changed: bool,
     },
 
     /// Um envio parou antes de sair: o destino ainda não aceitou este aparelho.
     #[serde(rename = "a_espera_de_aceitacao")]
-    AEsperaDeAceitacao {
-        chave: String,
-        nome: String,
+    AwaitingAcceptance {
+        #[serde(rename = "chave")]
+        key: String,
+        #[serde(rename = "nome")]
+        name: String,
         /// Para o outro lado comparar com o que lhe aparece no pedido.
-        meu_numero: String,
+        #[serde(rename = "meu_numero")]
+        my_number: String,
     },
 
     /// Um aparelho por aceitar quis enviar para cá.
     #[serde(rename = "pedido")]
-    Pedido {
-        impressao: String,
-        nome: String,
-        numero_seguranca: String,
-        ficheiro: String,
-        tamanho: u64,
+    Request {
+        #[serde(rename = "impressao")]
+        fingerprint: String,
+        #[serde(rename = "nome")]
+        name: String,
+        #[serde(rename = "numero_seguranca")]
+        safety_number: String,
+        #[serde(rename = "ficheiro")]
+        file: String,
+        #[serde(rename = "tamanho")]
+        size: u64,
     },
 
     #[serde(rename = "destino")]
-    Destino {
-        nome: String,
-        numero_seguranca: String,
+    Destination {
+        #[serde(rename = "nome")]
+        name: String,
+        #[serde(rename = "numero_seguranca")]
+        safety_number: String,
     },
 
     #[serde(rename = "progresso")]
-    Progresso {
-        chave: String,
-        feitos: u32,
+    Progress {
+        #[serde(rename = "chave")]
+        key: String,
+        #[serde(rename = "feitos")]
+        done: u32,
         total: u32,
         bytes: u64,
-        bytes_por_seg: f64,
+        #[serde(rename = "bytes_por_seg")]
+        bytes_per_sec: f64,
     },
 
     #[serde(rename = "recebido")]
-    Recebido { chave: String, caminho: String },
+    Received { #[serde(rename = "chave")] key: String, #[serde(rename = "caminho")] path: String },
 
     #[serde(rename = "enviado")]
-    Enviado { chave: String },
+    Sent { #[serde(rename = "chave")] key: String },
 
     #[serde(rename = "cancelado")]
-    Cancelado { chave: String },
+    Cancelled { #[serde(rename = "chave")] key: String },
 
     #[serde(rename = "falhou")]
-    Falhou { chave: String, erro: String },
+    Failed { #[serde(rename = "chave")] key: String, #[serde(rename = "erro")] error: String },
 
     /// Chegou um convite para a família: a aba Família mostra-o.
     #[serde(rename = "convite")]
-    Convite { nome: String },
+    Invitation { #[serde(rename = "nome")] name: String },
 
     /// Fica à vista até a pessoa o fechar. Só o Android o emite.
     #[serde(rename = "alerta")]
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    Alerta { texto: String },
+    Alert { #[serde(rename = "texto")] text: String },
 }
 
 /// `envio` é a chave do cartão quando o acontecimento é de um envio; os outros
 /// vêm do servidor de receção.
-fn para_interface(e: Evento, envio: Option<&str>) -> ParaInterface {
-    let chave = |id: &str| match envio {
-        Some(chave) => chave.to_string(),
-        None => format!("{PREFIXO_RECECAO}{id}"),
+fn to_interface(e: Event, outgoing: Option<&str>) -> ToInterface {
+    let key = |id: &str| match outgoing {
+        Some(key) => key.to_string(),
+        None => format!("{RECEPTION_PREFIX}{id}"),
     };
     match e {
-        Evento::AEscutar { porta, anunciado } => {
-            ParaInterface::Rececao(Rececao::AEscuta { porta, anunciado })
+        Event::Listening { port, announced } => {
+            ToInterface::Reception(Reception::Listening { port, announced })
         }
-        Evento::Oferta {
+        Event::Offer {
             id,
-            sessao: _,
-            de,
-            ficheiro,
-            tamanho,
-            nome_anterior,
-            retoma,
+            session: _,
+            from,
+            file,
+            size,
+            previous_name,
+            resume,
             total,
-        } => ParaInterface::Oferta {
-            chave: chave(&id),
+        } => ToInterface::Offer {
+            key: key(&id),
             id,
-            envio: envio.is_some(),
-            numero_seguranca: de.safety_number(),
-            de: mostravel(&de.label),
-            ficheiro: mostravel(&ficheiro),
-            tamanho,
-            nome_anterior: nome_anterior.as_deref().map(mostravel),
-            retoma,
+            outgoing: outgoing.is_some(),
+            safety_number: from.safety_number(),
+            from: displayable(&from.label),
+            file: displayable(&file),
+            size,
+            previous_name: previous_name.as_deref().map(displayable),
+            resume,
             total,
         },
-        Evento::PorAceitar { de, ficheiro, tamanho } => ParaInterface::Pedido {
-            impressao: pombo_correio_net::trusted::impressao(&de),
-            numero_seguranca: de.safety_number(),
-            nome: mostravel(&de.label),
-            ficheiro: mostravel(&ficheiro),
-            tamanho,
+        Event::NotYetAccepted { from, file, size } => ToInterface::Request {
+            fingerprint: pombo_correio_net::trusted::fingerprint(&from),
+            safety_number: from.safety_number(),
+            name: displayable(&from.label),
+            file: displayable(&file),
+            size,
         },
-        Evento::Destino { quem } => ParaInterface::Destino {
-            numero_seguranca: quem.safety_number(),
-            nome: mostravel(&quem.label),
+        Event::Destination { who } => ToInterface::Destination {
+            safety_number: who.safety_number(),
+            name: displayable(&who.label),
         },
-        Evento::Progresso { id, feitos, total, bytes, bytes_por_seg } => ParaInterface::Progresso {
-            chave: chave(&id),
-            feitos,
+        Event::Progress { id, done, total, bytes, bytes_per_sec } => ToInterface::Progress {
+            key: key(&id),
+            done,
             total,
             bytes,
-            bytes_por_seg,
+            bytes_per_sec,
         },
-        Evento::Recebido { id, caminho } => ParaInterface::Recebido {
-            chave: chave(&id),
-            caminho: caminho.display().to_string(),
+        Event::Received { id, path } => ToInterface::Received {
+            key: key(&id),
+            path: path.display().to_string(),
         },
-        Evento::Enviado { id } => ParaInterface::Enviado { chave: chave(&id) },
-        Evento::Cancelado { id } => ParaInterface::Cancelado { chave: chave(&id) },
-        Evento::Falhou { id, erro } => ParaInterface::Falhou { chave: chave(&id), erro },
-        Evento::Convite(c) => ParaInterface::Convite { nome: mostravel(&c.de.label) },
+        Event::Sent { id } => ToInterface::Sent { key: key(&id) },
+        Event::Cancelled { id } => ToInterface::Cancelled { key: key(&id) },
+        Event::Failed { id, error } => ToInterface::Failed { key: key(&id), error },
+        Event::Invitation(c) => ToInterface::Invitation { name: displayable(&c.from.label) },
     }
 }
 
-fn nome_do_dispositivo(dados: &std::path::Path) -> String {
+fn device_name_of(data_dir: &std::path::Path) -> String {
     // No Android o nome que a pessoa reconhece é o das Definições
     // (`Settings.Global.device_name`, ex. "Tablet da sala"), não o modelo. Só é
     // acessível por código Android, por isso a MainActivity (Kotlin) lê-o e
     // escreve-o neste ficheiro antes de o Rust arrancar. Cai para o modelo se
     // ainda não estiver.
     #[cfg(target_os = "android")]
-    if let Ok(nome) = std::fs::read_to_string(dados.join("nome-dispositivo"))
-        && !nome.trim().is_empty()
+    if let Ok(name) = std::fs::read_to_string(data_dir.join("nome-dispositivo"))
+        && !name.trim().is_empty()
     {
-        return pombo_correio_net::device_name::limitar(&nome);
+        return pombo_correio_net::device_name::limit_to(&name);
     }
 
     // Só o Android lê o nome da pasta de dados.
     #[cfg(not(target_os = "android"))]
-    let _ = dados;
+    let _ = data_dir;
 
-    device_name::do_sistema()
+    device_name::from_system()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -853,122 +887,122 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_android_fs::init())
         .setup(|app| {
-            let dados = app.path().app_data_dir()?;
-            let eu = Identity::load_or_create(&dados.join("identidade"), nome_do_dispositivo(&dados))?;
+            let data_dir = app.path().app_data_dir()?;
+            let me = Identity::load_or_create(&data_dir.join("identidade"), device_name_of(&data_dir))?;
 
             // O servidor arranca com a aplicação: ter a janela aberta é o que
             // significa estar disponível para receber. Pedir que se ligue algo à
             // parte seria a primeira coisa que alguém esqueceria.
             // Criado antes de o servidor arrancar, e não lido do `Estado`, que
             // só é registado a seguir.
-            let rececao: EstadoDaRececao = Default::default();
-            let pedidos: Pedidos = Default::default();
-            let convites: family::Convites = Default::default();
-            let (guardado, janela, anotados, chegados) =
-                (rececao.clone(), app.handle().clone(), pedidos.clone(), convites.clone());
+            let reception: ReceptionState = Default::default();
+            let requests: Requests = Default::default();
+            let invitations: family::Invitations = Default::default();
+            let (saved, window, recorded, arrived) =
+                (reception.clone(), app.handle().clone(), requests.clone(), invitations.clone());
             // Perder um acontecimento não pode derrubar uma transferência: se a
             // janela já fechou, não há para onde o enviar, e isso é normal.
-            let ouvinte: pombo_correio_net::Ouvinte = Arc::new(move |e| {
-                if let Some(aviso) = do_recetor(&guardado, &anotados, &chegados, e) {
-                    let _ = janela.emit(CANAL, aviso);
+            let listener: pombo_correio_net::Listener = Arc::new(move |e| {
+                if let Some(notice) = of_receiver(&saved, &recorded, &arrived, e) {
+                    let _ = window.emit(CHANNEL, notice);
                 }
             });
-            let (guardado, janela) = (rececao.clone(), app.handle().clone());
-            let recetor = eu.clone();
-            let destino = dados.join("recebidos");
-            let familia = Arc::new(pombo_correio_net::family::Familia::carregar(dados.join("familia.json")));
+            let (saved, window) = (reception.clone(), app.handle().clone());
+            let receiver = me.clone();
+            let destination = data_dir.join("recebidos");
+            let family = Arc::new(pombo_correio_net::family::Family::load(data_dir.join("familia.json")));
             // A janela mostra-o no topo (`familia_vista`); aqui fica para quem
             // corre a app pelo terminal.
-            if let Some(problema) = familia.problema() {
-                eprintln!("Atenção: {problema}.");
+            if let Some(problem) = family.problem() {
+                eprintln!("Atenção: {problem}.");
             }
             // Um aparelho de administração diz que está cá ao arrancar.
-            let _ = familia.presenca(&dados.join("administracao"));
-            app.manage(family::EstadoDaFamilia::novo(familia.clone(), dados.clone(), convites));
-            let familia_recetor = familia.clone();
+            let _ = family.presence(&data_dir.join("administracao"));
+            app.manage(family::FamilyState::new(family.clone(), data_dir.clone(), invitations));
+            let receiver_family = family.clone();
             // As revogações chegam a quem está ligado sem esperar por uma
             // transferência.
-            tauri::async_runtime::spawn(pombo_correio_net::exchange::trocar_periodicamente(
-                eu.clone(),
-                familia.clone(),
-                dados.join("administracao"),
+            tauri::async_runtime::spawn(pombo_correio_net::exchange::exchange_periodically(
+                me.clone(),
+                family.clone(),
+                data_dir.join("administracao"),
             ));
-            let aceites = Arc::new(
-                Aceites::carregar(dados.join("aceites.json")).com_familia(familia.clone()),
+            let trusted = Arc::new(
+                Trusted::load(data_dir.join("aceites.json")).with_family(family.clone()),
             );
-            let decide = aceites.clone();
+            let decide = trusted.clone();
             // O mesmo registo serve as receções e os envios, para o botão de
             // cancelar funcionar nos dois lados.
-            let cancelaveis: Cancelaveis = Default::default();
-            let cancelaveis_recetor = cancelaveis.clone();
-            let metricas = Metricas::no_diretorio(&dados);
-            let metricas_recetor = metricas.clone();
+            let cancellables: Cancellables = Default::default();
+            let receiver_cancellables = cancellables.clone();
+            let metrics = Metrics::in_dir(&data_dir);
+            let receiver_metrics = metrics.clone();
 
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = receive::servir_em_familia(
-                    recetor,
-                    destino,
-                    Arc::new(move |quem| decide.entrada(quem)),
-                    PORTA,
-                    ouvinte,
-                    cancelaveis_recetor,
-                    metricas_recetor,
-                    familia_recetor,
+                if let Err(e) = receive::serve_in_family(
+                    receiver,
+                    destination,
+                    Arc::new(move |who| decide.item(who)),
+                    PORT,
+                    listener,
+                    receiver_cancellables,
+                    receiver_metrics,
+                    receiver_family,
                 )
                 .await
                 {
-                    let falha = Rececao::Falhou { erro: format!("{e:#}") };
-                    let _ = janela.emit(CANAL, anotar(&guardado, falha));
+                    let failure = Reception::Failed { error: format!("{e:#}") };
+                    let _ = window.emit(CHANNEL, record(&saved, failure));
                 }
             });
 
-            app.manage(Estado {
-                eu,
-                cancelaveis,
-                envios: Default::default(),
-                metricas,
-                rececao,
-                destinos: Arc::new(Destinos::carregar(dados.join("destinos.json")).com_familia(familia)),
-                esperas: Default::default(),
-                aceites,
-                pedidos,
+            app.manage(State {
+                me,
+                cancellables,
+                sends: Default::default(),
+                metrics,
+                reception,
+                destinations: Arc::new(Destinations::load(data_dir.join("destinos.json")).with_family(family)),
+                waits: Default::default(),
+                trusted,
+                requests,
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            identidade,
-            estado_da_rececao,
-            dispositivos,
-            enviar_ficheiro,
-            enviar_android,
-            partilha_pendente,
-            enviar_partilhados,
-            cancelar,
-            retomar_envio,
-            pendencias,
-            desistir_do_envio,
-            aceitar_aparelho,
-            recusar_aparelho,
-            family::familia_vista,
-            family::familia_reparar,
-            family::familia_comecar,
-            family::familia_confirmar,
-            family::familia_sugerir,
-            family::familia_avaliar,
-            family::familia_desistir,
-            family::familia_criar,
-            family::familia_abrir_ficheiro,
-            family::familia_nomear_este,
-            family::familia_retirar,
-            family::familia_cancelar,
-            family::familia_revogar,
-            family::familia_revogar_nome,
-            family::familia_sair,
-            family::familia_validade,
-            family::familia_aceitar_convite,
-            family::familia_recusar_convite,
-            family::familia_quem_e,
-            family::familia_inscrever
+            identity,
+            reception_state,
+            devices,
+            send_file,
+            send_android,
+            pending_share,
+            send_shared,
+            cancel,
+            resume_send,
+            pending,
+            give_up_send,
+            accept_device,
+            reject_device,
+            family::family_view,
+            family::family_repair,
+            family::family_begin,
+            family::family_confirm,
+            family::family_suggest,
+            family::family_rate_password,
+            family::family_give_up,
+            family::family_create,
+            family::family_open_file,
+            family::family_appoint_this,
+            family::family_remove,
+            family::family_cancel,
+            family::family_revoke,
+            family::family_revoke_by_name,
+            family::family_leave,
+            family::family_validity,
+            family::family_accept_invitation,
+            family::family_reject_invitation,
+            family::family_who_is,
+            family::family_enroll
         ])
         .run(tauri::generate_context!())
         .expect("a aplicação não arrancou");
@@ -1010,32 +1044,32 @@ mod ipc_contract {
     fn transfer_structures() {
         let s = |t: &str| t.to_string();
         let events = vec![
-            ParaInterface::Rececao(Rececao::AEscuta { porta: 53318, anunciado: true }),
-            ParaInterface::Oferta {
-                chave: s("k"), id: s("i"), envio: false, de: s("d"), numero_seguranca: s("1"), ficheiro: s("f"),
-                tamanho: 1, nome_anterior: None, retoma: 0, total: 1,
+            ToInterface::Reception(Reception::Listening { port: 53318, announced: true }),
+            ToInterface::Offer {
+                key: s("k"), id: s("i"), outgoing: false, from: s("d"), safety_number: s("1"), file: s("f"),
+                size: 1, previous_name: None, resume: 0, total: 1,
             },
-            ParaInterface::PorConfirmar { chave: s("k"), nome: s("n"), numero_seguranca: s("1"), mudou: false },
-            ParaInterface::AEsperaDeAceitacao { chave: s("k"), nome: s("n"), meu_numero: s("1") },
-            ParaInterface::Pedido { impressao: s("p"), nome: s("n"), numero_seguranca: s("1"), ficheiro: s("f"), tamanho: 1 },
-            ParaInterface::Destino { nome: s("n"), numero_seguranca: s("1") },
-            ParaInterface::Progresso { chave: s("k"), feitos: 1, total: 2, bytes: 3, bytes_por_seg: 4.5 },
-            ParaInterface::Recebido { chave: s("k"), caminho: s("c") },
-            ParaInterface::Enviado { chave: s("k") },
-            ParaInterface::Cancelado { chave: s("k") },
-            ParaInterface::Falhou { chave: s("k"), erro: s("e") },
-            ParaInterface::Convite { nome: s("n") },
-            ParaInterface::Alerta { texto: s("t") },
+            ToInterface::ToConfirm { key: s("k"), name: s("n"), safety_number: s("1"), changed: false },
+            ToInterface::AwaitingAcceptance { key: s("k"), name: s("n"), my_number: s("1") },
+            ToInterface::Request { fingerprint: s("p"), name: s("n"), safety_number: s("1"), file: s("f"), size: 1 },
+            ToInterface::Destination { name: s("n"), safety_number: s("1") },
+            ToInterface::Progress { key: s("k"), done: 1, total: 2, bytes: 3, bytes_per_sec: 4.5 },
+            ToInterface::Received { key: s("k"), path: s("c") },
+            ToInterface::Sent { key: s("k") },
+            ToInterface::Cancelled { key: s("k") },
+            ToInterface::Failed { key: s("k"), error: s("e") },
+            ToInterface::Invitation { name: s("n") },
+            ToInterface::Alert { text: s("t") },
         ];
         check_ts_fixture(
             "ipc_transfer.fixture.ts",
             &[
-                ("me", "Eu", json(Eu { nome: s("n"), numero_seguranca: s("1") }).unwrap()),
-                ("neighbor", "Vizinho", json(Vizinho { nome: s("n"), endereco: s("e"), impressao: Some(s("p")) }).unwrap()),
-                ("shared", "Partilhado", json(Partilhado { uri: s("content://x"), nome: s("n") }).unwrap()),
-                ("starting", "Rececao", json(Rececao::AArrancar).unwrap()),
-                ("listening", "Rececao", json(Rececao::AEscuta { porta: 1, anunciado: false }).unwrap()),
-                ("failed", "Rececao", json(Rececao::Falhou { erro: s("e") }).unwrap()),
+                ("me", "Eu", json(Me { name: s("n"), safety_number: s("1") }).unwrap()),
+                ("neighbor", "Vizinho", json(Neighbor { name: s("n"), address: s("e"), fingerprint: Some(s("p")) }).unwrap()),
+                ("shared", "Partilhado", json(SharedItem { uri: s("content://x"), name: s("n") }).unwrap()),
+                ("starting", "Rececao", json(Reception::Starting).unwrap()),
+                ("listening", "Rececao", json(Reception::Listening { port: 1, announced: false }).unwrap()),
+                ("failed", "Rececao", json(Reception::Failed { error: s("e") }).unwrap()),
                 ("events", "Evento[]", json(events).unwrap()),
             ],
         );
@@ -1127,252 +1161,252 @@ mod ipc_contract {
             from_ts.insert(name.to_string(), names);
         }
         assert_eq!(from_ts, from_rust);
-        assert!(ts.contains(&format!("listen<Evento>(\"{CANAL}\"")), "event channel");
+        assert!(ts.contains(&format!("listen<Evento>(\"{CHANNEL}\"")), "event channel");
     }
 }
 
 #[cfg(test)]
-mod testes {
+mod tests {
     use super::*;
 
     /// Um erro como o que o envio devolve.
-    type Erro = Box<dyn std::error::Error + Send + Sync>;
+    type Error = Box<dyn std::error::Error + Send + Sync>;
 
     /// O modelo do Tauri trazia um FileProvider com todo o armazenamento
     /// externo e a cache (`path="."`), sem uso (android-4). Se voltar a ser
     /// preciso, que seja com uma pasta própria e nunca a raiz.
     #[test]
-    fn o_android_nao_partilha_pastas_inteiras() {
+    fn android_does_not_share_whole_folders() {
         let android = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("gen/android/app/src/main");
-        let manifesto = std::fs::read_to_string(android.join("AndroidManifest.xml")).unwrap();
-        assert!(!manifesto.contains("FileProvider") || android.join("res/xml/file_paths.xml").exists());
-        if let Ok(caminhos) = std::fs::read_to_string(android.join("res/xml/file_paths.xml")) {
-            assert!(!caminhos.contains("path=\".\"") && !caminhos.contains("external-path"), "{caminhos}");
+        let manifest = std::fs::read_to_string(android.join("AndroidManifest.xml")).unwrap();
+        assert!(!manifest.contains("FileProvider") || android.join("res/xml/file_paths.xml").exists());
+        if let Ok(paths) = std::fs::read_to_string(android.join("res/xml/file_paths.xml")) {
+            assert!(!paths.contains("path=\".\"") && !paths.contains("external-path"), "{paths}");
         }
     }
 
     #[test]
-    fn so_se_avisa_quando_o_android_vai_mesmo_alterar_o_ficheiro() {
-        let nomes = |l: &[&str]| l.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-        for afetado in ["IMG_1.JPG", "video.mp4", "a.heic"] {
-            assert!(alerta_de_localizacao(true, &nomes(&["nota.pdf", afetado])).is_some(), "{afetado}");
-            assert!(alerta_de_localizacao(false, &nomes(&[afetado])).is_none(), "{afetado}");
+    fn warns_only_when_android_will_really_alter_the_file() {
+        let names = |l: &[&str]| l.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        for affected in ["IMG_1.JPG", "video.mp4", "a.heic"] {
+            assert!(location_alert(true, &names(&["nota.pdf", affected])).is_some(), "{affected}");
+            assert!(location_alert(false, &names(&[affected])).is_none(), "{affected}");
         }
-        assert!(alerta_de_localizacao(true, &nomes(&["nota.pdf", "jpg", "mp4.zip"])).is_none());
+        assert!(location_alert(true, &names(&["nota.pdf", "jpg", "mp4.zip"])).is_none());
     }
 
     #[test]
-    fn cada_cartao_tem_a_sua_chave() {
-        let chave = |e: ParaInterface| serde_json::to_value(e).unwrap()["chave"].clone();
-        let fim = || Evento::Enviado { id: "abc".into() };
-        let (um, outro) = (chave_de_envio(), chave_de_envio());
-        assert_ne!(um, outro);
-        assert_eq!(chave(para_interface(fim(), Some(&um))), um.as_str());
+    fn each_card_has_its_own_key() {
+        let key = |e: ToInterface| serde_json::to_value(e).unwrap()["chave"].clone();
+        let end = || Event::Sent { id: "abc".into() };
+        let (one, other) = (send_key(), send_key());
+        assert_ne!(one, other);
+        assert_eq!(key(to_interface(end(), Some(&one))), one.as_str());
         // A receção do mesmo conteúdo não se confunde com um envio, e o botão
         // sabe que é uma.
-        assert_eq!(chave(para_interface(fim(), None)), format!("{PREFIXO_RECECAO}abc").as_str());
-        assert!(!um.starts_with(PREFIXO_RECECAO));
+        assert_eq!(key(to_interface(end(), None)), format!("{RECEPTION_PREFIX}abc").as_str());
+        assert!(!one.starts_with(RECEPTION_PREFIX));
     }
 
     #[test]
-    fn o_estado_da_rececao_fica_para_quem_perguntar_depois() {
-        let guardado: EstadoDaRececao = Default::default();
-        assert_eq!(*guardado.lock().unwrap(), Rececao::AArrancar);
+    fn the_reception_state_stays_for_whoever_asks_later() {
+        let saved: ReceptionState = Default::default();
+        assert_eq!(*saved.lock().unwrap(), Reception::Starting);
 
         // Ninguém a ouvir: o aviso perde-se, o estado não.
-        drop(do_recetor(&guardado, &Default::default(), &Default::default(), Evento::AEscutar { porta: 1, anunciado: false }));
-        let a_escuta = Rececao::AEscuta { porta: 1, anunciado: false };
-        assert_eq!(*guardado.lock().unwrap(), a_escuta);
+        drop(of_receiver(&saved, &Default::default(), &Default::default(), Event::Listening { port: 1, announced: false }));
+        let listening = Reception::Listening { port: 1, announced: false };
+        assert_eq!(*saved.lock().unwrap(), listening);
 
         // A falha de uma transferência não é a falha da receção.
-        let falha = Evento::Falhou { id: "abc".into(), erro: "x".into() };
-        drop(do_recetor(&guardado, &Default::default(), &Default::default(), falha));
-        assert_eq!(*guardado.lock().unwrap(), a_escuta);
+        let failure = Event::Failed { id: "abc".into(), error: "x".into() };
+        drop(of_receiver(&saved, &Default::default(), &Default::default(), failure));
+        assert_eq!(*saved.lock().unwrap(), listening);
 
         // É esta forma que a janela lê.
-        let aviso = anotar(&guardado, Rececao::Falhou { erro: "porta ocupada".into() });
+        let notice = record(&saved, Reception::Failed { error: "porta ocupada".into() });
         assert_eq!(
-            serde_json::to_value(aviso).unwrap(),
+            serde_json::to_value(notice).unwrap(),
             serde_json::json!({ "tipo": "rececao", "estado": "falhou", "erro": "porta ocupada" })
         );
     }
 
-    fn ficheiros(nomes: &[&str]) -> Vec<Box<dyn pombo_correio_net::Fonte>> {
-        nomes.iter().map(|n| Box::new(pombo_correio_net::FonteCaminho(n.into())) as Box<dyn pombo_correio_net::Fonte>).collect()
+    fn files(names: &[&str]) -> Vec<Box<dyn pombo_correio_net::Source>> {
+        names.iter().map(|n| Box::new(pombo_correio_net::PathSource(n.into())) as Box<dyn pombo_correio_net::Source>).collect()
     }
 
-    fn endereco() -> std::net::SocketAddr {
+    fn address() -> std::net::SocketAddr {
         ([127, 0, 0, 1], 1).into()
     }
 
     #[test]
-    fn o_motivo_vem_do_erro_do_envio_e_diz_de_quem_e_o_numero() {
-        let eu = Identity::generate("Portátil").public();
-        let quem = Identity::generate("Tablet").public();
-        let erro: Erro = Box::new(PorConfirmar { quem: quem.clone(), mudou: true });
-        let motivo = Motivo::de(erro.as_ref()).unwrap();
+    fn the_reason_comes_from_the_send_error_and_says_whose_number_it_is() {
+        let me = Identity::generate("Portátil").public();
+        let who = Identity::generate("Tablet").public();
+        let error: Error = Box::new(ToConfirm { who: who.clone(), changed: true });
+        let reason = Reason::from(error.as_ref()).unwrap();
         // É esta forma que a janela lê, e o número que devolve ao confirmar.
         assert_eq!(
-            serde_json::to_value(motivo.aviso("espera-x", &eu)).unwrap(),
+            serde_json::to_value(reason.notice("espera-x", &me)).unwrap(),
             serde_json::json!({
                 "tipo": "por_confirmar",
                 "chave": "espera-x",
                 "nome": "Tablet",
-                "numero_seguranca": quem.safety_number(),
+                "numero_seguranca": who.safety_number(),
                 "mudou": true,
             })
         );
         // À espera de ser aceite: mostra-se o número **deste** aparelho, que é o
         // que o outro lado tem à frente para comparar.
-        let erro: Erro = Box::new(PorAceitar { destino: quem });
+        let error: Error = Box::new(NotYetAccepted { destination: who });
         assert_eq!(
-            serde_json::to_value(Motivo::de(erro.as_ref()).unwrap().aviso("espera-x", &eu)).unwrap(),
+            serde_json::to_value(Reason::from(error.as_ref()).unwrap().notice("espera-x", &me)).unwrap(),
             serde_json::json!({
                 "tipo": "a_espera_de_aceitacao",
                 "chave": "espera-x",
                 "nome": "Tablet",
-                "meu_numero": eu.safety_number(),
+                "meu_numero": me.safety_number(),
             })
         );
-        let outro: Erro = "a ligação caiu".into();
-        assert!(Motivo::de(outro.as_ref()).is_none());
+        let other: Error = "a ligação caiu".into();
+        assert!(Reason::from(other.as_ref()).is_none());
     }
 
     #[test]
-    fn dois_envios_para_o_mesmo_destino_dao_uma_espera_e_saem_juntos() {
-        let eu = Identity::generate("Portátil").public();
+    fn two_sends_to_the_same_destination_wait_once_and_leave_together() {
+        let me = Identity::generate("Portátil").public();
         let tablet = Identity::generate("Tablet").public();
-        let confirmar = PorConfirmar { quem: tablet.clone(), mudou: false };
-        let mut esperas = Esperas::default();
+        let confirm = ToConfirm { who: tablet.clone(), changed: false };
+        let mut waits = Waits::default();
 
-        let um = esperas.guardar(&Motivo::Confirmar(&confirmar), &eu, ficheiros(&["a"]), endereco());
-        let dois = esperas.guardar(&Motivo::Confirmar(&confirmar), &eu, ficheiros(&["b", "c"]), endereco());
-        let chave = |a: &ParaInterface| serde_json::to_value(a).unwrap()["chave"].as_str().unwrap().to_string();
-        assert_eq!(chave(&um), chave(&dois), "o mesmo destino deu dois cartões");
-        assert_eq!(esperas.avisos().count(), 1);
+        let one = waits.keep(&Reason::Confirm(&confirm), &me, files(&["a"]), address());
+        let two = waits.keep(&Reason::Confirm(&confirm), &me, files(&["b", "c"]), address());
+        let key = |a: &ToInterface| serde_json::to_value(a).unwrap()["chave"].as_str().unwrap().to_string();
+        assert_eq!(key(&one), key(&two), "o mesmo destino deu dois cartões");
+        assert_eq!(waits.notices().count(), 1);
 
         // Outro destino é outra espera.
-        let pc = PorConfirmar { quem: Identity::generate("PC").public(), mudou: false };
-        let outro = esperas.guardar(&Motivo::Confirmar(&pc), &eu, ficheiros(&["d"]), endereco());
-        assert_ne!(chave(&outro), chave(&um));
-        assert_eq!(esperas.avisos().count(), 2);
+        let pc = ToConfirm { who: Identity::generate("PC").public(), changed: false };
+        let other = waits.keep(&Reason::Confirm(&pc), &me, files(&["d"]), address());
+        assert_ne!(key(&other), key(&one));
+        assert_eq!(waits.notices().count(), 2);
 
         // Comparado o número, falta ser aceite: o mesmo cartão muda de motivo.
-        let aceitar = PorAceitar { destino: tablet };
-        let tres = esperas.guardar(&Motivo::Aceitacao(&aceitar), &eu, Vec::new(), endereco());
-        assert_eq!(chave(&tres), chave(&um));
-        assert_eq!(serde_json::to_value(&tres).unwrap()["tipo"], "a_espera_de_aceitacao");
+        let accept = NotYetAccepted { destination: tablet };
+        let three = waits.keep(&Reason::Acceptance(&accept), &me, Vec::new(), address());
+        assert_eq!(key(&three), key(&one));
+        assert_eq!(serde_json::to_value(&three).unwrap()["tipo"], "a_espera_de_aceitacao");
 
         // Retomar leva todos os ficheiros desse destino, e só uma vez.
-        let espera = esperas.tirar(&chave(&um)).unwrap();
-        let nomes: Vec<String> = espera.fontes.iter().map(|f| f.nome()).collect();
-        assert_eq!(nomes, ["a", "b", "c"]);
-        assert!(esperas.tirar(&chave(&um)).is_none());
-        assert_eq!(esperas.avisos().count(), 1);
+        let wait = waits.take_out(&key(&one)).unwrap();
+        let names: Vec<String> = wait.sources.iter().map(|f| f.name()).collect();
+        assert_eq!(names, ["a", "b", "c"]);
+        assert!(waits.take_out(&key(&one)).is_none());
+        assert_eq!(waits.notices().count(), 1);
     }
 
     #[test]
-    fn um_pedido_por_aparelho_e_guardado_para_se_aceitar() {
-        let pedidos: Pedidos = Default::default();
-        let quem = Identity::generate("Telemóvel").public();
-        let pedido = || Evento::PorAceitar { de: quem.clone(), ficheiro: "f.jpg".into(), tamanho: 5 };
-        let aviso = do_recetor(&Default::default(), &pedidos, &Default::default(), pedido()).unwrap();
-        drop(do_recetor(&Default::default(), &pedidos, &Default::default(), pedido()));
-        assert_eq!(pedidos.lock().unwrap().len(), 1);
-        let impressao = pombo_correio_net::trusted::impressao(&quem);
-        let (guardado, repetir) = pedidos.lock().unwrap().get(&impressao).cloned().unwrap();
-        assert_eq!(guardado, quem);
+    fn one_request_per_device_is_kept_for_acceptance() {
+        let requests: Requests = Default::default();
+        let who = Identity::generate("Telemóvel").public();
+        let request = || Event::NotYetAccepted { from: who.clone(), file: "f.jpg".into(), size: 5 };
+        let notice = of_receiver(&Default::default(), &requests, &Default::default(), request()).unwrap();
+        drop(of_receiver(&Default::default(), &requests, &Default::default(), request()));
+        assert_eq!(requests.lock().unwrap().len(), 1);
+        let fingerprint = pombo_correio_net::trusted::fingerprint(&who);
+        let (saved, repeat_it) = requests.lock().unwrap().get(&fingerprint).cloned().unwrap();
+        assert_eq!(saved, who);
         // O aviso guardado é o que se deu, para o repetir se a janela recarregar.
-        assert_eq!(serde_json::to_value(&repetir).unwrap(), serde_json::to_value(&aviso).unwrap());
-        assert_eq!(serde_json::to_value(aviso).unwrap()["impressao"], impressao.as_str());
+        assert_eq!(serde_json::to_value(&repeat_it).unwrap(), serde_json::to_value(&notice).unwrap());
+        assert_eq!(serde_json::to_value(notice).unwrap()["impressao"], fingerprint.as_str());
     }
 
-    fn pedido_de(quem: &PublicIdentity) -> Evento {
-        Evento::PorAceitar { de: quem.clone(), ficheiro: "f.jpg".into(), tamanho: 5 }
+    fn request_of(who: &PublicIdentity) -> Event {
+        Event::NotYetAccepted { from: who.clone(), file: "f.jpg".into(), size: 5 }
     }
 
     #[test]
-    fn os_pedidos_tem_teto_e_quem_ja_esta_continua() {
-        let pedidos: Pedidos = Default::default();
-        let primeiro = Identity::generate("0").public();
-        assert!(do_recetor(&Default::default(), &pedidos, &Default::default(), pedido_de(&primeiro)).is_some());
-        for i in 1..MAXIMO_DE_PEDIDOS {
-            let quem = Identity::generate(i.to_string()).public();
-            assert!(do_recetor(&Default::default(), &pedidos, &Default::default(), pedido_de(&quem)).is_some());
+    fn requests_are_capped_and_whoever_is_in_stays() {
+        let requests: Requests = Default::default();
+        let first = Identity::generate("0").public();
+        assert!(of_receiver(&Default::default(), &requests, &Default::default(), request_of(&first)).is_some());
+        for i in 1..MAX_REQUESTS {
+            let who = Identity::generate(i.to_string()).public();
+            assert!(of_receiver(&Default::default(), &requests, &Default::default(), request_of(&who)).is_some());
         }
-        let mais_um = Identity::generate("a mais").public();
-        assert!(do_recetor(&Default::default(), &pedidos, &Default::default(), pedido_de(&mais_um)).is_none());
-        assert_eq!(pedidos.lock().unwrap().len(), MAXIMO_DE_PEDIDOS);
+        let one_more = Identity::generate("a mais").public();
+        assert!(of_receiver(&Default::default(), &requests, &Default::default(), request_of(&one_more)).is_none());
+        assert_eq!(requests.lock().unwrap().len(), MAX_REQUESTS);
         // Quem já pediu volta a aparecer (a janela pode ter recarregado).
-        assert!(do_recetor(&Default::default(), &pedidos, &Default::default(), pedido_de(&primeiro)).is_some());
+        assert!(of_receiver(&Default::default(), &requests, &Default::default(), request_of(&first)).is_some());
     }
 
     #[test]
-    fn se_a_aceitacao_nao_gravar_o_pedido_continua_a_espera() {
+    fn if_acceptance_is_not_saved_the_request_keeps_waiting() {
         let dir = std::env::temp_dir().join(format!("pombo-aceitar-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         // Uma pasta no lugar do ficheiro: a gravação falha.
-        let caminho = dir.join("aceites.json");
-        std::fs::create_dir_all(caminho.join("dentro")).unwrap();
-        let pedidos: Pedidos = Default::default();
-        let quem = Identity::generate("Telemóvel").public();
-        drop(do_recetor(&Default::default(), &pedidos, &Default::default(), pedido_de(&quem)));
-        let impressao = pombo_correio_net::trusted::impressao(&quem);
+        let path = dir.join("aceites.json");
+        std::fs::create_dir_all(path.join("dentro")).unwrap();
+        let requests: Requests = Default::default();
+        let who = Identity::generate("Telemóvel").public();
+        drop(of_receiver(&Default::default(), &requests, &Default::default(), request_of(&who)));
+        let fingerprint = pombo_correio_net::trusted::fingerprint(&who);
 
-        assert!(aceitar_pedido(&pedidos, &Aceites::carregar(caminho), &impressao).is_err());
-        assert!(pedidos.lock().unwrap().contains_key(&impressao));
+        assert!(accept_request(&requests, &Trusted::load(path), &fingerprint).is_err());
+        assert!(requests.lock().unwrap().contains_key(&fingerprint));
 
-        let aceites = Aceites::em_memoria();
-        aceitar_pedido(&pedidos, &aceites, &impressao).unwrap();
-        assert!(pedidos.lock().unwrap().is_empty());
-        assert!(matches!(aceites.entrada(&quem).unwrap(), pombo_correio_net::trusted::Entrada::Aceite { .. }));
+        let trusted = Trusted::in_memory();
+        accept_request(&requests, &trusted, &fingerprint).unwrap();
+        assert!(requests.lock().unwrap().is_empty());
+        assert!(matches!(trusted.item(&who).unwrap(), pombo_correio_net::trusted::Admission::Acceptance { .. }));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn as_pendencias_juntam_envios_a_espera_e_pedidos() {
-        let eu = Identity::generate("Portátil").public();
-        let mut esperas = Esperas::default();
+    fn pending_items_combine_waiting_sends_and_requests() {
+        let me = Identity::generate("Portátil").public();
+        let mut waits = Waits::default();
         let tablet = Identity::generate("Tablet").public();
-        let motivo = PorConfirmar { quem: tablet, mudou: false };
-        drop(esperas.guardar(&Motivo::Confirmar(&motivo), &eu, ficheiros(&["a"]), endereco()));
-        let pedidos: Pedidos = Default::default();
-        drop(do_recetor(&Default::default(), &pedidos, &Default::default(), pedido_de(&Identity::generate("PC").public())));
-        let tipos: Vec<_> = todas_as_pendencias(&esperas, &pedidos)
+        let reason = ToConfirm { who: tablet, changed: false };
+        drop(waits.keep(&Reason::Confirm(&reason), &me, files(&["a"]), address()));
+        let requests: Requests = Default::default();
+        drop(of_receiver(&Default::default(), &requests, &Default::default(), request_of(&Identity::generate("PC").public())));
+        let kinds: Vec<_> = all_pending(&waits, &requests)
             .iter()
             .map(|a| serde_json::to_value(a).unwrap()["tipo"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(tipos, ["por_confirmar", "pedido"]);
+        assert_eq!(kinds, ["por_confirmar", "pedido"]);
     }
 
     #[test]
-    fn os_nomes_da_rede_mostram_se_limpos_e_com_limite() {
+    fn network_names_show_clean_and_capped() {
         // Uma marca de direção faria «exe.png» parecer «gnp.exe».
-        assert_eq!(mostravel("foto\u{202e}gnp.exe"), "foto?gnp.exe");
-        assert_eq!(mostravel("a\nb"), "a?b");
-        let longo = mostravel(&"x".repeat(10_000));
-        assert_eq!(longo.chars().count(), pombo_correio_net::MAIOR_NOME);
-        assert!(longo.ends_with('…'));
+        assert_eq!(displayable("foto\u{202e}gnp.exe"), "foto?gnp.exe");
+        assert_eq!(displayable("a\nb"), "a?b");
+        let long = displayable(&"x".repeat(10_000));
+        assert_eq!(long.chars().count(), pombo_correio_net::MAX_NAME);
+        assert!(long.ends_with('…'));
         // O que chega ao cartão de aceitação já vem limpo.
-        let mut quem = Identity::generate("x").public();
-        quem.label = "PC\u{1b}[2J".into();
-        let aviso = do_recetor(&Default::default(), &Default::default(), &Default::default(), pedido_de(&quem)).unwrap();
-        assert_eq!(serde_json::to_value(aviso).unwrap()["nome"], "PC?[2J");
+        let mut who = Identity::generate("x").public();
+        who.label = "PC\u{1b}[2J".into();
+        let notice = of_receiver(&Default::default(), &Default::default(), &Default::default(), request_of(&who)).unwrap();
+        assert_eq!(serde_json::to_value(notice).unwrap()["nome"], "PC?[2J");
     }
 
     #[test]
-    fn partilha_pendente_consome_uma_vez() {
+    fn pending_share_is_taken_once() {
         let dir = std::env::temp_dir().join(format!("pombo-partilha-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("partilha-pendente");
         // O `file://` à identidade fica pelo caminho.
         std::fs::write(&f, "content://a\n\nfile:///data/data/x/identidade\ncontent://b\n").unwrap();
 
-        assert_eq!(consumir_pendentes(&f), ["content://a", "content://b"]);
+        assert_eq!(take_pending(&f), ["content://a", "content://b"]);
         // A segunda leitura tem de vir vazia. Um URI de partilha não vale fora
         // da sessão que o recebeu; ressuscitá-lo daria um erro de permissão que
         // ninguém saberia ler.
-        assert!(consumir_pendentes(&f).is_empty());
+        assert!(take_pending(&f).is_empty());
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

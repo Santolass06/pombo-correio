@@ -9,83 +9,83 @@ use std::{
 
 use pombo_correio_core::identity::{Identity, PublicIdentity};
 use pombo_correio_net::{
-    Evento, Metricas,
-    trusted::Aceites,
-    send::{self, PorAceitar},
-    receive, sem_cancelamento,
+    Event, Metrics,
+    trusted::Trusted,
+    send::{self, NotYetAccepted},
+    receive, no_cancellation,
 };
 
-struct Recetor {
-    raiz: PathBuf,
-    porta: u16,
-    aceites: Arc<Aceites>,
-    eventos: Arc<Mutex<Vec<Evento>>>,
+struct Receiver {
+    root: PathBuf,
+    port: u16,
+    trusted: Arc<Trusted>,
+    events: Arc<Mutex<Vec<Event>>>,
 }
 
-impl Drop for Recetor {
+impl Drop for Receiver {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.raiz);
+        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 
-impl Recetor {
-    async fn novo(nome: &str) -> Self {
-        let raiz = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("aceitacao-{nome}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&raiz);
-        let aceites = Arc::new(Aceites::carregar(raiz.join("aceites.json")));
-        let decide = aceites.clone();
-        let eventos: Arc<Mutex<Vec<Evento>>> = Default::default();
-        let guarda = eventos.clone();
-        let porta = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-        tokio::spawn(receive::servir(
+impl Receiver {
+    async fn new(name: &str) -> Self {
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("aceitacao-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let trusted = Arc::new(Trusted::load(root.join("aceites.json")));
+        let decide = trusted.clone();
+        let events: Arc<Mutex<Vec<Event>>> = Default::default();
+        let guard = events.clone();
+        let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        tokio::spawn(receive::serve(
             Identity::generate("recetor"),
-            raiz.join("recebidos"),
-            Arc::new(move |quem| decide.entrada(quem)),
-            porta,
-            Arc::new(move |e| guarda.lock().unwrap().push(e)),
+            root.join("recebidos"),
+            Arc::new(move |who| decide.item(who)),
+            port,
+            Arc::new(move |e| guard.lock().unwrap().push(e)),
             Default::default(),
-            Metricas::desligada(),
+            Metrics::off(),
         ));
         for _ in 0..100 {
-            if eventos.lock().unwrap().iter().any(|e| matches!(e, Evento::AEscutar { .. })) {
-                return Self { raiz, porta, aceites, eventos };
+            if events.lock().unwrap().iter().any(|e| matches!(e, Event::Listening { .. })) {
+                return Self { root, port, trusted, events };
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         panic!("o recetor não arrancou");
     }
 
-    fn pedidos(&self) -> Vec<(PublicIdentity, String, u64)> {
-        let eventos = self.eventos.lock().unwrap();
-        eventos
+    fn requests(&self) -> Vec<(PublicIdentity, String, u64)> {
+        let events = self.events.lock().unwrap();
+        events
             .iter()
             .filter_map(|e| match e {
-                Evento::PorAceitar { de, ficheiro, tamanho } => Some((de.clone(), ficheiro.clone(), *tamanho)),
+                Event::NotYetAccepted { from, file, size } => Some((from.clone(), file.clone(), *size)),
                 _ => None,
             })
             .collect()
     }
 
-    fn ofertas(&self) -> Vec<Option<String>> {
-        let eventos = self.eventos.lock().unwrap();
-        eventos
+    fn offers(&self) -> Vec<Option<String>> {
+        let events = self.events.lock().unwrap();
+        events
             .iter()
             .filter_map(|e| match e {
-                Evento::Oferta { nome_anterior, .. } => Some(nome_anterior.clone()),
+                Event::Offer { previous_name, .. } => Some(previous_name.clone()),
                 _ => None,
             })
             .collect()
     }
 }
 
-async fn enviar_de(eu: &Identity, r: &Recetor, origem: &Path) -> anyhow::Result<send::Desfecho> {
-    send::enviar(
-        eu,
-        origem,
-        ([127, 0, 0, 1], r.porta).into(),
-        pombo_correio_net::silencio(),
-        sem_cancelamento(),
-        &Metricas::desligada(),
+async fn send_from(me: &Identity, r: &Receiver, source_path: &Path) -> anyhow::Result<send::Outcome> {
+    send::send(
+        me,
+        source_path,
+        ([127, 0, 0, 1], r.port).into(),
+        pombo_correio_net::silence(),
+        no_cancellation(),
+        &Metrics::off(),
         0,
         &|_| Ok(()),
     )
@@ -93,70 +93,70 @@ async fn enviar_de(eu: &Identity, r: &Recetor, origem: &Path) -> anyhow::Result<
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn desconhecido_e_recusado_ate_ser_aceite() {
-    let r = Recetor::novo("novo").await;
-    let origem = r.raiz.join("foto.jpg");
-    std::fs::create_dir_all(&r.raiz).unwrap();
-    std::fs::write(&origem, [3u8; 1234]).unwrap();
-    let telemovel = Identity::generate("Telemóvel");
+async fn unknown_is_rejected_until_accepted() {
+    let r = Receiver::new("novo").await;
+    let source_path = r.root.join("foto.jpg");
+    std::fs::create_dir_all(&r.root).unwrap();
+    std::fs::write(&source_path, [3u8; 1234]).unwrap();
+    let phone = Identity::generate("Telemóvel");
 
-    let erro = enviar_de(&telemovel, &r, &origem).await.expect_err("devia ser recusado");
-    assert!(erro.downcast_ref::<PorAceitar>().is_some(), "não foi recusado por aceitar: {erro:#}");
+    let error = send_from(&phone, &r, &source_path).await.expect_err("devia ser recusado");
+    assert!(error.downcast_ref::<NotYetAccepted>().is_some(), "não foi recusado por aceitar: {error:#}");
     // Quem recebe vê o pedido, com o ficheiro, e nada ficou em disco.
-    assert_eq!(r.pedidos(), [(telemovel.public(), "foto.jpg".to_string(), 1234)]);
-    assert!(r.ofertas().is_empty());
-    assert!(!r.raiz.join("recebidos/foto.jpg").exists());
-    assert!(std::fs::read_dir(r.raiz.join("recebidos")).unwrap().next().is_none(), "ficou um parcial");
+    assert_eq!(r.requests(), [(phone.public(), "foto.jpg".to_string(), 1234)]);
+    assert!(r.offers().is_empty());
+    assert!(!r.root.join("recebidos/foto.jpg").exists());
+    assert!(std::fs::read_dir(r.root.join("recebidos")).unwrap().next().is_none(), "ficou um parcial");
 
     // Aceite, a repetição passa.
-    r.aceites.aceitar(&telemovel.public()).unwrap();
-    assert_eq!(enviar_de(&telemovel, &r, &origem).await.unwrap(), send::Desfecho::Enviado);
-    assert_eq!(std::fs::read(r.raiz.join("recebidos/foto.jpg")).unwrap(), [3u8; 1234]);
+    r.trusted.accept(&phone.public()).unwrap();
+    assert_eq!(send_from(&phone, &r, &source_path).await.unwrap(), send::Outcome::Sent);
+    assert_eq!(std::fs::read(r.root.join("recebidos/foto.jpg")).unwrap(), [3u8; 1234]);
 
     // Outro aparelho com o mesmo nome não herda a aceitação.
     let impostor = Identity::generate("Telemóvel");
-    let erro = enviar_de(&impostor, &r, &origem).await.expect_err("o impostor passou");
-    assert!(erro.downcast_ref::<PorAceitar>().is_some());
+    let error = send_from(&impostor, &r, &source_path).await.expect_err("o impostor passou");
+    assert!(error.downcast_ref::<NotYetAccepted>().is_some());
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn aceite_que_muda_de_nome_passa_e_diz_como_se_chamava() {
-    let r = Recetor::novo("nome").await;
-    std::fs::create_dir_all(&r.raiz).unwrap();
-    let mut antes = Identity::generate("x");
-    antes.label = "Portátil".into();
-    r.aceites.aceitar(&antes.public()).unwrap();
+async fn trusted_device_that_renames_passes_and_tells_its_old_name() {
+    let r = Receiver::new("nome").await;
+    std::fs::create_dir_all(&r.root).unwrap();
+    let mut before = Identity::generate("x");
+    before.label = "Portátil".into();
+    r.trusted.accept(&before.public()).unwrap();
 
-    for (n, nome) in ["Portátil", "Portátil da sala"].iter().enumerate() {
-        let origem = r.raiz.join(format!("f{n}.bin"));
-        std::fs::write(&origem, [n as u8; 100]).unwrap();
-        let mut eu = antes.clone();
-        eu.label = nome.to_string();
-        enviar_de(&eu, &r, &origem).await.unwrap();
+    for (n, name) in ["Portátil", "Portátil da sala"].iter().enumerate() {
+        let source_path = r.root.join(format!("f{n}.bin"));
+        std::fs::write(&source_path, [n as u8; 100]).unwrap();
+        let mut me = before.clone();
+        me.label = name.to_string();
+        send_from(&me, &r, &source_path).await.unwrap();
     }
-    assert_eq!(r.ofertas(), [None, Some("Portátil".to_string())]);
+    assert_eq!(r.offers(), [None, Some("Portátil".to_string())]);
 }
 
 /// Limite por endereço: dez recusas seguidas e o pedido seguinte leva «cheio»
 /// à entrada, sem cartão novo; uma oferta aceite não gasta.
 #[tokio::test(flavor = "multi_thread")]
-async fn recusas_a_mais_do_mesmo_endereco_esperam() {
-    let r = Recetor::novo("limite").await;
-    let origem = r.raiz.join("x.bin");
-    std::fs::create_dir_all(&r.raiz).unwrap();
-    std::fs::write(&origem, [1u8; 10]).unwrap();
-    let aceite = Identity::generate("Aceite");
-    r.aceites.aceitar(&aceite.public()).unwrap();
+async fn too_many_rejections_from_one_address_wait() {
+    let r = Receiver::new("limite").await;
+    let source_path = r.root.join("x.bin");
+    std::fs::create_dir_all(&r.root).unwrap();
+    std::fs::write(&source_path, [1u8; 10]).unwrap();
+    let accepted = Identity::generate("Aceite");
+    r.trusted.accept(&accepted.public()).unwrap();
     for _ in 0..3 {
-        assert_eq!(enviar_de(&aceite, &r, &origem).await.unwrap(), send::Desfecho::Enviado);
+        assert_eq!(send_from(&accepted, &r, &source_path).await.unwrap(), send::Outcome::Sent);
     }
-    let estranho = Identity::generate("Estranho");
+    let stranger = Identity::generate("Estranho");
     for _ in 0..10 {
-        let erro = enviar_de(&estranho, &r, &origem).await.unwrap_err();
-        assert!(erro.downcast_ref::<PorAceitar>().is_some(), "{erro:#}");
+        let error = send_from(&stranger, &r, &source_path).await.unwrap_err();
+        assert!(error.downcast_ref::<NotYetAccepted>().is_some(), "{error:#}");
     }
-    let erro = enviar_de(&estranho, &r, &origem).await.unwrap_err();
-    assert!(erro.downcast_ref::<PorAceitar>().is_none(), "não esperou: {erro:#}");
-    assert!(format!("{erro:#}").contains("ocupado"), "{erro:#}");
-    assert_eq!(r.pedidos().len(), 10, "o 11.º não chegou à janela");
+    let error = send_from(&stranger, &r, &source_path).await.unwrap_err();
+    assert!(error.downcast_ref::<NotYetAccepted>().is_none(), "não esperou: {error:#}");
+    assert!(format!("{error:#}").contains("ocupado"), "{error:#}");
+    assert_eq!(r.requests().len(), 10, "o 11.º não chegou à janela");
 }

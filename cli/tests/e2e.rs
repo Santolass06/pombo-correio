@@ -9,8 +9,8 @@ use std::io::{BufRead, BufReader, Write};
 struct Temp(std::path::PathBuf);
 
 impl Temp {
-    fn novo(nome: &str) -> Self {
-        let d = std::env::temp_dir().join(format!("pombo-e2e-{nome}-{}", std::process::id()));
+    fn new(name: &str) -> Self {
+        let d = std::env::temp_dir().join(format!("pombo-e2e-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         Self(d)
@@ -27,9 +27,9 @@ impl Drop for Temp {
 }
 
 /// Mata o processo quando o teste acaba, mesmo se falhar a meio.
-struct Processo(std::process::Child);
+struct Process(std::process::Child);
 
-impl Drop for Processo {
+impl Drop for Process {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
@@ -41,68 +41,68 @@ impl Drop for Processo {
 /// Pedir a porta 0 deixa o sistema escolher uma livre; adivinhar um número
 /// fixo tornaria o teste dependente do que mais estivesse a correr na máquina.
 /// `aceitar`: as pastas dos aparelhos que este aceita de antemão.
-fn arrancar_recetor(dados: &std::path::Path, aceitar: &[&std::path::Path]) -> (Processo, u16) {
-    arrancar(std::process::Command::new(env!("CARGO_BIN_EXE_pombo")), dados, aceitar)
+fn start_receiver(data_dir: &std::path::Path, accept: &[&std::path::Path]) -> (Process, u16) {
+    start(std::process::Command::new(env!("CARGO_BIN_EXE_pombo")), data_dir, accept)
 }
 
 /// `comando` é o que corre o programa; leva a seguir os argumentos do recetor.
-fn arrancar(mut comando: std::process::Command, dados: &std::path::Path, aceitar: &[&std::path::Path]) -> (Processo, u16) {
-    comando.args(["--dados", dados.to_str().unwrap(), "receber", "--porta", "0"]);
-    for quem in aceitar {
-        comando.args(["--aceitar", &numero_de(quem)]);
+fn start(mut command: std::process::Command, data_dir: &std::path::Path, accept: &[&std::path::Path]) -> (Process, u16) {
+    command.args(["--dados", data_dir.to_str().unwrap(), "receber", "--porta", "0"]);
+    for who in accept {
+        command.args(["--aceitar", &number_of(who)]);
     }
-    let mut filho = comando
+    let mut child = command
         .stdout(std::process::Stdio::piped())
         .spawn()
         .expect("arrancar o recetor");
 
-    let saida = BufReader::new(filho.stdout.take().unwrap());
-    let (envia, recebe) = std::sync::mpsc::channel();
+    let output = BufReader::new(child.stdout.take().unwrap());
+    let (sends, receives) = std::sync::mpsc::channel();
 
     // O tubo tem de continuar a ser drenado depois de encontrada a porta. Se o
     // leitor fosse largado aqui, o `println!` seguinte do recetor apanhava
     // EPIPE e rebentava o processo a meio da transferência.
     std::thread::spawn(move || {
-        let mut anunciada = false;
-        for linha in saida.lines().map_while(Result::ok) {
-            if !anunciada && let Some((_, p)) = linha.rsplit_once("porta ") {
-                anunciada = true;
-                let _ = envia.send(p.trim().parse::<u16>().expect("porta numérica"));
+        let mut announced = false;
+        for line in output.lines().map_while(Result::ok) {
+            if !announced && let Some((_, p)) = line.rsplit_once("porta ") {
+                announced = true;
+                let _ = sends.send(p.trim().parse::<u16>().expect("porta numérica"));
             }
         }
     });
 
-    let porta = recebe
+    let port = receives
         .recv_timeout(std::time::Duration::from_secs(10))
         .expect("o recetor não anunciou a porta");
 
-    (Processo(filho), porta)
+    (Process(child), port)
 }
 
 /// O número de segurança que o aparelho com estes dados mostra.
-fn numero_de(dados: &std::path::Path) -> String {
-    let saida = std::process::Command::new(env!("CARGO_BIN_EXE_pombo"))
-        .args(["--dados", dados.to_str().unwrap(), "identidade"])
+fn number_of(data_dir: &std::path::Path) -> String {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_pombo"))
+        .args(["--dados", data_dir.to_str().unwrap(), "identidade"])
         .output()
         .expect("correr pombo identidade");
-    let texto = String::from_utf8(saida.stdout).unwrap();
-    let (_, numero) = texto.split_once("Número de segurança: ").expect("sem número");
-    numero.trim().to_string()
+    let text = String::from_utf8(output.stdout).unwrap();
+    let (_, number) = text.split_once("Número de segurança: ").expect("sem número");
+    number.trim().to_string()
 }
 
 /// Envia como quem já comparou o número do recetor.
-fn enviar(dados: &std::path::Path, ficheiro: &std::path::Path, porta: u16, recetor: &std::path::Path) -> std::process::Output {
-    enviar_com(dados, ficheiro, porta, &["--confirmar", &numero_de(recetor)])
+fn send(data_dir: &std::path::Path, file: &std::path::Path, port: u16, receiver: &std::path::Path) -> std::process::Output {
+    send_with(data_dir, file, port, &["--confirmar", &number_of(receiver)])
 }
 
-fn enviar_com(dados: &std::path::Path, ficheiro: &std::path::Path, porta: u16, extra: &[&str]) -> std::process::Output {
+fn send_with(data_dir: &std::path::Path, file: &std::path::Path, port: u16, extra: &[&str]) -> std::process::Output {
     std::process::Command::new(env!("CARGO_BIN_EXE_pombo"))
         .args([
             "--dados",
-            dados.to_str().unwrap(),
+            data_dir.to_str().unwrap(),
             "enviar",
-            ficheiro.to_str().unwrap(),
-            &format!("127.0.0.1:{porta}"),
+            file.to_str().unwrap(),
+            &format!("127.0.0.1:{port}"),
         ])
         .args(extra)
         .output()
@@ -110,98 +110,98 @@ fn enviar_com(dados: &std::path::Path, ficheiro: &std::path::Path, porta: u16, e
 }
 
 #[test]
-fn quem_nao_foi_aceite_nao_entrega_e_o_codigo_diz_porque() {
-    let emissor = Temp::novo("emissor5");
-    let recetor = Temp::novo("recetor5");
-    let origem = emissor.join("nota.txt");
-    std::fs::write(&origem, b"ola").unwrap();
+fn a_sender_not_accepted_does_not_deliver_and_the_exit_code_says_why() {
+    let sender = Temp::new("emissor5");
+    let receiver = Temp::new("recetor5");
+    let source_path = sender.join("nota.txt");
+    std::fs::write(&source_path, b"ola").unwrap();
 
     // Sem aceitar ninguém: recusa.
-    let guarda = arrancar_recetor(&recetor.0, &[]);
-    let saida = enviar(&emissor.0, &origem, guarda.1, &recetor.0);
-    assert_eq!(saida.status.code(), Some(4), "{}", String::from_utf8_lossy(&saida.stdout));
-    let texto = String::from_utf8_lossy(&saida.stdout);
-    assert!(texto.contains(&numero_de(&emissor.0)), "não mostrou o número deste aparelho: {texto}");
-    assert!(!recetor.join("recebidos/nota.txt").exists());
-    drop(guarda);
+    let guard = start_receiver(&receiver.0, &[]);
+    let output = send(&sender.0, &source_path, guard.1, &receiver.0);
+    assert_eq!(output.status.code(), Some(4), "{}", String::from_utf8_lossy(&output.stdout));
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains(&number_of(&sender.0)), "não mostrou o número deste aparelho: {text}");
+    assert!(!receiver.join("recebidos/nota.txt").exists());
+    drop(guard);
 
     // Arrancado a aceitá-lo, passa; e fica aceite para a vez seguinte.
-    let guarda = arrancar_recetor(&recetor.0, &[&emissor.0]);
-    assert!(enviar(&emissor.0, &origem, guarda.1, &recetor.0).status.success());
-    drop(guarda);
-    let guarda = arrancar_recetor(&recetor.0, &[]);
-    let segundo = emissor.join("outra.txt");
-    std::fs::write(&segundo, b"outra").unwrap();
-    assert!(enviar(&emissor.0, &segundo, guarda.1, &recetor.0).status.success());
-    assert_eq!(std::fs::read(recetor.join("recebidos/outra.txt")).unwrap(), b"outra");
+    let guard = start_receiver(&receiver.0, &[&sender.0]);
+    assert!(send(&sender.0, &source_path, guard.1, &receiver.0).status.success());
+    drop(guard);
+    let guard = start_receiver(&receiver.0, &[]);
+    let second = sender.join("outra.txt");
+    std::fs::write(&second, b"outra").unwrap();
+    assert!(send(&sender.0, &second, guard.1, &receiver.0).status.success());
+    assert_eq!(std::fs::read(receiver.join("recebidos/outra.txt")).unwrap(), b"outra");
 }
 
 #[test]
-fn destino_por_confirmar_nao_recebe_e_o_codigo_diz_porque() {
-    let emissor = Temp::novo("emissor4");
-    let recetor = Temp::novo("recetor4");
-    let origem = emissor.join("nota.txt");
-    std::fs::write(&origem, b"segredo").unwrap();
-    let (_guarda, porta) = arrancar_recetor(&recetor.0, &[&emissor.0]);
-    let numero = numero_de(&recetor.0);
+fn unconfirmed_destination_receives_nothing_and_the_exit_code_says_why() {
+    let sender = Temp::new("emissor4");
+    let receiver = Temp::new("recetor4");
+    let source_path = sender.join("nota.txt");
+    std::fs::write(&source_path, b"segredo").unwrap();
+    let (_guard, port) = start_receiver(&receiver.0, &[&sender.0]);
+    let number = number_of(&receiver.0);
 
-    let saida = enviar_com(&emissor.0, &origem, porta, &[]);
-    assert_eq!(saida.status.code(), Some(3));
-    let texto = String::from_utf8_lossy(&saida.stdout);
-    assert!(texto.contains(&format!("--confirmar \"{numero}\"")), "não mostrou como confirmar: {texto}");
-    assert!(!recetor.join("recebidos/nota.txt").exists());
+    let output = send_with(&sender.0, &source_path, port, &[]);
+    assert_eq!(output.status.code(), Some(3));
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains(&format!("--confirmar \"{number}\"")), "não mostrou como confirmar: {text}");
+    assert!(!receiver.join("recebidos/nota.txt").exists());
 
-    assert!(enviar(&emissor.0, &origem, porta, &recetor.0).status.success());
+    assert!(send(&sender.0, &source_path, port, &receiver.0).status.success());
     // Fica confirmado: a seguir já não é preciso.
-    assert!(enviar_com(&emissor.0, &origem, porta, &[]).status.success());
-    assert_eq!(std::fs::read(recetor.join("recebidos/nota.txt")).unwrap(), b"segredo");
+    assert!(send_with(&sender.0, &source_path, port, &[]).status.success());
+    assert_eq!(std::fs::read(receiver.join("recebidos/nota.txt")).unwrap(), b"segredo");
 }
 
 #[test]
-fn ficheiro_atravessa_a_rede_byte_a_byte() {
-    let emissor = Temp::novo("emissor");
-    let recetor = Temp::novo("recetor");
+fn file_crosses_the_network_byte_for_byte() {
+    let sender = Temp::new("emissor");
+    let receiver = Temp::new("recetor");
 
     // Tamanho escolhido para dar vários blocos e um último bloco incompleto:
     // é onde o enquadramento do fluxo se parte.
-    let tamanho = pombo_correio_core::chunk::CHUNK_SIZE * 3 + 12_345;
-    let conteudo: Vec<u8> = (0..tamanho).map(|i| (i % 251) as u8).collect();
+    let size = pombo_correio_core::chunk::CHUNK_SIZE * 3 + 12_345;
+    let content: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
 
-    let origem = emissor.join("ferias.bin");
-    std::fs::File::create(&origem)
+    let source_path = sender.join("ferias.bin");
+    std::fs::File::create(&source_path)
         .unwrap()
-        .write_all(&conteudo)
+        .write_all(&content)
         .unwrap();
 
-    let (_guarda, porta) = arrancar_recetor(&recetor.0, &[&emissor.0]);
-    let saida = enviar(&emissor.0, &origem, porta, &recetor.0);
+    let (_guard, port) = start_receiver(&receiver.0, &[&sender.0]);
+    let output = send(&sender.0, &source_path, port, &receiver.0);
     assert!(
-        saida.status.success(),
+        output.status.success(),
         "envio falhou: {}",
-        String::from_utf8_lossy(&saida.stderr)
+        String::from_utf8_lossy(&output.stderr)
     );
 
-    let chegou = std::fs::read(recetor.join("recebidos/ferias.bin")).expect("ficheiro recebido");
-    assert_eq!(chegou.len(), conteudo.len(), "tamanho diferente");
-    assert!(chegou == conteudo, "conteúdo diferente");
+    let arrived = std::fs::read(receiver.join("recebidos/ferias.bin")).expect("ficheiro recebido");
+    assert_eq!(arrived.len(), content.len(), "tamanho diferente");
+    assert!(arrived == content, "conteúdo diferente");
 }
 
 #[test]
-fn reenviar_o_mesmo_ficheiro_nao_o_duplica() {
+fn resending_the_same_file_does_not_duplicate_it() {
     // A segunda tentativa encontra a transferência já completa e não escreve
     // nada de novo — é o caso degenerado da retoma.
-    let emissor = Temp::novo("emissor2");
-    let recetor = Temp::novo("recetor2");
+    let sender = Temp::new("emissor2");
+    let receiver = Temp::new("recetor2");
 
-    let origem = emissor.join("nota.txt");
-    std::fs::write(&origem, b"conteudo pequeno").unwrap();
+    let source_path = sender.join("nota.txt");
+    std::fs::write(&source_path, b"conteudo pequeno").unwrap();
 
-    let (_guarda, porta) = arrancar_recetor(&recetor.0, &[&emissor.0]);
-    assert!(enviar(&emissor.0, &origem, porta, &recetor.0).status.success());
-    assert!(enviar(&emissor.0, &origem, porta, &recetor.0).status.success());
+    let (_guard, port) = start_receiver(&receiver.0, &[&sender.0]);
+    assert!(send(&sender.0, &source_path, port, &receiver.0).status.success());
+    assert!(send(&sender.0, &source_path, port, &receiver.0).status.success());
 
     assert_eq!(
-        std::fs::read(recetor.join("recebidos/nota.txt")).unwrap(),
+        std::fs::read(receiver.join("recebidos/nota.txt")).unwrap(),
         b"conteudo pequeno"
     );
 }
@@ -210,24 +210,24 @@ fn reenviar_o_mesmo_ficheiro_nao_o_duplica() {
 /// falha a escrita a meio como um disco sem espaço.
 #[cfg(target_os = "linux")]
 #[test]
-fn disco_cheio_no_destino_sai_com_codigo_de_erro() {
+fn full_disk_at_destination_exits_with_error_code() {
     use pombo_correio_core::chunk::CHUNK_SIZE;
 
-    let emissor = Temp::novo("emissor3");
-    let recetor = Temp::novo("recetor3");
-    let origem = emissor.join("a.bin");
-    std::fs::write(&origem, vec![5u8; 3 * CHUNK_SIZE]).unwrap();
+    let sender = Temp::new("emissor3");
+    let receiver = Temp::new("recetor3");
+    let source_path = sender.join("a.bin");
+    std::fs::write(&source_path, vec![5u8; 3 * CHUNK_SIZE]).unwrap();
 
     // Blocos de 512 ou 1024 bytes, conforme a `sh`: 1 ou 2 MiB, menos do que o
     // ficheiro. Sem o `trap`, o sistema matava o processo em vez de falhar.
-    let mut limitado = std::process::Command::new("sh");
-    limitado.args(["-c", r#"ulimit -f 2048; trap '' XFSZ; exec "$0" "$@""#, env!("CARGO_BIN_EXE_pombo")]);
-    let (_guarda, porta) = arrancar(limitado, &recetor.0, &[&emissor.0]);
+    let mut limited = std::process::Command::new("sh");
+    limited.args(["-c", r#"ulimit -f 2048; trap '' XFSZ; exec "$0" "$@""#, env!("CARGO_BIN_EXE_pombo")]);
+    let (_guard, port) = start(limited, &receiver.0, &[&sender.0]);
 
-    let saida = enviar(&emissor.0, &origem, porta, &recetor.0);
-    let texto = String::from_utf8_lossy(&saida.stdout);
-    assert!(texto.contains("não conseguiu gravar"), "não falhou por falta de espaço: {texto}");
-    assert_eq!(saida.status.code(), Some(1), "um script daria o envio por bom");
+    let output = send(&sender.0, &source_path, port, &receiver.0);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("não conseguiu gravar"), "não falhou por falta de espaço: {text}");
+    assert_eq!(output.status.code(), Some(1), "um script daria o envio por bom");
 }
 
 /// Compares `text` with `snapshots/<name>`, or writes it when
@@ -276,12 +276,12 @@ fn help_snapshot() {
 /// The names both data folders end up with after a transfer.
 #[test]
 fn data_dir_snapshot() {
-    let sender = Temp::novo("snap-sender");
-    let receiver = Temp::novo("snap-receiver");
+    let sender = Temp::new("snap-sender");
+    let receiver = Temp::new("snap-receiver");
     let source = sender.join("file.bin");
     std::fs::write(&source, b"snapshot").unwrap();
-    let (_guard, port) = arrancar_recetor(&receiver.0, &[&sender.0]);
-    let out = enviar(&sender.0, &source, port, &receiver.0);
+    let (_guard, port) = start_receiver(&receiver.0, &[&sender.0]);
+    let out = send(&sender.0, &source, port, &receiver.0);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     fn names(root: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) {
         for e in std::fs::read_dir(dir).unwrap().flatten() {

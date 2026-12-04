@@ -25,7 +25,7 @@ pub const CHUNK_SIZE: usize = 1 << 20;
 /// Quantos blocos um manifesto pode ter: 128 GiB. É o que cabe na oferta
 /// (`LIMITE_DA_OFERTA`, no `rede`, que tem um teste a prová-lo), e o que
 /// limita a árvore que quem recebe calcula. Vale para todos os transportes.
-pub const MAIS_BLOCOS: u32 = 1 << 17;
+pub const MAX_CHUNKS: u32 = 1 << 17;
 
 /// Resumo de um bloco.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,8 +92,8 @@ pub struct Manifest {
     pub chunks: Vec<ChunkHash>,
 }
 
-fn grande_demais() -> Error {
-    Error::BadManifest(format!("maior do que {} GiB: não se envia", (MAIS_BLOCOS as u64 * CHUNK_SIZE as u64) >> 30))
+fn too_big() -> Error {
+    Error::BadManifest(format!("maior do que {} GiB: não se envia", (MAX_CHUNKS as u64 * CHUNK_SIZE as u64) >> 30))
 }
 
 impl Manifest {
@@ -121,10 +121,10 @@ impl Manifest {
     ///
     /// Pára com erro ao passar [`MAIS_BLOCOS`], sem ler o resto.
     pub fn from_reader<R: std::io::Read>(name: impl Into<String>, r: R) -> Result<Self> {
-        Self::from_reader_ate(name, r, MAIS_BLOCOS)
+        Self::from_reader_up_to(name, r, MAX_CHUNKS)
     }
 
-    fn from_reader_ate<R: std::io::Read>(name: impl Into<String>, mut r: R, mais_blocos: u32) -> Result<Self> {
+    fn from_reader_up_to<R: std::io::Read>(name: impl Into<String>, mut r: R, max_chunks: u32) -> Result<Self> {
         let mut chunks = Vec::new();
         let mut buf = vec![0u8; CHUNK_SIZE];
         let mut size: u64 = 0;
@@ -146,8 +146,8 @@ impl Manifest {
             if filled == 0 {
                 break;
             }
-            if index >= mais_blocos {
-                return Err(grande_demais());
+            if index >= max_chunks {
+                return Err(too_big());
             }
 
             chunks.push(hash_chunk(index, &buf[..filled]));
@@ -170,8 +170,8 @@ impl Manifest {
 
     /// Um ficheiro deste tamanho cabe num manifesto. Quem envia pergunta antes
     /// de ler o ficheiro todo.
-    pub fn cabe(tamanho: u64) -> bool {
-        tamanho <= MAIS_BLOCOS as u64 * CHUNK_SIZE as u64
+    pub fn fits(size: u64) -> bool {
+        size <= MAX_CHUNKS as u64 * CHUNK_SIZE as u64
     }
 
     /// Número de blocos esperado a partir do tamanho declarado.
@@ -196,7 +196,7 @@ impl Manifest {
             // do bloco, sobra um bloco inteiro e não zero.
             match self.size % self.chunk_size as u64 {
                 0 => self.chunk_size as usize,
-                resto => resto as usize,
+                rest => rest as usize,
             }
         })
     }
@@ -216,8 +216,8 @@ impl Manifest {
         }
         // Também impede o contador de 32 bits de dar a volta (um tamanho
         // enorme passaria por ficheiro de um bloco), e a árvore de crescer.
-        if !Self::cabe(self.size) || self.chunks.len() > MAIS_BLOCOS as usize {
-            return Err(grande_demais());
+        if !Self::fits(self.size) || self.chunks.len() > MAX_CHUNKS as usize {
+            return Err(too_big());
         }
         if self.chunks.len() != self.expected_chunks() as usize {
             return Err(Error::BadManifest(format!(
@@ -251,25 +251,25 @@ impl Manifest {
 mod tests {
     use super::*;
 
-    fn dados(n: usize) -> Vec<u8> {
+    fn data_dir(n: usize) -> Vec<u8> {
         (0..n).map(|i| (i % 251) as u8).collect()
     }
 
     #[test]
-    fn manifesto_reproduz_entre_memoria_e_streaming() {
+    fn manifest_matches_between_memory_and_streaming() {
         // O caminho de streaming é o usado em produção; se divergir do simples,
         // ficheiros grandes deixam de validar.
-        let d = dados(CHUNK_SIZE * 2 + 12_345);
+        let d = data_dir(CHUNK_SIZE * 2 + 12_345);
         let a = Manifest::from_bytes("v.mp4", &d);
         let b = Manifest::from_reader("v.mp4", std::io::Cursor::new(&d)).unwrap();
         assert_eq!(a, b);
     }
 
     #[test]
-    fn leitura_fragmentada_nao_altera_o_manifesto() {
+    fn fragmented_reads_do_not_change_the_manifest() {
         /// Leitor que devolve poucos bytes de cada vez, como um socket lento.
-        struct Lento(Vec<u8>, usize);
-        impl std::io::Read for Lento {
+        struct Slow(Vec<u8>, usize);
+        impl std::io::Read for Slow {
             fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
                 let n = buf.len().min(1000).min(self.0.len() - self.1);
                 buf[..n].copy_from_slice(&self.0[self.1..self.1 + n]);
@@ -278,14 +278,14 @@ mod tests {
             }
         }
 
-        let d = dados(CHUNK_SIZE + 5000);
-        let esperado = Manifest::from_bytes("x", &d);
-        let obtido = Manifest::from_reader("x", Lento(d, 0)).unwrap();
-        assert_eq!(esperado, obtido);
+        let d = data_dir(CHUNK_SIZE + 5000);
+        let expected = Manifest::from_bytes("x", &d);
+        let obtained = Manifest::from_reader("x", Slow(d, 0)).unwrap();
+        assert_eq!(expected, obtained);
     }
 
     #[test]
-    fn conteudos_diferentes_dao_raizes_diferentes() {
+    fn different_contents_give_different_roots() {
         assert_ne!(
             Manifest::from_bytes("a", b"abc").root,
             Manifest::from_bytes("a", b"abd").root
@@ -293,7 +293,7 @@ mod tests {
     }
 
     #[test]
-    fn ficheiro_vazio_e_valido() {
+    fn empty_file_is_valid() {
         let m = Manifest::from_bytes("vazio", b"");
         assert_eq!(m.size, 0);
         assert!(m.chunks.is_empty());
@@ -301,28 +301,28 @@ mod tests {
     }
 
     #[test]
-    fn validate_aceita_manifesto_intacto() {
-        assert!(Manifest::from_bytes("x", &dados(CHUNK_SIZE * 3)).validate().is_ok());
+    fn validate_accepts_intact_manifest() {
+        assert!(Manifest::from_bytes("x", &data_dir(CHUNK_SIZE * 3)).validate().is_ok());
     }
 
     #[test]
-    fn validate_deteta_raiz_adulterada() {
-        let mut m = Manifest::from_bytes("x", &dados(5000));
+    fn validate_detects_tampered_root() {
+        let mut m = Manifest::from_bytes("x", &data_dir(5000));
         m.root[0] ^= 1;
         assert!(matches!(m.validate(), Err(Error::RootMismatch)));
     }
 
     #[test]
-    fn validate_recusa_outro_tamanho_de_bloco() {
-        for tamanho in [0, 1, u32::MAX] {
+    fn validate_rejects_another_chunk_size() {
+        for size in [0, 1, u32::MAX] {
             let mut m = Manifest::from_bytes("f", b"ola");
-            m.chunk_size = tamanho;
-            assert!(m.validate().is_err(), "aceitou blocos de {tamanho}");
+            m.chunk_size = size;
+            assert!(m.validate().is_err(), "aceitou blocos de {size}");
         }
     }
 
     #[test]
-    fn validate_recusa_um_tamanho_que_da_a_volta_ao_contador() {
+    fn validate_rejects_a_size_that_wraps_the_counter() {
         let mut m = Manifest::from_bytes("f", b"x");
         m.size = (1 << 52) + 1;
         assert!(m.validate().is_err(), "aceitou 4 PiB com um só bloco");
@@ -331,17 +331,17 @@ mod tests {
     /// Acima de [`MAIS_BLOCOS`]: o manifesto não vale, e quem lê o ficheiro
     /// pára logo a seguir ao limite, sem ler o resto (CORE-9).
     #[test]
-    fn mais_blocos_do_que_o_limite_nao_vale_nem_se_le() {
+    fn more_chunks_than_the_limit_is_invalid_and_not_read() {
         let mut m = Manifest::from_bytes("f", b"x");
-        m.size = MAIS_BLOCOS as u64 * CHUNK_SIZE as u64 + 1;
-        m.chunks = vec![ChunkHash([0; 32]); MAIS_BLOCOS as usize + 1];
+        m.size = MAX_CHUNKS as u64 * CHUNK_SIZE as u64 + 1;
+        m.chunks = vec![ChunkHash([0; 32]); MAX_CHUNKS as usize + 1];
         m.root = merkle_root(&m.chunks);
         assert!(m.validate().is_err());
-        assert!(Manifest::cabe(MAIS_BLOCOS as u64 * CHUNK_SIZE as u64));
-        assert!(!Manifest::cabe(MAIS_BLOCOS as u64 * CHUNK_SIZE as u64 + 1));
+        assert!(Manifest::fits(MAX_CHUNKS as u64 * CHUNK_SIZE as u64));
+        assert!(!Manifest::fits(MAX_CHUNKS as u64 * CHUNK_SIZE as u64 + 1));
 
-        struct QuaseSemFim(u64);
-        impl std::io::Read for QuaseSemFim {
+        struct AlmostEndless(u64);
+        impl std::io::Read for AlmostEndless {
             // Acaba aos 10 blocos, para um erro aqui falhar em vez de prender.
             fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
                 let n = buf.len().min((10 * CHUNK_SIZE as u64 - self.0) as usize);
@@ -350,43 +350,43 @@ mod tests {
                 Ok(n)
             }
         }
-        let mut leitor = QuaseSemFim(0);
-        assert!(Manifest::from_reader_ate("f", &mut leitor, 3).is_err());
-        assert!(leitor.0 <= 4 * CHUNK_SIZE as u64, "leu {} bytes", leitor.0);
-        let exato = Manifest::from_reader_ate("f", &dados(3 * CHUNK_SIZE)[..], 3).unwrap();
-        exato.validate().unwrap();
+        let mut reader = AlmostEndless(0);
+        assert!(Manifest::from_reader_up_to("f", &mut reader, 3).is_err());
+        assert!(reader.0 <= 4 * CHUNK_SIZE as u64, "leu {} bytes", reader.0);
+        let exact = Manifest::from_reader_up_to("f", &data_dir(3 * CHUNK_SIZE)[..], 3).unwrap();
+        exact.validate().unwrap();
     }
 
     #[test]
-    fn validate_deteta_contagem_incoerente() {
-        let mut m = Manifest::from_bytes("x", &dados(CHUNK_SIZE * 2));
+    fn validate_detects_inconsistent_count() {
+        let mut m = Manifest::from_bytes("x", &data_dir(CHUNK_SIZE * 2));
         m.chunks.pop();
         assert!(matches!(m.validate(), Err(Error::BadManifest(_))));
     }
 
     #[test]
-    fn verify_chunk_aceita_o_bloco_certo_e_recusa_o_alterado() {
-        let d = dados(CHUNK_SIZE + 100);
+    fn verify_chunk_accepts_the_right_chunk_and_rejects_the_altered_one() {
+        let d = data_dir(CHUNK_SIZE + 100);
         let m = Manifest::from_bytes("x", &d);
 
         assert!(m.verify_chunk(0, &d[..CHUNK_SIZE]).is_ok());
         assert!(m.verify_chunk(1, &d[CHUNK_SIZE..]).is_ok());
 
-        let mut mau = d[..CHUNK_SIZE].to_vec();
-        mau[0] ^= 1;
-        assert!(m.verify_chunk(0, &mau).is_err());
+        let mut bad = d[..CHUNK_SIZE].to_vec();
+        bad[0] ^= 1;
+        assert!(m.verify_chunk(0, &bad).is_err());
     }
 
     #[test]
-    fn bloco_certo_no_indice_errado_e_recusado() {
+    fn right_chunk_at_wrong_index_is_rejected() {
         // A ligação bloco↔posição é o que impede a reordenação do ficheiro.
-        let d = dados(CHUNK_SIZE * 2);
+        let d = data_dir(CHUNK_SIZE * 2);
         let m = Manifest::from_bytes("x", &d);
         assert!(m.verify_chunk(1, &d[..CHUNK_SIZE]).is_err());
     }
 
     #[test]
-    fn indice_fora_do_alcance_e_recusado() {
+    fn out_of_range_index_is_rejected() {
         let m = Manifest::from_bytes("x", b"abc");
         assert!(matches!(
             m.verify_chunk(99, b"abc"),
@@ -395,26 +395,26 @@ mod tests {
     }
 
     #[test]
-    fn plain_len_soma_ao_tamanho_total() {
-        for tamanho in [1, 5000, CHUNK_SIZE, CHUNK_SIZE + 1, CHUNK_SIZE * 3 + 77] {
-            let m = Manifest::from_bytes("x", &dados(tamanho));
-            let soma: usize = (0..m.expected_chunks()).map(|i| m.plain_len(i).unwrap()).sum();
-            assert_eq!(soma as u64, m.size, "falhou com {tamanho} bytes");
+    fn plain_len_adds_up_to_the_total_size() {
+        for size in [1, 5000, CHUNK_SIZE, CHUNK_SIZE + 1, CHUNK_SIZE * 3 + 77] {
+            let m = Manifest::from_bytes("x", &data_dir(size));
+            let checksum: usize = (0..m.expected_chunks()).map(|i| m.plain_len(i).unwrap()).sum();
+            assert_eq!(checksum as u64, m.size, "falhou com {size} bytes");
         }
     }
 
     #[test]
-    fn multiplo_exato_do_bloco_nao_da_ultimo_vazio() {
+    fn exact_multiple_of_the_chunk_has_no_empty_last_chunk() {
         // O caso que o `%` apanha mal: com tamanho múltiplo exato, o resto é
         // zero mas o último bloco está cheio, não vazio.
-        let m = Manifest::from_bytes("x", &dados(CHUNK_SIZE * 2));
+        let m = Manifest::from_bytes("x", &data_dir(CHUNK_SIZE * 2));
         assert_eq!(m.expected_chunks(), 2);
         assert_eq!(m.plain_len(1), Some(CHUNK_SIZE));
         assert_eq!(m.plain_len(2), None);
     }
 
     #[test]
-    fn merkle_distingue_listas_de_comprimento_impar() {
+    fn merkle_distinguishes_odd_length_lists() {
         // Guarda contra a ambiguidade que surge de duplicar o último nó: estas
         // duas listas têm de dar raízes distintas.
         let a = [ChunkHash([1; 32]), ChunkHash([2; 32]), ChunkHash([3; 32])];

@@ -16,13 +16,13 @@ use std::os::unix::fs::PermissionsExt;
 struct Temp(PathBuf);
 
 impl Temp {
-    fn novo(nome: &str) -> Self {
+    fn new(name: &str) -> Self {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
         let d = std::env::temp_dir().join(format!(
-            "pombo-identidade-{nome}-{}-{nanos}",
+            "pombo-identidade-{name}-{}-{nanos}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&d);
@@ -30,8 +30,8 @@ impl Temp {
         Self(d)
     }
 
-    fn path(&self, nome: &str) -> PathBuf {
-        self.0.join(nome)
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.join(name)
     }
 }
 
@@ -42,8 +42,8 @@ impl Drop for Temp {
 }
 
 #[cfg(unix)]
-fn modo(caminho: &Path) -> u32 {
-    std::fs::metadata(caminho).unwrap().permissions().mode() & 0o777
+fn mode(path: &Path) -> u32 {
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
 /// O `0600` só era aplicado na criação. Um ficheiro que já existisse
@@ -51,55 +51,55 @@ fn modo(caminho: &Path) -> u32 {
 /// sem mudar o nome, e portanto sem sequer o regravar.
 #[cfg(unix)]
 #[test]
-fn ficheiro_existente_com_modo_largo_e_reapertado_para_0600() {
-    let dir = Temp::novo("modo");
-    let caminho = dir.path("identidade");
+fn existing_file_with_loose_mode_is_tightened_to_0600() {
+    let dir = Temp::new("modo");
+    let path = dir.path("identidade");
 
     let original = Identity::generate("dispositivo");
-    original.save(&caminho).unwrap();
-    std::fs::set_permissions(&caminho, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert_eq!(modo(&caminho), 0o644);
+    original.save(&path).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(mode(&path), 0o644);
 
     // Nome igual: não há regravação, por isso o aperto tem de ser explícito.
-    let lida = Identity::load_or_create(&caminho, "dispositivo").unwrap();
+    let read_back = Identity::load_or_create(&path, "dispositivo").unwrap();
 
     assert_eq!(
-        modo(&caminho),
+        mode(&path),
         0o600,
         "a identidade existente ficou legível por terceiros"
     );
-    assert_eq!(lida.public().fingerprint(), original.public().fingerprint());
+    assert_eq!(read_back.public().fingerprint(), original.public().fingerprint());
 }
 
 /// O `save` seguia a ligação simbólica e escrevia o segredo no alvo,
 /// herdando as permissões dele.
 #[cfg(unix)]
 #[test]
-fn save_recusa_ligacao_simbolica() {
+fn save_rejects_symlink() {
     use std::os::unix::fs::symlink;
 
-    let dir = Temp::novo("symlink");
-    let alvo = dir.path("alvo");
-    let ligacao = dir.path("identidade");
+    let dir = Temp::new("symlink");
+    let target = dir.path("alvo");
+    let link = dir.path("identidade");
 
-    std::fs::write(&alvo, b"conteudo publico").unwrap();
-    std::fs::set_permissions(&alvo, std::fs::Permissions::from_mode(0o644)).unwrap();
-    symlink(&alvo, &ligacao).unwrap();
+    std::fs::write(&target, b"conteudo publico").unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+    symlink(&target, &link).unwrap();
 
     assert!(
-        Identity::generate("x").save(&ligacao).is_err(),
+        Identity::generate("x").save(&link).is_err(),
         "save atravessou a ligação simbólica"
     );
-    assert_eq!(std::fs::read(&alvo).unwrap(), b"conteudo publico");
-    assert_eq!(modo(&alvo), 0o644, "o alvo mudou de permissões");
+    assert_eq!(std::fs::read(&target).unwrap(), b"conteudo publico");
+    assert_eq!(mode(&target), 0o644, "o alvo mudou de permissões");
 
     // Ligação pendente: também não pode criar o alvo.
-    let alvo_ausente = dir.path("nao-existe");
-    let pendente = dir.path("pendente");
-    symlink(&alvo_ausente, &pendente).unwrap();
-    assert!(Identity::generate("x").save(&pendente).is_err());
+    let missing_target = dir.path("nao-existe");
+    let pending = dir.path("pendente");
+    symlink(&missing_target, &pending).unwrap();
+    assert!(Identity::generate("x").save(&pending).is_err());
     assert!(
-        std::fs::symlink_metadata(&alvo_ausente).is_err(),
+        std::fs::symlink_metadata(&missing_target).is_err(),
         "o save criou o alvo de uma ligação pendente"
     );
 }
@@ -108,18 +108,18 @@ fn save_recusa_ligacao_simbolica() {
 /// simbólica e, se o nome mudasse, regravava o alvo.
 #[cfg(unix)]
 #[test]
-fn load_or_create_recusa_ligacao_simbolica() {
+fn load_or_create_rejects_symlink() {
     use std::os::unix::fs::symlink;
 
-    let dir = Temp::novo("symlink-load");
+    let dir = Temp::new("symlink-load");
     let real = dir.path("real");
     Identity::generate("real").save(&real).unwrap();
 
-    let ligacao = dir.path("identidade");
-    symlink(&real, &ligacao).unwrap();
+    let link = dir.path("identidade");
+    symlink(&real, &link).unwrap();
 
     assert!(
-        Identity::load_or_create(&ligacao, "outro").is_err(),
+        Identity::load_or_create(&link, "outro").is_err(),
         "load_or_create atravessou a ligação simbólica"
     );
     assert_eq!(
@@ -136,38 +136,38 @@ fn load_or_create_recusa_ligacao_simbolica() {
 /// escrita devolver `EFBIG` em vez de matar o processo a meio.
 #[cfg(unix)]
 #[test]
-fn falha_de_escrita_nao_apaga_a_identidade_antiga() {
-    if let Some(caminho) = std::env::var_os("POMBO_TESTE_ESCRITA_IDENTIDADE") {
-        let caminho = PathBuf::from(caminho);
-        let id = Identity::load(&caminho).expect("carregar a identidade antes de gravar");
-        let _ = id.save(&caminho); // sob o limite, falha
+fn write_failure_does_not_erase_the_old_identity() {
+    if let Some(path) = std::env::var_os("POMBO_TESTE_ESCRITA_IDENTIDADE") {
+        let path = PathBuf::from(path);
+        let id = Identity::load(&path).expect("carregar a identidade antes de gravar");
+        let _ = id.save(&path); // sob o limite, falha
         return;
     }
 
-    let dir = Temp::novo("falha");
-    let caminho = dir.path("identidade");
+    let dir = Temp::new("falha");
+    let path = dir.path("identidade");
     let original = Identity::generate("antiga");
-    original.save(&caminho).unwrap();
-    let bytes = std::fs::read(&caminho).unwrap();
+    original.save(&path).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
 
     let exe = std::env::current_exe().unwrap();
-    let saida = std::process::Command::new("sh")
+    let output = std::process::Command::new("sh")
         .arg("-c")
         .arg(
             "ulimit -f 0; trap '' XFSZ; \
-             exec \"$0\" --exact falha_de_escrita_nao_apaga_a_identidade_antiga --nocapture",
+             exec \"$0\" --exact write_failure_does_not_erase_the_old_identity --nocapture",
         )
         .arg(&exe)
-        .env("POMBO_TESTE_ESCRITA_IDENTIDADE", &caminho)
+        .env("POMBO_TESTE_ESCRITA_IDENTIDADE", &path)
         .output()
         .unwrap();
 
-    let stdout = String::from_utf8_lossy(&saida.stdout);
-    let stderr = String::from_utf8_lossy(&saida.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        saida.status.success(),
+        output.status.success(),
         "o processo auxiliar não correu o teste ({}):\nstdout={stdout}\nstderr={stderr}",
-        saida.status
+        output.status
     );
     assert!(
         stdout.contains("1 passed"),
@@ -175,49 +175,49 @@ fn falha_de_escrita_nao_apaga_a_identidade_antiga() {
     );
 
     assert_eq!(
-        std::fs::read(&caminho).unwrap(),
+        std::fs::read(&path).unwrap(),
         bytes,
         "a identidade antiga foi alterada por uma escrita que falhou"
     );
-    let lida = Identity::load(&caminho).expect("a identidade antiga deixou de carregar");
-    assert_eq!(lida.public().fingerprint(), original.public().fingerprint());
+    let read_back = Identity::load(&path).expect("a identidade antiga deixou de carregar");
+    assert_eq!(read_back.public().fingerprint(), original.public().fingerprint());
 }
 
 /// Duas chamadas concorrentes sobre um caminho novo geravam chaves
 /// diferentes e a última gravação apagava a da outra; algumas ainda liam o
 /// ficheiro a meio. Todas têm de acabar com a mesma identidade e sem erros.
 #[test]
-fn load_or_create_concorrente_da_uma_so_identidade() {
+fn concurrent_load_or_create_gives_one_identity() {
     const N: usize = 64;
-    const VOLTAS: usize = 5;
+    const ROUNDS: usize = 5;
 
-    for volta in 0..VOLTAS {
-        let dir = Temp::novo(&format!("corrida-{volta}"));
-        let caminho = Arc::new(dir.path("identidade"));
-        let barreira = Arc::new(Barrier::new(N));
+    for round in 0..ROUNDS {
+        let dir = Temp::new(&format!("corrida-{round}"));
+        let path = Arc::new(dir.path("identidade"));
+        let barrier = Arc::new(Barrier::new(N));
 
         let threads: Vec<_> = (0..N)
             .map(|_| {
-                let caminho = Arc::clone(&caminho);
-                let barreira = Arc::clone(&barreira);
+                let path = Arc::clone(&path);
+                let barrier = Arc::clone(&barrier);
                 std::thread::spawn(move || {
-                    barreira.wait();
-                    Identity::load_or_create(&caminho, "x").map(|id| id.public().fingerprint())
+                    barrier.wait();
+                    Identity::load_or_create(&path, "x").map(|id| id.public().fingerprint())
                 })
             })
             .collect();
 
-        let resultados: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
-        let falhas = resultados.iter().filter(|r| r.is_err()).count();
-        assert_eq!(falhas, 0, "volta {volta}: {falhas} chamadas falharam");
+        let results: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        let failures = results.iter().filter(|r| r.is_err()).count();
+        assert_eq!(failures, 0, "volta {round}: {failures} chamadas falharam");
 
-        let distintas: std::collections::HashSet<_> =
-            resultados.iter().map(|r| r.as_ref().unwrap()).collect();
+        let distinct: std::collections::HashSet<_> =
+            results.iter().map(|r| r.as_ref().unwrap()).collect();
         assert_eq!(
-            distintas.len(),
+            distinct.len(),
             1,
-            "volta {volta}: {} identidades distintas no mesmo caminho",
-            distintas.len()
+            "volta {round}: {} identidades distintas no mesmo caminho",
+            distinct.len()
         );
     }
 }
@@ -225,43 +225,43 @@ fn load_or_create_concorrente_da_uma_so_identidade() {
 /// Coerência: a identidade continua legível depois de gravar, carregar, mudar
 /// o nome e regravar por cima.
 #[test]
-fn identidade_continua_legivel_apos_o_ciclo() {
-    let dir = Temp::novo("ciclo");
-    let caminho = dir.path("sub/dir/identidade");
+fn identity_stays_readable_after_the_cycle() {
+    let dir = Temp::new("ciclo");
+    let path = dir.path("sub/dir/identidade");
 
-    let primeira = Identity::load_or_create(&caminho, "antigo").unwrap();
-    let segunda = Identity::load_or_create(&caminho, "novo").unwrap();
+    let first = Identity::load_or_create(&path, "antigo").unwrap();
+    let second = Identity::load_or_create(&path, "novo").unwrap();
     assert_eq!(
-        primeira.public().fingerprint(),
-        segunda.public().fingerprint(),
+        first.public().fingerprint(),
+        second.public().fingerprint(),
         "o ciclo trocou as chaves"
     );
 
-    let lida = Identity::load(&caminho).unwrap();
+    let read_back = Identity::load(&path).unwrap();
     assert_eq!(
-        lida.public().fingerprint(),
-        primeira.public().fingerprint(),
+        read_back.public().fingerprint(),
+        first.public().fingerprint(),
         "as chaves mudaram entre a gravação e a leitura"
     );
-    assert_eq!(lida.label, "novo");
+    assert_eq!(read_back.label, "novo");
 
-    let terceira = Identity::generate("terceira");
-    terceira.save(&caminho).unwrap();
+    let third = Identity::generate("terceira");
+    third.save(&path).unwrap();
 
     // Regravar por cima de um ficheiro que ficou largo também o reaparta.
     #[cfg(unix)]
     {
-        std::fs::set_permissions(&caminho, std::fs::Permissions::from_mode(0o644)).unwrap();
-        terceira.save(&caminho).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        third.save(&path).unwrap();
         assert_eq!(
-            modo(&caminho),
+            mode(&path),
             0o600,
             "save sobre um ficheiro existente não o reapartou"
         );
     }
 
     assert_eq!(
-        Identity::load(&caminho).unwrap().public(),
-        terceira.public()
+        Identity::load(&path).unwrap().public(),
+        third.public()
     );
 }

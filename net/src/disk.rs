@@ -10,16 +10,16 @@ use std::{
 /// Maior registo que se lê. Um aparelho por linha de umas cem letras dá para
 /// milhares de aparelhos; um ficheiro maior é lixo ou um ataque, e lê-se como
 /// vazio (volta a perguntar, nunca deixa passar).
-pub(crate) const LIMITE: u64 = 1 << 20;
+pub(crate) const LIMIT: u64 = 1 << 20;
 
-fn ao_lado(caminho: &Path) -> PathBuf {
-    let mut novo = caminho.as_os_str().to_owned();
-    novo.push(".novo");
-    novo.into()
+fn beside(path: &Path) -> PathBuf {
+    let mut new = path.as_os_str().to_owned();
+    new.push(".novo");
+    new.into()
 }
 
-fn ligacao(caminho: &Path) -> bool {
-    std::fs::symlink_metadata(caminho).is_ok_and(|m| m.is_symlink())
+fn link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink())
 }
 
 /// Grava `bytes` em `caminho` de uma só vez: escreve ao lado, sincroniza e
@@ -27,31 +27,31 @@ fn ligacao(caminho: &Path) -> bool {
 /// ficheiro nasce `0600`. Recusa uma ligação simbólica no lugar do registo; a
 /// do lado, que alguém tenha posto, apaga-se (apagar uma ligação não toca no
 /// ficheiro para onde aponta) e o ficheiro novo só se cria se não existir.
-pub(crate) fn gravar_inteiro(caminho: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if ligacao(caminho) {
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if link(path) {
         return Err(std::io::Error::other("o registo é uma ligação simbólica"));
     }
-    if let Some(dir) = caminho.parent() {
+    if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let novo = ao_lado(caminho);
-    match std::fs::remove_file(&novo) {
+    let new = beside(path);
+    match std::fs::remove_file(&new) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
-    let mut opcoes = std::fs::OpenOptions::new();
-    opcoes.write(true).create_new(true);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opcoes.mode(0o600);
+        options.mode(0o600);
     }
-    let escrito = opcoes.open(&novo).and_then(|mut f| {
+    let written = options.open(&new).and_then(|mut f| {
         f.write_all(bytes)?;
         f.sync_all()
     });
-    if let Err(e) = escrito.and_then(|()| std::fs::rename(&novo, caminho)) {
-        let _ = std::fs::remove_file(&novo);
+    if let Err(e) = written.and_then(|()| std::fs::rename(&new, path)) {
+        let _ = std::fs::remove_file(&new);
         return Err(e);
     }
     Ok(())
@@ -65,107 +65,107 @@ pub(crate) fn gravar_inteiro(caminho: &Path, bytes: &[u8]) -> std::io::Result<()
 /// Escreve-se ao lado, sincroniza-se e só então se publica com o nome final:
 /// um processo morto a meio deixa, no máximo, o ficheiro do lado — nunca um
 /// ficheiro vazio ou a meio com o nome do backup.
-pub(crate) fn gravar_novo(caminho: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let ja_existe = || std::io::Error::from(std::io::ErrorKind::AlreadyExists);
-    if std::fs::symlink_metadata(caminho).is_ok() {
-        return Err(ja_existe());
+pub(crate) fn save_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let already_exists = || std::io::Error::from(std::io::ErrorKind::AlreadyExists);
+    if std::fs::symlink_metadata(path).is_ok() {
+        return Err(already_exists());
     }
-    let novo = ao_lado(caminho);
-    match std::fs::remove_file(&novo) {
+    let new = beside(path);
+    match std::fs::remove_file(&new) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
-    let mut opcoes = std::fs::OpenOptions::new();
-    opcoes.write(true).create_new(true);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opcoes.mode(0o600);
+        options.mode(0o600);
     }
-    let escrito = opcoes.open(&novo).and_then(|mut f| {
+    let written = options.open(&new).and_then(|mut f| {
         f.write_all(bytes)?;
         f.sync_all()
     });
     // Uma ligação física falha se o nome já existir: publica sem sobrepor.
     // Onde o sistema de ficheiros não as tem (FAT, numa pen), muda-se o nome,
     // depois de ver que está livre.
-    let publicado = escrito.and_then(|()| match std::fs::hard_link(&novo, caminho) {
-        Ok(()) => std::fs::remove_file(&novo),
+    let published = written.and_then(|()| match std::fs::hard_link(&new, path) {
+        Ok(()) => std::fs::remove_file(&new),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
-        Err(_) if std::fs::symlink_metadata(caminho).is_ok() => Err(ja_existe()),
-        Err(_) => std::fs::rename(&novo, caminho),
+        Err(_) if std::fs::symlink_metadata(path).is_ok() => Err(already_exists()),
+        Err(_) => std::fs::rename(&new, path),
     });
-    if let Err(e) = publicado {
-        let _ = std::fs::remove_file(&novo);
+    if let Err(e) = published {
+        let _ = std::fs::remove_file(&new);
         return Err(e);
     }
-    sincronizar_pasta(caminho);
+    sync_dir(path);
     Ok(())
 }
 
 /// Sincroniza a pasta, para a entrada nova não se perder num corte de energia.
 /// Só em Unix; noutros sistemas a pasta não se abre assim.
-pub(crate) fn sincronizar_pasta(caminho: &Path) {
+pub(crate) fn sync_dir(path: &Path) {
     #[cfg(unix)]
-    if let Some(pasta) = caminho.parent().filter(|p| !p.as_os_str().is_empty()) {
-        let _ = std::fs::File::open(pasta).and_then(|d| d.sync_all());
+    if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
     }
     #[cfg(not(unix))]
-    let _ = caminho;
+    let _ = path;
 }
 
 /// Lê um registo. Em falta, ilegível, ligação simbólica ou maior do que
 /// [`LIMITE`]: `None`, que quem chama trata como vazio. Em Unix, um registo de
 /// uma versão antiga, legível por todos, fica só para o dono (como a
 /// identidade ao carregar).
-pub(crate) fn ler(caminho: &Path) -> Option<Vec<u8>> {
-    ler_com_limite(caminho, LIMITE)
+pub(crate) fn read(path: &Path) -> Option<Vec<u8>> {
+    read_with_limit(path, LIMIT)
 }
 
 /// Como [`ler`], com outro limite.
-pub(crate) fn ler_com_limite(caminho: &Path, limite: u64) -> Option<Vec<u8>> {
+pub(crate) fn read_with_limit(path: &Path, limit: u64) -> Option<Vec<u8>> {
     // Só um ficheiro normal: nem ligação simbólica, nem um FIFO, que prendia
     // quem o abrisse à espera de alguém a escrever.
-    if !std::fs::symlink_metadata(caminho).is_ok_and(|m| m.is_file()) {
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
         return None;
     }
-    let ficheiro = std::fs::File::open(caminho).ok()?;
+    let file = std::fs::File::open(path).ok()?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = ficheiro.set_permissions(std::fs::Permissions::from_mode(0o600));
+        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
     }
     let mut bytes = Vec::new();
-    ficheiro.take(limite + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 <= limite).then_some(bytes)
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= limit).then_some(bytes)
 }
 
 /// Um registo de impressão digital → nome, como o guardam `destinos.json` e
 /// `aceites.json`.
-pub(crate) type Registo = std::collections::HashMap<String, String>;
+pub(crate) type Log = std::collections::HashMap<String, String>;
 
 /// Lê um registo; qualquer problema dá um vazio.
-pub(crate) fn ler_registo(caminho: &Path) -> Registo {
-    ler(caminho).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+pub(crate) fn read_record_map(path: &Path) -> Log {
+    read(path).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
 /// Acrescenta `chave → nome` ao registo, gravando **primeiro** e só depois
 /// mudando a memória: se a gravação falhar, a memória fica como o disco, e o
 /// aparelho volta a ser perguntado em vez de passar só nesta sessão.
-pub(crate) fn acrescentar(
-    caminho: Option<&Path>,
-    registo: &mut Registo,
-    chave: String,
-    nome: String,
+pub(crate) fn append(
+    path: Option<&Path>,
+    log: &mut Log,
+    key: String,
+    name: String,
 ) -> anyhow::Result<()> {
     use anyhow::Context;
-    let mut novo = registo.clone();
-    novo.insert(chave, nome);
-    if let Some(caminho) = caminho {
-        gravar_inteiro(caminho, &serde_json::to_vec_pretty(&novo)?)
-            .with_context(|| format!("não consegui gravar {}", caminho.display()))?;
+    let mut new = log.clone();
+    new.insert(key, name);
+    if let Some(path) = path {
+        write_whole(path, &serde_json::to_vec_pretty(&new)?)
+            .with_context(|| format!("não consegui gravar {}", path.display()))?;
     }
-    *registo = novo;
+    *log = new;
     Ok(())
 }
 
@@ -173,20 +173,20 @@ pub(crate) fn acrescentar(
 mod tests {
     use super::*;
 
-    fn pasta(nome: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("pombo-disco-{nome}-{}", std::process::id()));
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("pombo-disco-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
     }
 
     #[test]
-    fn grava_so_para_o_dono_e_le_de_volta() {
-        let d = pasta("dono");
+    fn saves_owner_only_and_reads_back() {
+        let d = dir("dono");
         let f = d.join("r.json");
-        gravar_inteiro(&f, b"{}").unwrap();
-        gravar_inteiro(&f, b"{\"a\":1}").unwrap();
-        assert_eq!(ler(&f).unwrap(), b"{\"a\":1}");
+        write_whole(&f, b"{}").unwrap();
+        write_whole(&f, b"{\"a\":1}").unwrap();
+        assert_eq!(read(&f).unwrap(), b"{\"a\":1}");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -196,91 +196,91 @@ mod tests {
     }
 
     #[test]
-    fn se_a_gravacao_falhar_a_memoria_fica_como_estava() {
-        let d = pasta("falha");
+    fn if_saving_fails_memory_stays_as_it_was() {
+        let d = dir("falha");
         // Uma pasta no lugar do ficheiro: a troca final falha.
         let f = d.join("r.json");
         std::fs::create_dir_all(f.join("dentro")).unwrap();
-        let mut registo = Registo::new();
-        assert!(acrescentar(Some(&f), &mut registo, "a".into(), "A".into()).is_err());
-        assert!(registo.is_empty());
+        let mut log = Log::new();
+        assert!(append(Some(&f), &mut log, "a".into(), "A".into()).is_err());
+        assert!(log.is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[cfg(unix)]
     #[test]
-    fn um_registo_antigo_legivel_por_todos_fica_so_para_o_dono() {
+    fn an_old_world_readable_log_becomes_owner_only() {
         use std::os::unix::fs::PermissionsExt;
-        let d = pasta("antigo");
+        let d = dir("antigo");
         let f = d.join("r.json");
         std::fs::write(&f, b"{}").unwrap();
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(ler(&f).unwrap(), b"{}");
+        assert_eq!(read(&f).unwrap(), b"{}");
         assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn gravar_novo_nunca_escreve_por_cima() {
-        let d = pasta("novo");
+    fn save_new_never_overwrites() {
+        let d = dir("novo");
         let f = d.join("raiz.pombo");
         // Um ficheiro do lado deixado por um processo morto não atrapalha.
-        std::fs::write(ao_lado(&f), b"meio").unwrap();
-        gravar_novo(&f, b"primeiro").unwrap();
-        assert!(!ao_lado(&f).exists(), "ficou o ficheiro do lado");
-        assert_eq!(gravar_novo(&f, b"segundo").unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        std::fs::write(beside(&f), b"meio").unwrap();
+        save_new(&f, b"primeiro").unwrap();
+        assert!(!beside(&f).exists(), "ficou o ficheiro do lado");
+        assert_eq!(save_new(&f, b"segundo").unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(std::fs::read(&f).unwrap(), b"primeiro");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
-            let alvo = d.join("alvo");
-            std::os::unix::fs::symlink(&alvo, d.join("ligacao")).unwrap();
-            assert!(gravar_novo(&d.join("ligacao"), b"x").is_err());
-            assert!(!alvo.exists());
+            let target = d.join("alvo");
+            std::os::unix::fs::symlink(&target, d.join("ligacao")).unwrap();
+            assert!(save_new(&d.join("ligacao"), b"x").is_err());
+            assert!(!target.exists());
         }
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn grande_demais_le_se_como_nada() {
-        let d = pasta("grande");
+    fn too_big_reads_as_nothing() {
+        let d = dir("grande");
         let f = d.join("r.json");
-        std::fs::write(&f, vec![b' '; LIMITE as usize + 1]).unwrap();
-        assert!(ler(&f).is_none());
+        std::fs::write(&f, vec![b' '; LIMIT as usize + 1]).unwrap();
+        assert!(read(&f).is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[cfg(unix)]
     #[test]
-    fn um_fifo_le_se_como_nada_sem_prender() {
-        let d = pasta("fifo");
+    fn a_fifo_reads_as_nothing_without_hanging() {
+        let d = dir("fifo");
         let f = d.join("familia.json");
         assert!(std::process::Command::new("mkfifo").arg(&f).status().unwrap().success());
-        assert!(ler(&f).is_none());
+        assert!(read(&f).is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[cfg(unix)]
     #[test]
-    fn nao_segue_ligacoes_simbolicas() {
-        let d = pasta("ligacao");
-        let alvo = d.join("alvo");
-        std::fs::write(&alvo, b"intacto").unwrap();
+    fn does_not_follow_symlinks() {
+        let d = dir("ligacao");
+        let target = d.join("alvo");
+        std::fs::write(&target, b"intacto").unwrap();
 
         // Uma ligação posta no lugar do ficheiro do lado: apaga-se, e o alvo
         // fica como estava.
         let f = d.join("r.json");
-        std::os::unix::fs::symlink(&alvo, ao_lado(&f)).unwrap();
-        gravar_inteiro(&f, b"{}").unwrap();
-        assert_eq!(std::fs::read(&alvo).unwrap(), b"intacto");
+        std::os::unix::fs::symlink(&target, beside(&f)).unwrap();
+        write_whole(&f, b"{}").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"intacto");
 
         // No lugar do próprio registo: recusa gravar e lê-se como nada.
         let g = d.join("g.json");
-        std::os::unix::fs::symlink(&alvo, &g).unwrap();
-        assert!(gravar_inteiro(&g, b"{}").is_err());
-        assert!(ler(&g).is_none());
-        assert_eq!(std::fs::read(&alvo).unwrap(), b"intacto");
+        std::os::unix::fs::symlink(&target, &g).unwrap();
+        assert!(write_whole(&g, b"{}").is_err());
+        assert!(read(&g).is_none());
+        assert_eq!(std::fs::read(&target).unwrap(), b"intacto");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

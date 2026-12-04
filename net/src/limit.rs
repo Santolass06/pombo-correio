@@ -9,31 +9,31 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// Quantos pedidos recusados seguidos um endereço tem.
-const CAPACIDADE: f64 = 10.0;
+const CAPACITY: f64 = 10.0;
 /// De quanto em quanto tempo volta um.
-const REPOE: Duration = Duration::from_secs(6);
+const REFILL: Duration = Duration::from_secs(6);
 /// Quantos endereços se lembram.
-const MAXIMO: usize = 1024;
+const MAX: usize = 1024;
 
 #[derive(Clone, Copy)]
-struct Balde {
-    fichas: f64,
-    quando: Instant,
+struct Bucket {
+    tokens: f64,
+    when: Instant,
 }
 
-impl Balde {
-    fn agora(self, agora: Instant) -> f64 {
-        let ganhas = agora.saturating_duration_since(self.quando).as_secs_f64() / REPOE.as_secs_f64();
-        (self.fichas + ganhas).min(CAPACIDADE)
+impl Bucket {
+    fn now(self, now: Instant) -> f64 {
+        let wins = now.saturating_duration_since(self.when).as_secs_f64() / REFILL.as_secs_f64();
+        (self.tokens + wins).min(CAPACITY)
     }
 }
 
 #[derive(Default)]
-pub struct Limite(Mutex<HashMap<IpAddr, Balde>>);
+pub struct Limit(Mutex<HashMap<IpAddr, Bucket>>);
 
 /// O endereço que conta: no IPv6, a rede /64 (mudar de endereço dentro dela é
 /// de graça para quem ataca).
-fn chave(ip: IpAddr) -> IpAddr {
+fn key(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
             Some(v4) => IpAddr::V4(v4),
@@ -46,132 +46,132 @@ fn chave(ip: IpAddr) -> IpAddr {
     }
 }
 
-impl Limite {
+impl Limit {
     /// Tira uma ficha a este endereço, se houver: `false` recusa-se já.
-    pub fn reservar(&self, ip: IpAddr) -> bool {
-        self.reservar_em(ip, Instant::now())
+    pub fn reserve(&self, ip: IpAddr) -> bool {
+        self.reserve_at(ip, Instant::now())
     }
 
     /// O pedido acabou em trabalho aceite: a ficha volta.
-    pub fn devolver(&self, ip: IpAddr) {
-        let agora = Instant::now();
-        if let Some(b) = self.0.lock().unwrap().get_mut(&chave(ip)) {
-            *b = Balde { fichas: (b.agora(agora) + 1.0).min(CAPACIDADE), quando: agora };
+    pub fn refund(&self, ip: IpAddr) {
+        let now = Instant::now();
+        if let Some(b) = self.0.lock().unwrap().get_mut(&key(ip)) {
+            *b = Bucket { tokens: (b.now(now) + 1.0).min(CAPACITY), when: now };
         }
     }
 
     /// Ver e gastar sob o mesmo trinco: dois pedidos ao mesmo tempo não veem
     /// os dois a última ficha.
-    fn reservar_em(&self, ip: IpAddr, agora: Instant) -> bool {
-        let mut baldes = self.0.lock().unwrap();
-        if baldes.get(&chave(ip)).is_some_and(|b| b.agora(agora) < 1.0) {
+    fn reserve_at(&self, ip: IpAddr, now: Instant) -> bool {
+        let mut buckets = self.0.lock().unwrap();
+        if buckets.get(&key(ip)).is_some_and(|b| b.now(now) < 1.0) {
             return false;
         }
-        Self::gastar_com(&mut baldes, ip, agora);
+        Self::spend_with(&mut buckets, ip, now);
         true
     }
 
     #[cfg(test)]
-    fn pode_em(&self, ip: IpAddr, agora: Instant) -> bool {
-        self.0.lock().unwrap().get(&chave(ip)).is_none_or(|b| b.agora(agora) >= 1.0)
+    fn may_at(&self, ip: IpAddr, now: Instant) -> bool {
+        self.0.lock().unwrap().get(&key(ip)).is_none_or(|b| b.now(now) >= 1.0)
     }
 
     #[cfg(test)]
-    fn gastar_em(&self, ip: IpAddr, agora: Instant) {
-        Self::gastar_com(&mut self.0.lock().unwrap(), ip, agora);
+    fn spend_at(&self, ip: IpAddr, now: Instant) {
+        Self::spend_with(&mut self.0.lock().unwrap(), ip, now);
     }
 
-    fn gastar_com(baldes: &mut HashMap<IpAddr, Balde>, ip: IpAddr, agora: Instant) {
-        let k = chave(ip);
-        if !baldes.contains_key(&k) && baldes.len() >= MAXIMO {
+    fn spend_with(buckets: &mut HashMap<IpAddr, Bucket>, ip: IpAddr, now: Instant) {
+        let k = key(ip);
+        if !buckets.contains_key(&k) && buckets.len() >= MAX {
             // Primeiro os cheios, que não guardam nada; senão, o mais antigo.
-            baldes.retain(|_, b| b.agora(agora) < CAPACIDADE);
-            if baldes.len() >= MAXIMO
-                && let Some(antigo) = baldes.iter().min_by_key(|(_, b)| b.quando).map(|(k, _)| *k)
+            buckets.retain(|_, b| b.now(now) < CAPACITY);
+            if buckets.len() >= MAX
+                && let Some(old) = buckets.iter().min_by_key(|(_, b)| b.when).map(|(k, _)| *k)
             {
-                baldes.remove(&antigo);
+                buckets.remove(&old);
             }
         }
-        let fichas = baldes.get(&k).map_or(CAPACIDADE, |b| b.agora(agora));
-        baldes.insert(k, Balde { fichas: (fichas - 1.0).max(0.0), quando: agora });
+        let tokens = buckets.get(&k).map_or(CAPACITY, |b| b.now(now));
+        buckets.insert(k, Bucket { tokens: (tokens - 1.0).max(0.0), when: now });
     }
 
     #[cfg(test)]
-    fn lembrados(&self) -> usize {
+    fn remembered(&self) -> usize {
         self.0.lock().unwrap().len()
     }
 }
 
 #[cfg(test)]
-mod testes {
+mod tests {
     use super::*;
 
     #[test]
-    fn dez_recusas_esgotam_e_o_tempo_repoe() {
-        let l = Limite::default();
+    fn ten_rejections_exhaust_and_time_refills() {
+        let l = Limit::default();
         let t0 = Instant::now();
         let ip: IpAddr = "192.168.1.9".parse().unwrap();
-        let outro: IpAddr = "192.168.1.10".parse().unwrap();
+        let other: IpAddr = "192.168.1.10".parse().unwrap();
         for _ in 0..10 {
-            assert!(l.pode_em(ip, t0));
-            l.gastar_em(ip, t0);
+            assert!(l.may_at(ip, t0));
+            l.spend_at(ip, t0);
         }
-        assert!(!l.pode_em(ip, t0));
-        assert!(l.pode_em(outro, t0), "cada endereço tem o seu");
-        assert!(!l.pode_em(ip, t0 + Duration::from_secs(5)));
-        assert!(l.pode_em(ip, t0 + REPOE));
+        assert!(!l.may_at(ip, t0));
+        assert!(l.may_at(other, t0), "cada endereço tem o seu");
+        assert!(!l.may_at(ip, t0 + Duration::from_secs(5)));
+        assert!(l.may_at(ip, t0 + REFILL));
     }
 
     /// Uma rajada de 64 pedidos ao mesmo tempo: passam 10. Devolver repõe uma.
     #[test]
-    fn uma_rajada_concorrente_so_passa_dez() {
-        let l = std::sync::Arc::new(Limite::default());
+    fn a_concurrent_burst_lets_only_ten_through() {
+        let l = std::sync::Arc::new(Limit::default());
         let ip: IpAddr = "192.168.1.9".parse().unwrap();
-        let passaram: usize = (0..64)
+        let passed: usize = (0..64)
             .map(|_| {
                 let l = l.clone();
-                std::thread::spawn(move || l.reservar(ip) as usize)
+                std::thread::spawn(move || l.reserve(ip) as usize)
             })
             .collect::<Vec<_>>()
             .into_iter()
             .map(|t| t.join().unwrap())
             .sum();
-        assert_eq!(passaram, 10);
-        l.devolver(ip);
-        assert!(l.reservar(ip));
-        assert!(!l.reservar(ip));
+        assert_eq!(passed, 10);
+        l.refund(ip);
+        assert!(l.reserve(ip));
+        assert!(!l.reserve(ip));
     }
 
     #[test]
-    fn no_ipv6_conta_a_rede_e_um_ipv4_mapeado_e_o_ipv4() {
-        let l = Limite::default();
+    fn on_ipv6_the_network_counts_and_a_mapped_ipv4_is_the_ipv4() {
+        let l = Limit::default();
         let t0 = Instant::now();
         for i in 0..10u16 {
             let ip = IpAddr::V6(std::net::Ipv6Addr::new(0x2001, 0xdb8, 1, 2, i, i, i, i + 1));
-            l.gastar_em(ip, t0);
+            l.spend_at(ip, t0);
         }
-        assert!(!l.pode_em("2001:db8:1:2::ffff".parse().unwrap(), t0));
-        assert!(l.pode_em("2001:db8:1:3::1".parse().unwrap(), t0));
-        l.gastar_em("::ffff:10.0.0.1".parse().unwrap(), t0);
+        assert!(!l.may_at("2001:db8:1:2::ffff".parse().unwrap(), t0));
+        assert!(l.may_at("2001:db8:1:3::1".parse().unwrap(), t0));
+        l.spend_at("::ffff:10.0.0.1".parse().unwrap(), t0);
         assert_eq!(l.0.lock().unwrap().keys().filter(|k| k.is_ipv4()).count(), 1);
     }
 
     #[test]
-    fn a_memoria_tem_teto_e_esquece_primeiro_os_cheios() {
-        let l = Limite::default();
+    fn memory_is_capped_and_forgets_full_buckets_first() {
+        let l = Limit::default();
         let t0 = Instant::now();
         let ip = |i: u32| IpAddr::V4(std::net::Ipv4Addr::from(0x0a00_0000 + i));
         // O primeiro esgota-se; os outros gastam um, e voltam a cheios.
         for _ in 0..10 {
-            l.gastar_em(ip(0), t0);
+            l.spend_at(ip(0), t0);
         }
-        for i in 1..MAXIMO as u32 {
-            l.gastar_em(ip(i), t0);
+        for i in 1..MAX as u32 {
+            l.spend_at(ip(i), t0);
         }
-        assert_eq!(l.lembrados(), MAXIMO);
-        let depois = t0 + REPOE * 2;
-        l.gastar_em(ip(5000), depois);
-        assert!(l.lembrados() <= MAXIMO);
-        assert!(!l.pode_em(ip(0), t0 + REPOE / 2), "o esgotado não se esqueceu");
+        assert_eq!(l.remembered(), MAX);
+        let after = t0 + REFILL * 2;
+        l.spend_at(ip(5000), after);
+        assert!(l.remembered() <= MAX);
+        assert!(!l.may_at(ip(0), t0 + REFILL / 2), "o esgotado não se esqueceu");
     }
 }

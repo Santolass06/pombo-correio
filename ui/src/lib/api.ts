@@ -76,53 +76,53 @@ export type Evento =
   /** Chegou um convite para a família: a aba Família mostra-o. */
   | { tipo: "convite"; nome: string };
 
-export const identidade = () => invoke<Eu>("identidade");
-export const estadoDaRececao = () => invoke<Rececao>("estado_da_rececao");
-export const dispositivos = () => invoke<Vizinho[]>("dispositivos");
+export const identidade = () => invoke<Eu>("identity");
+export const estadoDaRececao = () => invoke<Rececao>("reception_state");
+export const dispositivos = () => invoke<Vizinho[]>("devices");
 
 /// O destino vai inteiro, e não só o nome: o endereço que já veio da lista
 /// poupa ao Rust a busca na rede antes de cada envio.
 export const enviarFicheiro = (ficheiro: string, destino: Vizinho) =>
-  invoke<void>("enviar_ficheiro", { ficheiro, destino });
+  invoke<void>("send_file", { file: ficheiro, destination: destino });
 
 /// No Android o seletor de ficheiros abre-se do lado do Rust (devolve um URI
 /// content://, não um caminho), por isso o envio é um comando próprio.
 export const enviarAndroid = (destino: Vizinho) =>
-  invoke<void>("enviar_android", { destino });
+  invoke<void>("send_android", { destination: destino });
 
 /// Um ficheiro que outra app partilhou para cá pela folha de partilha.
 export type Partilhado = { uri: string; nome: string };
 
 /// O que outra app partilhou para cá desde a última pergunta. Consome: a
 /// resposta só vem uma vez, porque o URI não vale fora desta sessão da app.
-export const partilhaPendente = () => invoke<Partilhado[]>("partilha_pendente");
+export const partilhaPendente = () => invoke<Partilhado[]>("pending_share");
 
 export const enviarPartilhados = (destino: Vizinho, ficheiros: Partilhado[]) =>
-  invoke<void>("enviar_partilhados", { destino, ficheiros });
+  invoke<void>("send_shared", { destination: destino, files: ficheiros });
 
 /// O WebView do Android identifica-se no user agent; chega para escolher o
 /// caminho de envio certo sem mais um plugin de plataforma.
 export const eAndroid = () => /Android/i.test(navigator.userAgent);
 
-export const cancelar = (chave: string) => invoke<void>("cancelar", { chave });
+export const cancelar = (chave: string) => invoke<void>("cancel", { key: chave });
 
 /// Retoma um envio à espera. O número do destino, quando o há, vai de volta: o
 /// Rust confere-o com a identidade que o destino apresentar no novo envio, e não
 /// com a que mostrou antes.
 export const retomarEnvio = (chave: string, numero: string | null) =>
-  invoke<void>("retomar_envio", { chave, numero });
+  invoke<void>("resume_send", { key: chave, number: numero });
 
 /// O que espera por uma pessoa (envios e pedidos), para os avisos dados antes
 /// de a janela ouvir, ou antes de recarregar.
-export const pendencias = () => invoke<Evento[]>("pendencias");
+export const pendencias = () => invoke<Evento[]>("pending");
 
 export const aceitarAparelho = (impressao: string) =>
-  invoke<void>("aceitar_aparelho", { impressao });
+  invoke<void>("accept_device", { fingerprint: impressao });
 
 export const recusarAparelho = (impressao: string) =>
-  invoke<void>("recusar_aparelho", { impressao });
+  invoke<void>("reject_device", { fingerprint: impressao });
 
-export const desistirDoEnvio = (chave: string) => invoke<void>("desistir_do_envio", { chave });
+export const desistirDoEnvio = (chave: string) => invoke<void>("give_up_send", { key: chave });
 
 export const aoAcontecer = (f: (e: Evento) => void) =>
   listen<Evento>("pombo", (m) => f(m.payload));
@@ -233,41 +233,41 @@ export type Codigo = { grupos: string[]; pedir: [number, number] };
 export type Criada = { vista: VistaDaFamilia; aviso: string | null };
 export type Quem = { nome: string; numero_seguranca: string };
 
-export const familiaVista = () => invoke<VistaDaFamilia>("familia_vista");
+export const familiaVista = () => invoke<VistaDaFamilia>("family_view");
 /** Repara um familia.json com atos que não valem; devolve a vista e onde ficou a cópia. */
-export const familiaReparar = () => invoke<[VistaDaFamilia, string]>("familia_reparar");
+export const familiaReparar = () => invoke<[VistaDaFamilia, string]>("family_repair");
 export const familiaComecar = () =>
-  invoke<Codigo>("familia_comecar");
+  invoke<Codigo>("family_begin");
 export const familiaConfirmar = (escritos: [string, string]) =>
-  invoke<void>("familia_confirmar", { escritos });
-export const familiaSugerir = () => invoke<string>("familia_sugerir");
+  invoke<void>("family_confirm", { typed: escritos });
+export const familiaSugerir = () => invoke<string>("family_suggest");
 export const familiaAvaliar = (palavraPasse: string) =>
-  invoke<string | null>("familia_avaliar", { palavraPasse });
-export const familiaDesistir = () => invoke<void>("familia_desistir");
+  invoke<string | null>("family_rate_password", { password: palavraPasse });
+export const familiaDesistir = () => invoke<void>("family_give_up");
 /** `null`: a pessoa desistiu do seletor e nada mudou. */
 export const familiaCriar = (palavraPasse: string | null) =>
-  invoke<Criada | null>("familia_criar", { palavraPasse });
+  invoke<Criada | null>("family_create", { password: palavraPasse });
 /** `false`: a pessoa desistiu do seletor. */
-export const familiaAbrirFicheiro = () => invoke<boolean>("familia_abrir_ficheiro");
-export const familiaNomearEste = (raiz: Raiz) => invoke<VistaDaFamilia>("familia_nomear_este", { raiz });
+export const familiaAbrirFicheiro = () => invoke<boolean>("family_open_file");
+export const familiaNomearEste = (raiz: Raiz) => invoke<VistaDaFamilia>("family_appoint_this", { root: raiz });
 export const familiaRetirar = (admin: string, raiz: Raiz | null) =>
-  invoke<VistaDaFamilia>("familia_retirar", { admin, raiz });
+  invoke<VistaDaFamilia>("family_remove", { admin, root: raiz });
 export const familiaCancelar = (visado: string | null, raiz: Raiz | null) =>
-  invoke<VistaDaFamilia>("familia_cancelar", { visado, raiz });
+  invoke<VistaDaFamilia>("family_cancel", { targetAdmin: visado, root: raiz });
 export const familiaRevogar = (impressao: string) =>
-  invoke<VistaDaFamilia>("familia_revogar", { impressao });
+  invoke<VistaDaFamilia>("family_revoke", { fingerprint: impressao });
 /** Pelo nome ou pelo início da impressão, na lista inteira. */
 export const familiaRevogarNome = (nome: string) =>
-  invoke<VistaDaFamilia>("familia_revogar_nome", { nome });
-export const familiaSair = () => invoke<VistaDaFamilia>("familia_sair");
+  invoke<VistaDaFamilia>("family_revoke_by_name", { name: nome });
+export const familiaSair = () => invoke<VistaDaFamilia>("family_leave");
 export const familiaValidade = (dias: number | null) =>
-  invoke<VistaDaFamilia>("familia_validade", { dias });
+  invoke<VistaDaFamilia>("family_validity", { days: dias });
 export const familiaAceitarConvite = (impressao: string) =>
-  invoke<VistaDaFamilia>("familia_aceitar_convite", { impressao });
+  invoke<VistaDaFamilia>("family_accept_invitation", { fingerprint: impressao });
 export const familiaRecusarConvite = (impressao: string) =>
-  invoke<VistaDaFamilia>("familia_recusar_convite", { impressao });
+  invoke<VistaDaFamilia>("family_reject_invitation", { fingerprint: impressao });
 /** Quem está num destino, para comparar o número antes de o inscrever. */
 export const familiaQuemE = (destino: Vizinho) =>
-  invoke<Quem>("familia_quem_e", { destino });
+  invoke<Quem>("family_who_is", { destination: destino });
 export const familiaInscrever = (destino: Vizinho, numero: string) =>
-  invoke<VistaDaFamilia>("familia_inscrever", { destino, numero });
+  invoke<VistaDaFamilia>("family_enroll", { destination: destino, number: numero });

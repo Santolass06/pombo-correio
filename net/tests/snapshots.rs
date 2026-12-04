@@ -11,13 +11,13 @@
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use pombo_correio_core::{
-    family::{Acao, ChaveDeFamilia, Lista},
+    family::{Action, FamilyKey, List},
     identity::Identity,
 };
 use pombo_correio_net::{
-    Metricas,
-    family::{Familia, Fundacao},
-    protocol::{Lado, ListaEntregue, Proposito, Recusa, Recusado, assinar_cancelamento},
+    Metrics,
+    family::{Family, Founding},
+    protocol::{Side, DeliveredList, Purpose, Rejection, RejectionBody, sign_cancellation},
     receive,
 };
 use serde_json::{Value, json};
@@ -56,60 +56,60 @@ fn receiver() -> Identity {
 }
 
 /// A list with one entry of each action, signed by fixed keys at fixed times.
-fn every_action() -> (Lista, ChaveDeFamilia) {
-    let root = ChaveDeFamilia::de_bytes([8; 32]);
-    let admin = ChaveDeFamilia::de_bytes([9; 32]);
-    let other = ChaveDeFamilia::de_bytes([10; 32]);
+fn every_action() -> (List, FamilyKey) {
+    let root = FamilyKey::from_bytes([8; 32]);
+    let admin = FamilyKey::from_bytes([9; 32]);
+    let other = FamilyKey::from_bytes([10; 32]);
     let device = receiver().public().fingerprint();
-    let mut list = Lista::nova(root.publica());
-    let appoint = |admin: &ChaveDeFamilia, nome: &str, aparelho| Acao::Nomear { admin: admin.publica(), nome: nome.into(), aparelho };
-    list.assinar(&root, appoint(&admin, "A", Some(sender().public().fingerprint())), 1).unwrap();
-    list.assinar(&root, appoint(&other, "B", None), 2).unwrap();
-    list.assinar(&admin, Acao::Inscrever { impressao: device, nome: "Receiver".into() }, 3).unwrap();
-    list.assinar(&admin, Acao::Validade { dias: Some(90) }, 4).unwrap();
-    list.assinar(&admin, Acao::Presenca, 5).unwrap();
+    let mut list = List::new(root.public());
+    let appoint = |admin: &FamilyKey, name: &str, device| Action::Appoint { admin: admin.public(), name: name.into(), device };
+    list.sign(&root, appoint(&admin, "A", Some(sender().public().fingerprint())), 1).unwrap();
+    list.sign(&root, appoint(&other, "B", None), 2).unwrap();
+    list.sign(&admin, Action::Enroll { fingerprint: device, name: "Receiver".into() }, 3).unwrap();
+    list.sign(&admin, Action::Validity { days: Some(90) }, 4).unwrap();
+    list.sign(&admin, Action::Presence, 5).unwrap();
     let request = list
-        .assinar(&admin, Acao::PedirRetirada { admin: other.publica(), nome: "B".into(), mantem: vec![] }, 6)
+        .sign(&admin, Action::RequestRemoval { admin: other.public(), name: "B".into(), keep: vec![] }, 6)
         .unwrap();
-    list.assinar(&other, Acao::CancelarRetirada { pedido: request.id() }, 7).unwrap();
-    list.assinar(&root, Acao::Retirar { admin: other.publica(), nome: "B".into(), mantem: vec![] }, 8).unwrap();
-    list.assinar(&admin, Acao::Revogar { impressao: device, nome: "Receiver".into() }, 9).unwrap();
+    list.sign(&other, Action::CancelRemoval { request: request.id() }, 7).unwrap();
+    list.sign(&root, Action::Remove { admin: other.public(), name: "B".into(), keep: vec![] }, 8).unwrap();
+    list.sign(&admin, Action::Revoke { fingerprint: device, name: "Receiver".into() }, 9).unwrap();
     (list, admin)
 }
 
 #[test]
 fn rejection_codes() {
-    use Recusa::*;
+    use Rejection::*;
     let all = [
-        VersaoDiferente, AssinaturaInvalida, NaoEParaMim, ManifestoInvalido, PorAceitar, Ocupado, Cheio,
-        Desconhecida, Cancelado, NaoGravou, Mudou, NaoConfere, ForaDeOrdem, Caiu, Calou, Interno, Revogado,
-        JaEmFamilia,
+        DifferentVersion, InvalidSignature, NotForMe, InvalidManifest, NotYetAccepted, Busy, Full,
+        Unknown, Cancelled, NotSaved, Changed, Mismatch, OutOfOrder, Dropped, WentSilent, Internal, Revoked,
+        AlreadyInFamily,
     ];
-    let bodies: Vec<Value> = all.iter().map(|c| serde_json::to_value(Recusado { codigo: *c }).unwrap()).collect();
+    let bodies: Vec<Value> = all.iter().map(|c| serde_json::to_value(RejectionBody { code: *c }).unwrap()).collect();
     check("rejections", &Value::Array(bodies));
 }
 
 #[test]
 fn family_list_entries() {
     let (list, _) = every_action();
-    check("family_list", &serde_json::to_value(list.exportar()).unwrap());
+    check("family_list", &serde_json::to_value(list.export()).unwrap());
 }
 
 #[test]
 fn delivered_and_encrypted_lists() {
     let (list, admin) = every_action();
-    let text = serde_json::to_string(&list.exportar()).unwrap();
-    let invitation = ListaEntregue::convite(&sender(), &admin, text.clone(), &receiver().public());
-    let exchange = ListaEntregue::assinar(&sender(), Proposito::Troca, text, &receiver().public());
+    let text = serde_json::to_string(&list.export()).unwrap();
+    let invitation = DeliveredList::invitation(&sender(), &admin, text.clone(), &receiver().public());
+    let exchange = DeliveredList::sign(&sender(), Purpose::Exchange, text, &receiver().public());
     check("invitation", &serde_json::to_value(&invitation).unwrap());
     check("exchange", &serde_json::to_value(&exchange).unwrap());
-    let sealed = invitation.cifrar(&receiver().public()).unwrap();
+    let sealed = invitation.encrypt(&receiver().public()).unwrap();
     check("encrypted_list_shape", &shape(&serde_json::to_value(&sealed).unwrap()));
 }
 
 #[test]
 fn cancellation() {
-    let body = assinar_cancelamento(&sender(), Lado::Envio, "transfer-id", "session");
+    let body = sign_cancellation(&sender(), Side::Sending, "transfer-id", "session");
     check("cancellation", &serde_json::to_value(&body).unwrap());
 }
 
@@ -121,12 +121,12 @@ fn family_on_disk_and_panel() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let me = sender();
-    let family = Familia::carregar(dir.join("familia.json"));
-    family.criar(Fundacao::nova(&me.public()).unwrap(), &dir.join("administracao")).unwrap();
+    let family = Family::load(dir.join("familia.json"));
+    family.create(Founding::new(&me.public()).unwrap(), &dir.join("administracao")).unwrap();
     let mut names: Vec<String> = walk(&dir).into_iter().map(|p| p.strip_prefix(&dir).unwrap().display().to_string()).collect();
     names.sort();
     check("family_disk", &json!(names));
-    let panel = family.painel(&dir.join("administracao"), &me.public()).unwrap();
+    let panel = family.panel(&dir.join("administracao"), &me.public()).unwrap();
     check("panel_shape", &shape(&serde_json::to_value(&panel).unwrap()));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -150,15 +150,15 @@ async fn routes() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-    tokio::spawn(receive::servir_em_familia(
+    tokio::spawn(receive::serve_in_family(
         receiver(),
         dir.join("recebidos"),
-        Arc::new(|_| Ok(pombo_correio_net::trusted::Entrada::PorAceitar)),
+        Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::NotYetAccepted)),
         port,
         Arc::new(|_| {}),
         Default::default(),
-        Metricas::no_diretorio(&dir),
-        Arc::new(Familia::nenhuma()),
+        Metrics::in_dir(&dir),
+        Arc::new(Family::none()),
     ));
     let address: SocketAddr = ([127, 0, 0, 1], port).into();
     for _ in 0..100 {

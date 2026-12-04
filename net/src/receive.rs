@@ -23,106 +23,106 @@ use pombo_correio_core::{
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
 use crate::{
-    Cancelaveis, Evento, Metricas, Ouvinte, Prazos,
-    trusted::Entrada,
-    metrics::{Fases, cronometrar},
-    protocol::{Cancelamento, Lado, assinar_cancelamento},
-    registry::Avisado,
-    protocol::{Aceite, LIMITE_DA_OFERTA, Oferta, Recusa, Recusado, VERSAO},
+    Cancellables, Event, Metrics, Listener, Deadlines,
+    trusted::Admission,
+    metrics::{Phases, time_it},
+    protocol::{Cancellation, Side, sign_cancellation},
+    registry::Warned,
+    protocol::{Acceptance, OFFER_LIMIT, Offer, Rejection, RejectionBody, VERSION},
     texts,
 };
 
 /// Decide se uma oferta de um aparelho passa. Em produção é
 /// [`crate::trusted::Aceites::entrada`].
-pub type Porteiro = Arc<dyn Fn(&PublicIdentity) -> Result<Entrada> + Send + Sync>;
+pub type Gatekeeper = Arc<dyn Fn(&PublicIdentity) -> Result<Admission> + Send + Sync>;
 
 /// Uma recusa, pronta a responder: o código no corpo e o estado HTTP que lhe
 /// corresponde. O estado serve só quem não lê o corpo (uma app antiga).
-type Recusada = (StatusCode, Json<Recusado>);
+type Rejected = (StatusCode, Json<RejectionBody>);
 
 /// Só o código viaja: o pormenor de uma falha pode ter caminhos e erros deste
 /// aparelho, que não são da conta de quem envia.
-fn recusa(codigo: Recusa) -> Recusada {
-    let estado = match codigo {
-        Recusa::VersaoDiferente => StatusCode::UPGRADE_REQUIRED,
-        Recusa::AssinaturaInvalida | Recusa::NaoEParaMim | Recusa::Revogado => StatusCode::FORBIDDEN,
-        Recusa::PorAceitar => StatusCode::UNAUTHORIZED,
-        Recusa::Ocupado => StatusCode::LOCKED,
-        Recusa::Cheio => StatusCode::SERVICE_UNAVAILABLE,
-        Recusa::Cancelado | Recusa::JaEmFamilia => StatusCode::CONFLICT,
-        Recusa::NaoGravou | Recusa::Interno => StatusCode::INTERNAL_SERVER_ERROR,
-        Recusa::ManifestoInvalido
-        | Recusa::Desconhecida
-        | Recusa::Mudou
-        | Recusa::NaoConfere
-        | Recusa::ForaDeOrdem
-        | Recusa::Caiu
-        | Recusa::Calou
-        | Recusa::Desconhecido => StatusCode::BAD_REQUEST,
+fn rejection(code: Rejection) -> Rejected {
+    let state = match code {
+        Rejection::DifferentVersion => StatusCode::UPGRADE_REQUIRED,
+        Rejection::InvalidSignature | Rejection::NotForMe | Rejection::Revoked => StatusCode::FORBIDDEN,
+        Rejection::NotYetAccepted => StatusCode::UNAUTHORIZED,
+        Rejection::Busy => StatusCode::LOCKED,
+        Rejection::Full => StatusCode::SERVICE_UNAVAILABLE,
+        Rejection::Cancelled | Rejection::AlreadyInFamily => StatusCode::CONFLICT,
+        Rejection::NotSaved | Rejection::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+        Rejection::InvalidManifest
+        | Rejection::Unknown
+        | Rejection::Changed
+        | Rejection::Mismatch
+        | Rejection::OutOfOrder
+        | Rejection::Dropped
+        | Rejection::WentSilent
+        | Rejection::UnknownCode => StatusCode::BAD_REQUEST,
     };
-    (estado, Json(Recusado { codigo }))
+    (state, Json(RejectionBody { code }))
 }
 
 /// O código de uma falha de receção, posto por `context` ou `bail!`; sem
 /// nenhum, é interno. O `downcast_ref` do próprio erro é o que alcança um
 /// contexto (a cadeia só mostra os erros, embrulhados).
-fn codigo_de(e: &anyhow::Error) -> Recusa {
-    e.downcast_ref::<Recusa>()
-        .or_else(|| e.chain().find_map(|c| c.downcast_ref::<Recusa>()))
+fn code_of(e: &anyhow::Error) -> Rejection {
+    e.downcast_ref::<Rejection>()
+        .or_else(|| e.chain().find_map(|c| c.downcast_ref::<Rejection>()))
         .copied()
-        .unwrap_or(Recusa::Interno)
+        .unwrap_or(Rejection::Internal)
 }
 
 /// Em que ponto está uma receção. Há no máximo uma por identificador.
-enum Fase {
+enum Phase {
     /// A oferta chegou e está a ser preparada.
-    AVerificar,
+    Verifying,
     /// Aceite, à espera dos blocos.
-    Pendente(Box<Proposta>),
+    Pending(Box<Proposal>),
     /// Há um `PUT` a escrever no parcial.
-    AReceber,
+    Receiving,
 }
 
-struct Proposta {
+struct Proposal {
     /// Ver [`Aceite::sessao`].
-    sessao: String,
+    session: String,
     /// Blocos verificados em disco quando a oferta foi aceite.
-    tenho: u32,
+    have: u32,
     /// Como o parcial ficou nesse momento; `None` se não havia.
-    marca: Option<Marca>,
-    manifesto: Manifest,
-    chave: TransferKey,
+    stamp: Option<Stamp>,
+    manifest: Manifest,
+    key: TransferKey,
     /// Porta do servidor de quem envia, anunciada na oferta. Zero = sem
     /// servidor, não avisar de cancelamentos.
-    porta_resposta: u16,
+    reply_port: u16,
     /// De onde veio a oferta: para onde vai o aviso de cancelamento.
-    ip_emissor: std::net::IpAddr,
+    sender_ip: std::net::IpAddr,
     /// O botão de cancelar já fechou o cartão e avisou quem envia; a oferta só
     /// fica para responder «cancelado» a um `PUT` que ainda chegue.
-    anunciado: bool,
+    announced: bool,
     /// Sinal de cancelamento desta transferência. Criado quando a oferta é
     /// aceite — não quando o PUT começa. Senão há uma janela entre os dois em
     /// que um aviso /cancelar chega e não encontra token, e o cancelamento
     /// perde-se (era o bug do emissor cancelar cedo).
-    cancelar: crate::Cancelar,
+    cancel: crate::Cancel,
 }
 
-struct Estado {
-    eu: Identity,
-    destino: std::path::PathBuf,
+struct ServerState {
+    me: Identity,
+    destination: std::path::PathBuf,
     /// Trinco síncrono, nunca detido através de um `await`.
-    em_curso: Mutex<HashMap<String, Fase>>,
-    publicacao: Arc<tokio::sync::Mutex<()>>,
+    in_progress: Mutex<HashMap<String, Phase>>,
+    publication: Arc<tokio::sync::Mutex<()>>,
     /// O que se concluiu da última leitura de cada parcial.
-    verificados: Mutex<HashMap<String, Verificado>>,
-    porteiro: Porteiro,
-    cancelaveis: Cancelaveis,
-    metricas: Metricas,
-    ouvinte: Ouvinte,
-    prazos: Prazos,
-    familia: Arc<crate::family::Familia>,
+    verified: Mutex<HashMap<String, Verified>>,
+    gatekeeper: Gatekeeper,
+    cancellables: Cancellables,
+    metrics: Metrics,
+    listener: Listener,
+    deadlines: Deadlines,
+    family: Arc<crate::family::Family>,
     /// Pedidos recusados por endereço (ver «Arrumações» no PLANO).
-    limite: crate::limit::Limite,
+    limit: crate::limit::Limit,
 }
 
 /// A posse de um identificador. Só quem a tem mexe no parcial, e ao ser largada
@@ -130,161 +130,161 @@ struct Estado {
 ///
 /// Pertence à **tarefa** que faz o trabalho, não ao pedido HTTP: se o pedido for
 /// largado a meio, ninguém começa um segundo trabalho sobre o mesmo parcial.
-struct Reserva {
-    estado: Arc<Estado>,
+struct Standby {
+    state: Arc<ServerState>,
     id: String,
     /// O sinal inscrito para esta transferência, quando já o há.
-    sinal: Option<crate::Cancelar>,
-    entregue: bool,
+    signal_value: Option<crate::Cancel>,
+    delivered: bool,
 }
 
-impl Reserva {
+impl Standby {
     /// Recusa se alguém está a trabalhar neste identificador, ou se já há
     /// demasiados. Uma oferta ainda pendente é substituída: ganha a mais
     /// recente.
-    fn para_oferta(estado: &Arc<Estado>, id: &str) -> Result<Self, Recusada> {
-        let mut mapa = estado.em_curso.lock().unwrap();
-        match mapa.get(id) {
-            Some(Fase::AVerificar | Fase::AReceber) => {
-                return Err(recusa(Recusa::Ocupado));
+    fn for_offer(state: &Arc<ServerState>, id: &str) -> Result<Self, Rejected> {
+        let mut map = state.in_progress.lock().unwrap();
+        match map.get(id) {
+            Some(Phase::Verifying | Phase::Receiving) => {
+                return Err(rejection(Rejection::Busy));
             }
             // Cada oferta guarda o manifesto em memória, e qualquer um na rede
             // pode fazê-las.
-            None if mapa.len() >= MAXIMO_EM_CURSO => {
-                return Err(recusa(Recusa::Cheio));
+            None if map.len() >= MAX_IN_PROGRESS => {
+                return Err(rejection(Rejection::Full));
             }
             _ => {}
         }
-        if let Some(Fase::Pendente(antiga)) = mapa.insert(id.to_string(), Fase::AVerificar) {
-            estado.cancelaveis.retirar(&antiga.cancelar);
+        if let Some(Phase::Pending(old)) = map.insert(id.to_string(), Phase::Verifying) {
+            state.cancellables.remove(&old.cancel);
         }
-        Ok(Self { estado: estado.clone(), id: id.to_string(), sinal: None, entregue: false })
+        Ok(Self { state: state.clone(), id: id.to_string(), signal_value: None, delivered: false })
     }
 
     /// Toma a oferta pendente desta sessão, para receber os blocos.
-    fn para_blocos(
-        estado: &Arc<Estado>,
+    fn for_chunks(
+        state: &Arc<ServerState>,
         id: &str,
-        sessao: &str,
-    ) -> Result<(Self, Box<Proposta>), Recusada> {
-        let ocupado = || recusa(Recusa::Ocupado);
-        let mut mapa = estado.em_curso.lock().unwrap();
-        match mapa.remove(id) {
+        session: &str,
+    ) -> Result<(Self, Box<Proposal>), Rejected> {
+        let busy = || rejection(Rejection::Busy);
+        let mut map = state.in_progress.lock().unwrap();
+        match map.remove(id) {
             // Já cancelada pelo botão: quem envia reconhece o 409 como
             // cancelamento, mesmo que o aviso não lhe tenha chegado.
-            Some(Fase::Pendente(p)) if p.sessao == sessao && p.anunciado => Err(recusa(Recusa::Cancelado)),
-            Some(Fase::Pendente(p)) if p.sessao == sessao => {
-                mapa.insert(id.to_string(), Fase::AReceber);
-                let reserva = Self {
-                    estado: estado.clone(),
+            Some(Phase::Pending(p)) if p.session == session && p.announced => Err(rejection(Rejection::Cancelled)),
+            Some(Phase::Pending(p)) if p.session == session => {
+                map.insert(id.to_string(), Phase::Receiving);
+                let standby = Self {
+                    state: state.clone(),
                     id: id.to_string(),
-                    sinal: Some(p.cancelar.clone()),
-                    entregue: false,
+                    signal_value: Some(p.cancel.clone()),
+                    delivered: false,
                 };
-                Ok((reserva, p))
+                Ok((standby, p))
             }
-            Some(outra) => {
-                mapa.insert(id.to_string(), outra);
-                Err(ocupado())
+            Some(other) => {
+                map.insert(id.to_string(), other);
+                Err(busy())
             }
-            None => Err(recusa(Recusa::Desconhecida)),
+            None => Err(rejection(Rejection::Unknown)),
         }
     }
 
     /// Deixa a oferta à espera dos blocos, e dá-lhe um prazo. O botão de
     /// cancelar fecha-a logo: o sinal vê-se em fatias de 100 ms, como no ciclo
     /// dos blocos, em vez de esperar pelo prazo inteiro.
-    fn pendente(mut self, proposta: Proposta) {
-        let (estado, id, sessao) = (self.estado.clone(), self.id.clone(), proposta.sessao.clone());
-        let sinal = proposta.cancelar.clone();
-        estado
-            .em_curso
+    fn pending(mut self, proposal: Proposal) {
+        let (state, id, session) = (self.state.clone(), self.id.clone(), proposal.session.clone());
+        let signal_value = proposal.cancel.clone();
+        state
+            .in_progress
             .lock()
             .unwrap()
-            .insert(id.clone(), Fase::Pendente(Box::new(proposta)));
-        self.entregue = true;
+            .insert(id.clone(), Phase::Pending(Box::new(proposal)));
+        self.delivered = true;
         tokio::spawn(async move {
-            let fim = tokio::time::Instant::now() + estado.prazos.oferta_pendente;
-            while !sinal.load(std::sync::atomic::Ordering::Relaxed) {
-                let falta = fim.saturating_duration_since(tokio::time::Instant::now());
-                if falta.is_zero() {
+            let end = tokio::time::Instant::now() + state.deadlines.pending_offer;
+            while !signal_value.load(std::sync::atomic::Ordering::Relaxed) {
+                let missing = end.saturating_duration_since(tokio::time::Instant::now());
+                if missing.is_zero() {
                     break;
                 }
-                tokio::time::sleep(falta.min(std::time::Duration::from_millis(100))).await;
+                tokio::time::sleep(missing.min(std::time::Duration::from_millis(100))).await;
             }
-            if sinal.load(std::sync::atomic::Ordering::Relaxed) {
-                anunciar_cancelamento(&estado, &id, &sessao).await;
-                tokio::time::sleep_until(fim).await;
+            if signal_value.load(std::sync::atomic::Ordering::Relaxed) {
+                announce_cancellation(&state, &id, &session).await;
+                tokio::time::sleep_until(end).await;
             }
             // Se os blocos já começaram, já não está pendente e isto não faz nada.
-            fechar_pendente(&estado, &id, Some(&sessao));
+            close_pending(&state, &id, Some(&session));
         });
     }
 }
 
-impl Drop for Reserva {
+impl Drop for Standby {
     fn drop(&mut self) {
-        if !self.entregue {
-            self.estado.em_curso.lock().unwrap().remove(&self.id);
-            if let Some(sinal) = &self.sinal {
-                self.estado.cancelaveis.retirar(sinal);
+        if !self.delivered {
+            self.state.in_progress.lock().unwrap().remove(&self.id);
+            if let Some(signal_value) = &self.signal_value {
+                self.state.cancellables.remove(signal_value);
             }
         }
     }
 }
 
 /// Transferências abertas ao mesmo tempo, entre ofertas à espera e receções.
-const MAXIMO_EM_CURSO: usize = 32;
+const MAX_IN_PROGRESS: usize = 32;
 
 /// O botão de cancelar numa oferta ainda sem blocos: o cartão fecha logo e
 /// quem envia é avisado. A oferta fica, marcada, até ao prazo: se o aviso se
 /// perder (quem envia ainda não tinha inscrito o envio), o `PUT` que vier leva
 /// um 409, que também diz «cancelado». Sai do registo dos canceláveis, para um
 /// aviso que chegue depois não dar um segundo «cancelado».
-async fn anunciar_cancelamento(estado: &Estado, id: &str, sessao: &str) {
-    let (sinal, destino) = {
-        let mut mapa = estado.em_curso.lock().unwrap();
+async fn announce_cancellation(state: &ServerState, id: &str, session: &str) {
+    let (signal_value, destination) = {
+        let mut map = state.in_progress.lock().unwrap();
         // Se um aviso de quem envia já a fechou, já foi tudo dito.
-        let Some(Fase::Pendente(p)) = mapa.get_mut(id) else { return };
-        if p.sessao != sessao || p.anunciado {
+        let Some(Phase::Pending(p)) = map.get_mut(id) else { return };
+        if p.session != session || p.announced {
             return;
         }
-        p.anunciado = true;
-        let destino = (p.porta_resposta != 0).then(|| std::net::SocketAddr::new(p.ip_emissor, p.porta_resposta));
-        (p.cancelar.clone(), destino)
+        p.announced = true;
+        let destination = (p.reply_port != 0).then(|| std::net::SocketAddr::new(p.sender_ip, p.reply_port));
+        (p.cancel.clone(), destination)
     };
-    estado.cancelaveis.retirar(&sinal);
-    (estado.ouvinte)(Evento::Cancelado { id: id.to_string() });
-    if let Some(destino) = destino {
-        let aviso = assinar_cancelamento(&estado.eu, Lado::Rececao, id, sessao);
-        crate::avisar_cancelamento(&format!("http://{destino}"), id, sessao, &aviso).await;
+    state.cancellables.remove(&signal_value);
+    (state.listener)(Event::Cancelled { id: id.to_string() });
+    if let Some(destination) = destination {
+        let notice = sign_cancellation(&state.me, Side::Reception, id, session);
+        crate::notify_cancellation(&format!("http://{destination}"), id, session, &notice).await;
     }
 }
 
 /// Fecha uma oferta que não vai ser seguida de blocos, para o cartão não ficar
 /// à espera para sempre. Com `sessao`, só fecha essa. Uma oferta já anunciada
 /// como cancelada sai sem mais nada.
-fn fechar_pendente(estado: &Estado, id: &str, sessao: Option<&str>) {
-    let sinal = {
-        let mut mapa = estado.em_curso.lock().unwrap();
-        let Some(Fase::Pendente(p)) = mapa.get(id) else { return };
-        if sessao.is_some_and(|s| s != p.sessao) {
+fn close_pending(state: &ServerState, id: &str, session: Option<&str>) {
+    let signal_value = {
+        let mut map = state.in_progress.lock().unwrap();
+        let Some(Phase::Pending(p)) = map.get(id) else { return };
+        if session.is_some_and(|s| s != p.session) {
             return;
         }
-        let (sinal, anunciado) = (p.cancelar.clone(), p.anunciado);
-        mapa.remove(id);
-        if anunciado {
+        let (signal_value, announced) = (p.cancel.clone(), p.announced);
+        map.remove(id);
+        if announced {
             return;
         }
-        sinal
+        signal_value
     };
-    estado.cancelaveis.retirar(&sinal);
-    let cancelado = sinal.load(std::sync::atomic::Ordering::Relaxed);
+    state.cancellables.remove(&signal_value);
+    let cancelled = signal_value.load(std::sync::atomic::Ordering::Relaxed);
     let id = id.to_string();
-    (estado.ouvinte)(if cancelado {
-        Evento::Cancelado { id }
+    (state.listener)(if cancelled {
+        Event::Cancelled { id }
     } else {
-        Evento::Falhou { id, erro: "quem enviava não chegou a mandar o ficheiro".into() }
+        Event::Failed { id, error: "quem enviava não chegou a mandar o ficheiro".into() }
     });
 }
 
@@ -295,8 +295,8 @@ fn fechar_pendente(estado: &Estado, id: &str, sessao: Option<&str>) {
 /// ficheiro fecha isso, nos dois sistemas — o `Path` do Windows trata `/` e `\`
 /// como separadores, o do Unix só `/`, e nenhum dos dois deixa passar um `..`
 /// inteiro.
-fn nome_seguro(bruto: &str) -> String {
-    let base = std::path::Path::new(bruto)
+fn safe_name(raw: &str) -> String {
+    let base = std::path::Path::new(raw)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .filter(|n| !n.is_empty() && n != "." && n != "..")
@@ -307,18 +307,18 @@ fn nome_seguro(bruto: &str) -> String {
     // Só no Windows. Em Unix estes caracteres são legítimos e trocá-los seria
     // estragar nomes perfeitamente válidos.
     #[cfg(windows)]
-    let base = aceitavel_no_windows(&base);
+    let base = acceptable_on_windows(&base);
 
     // `.parcial` é dos parciais, que vivem na mesma pasta: quem envia escolhe o
     // nome, e com este apagava o próprio ficheiro ou mexia no de outra
     // transferência.
-    if base.to_ascii_lowercase().ends_with(SUFIXO_PARCIAL) {
+    if base.to_ascii_lowercase().ends_with(PARTIAL_SUFFIX) {
         return format!("{base}_");
     }
     base
 }
 
-const SUFIXO_PARCIAL: &str = ".parcial";
+const PARTIAL_SUFFIX: &str = ".parcial";
 
 /// Torna um nome aceitável para o sistema de ficheiros do Windows.
 ///
@@ -331,14 +331,14 @@ const SUFIXO_PARCIAL: &str = ".parcial";
 /// aplicado no Windows. Sem isto, esta lógica só teria cobertura de testes na
 /// máquina onde é mais incómodo corrê-los.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn aceitavel_no_windows(nome: &str) -> String {
-    const PROIBIDOS: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
+fn acceptable_on_windows(name: &str) -> String {
+    const FORBIDDEN_CHARS: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
 
-    let limpo: String = nome
+    let clean: String = name
         .chars()
         .map(|c| {
             // Os de controlo também são recusados, e passam despercebidos.
-            if PROIBIDOS.contains(&c) || (c as u32) < 0x20 {
+            if FORBIDDEN_CHARS.contains(&c) || (c as u32) < 0x20 {
                 '_'
             } else {
                 c
@@ -348,59 +348,59 @@ fn aceitavel_no_windows(nome: &str) -> String {
 
     // Pontos e espaços no fim são silenciosamente removidos pelo Windows, o que
     // faria o ficheiro aparecer com outro nome do que aquele que se confirmou.
-    let limpo = limpo.trim_end_matches(['.', ' ']);
+    let clean = clean.trim_end_matches(['.', ' ']);
 
     // Nomes de dispositivo herdados do MS-DOS. Continuam reservados, com ou sem
     // extensão: `CON.txt` é tão inutilizável como `CON`.
-    const RESERVADOS: &[&str] = &[
+    const RESERVED: &[&str] = &[
         "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
         "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     ];
 
-    let raiz = limpo.split('.').next().unwrap_or("");
-    if RESERVADOS.iter().any(|r| raiz.eq_ignore_ascii_case(r)) {
-        return format!("_{limpo}");
+    let root = clean.split('.').next().unwrap_or("");
+    if RESERVED.iter().any(|r| root.eq_ignore_ascii_case(r)) {
+        return format!("_{clean}");
     }
 
-    if limpo.is_empty() {
+    if clean.is_empty() {
         return "recebido".into();
     }
-    limpo.to_string()
+    clean.to_string()
 }
 
-fn parcial(estado: &Estado, id: &str) -> std::path::PathBuf {
-    estado.destino.join(format!("{id}{SUFIXO_PARCIAL}"))
+fn partial(state: &ServerState, id: &str) -> std::path::PathBuf {
+    state.destination.join(format!("{id}{PARTIAL_SUFFIX}"))
 }
 
 /// O bastante para reconhecer um parcial que deixou de ser o que era.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Marca {
-    tamanho: u64,
-    alterado: Option<std::time::SystemTime>,
+struct Stamp {
+    size: u64,
+    altered: Option<std::time::SystemTime>,
     /// Dispositivo e inode, que denunciam a troca por outro ficheiro. No Windows
     /// não há forma portável de os saber.
-    ficheiro: (u64, u64),
+    file: (u64, u64),
     /// A hora de mudança de estado, que muda a cada escrita e não se repõe sem
     /// privilégios, ao contrário da de alteração. Só em Unix.
-    estado: (i64, i64),
+    state: (i64, i64),
 }
 
-impl Marca {
-    fn de(m: &std::fs::Metadata) -> Self {
+impl Stamp {
+    fn from(m: &std::fs::Metadata) -> Self {
         #[cfg(unix)]
-        let (ficheiro, estado) = {
+        let (file, state) = {
             use std::os::unix::fs::MetadataExt;
             ((m.dev(), m.ino()), (m.ctime(), m.ctime_nsec()))
         };
         #[cfg(not(unix))]
-        let (ficheiro, estado) = ((0, 0), (0, 0));
-        Self { tamanho: m.len(), alterado: m.modified().ok(), ficheiro, estado }
+        let (file, state) = ((0, 0), (0, 0));
+        Self { size: m.len(), altered: m.modified().ok(), file, state }
     }
 
     /// A do que está em `caminho`, sem seguir ligações; `None` se não há nada.
-    fn ler(caminho: &std::path::Path) -> std::io::Result<Option<Self>> {
-        match std::fs::symlink_metadata(caminho) {
-            Ok(m) => Ok(Some(Self::de(&m))),
+    fn read(path: &std::path::Path) -> std::io::Result<Option<Self>> {
+        match std::fs::symlink_metadata(path) {
+            Ok(m) => Ok(Some(Self::from(&m))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         }
@@ -408,21 +408,21 @@ impl Marca {
 }
 
 /// Quantos blocos, a contar do início, conferem com o manifesto.
-fn blocos_bons(mut leitor: impl std::io::Read, manifesto: &Manifest) -> std::io::Result<u32> {
-    let mut buf = vec![0u8; manifesto.chunk_size as usize];
-    let mut bons = 0;
-    while let Some(tamanho) = manifesto.plain_len(bons) {
-        match leitor.read_exact(&mut buf[..tamanho]) {
+fn good_chunks(mut reader: impl std::io::Read, manifest: &Manifest) -> std::io::Result<u32> {
+    let mut buf = vec![0u8; manifest.chunk_size as usize];
+    let mut good = 0;
+    while let Some(size) = manifest.plain_len(good) {
+        match reader.read_exact(&mut buf[..size]) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
             Err(e) => return Err(e),
         }
-        if manifesto.verify_chunk(bons, &buf[..tamanho]).is_err() {
+        if manifest.verify_chunk(good, &buf[..size]).is_err() {
             break;
         }
-        bons += 1;
+        good += 1;
     }
-    Ok(bons)
+    Ok(good)
 }
 
 /// Deixa o parcial num estado de onde se pode continuar: só blocos que
@@ -431,46 +431,46 @@ fn blocos_bons(mut leitor: impl std::io::Read, manifesto: &Manifest) -> std::io:
 /// Não se confia no que está em disco: uma queda de energia deixa meio bloco, e
 /// o ficheiro pode ter sido alterado entretanto. Um ficheiro vazio não tem
 /// blocos a receber, por isso o parcial é criado já aqui.
-fn preparar_parcial(caminho: &std::path::Path, manifesto: &Manifest) -> std::io::Result<u32> {
+fn prepare_partial(path: &std::path::Path, manifest: &Manifest) -> std::io::Result<u32> {
     // Uma ligação simbólica no lugar do parcial faria cortar e escrever no alvo.
-    if std::fs::symlink_metadata(caminho).is_ok_and(|m| !m.is_file()) {
-        std::fs::remove_file(caminho)?;
+    if std::fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) {
+        std::fs::remove_file(path)?;
     }
-    let ficheiro = match std::fs::OpenOptions::new().read(true).write(true).open(caminho) {
+    let file = match std::fs::OpenOptions::new().read(true).write(true).open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            if manifesto.size == 0 {
-                std::fs::File::create(caminho)?;
+            if manifest.size == 0 {
+                std::fs::File::create(path)?;
             }
             return Ok(0);
         }
         Err(e) => return Err(e),
     };
-    let bons = blocos_bons(&ficheiro, manifesto)?;
-    let bytes = (bons as u64 * manifesto.chunk_size as u64).min(manifesto.size);
-    if ficheiro.metadata()?.len() != bytes {
-        ficheiro.set_len(bytes)?;
+    let good = good_chunks(&file, manifest)?;
+    let bytes = (good as u64 * manifest.chunk_size as u64).min(manifest.size);
+    if file.metadata()?.len() != bytes {
+        file.set_len(bytes)?;
     }
-    Ok(bons)
+    Ok(good)
 }
 
 /// O resultado de uma leitura do parcial, válido enquanto ele não mudar.
 #[derive(Debug, Clone, Copy)]
-struct Verificado {
-    marca: Marca,
-    tamanho: u64,
-    tamanho_do_bloco: u32,
-    bons: u32,
+struct Verified {
+    stamp: Stamp,
+    size: u64,
+    chunk_size_of: u32,
+    good: u32,
 }
 
 /// O que há no parcial, pronto a continuar.
-struct Parcial {
-    bons: u32,
-    marca: Option<Marca>,
+struct Partial {
+    good: u32,
+    stamp: Option<Stamp>,
     /// Foi preciso lê-lo.
-    lido: bool,
+    parsed: bool,
     /// O que vale a pena lembrar para a próxima oferta.
-    lembrar: Option<Verificado>,
+    remember: Option<Verified>,
 }
 
 /// Como [`preparar_parcial`], sem reler o que já foi lido e não mudou desde
@@ -479,106 +479,106 @@ struct Parcial {
 ///
 /// No Windows lê sempre: sem a hora de mudança de estado, um programa que repusesse
 /// a de alteração passaria despercebido, e a publicação não volta a conferir.
-fn verificar_parcial(
-    caminho: &std::path::Path,
-    manifesto: &Manifest,
-    anterior: Option<Verificado>,
-) -> std::io::Result<Parcial> {
-    let antes = Marca::ler(caminho)?;
-    if let Some(v) = anterior
-        && Some(v.marca) == antes
-        && v.tamanho == manifesto.size
-        && v.tamanho_do_bloco == manifesto.chunk_size
+fn verify_partial(
+    path: &std::path::Path,
+    manifest: &Manifest,
+    previous: Option<Verified>,
+) -> std::io::Result<Partial> {
+    let before = Stamp::read(path)?;
+    if let Some(v) = previous
+        && Some(v.stamp) == before
+        && v.size == manifest.size
+        && v.chunk_size_of == manifest.chunk_size
     {
-        return Ok(Parcial { bons: v.bons, marca: antes, lido: false, lembrar: anterior });
+        return Ok(Partial { good: v.good, stamp: before, parsed: false, remember: previous });
     }
-    let bons = preparar_parcial(caminho, manifesto)?;
-    let marca = Marca::ler(caminho)?;
+    let good = prepare_partial(path, manifest)?;
+    let stamp = Stamp::read(path)?;
     // Só se lembra o que não mudou durante a própria leitura (nem por ela, que
     // corta o que não confere).
-    let lembrar = marca
-        .filter(|m| cfg!(unix) && bons > 0 && Some(*m) == antes)
-        .map(|marca| Verificado {
-            marca,
-            tamanho: manifesto.size,
-            tamanho_do_bloco: manifesto.chunk_size,
-            bons,
+    let remember = stamp
+        .filter(|m| cfg!(unix) && good > 0 && Some(*m) == before)
+        .map(|stamp| Verified {
+            stamp,
+            size: manifest.size,
+            chunk_size_of: manifest.chunk_size,
+            good,
         });
-    Ok(Parcial { bons, marca, lido: true, lembrar })
+    Ok(Partial { good, stamp, parsed: true, remember })
 }
 
 /// O nome a tentar na `n`-ésima vez: `foto.jpg`, `foto (1).jpg`, … Encurta o
 /// nome se for preciso para caber no limite dos sistemas de ficheiros.
-fn nome_alternativo(nome: &str, n: u32) -> String {
+fn alternative_name(name: &str, n: u32) -> String {
     // 255 bytes é o limite comum.
-    const LIMITE: usize = 255;
-    let caminho = std::path::Path::new(nome);
-    let (mut raiz, mut extensao) = match (caminho.file_stem(), caminho.extension()) {
+    const LIMIT: usize = 255;
+    let path = std::path::Path::new(name);
+    let (mut root, mut extension) = match (path.file_stem(), path.extension()) {
         (Some(r), Some(e)) => (r.to_string_lossy().into_owned(), format!(".{}", e.to_string_lossy())),
-        _ => (nome.to_string(), String::new()),
+        _ => (name.to_string(), String::new()),
     };
     // Uma «extensão» desmesurada é parte do nome.
-    if extensao.len() > 32 {
-        raiz = nome.to_string();
-        extensao.clear();
+    if extension.len() > 32 {
+        root = name.to_string();
+        extension.clear();
     }
-    let sufixo = if n == 0 { String::new() } else { format!(" ({n})") };
-    let sobra = LIMITE - sufixo.len() - extensao.len();
-    if raiz.len() > sobra {
-        let mut fim = sobra;
-        while !raiz.is_char_boundary(fim) {
-            fim -= 1;
+    let suffix = if n == 0 { String::new() } else { format!(" ({n})") };
+    let leftover = LIMIT - suffix.len() - extension.len();
+    if root.len() > leftover {
+        let mut end = leftover;
+        while !root.is_char_boundary(end) {
+            end -= 1;
         }
-        raiz.truncate(fim);
+        root.truncate(end);
     }
-    format!("{raiz}{sufixo}{extensao}")
+    format!("{root}{suffix}{extension}")
 }
 
 /// Só um ficheiro normal: uma ligação simbólica, mesmo para um ficheiro com o
 /// mesmo conteúdo, não conta (o alvo pode mudar depois, fora da pasta).
-fn mesmo_conteudo(caminho: &std::path::Path, manifesto: &Manifest) -> bool {
-    std::fs::symlink_metadata(caminho).is_ok_and(|m| m.is_file() && m.len() == manifesto.size)
-        && std::fs::File::open(caminho)
-            .and_then(|f| blocos_bons(f, manifesto))
-            .is_ok_and(|n| n == manifesto.expected_chunks())
+fn same_content(path: &std::path::Path, manifest: &Manifest) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == manifest.size)
+        && std::fs::File::open(path)
+            .and_then(|f| good_chunks(f, manifest))
+            .is_ok_and(|n| n == manifest.expected_chunks())
 }
 
 /// Dá ao parcial completo um nome final **sem nunca substituir** um ficheiro.
 ///
 /// Se o nome já existe com o mesmo conteúdo, fica esse e o parcial apaga-se; se
 /// o conteúdo é outro, passa ao nome seguinte.
-fn guardar_sem_substituir(
-    origem: &std::path::Path,
-    destino: &std::path::Path,
-    manifesto: &Manifest,
+fn save_without_replacing(
+    source_path: &std::path::Path,
+    destination: &std::path::Path,
+    manifest: &Manifest,
 ) -> std::io::Result<std::path::PathBuf> {
     // Em disco antes de aparecer com o nome final: um corte de energia não pode
     // deixar um ficheiro com nome de completo e conteúdo a meio. E nunca se
     // publica um parcial que não tenha o tamanho declarado.
-    let parcial = std::fs::OpenOptions::new().write(true).open(origem)?;
-    if parcial.metadata()?.len() != manifesto.size {
+    let partial = std::fs::OpenOptions::new().write(true).open(source_path)?;
+    if partial.metadata()?.len() != manifest.size {
         return Err(std::io::Error::other("o parcial não tem o tamanho do ficheiro"));
     }
-    parcial.sync_all()?;
-    drop(parcial);
+    partial.sync_all()?;
+    drop(partial);
 
-    let nome = nome_seguro(&manifesto.name);
+    let name = safe_name(&manifest.name);
     for n in 0..10_000 {
-        let alvo = destino.join(nome_alternativo(&nome, n));
-        match publicar_em(origem, &alvo) {
+        let target = destination.join(alternative_name(&name, n));
+        match publish_at(source_path, &target) {
             Ok(()) => {
                 // A entrada nova em disco: sem isto, um corte de energia podia
                 // desfazer a publicação depois de a anunciar.
-                crate::disk::sincronizar_pasta(&alvo);
-                return Ok(alvo);
+                crate::disk::sync_dir(&target);
+                return Ok(target);
             }
             // Qualquer coisa com esse nome, também uma ligação simbólica
             // quebrada (que `exists()` dava como livre e bloqueava o nome).
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                if mesmo_conteudo(&alvo, manifesto) {
-                    std::fs::remove_file(origem)?;
-                    crate::disk::sincronizar_pasta(&alvo);
-                    return Ok(alvo);
+                if same_content(&target, manifest) {
+                    std::fs::remove_file(source_path)?;
+                    crate::disk::sync_dir(&target);
+                    return Ok(target);
                 }
             }
             Err(e) => return Err(e),
@@ -595,459 +595,462 @@ fn guardar_sem_substituir(
 /// por cima do que é nosso: `rename` sozinho substituiria o que lá estivesse.
 /// Só neste caminho, um processo morto entre os dois passos deixa um ficheiro
 /// vazio com o nome final.
-fn publicar_em(origem: &std::path::Path, alvo: &std::path::Path) -> std::io::Result<()> {
-    match std::fs::hard_link(origem, alvo) {
-        Ok(()) => return std::fs::remove_file(origem),
+fn publish_at(source_path: &std::path::Path, target: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::hard_link(source_path, target) {
+        Ok(()) => return std::fs::remove_file(source_path),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(e),
         Err(_) => {}
     }
-    std::fs::OpenOptions::new().write(true).create_new(true).open(alvo)?;
-    std::fs::rename(origem, alvo).inspect_err(|_| {
-        let _ = std::fs::remove_file(alvo);
+    std::fs::OpenOptions::new().write(true).create_new(true).open(target)?;
+    std::fs::rename(source_path, target).inspect_err(|_| {
+        let _ = std::fs::remove_file(target);
     })
 }
 
 /// Publica um de cada vez: dois ficheiros com o mesmo nome não podem disputar o
 /// mesmo candidato (um marcador vazio pareceria um ficheiro vazio já recebido).
-async fn publicar(estado: &Estado, id: &str, manifesto: &Manifest) -> Result<std::path::PathBuf> {
-    let vez = estado.publicacao.clone().lock_owned().await;
-    let (origem, destino, manifesto) = (parcial(estado, id), estado.destino.clone(), manifesto.clone());
-    let caminho = tokio::task::spawn_blocking(move || {
-        let _vez = vez;
-        guardar_sem_substituir(&origem, &destino, &manifesto)
+async fn publish(state: &ServerState, id: &str, manifest: &Manifest) -> Result<std::path::PathBuf> {
+    let turn = state.publication.clone().lock_owned().await;
+    let (source_path, destination, manifest) = (partial(state, id), state.destination.clone(), manifest.clone());
+    let path = tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        save_without_replacing(&source_path, &destination, &manifest)
     })
     .await??;
-    estado.verificados.lock().unwrap().remove(id);
-    Ok(caminho)
+    state.verified.lock().unwrap().remove(id);
+    Ok(path)
 }
 
-async fn identidade(State(e): State<Arc<Estado>>) -> Json<pombo_correio_core::identity::PublicIdentity> {
-    Json(e.eu.public())
+async fn identity(State(e): State<Arc<ServerState>>) -> Json<pombo_correio_core::identity::PublicIdentity> {
+    Json(e.me.public())
 }
 
 /// Confere e abre uma oferta até à decisão de a aceitar: tudo o que se faz
 /// antes de reservar. Um erro aqui gasta do limite do endereço.
-fn abrir_oferta(estado: &Estado, oferta: &Oferta) -> Result<(Manifest, TransferKey, Option<String>), Recusada> {
-    if oferta.versao != VERSAO {
-        return Err(recusa(Recusa::VersaoDiferente));
+fn open_offer(state: &ServerState, offer: &Offer) -> Result<(Manifest, TransferKey, Option<String>), Rejected> {
+    if offer.version != VERSION {
+        return Err(rejection(Rejection::DifferentVersion));
     }
 
     // Autenticar antes de abrir seja o que for: a assinatura prova que o
     // manifesto vem mesmo de quem diz vir.
-    oferta
-        .de
-        .verify(&oferta.manifesto_selado, &oferta.assinatura)
-        .map_err(|_| recusa(Recusa::AssinaturaInvalida))?;
+    offer
+        .from
+        .verify(&offer.sealed_manifest, &offer.signature)
+        .map_err(|_| rejection(Rejection::InvalidSignature))?;
 
-    let chave = oferta
+    let key = offer
         .envelope
-        .open(&estado.eu)
-        .map_err(|_| recusa(Recusa::NaoEParaMim))?;
+        .open(&state.me)
+        .map_err(|_| rejection(Rejection::NotForMe))?;
 
-    let bruto = open_manifest(&chave, &oferta.manifesto_selado)
-        .map_err(|_| recusa(Recusa::ManifestoInvalido))?;
-    let manifesto: Manifest = serde_json::from_slice(&bruto)
-        .map_err(|_| recusa(Recusa::ManifestoInvalido))?;
+    let raw = open_manifest(&key, &offer.sealed_manifest)
+        .map_err(|_| rejection(Rejection::InvalidManifest))?;
+    let manifest: Manifest = serde_json::from_slice(&raw)
+        .map_err(|_| rejection(Rejection::InvalidManifest))?;
 
     // Validar antes de alocar o que quer que seja com base nele.
-    manifesto
+    manifest
         .validate()
-        .map_err(|_| recusa(Recusa::ManifestoInvalido))?;
+        .map_err(|_| rejection(Rejection::InvalidManifest))?;
 
     // Antes de reservar ou ler o que quer que seja: de um aparelho por aceitar
     // não fica nada à espera, só o pedido na janela.
-    let nome_anterior = match (estado.porteiro)(&oferta.de) {
-        Ok(Entrada::Aceite { nome_anterior }) => nome_anterior,
-        Ok(Entrada::PorAceitar) => {
-            (estado.ouvinte)(Evento::PorAceitar {
-                de: oferta.de.clone(),
-                ficheiro: manifesto.name.clone(),
-                tamanho: manifesto.size,
+    let previous_name = match (state.gatekeeper)(&offer.from) {
+        Ok(Admission::Acceptance { previous_name }) => previous_name,
+        Ok(Admission::NotYetAccepted) => {
+            (state.listener)(Event::NotYetAccepted {
+                from: offer.from.clone(),
+                file: manifest.name.clone(),
+                size: manifest.size,
             });
-            return Err(recusa(Recusa::PorAceitar));
+            return Err(rejection(Rejection::NotYetAccepted));
         }
         // Sem pergunta nem cartão: a família já decidiu.
-        Ok(Entrada::Revogado) => return Err(recusa(Recusa::Revogado)),
+        Ok(Admission::Revoked) => return Err(rejection(Rejection::Revoked)),
         Err(e) => {
             // Por exemplo, não conseguiu gravar a aceitação: quem envia só
             // sabe que falhou deste lado; o pormenor fica aqui.
-            (estado.ouvinte)(Evento::Falhou { id: hex::encode(manifesto.root), erro: format!("{e:#}") });
-            return Err(recusa(Recusa::Interno));
+            (state.listener)(Event::Failed { id: hex::encode(manifest.root), error: format!("{e:#}") });
+            return Err(rejection(Rejection::Internal));
         }
     };
-    Ok((manifesto, chave, nome_anterior))
+    Ok((manifest, key, previous_name))
 }
 
 /// Reserva uma ficha do limite por endereço antes de o pedido seguir (e antes
 /// de se ler o corpo). Sem ficha: 503 `cheio`, com `Retry-After`.
-async fn por_endereco(
-    State(estado): State<Arc<Estado>>,
-    ConnectInfo(quem): ConnectInfo<std::net::SocketAddr>,
-    pedido: axum::extract::Request,
-    seguinte: axum::middleware::Next,
+async fn per_address(
+    State(state): State<Arc<ServerState>>,
+    ConnectInfo(who): ConnectInfo<std::net::SocketAddr>,
+    request: axum::extract::Request,
+    next_one: axum::middleware::Next,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
-    if !estado.limite.reservar(quem.ip()) {
-        let mut r = recusa(Recusa::Cheio).into_response();
+    if !state.limit.reserve(who.ip()) {
+        let mut r = rejection(Rejection::Full).into_response();
         r.headers_mut().insert(axum::http::header::RETRY_AFTER, axum::http::HeaderValue::from_static("6"));
         return r;
     }
-    seguinte.run(pedido).await
+    next_one.run(request).await
 }
 
-async fn propor(
-    State(estado): State<Arc<Estado>>,
-    ConnectInfo(quem_envia): ConnectInfo<std::net::SocketAddr>,
-    Json(oferta): Json<Oferta>,
-) -> Result<Json<Aceite>, Recusada> {
+async fn propose(
+    State(state): State<Arc<ServerState>>,
+    ConnectInfo(sender): ConnectInfo<std::net::SocketAddr>,
+    Json(offer): Json<Offer>,
+) -> Result<Json<Acceptance>, Rejected> {
     // A ficha reservada à entrada (`por_endereco`) volta se quem envia foi
     // aceite: só as recusas esvaziam o balde.
-    let (manifesto, chave, nome_anterior) = abrir_oferta(&estado, &oferta)?;
-    estado.limite.devolver(quem_envia.ip());
+    let (manifest, key, previous_name) = open_offer(&state, &offer)?;
+    state.limit.refund(sender.ip());
 
-    let id = hex::encode(manifesto.root);
-    let reserva = Reserva::para_oferta(&estado, &id)?;
+    let id = hex::encode(manifest.root);
+    let standby = Standby::for_offer(&state, &id)?;
 
     // Numa tarefa própria: verificar um parcial grande demora, e se quem envia
     // desistir entretanto, a reserva só se larga quando o trabalho acabar.
-    tokio::spawn(preparar(reserva, oferta, quem_envia.ip(), manifesto, chave, nome_anterior))
+    tokio::spawn(prepare(standby, offer, sender.ip(), manifest, key, previous_name))
         .await
-        .map_err(|_| recusa(Recusa::Interno))?
+        .map_err(|_| rejection(Rejection::Internal))?
         .map(Json)
 }
 
 /// A segunda metade da oferta, já com o identificador reservado.
-async fn preparar(
-    mut reserva: Reserva,
-    oferta: Oferta,
-    ip_emissor: std::net::IpAddr,
-    manifesto: Manifest,
-    chave: TransferKey,
-    nome_anterior: Option<String>,
-) -> Result<Aceite, Recusada> {
-    let estado = reserva.estado.clone();
-    let id = reserva.id.clone();
-    let total = manifesto.expected_chunks();
+async fn prepare(
+    mut standby: Standby,
+    offer: Offer,
+    sender_ip: std::net::IpAddr,
+    manifest: Manifest,
+    key: TransferKey,
+    previous_name: Option<String>,
+) -> Result<Acceptance, Rejected> {
+    let state = standby.state.clone();
+    let id = standby.id.clone();
+    let total = manifest.expected_chunks();
 
-    let inicio = Instant::now();
-    let caminho = parcial(&estado, &id);
-    let anterior = estado.verificados.lock().unwrap().get(&id).copied();
-    let (achado, manifesto) = tokio::task::spawn_blocking(move || {
-        Ok((verificar_parcial(&caminho, &manifesto, anterior)?, manifesto))
+    let start = Instant::now();
+    let path = partial(&state, &id);
+    let previous = state.verified.lock().unwrap().get(&id).copied();
+    let (found, manifest) = tokio::task::spawn_blocking(move || {
+        Ok((verify_partial(&path, &manifest, previous)?, manifest))
     })
     .await
     .map_err(std::io::Error::other)
     .and_then(|r| r)
     .map_err(|e| {
-        estado.metricas.registar("rececao_falhou", serde_json::json!({ "id": id, "erro": format!("não consegui verificar o que já tinha chegado: {e}") }));
-        recusa(Recusa::Interno)
+        state.metrics.register_it("rececao_falhou", serde_json::json!({ "id": id, "erro": format!("não consegui verificar o que já tinha chegado: {e}") }));
+        rejection(Rejection::Internal)
     })?;
-    let Parcial { bons: ja, marca, lido, lembrar } = achado;
+    let Partial { good: already, stamp, parsed, remember } = found;
     {
-        let mut verificados = estado.verificados.lock().unwrap();
-        match lembrar {
-            Some(v) => verificados.insert(id.clone(), v),
-            None => verificados.remove(&id),
+        let mut verified = state.verified.lock().unwrap();
+        match remember {
+            Some(v) => verified.insert(id.clone(), v),
+            None => verified.remove(&id),
         };
     }
-    if lido && ja > 0 {
-        estado.metricas.registar(
+    if parsed && already > 0 {
+        state.metrics.register_it(
             "parcial_verificado",
-            serde_json::json!({ "id": id, "blocos": ja, "ms": inicio.elapsed().as_millis() as u64 }),
+            serde_json::json!({ "id": id, "blocos": already, "ms": start.elapsed().as_millis() as u64 }),
         );
     }
 
     // Se já cá está tudo não há sessão: não vai chegar nenhum `PUT`.
-    let sessao = if ja == total { String::new() } else { hex::encode(&oferta.assinatura[..16]) };
-    let cancelar: crate::Cancelar = Default::default();
+    let session = if already == total { String::new() } else { hex::encode(&offer.signature[..16]) };
+    let cancel: crate::Cancel = Default::default();
     // Quem envia é quem pode mandar parar: a identidade que assinou a oferta.
-    estado.cancelaveis.inscrever(Lado::Rececao, &id, &sessao, &oferta.de, &cancelar);
-    reserva.sinal = Some(cancelar.clone());
+    state.cancellables.enroll(Side::Reception, &id, &session, &offer.from, &cancel);
+    standby.signal_value = Some(cancel.clone());
 
-    (estado.ouvinte)(Evento::Oferta {
+    (state.listener)(Event::Offer {
         id: id.clone(),
-        sessao: sessao.clone(),
-        de: oferta.de.clone(),
-        ficheiro: manifesto.name.clone(),
-        tamanho: manifesto.size,
-        nome_anterior,
-        retoma: ja,
+        session: session.clone(),
+        from: offer.from.clone(),
+        file: manifest.name.clone(),
+        size: manifest.size,
+        previous_name,
+        resume: already,
         total,
     });
 
     // Já cá está tudo: publica-se agora, porque não vai chegar nenhum `PUT`.
-    if ja == total {
-        let publicado = publicar(&estado, &id, &manifesto).await;
-        drop(reserva);
-        return match publicado {
-            Ok(caminho) => {
-                (estado.ouvinte)(Evento::Recebido { id: id.clone(), caminho });
-                Ok(Aceite { versao: VERSAO, id, tenho: ja, sessao })
+    if already == total {
+        let published = publish(&state, &id, &manifest).await;
+        drop(standby);
+        return match published {
+            Ok(path) => {
+                (state.listener)(Event::Received { id: id.clone(), path });
+                Ok(Acceptance { version: VERSION, id, have: already, session })
             }
             Err(e) => {
-                estado.metricas.registar("rececao_falhou", serde_json::json!({ "id": id, "erro": e.to_string() }));
-                let erro = texts::para_quem_recebe(Recusa::NaoGravou).to_string();
-                (estado.ouvinte)(Evento::Falhou { id, erro });
-                Err(recusa(Recusa::NaoGravou))
+                state.metrics.register_it("rececao_falhou", serde_json::json!({ "id": id, "erro": e.to_string() }));
+                let error = texts::for_receiver(Rejection::NotSaved).to_string();
+                (state.listener)(Event::Failed { id, error });
+                Err(rejection(Rejection::NotSaved))
             }
         };
     }
 
-    reserva.pendente(Proposta {
-        sessao: sessao.clone(),
-        tenho: ja,
-        marca,
-        manifesto,
-        chave,
-        porta_resposta: oferta.porta_resposta,
-        ip_emissor,
-        anunciado: false,
-        cancelar,
+    standby.pending(Proposal {
+        session: session.clone(),
+        have: already,
+        stamp,
+        manifest,
+        key,
+        reply_port: offer.reply_port,
+        sender_ip,
+        announced: false,
+        cancel,
     });
 
-    Ok(Aceite { versao: VERSAO, id, tenho: ja, sessao })
+    Ok(Acceptance { version: VERSION, id, have: already, session })
 }
 
 #[derive(serde::Deserialize)]
-struct Pedido {
-    de: u32,
+struct Request {
+    #[serde(rename = "de")]
+    from: u32,
     #[serde(default)]
-    sessao: String,
+    #[serde(rename = "sessao")]
+    session: String,
 }
 
 #[derive(serde::Deserialize)]
-struct Aviso {
-    sessao: String,
+struct Notice {
+    #[serde(rename = "sessao")]
+    session: String,
 }
 
 /// O outro lado de uma transferência avisa que a cancelou. Só vale assinado por
 /// ele, e para esta sessão: aciona o sinal local — de um envio ou de uma
 /// receção — e o resto trata-se sozinho no ciclo respetivo. Uma oferta ainda
 /// sem blocos fecha-se logo.
-async fn cancelar_endpoint(
-    State(estado): State<Arc<Estado>>,
+async fn cancel_endpoint(
+    State(state): State<Arc<ServerState>>,
     Path(id): Path<String>,
-    Query(Aviso { sessao }): Query<Aviso>,
-    Json(aviso): Json<Cancelamento>,
-) -> Result<StatusCode, Recusada> {
-    match estado.cancelaveis.avisado(&id, &sessao, &aviso) {
-        Avisado::Parou => fechar_pendente(&estado, &id, Some(&sessao)),
-        Avisado::NaoConfere => return Err(recusa(Recusa::AssinaturaInvalida)),
+    Query(Notice { session }): Query<Notice>,
+    Json(notice): Json<Cancellation>,
+) -> Result<StatusCode, Rejected> {
+    match state.cancellables.warned(&id, &session, &notice) {
+        Warned::Stopped => close_pending(&state, &id, Some(&session)),
+        Warned::Mismatch => return Err(rejection(Rejection::InvalidSignature)),
         // Já acabou: não há nada a parar.
-        Avisado::Ninguem => {}
+        Warned::Nobody => {}
     }
     Ok(StatusCode::OK)
 }
 
 /// Um administrador convida este aparelho: confere-se e mostra-se; aceitar é
 /// da pessoa. 202: entregue, por decidir.
-async fn convite(
-    State(estado): State<Arc<Estado>>,
-    Json(corpo): Json<crate::protocol::ListaCifrada>,
-) -> Result<StatusCode, Recusada> {
+async fn invitation(
+    State(state): State<Arc<ServerState>>,
+    Json(body): Json<crate::protocol::EncryptedList>,
+) -> Result<StatusCode, Rejected> {
     // Quem convida ainda não é ninguém para este aparelho: a ficha reservada
     // à entrada não volta.
     // Decifrar e conferir cada ato da lista (até 16 MiB): fora do executor,
     // como a troca, para um convite grande não parar o servidor.
-    let e = estado.clone();
-    let convite = tokio::task::spawn_blocking(move || {
-        let corpo = corpo.abrir(&e.eu).ok_or(Recusa::NaoEParaMim)?;
-        crate::exchange::conferir_convite(&e.eu.public(), &e.familia, &corpo)
+    let e = state.clone();
+    let invitation = tokio::task::spawn_blocking(move || {
+        let body = body.open(&e.me).ok_or(Rejection::NotForMe)?;
+        crate::exchange::verify_invitation(&e.me.public(), &e.family, &body)
     })
     .await
-    .map_err(|_| recusa(Recusa::Interno))?
-    .map_err(recusa)?;
-    (estado.ouvinte)(Evento::Convite(convite));
+    .map_err(|_| rejection(Rejection::Internal))?
+    .map_err(rejection)?;
+    (state.listener)(Event::Invitation(invitation));
     Ok(StatusCode::ACCEPTED)
 }
 
 /// Um membro troca listas: junta-se a dele e devolve-se a deste aparelho; 204
 /// quando não há troca (sem família, outra, ou quem pede não é membro).
-async fn troca(
-    State(estado): State<Arc<Estado>>,
-    ConnectInfo(quem): ConnectInfo<std::net::SocketAddr>,
-    Json(corpo): Json<crate::protocol::ListaCifrada>,
-) -> Result<axum::response::Response, Recusada> {
+async fn exchange(
+    State(state): State<Arc<ServerState>>,
+    ConnectInfo(who): ConnectInfo<std::net::SocketAddr>,
+    Json(body): Json<crate::protocol::EncryptedList>,
+) -> Result<axum::response::Response, Rejected> {
     use axum::response::IntoResponse;
     // Decifra, junta, grava em disco e cifra a resposta: fora do executor.
-    let e = estado.clone();
-    let resposta = tokio::task::spawn_blocking(move || {
-        let corpo = corpo.abrir(&e.eu).ok_or(Recusa::NaoEParaMim)?;
-        let de = corpo.de.clone();
-        match crate::exchange::atender_troca(&e.eu, &e.familia, &corpo)? {
-            Some(lista) => lista.cifrar(&de).map(Some).map_err(|_| Recusa::Interno),
+    let e = state.clone();
+    let reply = tokio::task::spawn_blocking(move || {
+        let body = body.open(&e.me).ok_or(Rejection::NotForMe)?;
+        let from = body.from.clone();
+        match crate::exchange::serve_exchange(&e.me, &e.family, &body)? {
+            Some(list) => list.encrypt(&from).map(Some).map_err(|_| Rejection::Internal),
             None => Ok(None),
         }
     })
     .await
-    .map_err(|_| recusa(Recusa::Interno))?;
+    .map_err(|_| rejection(Rejection::Internal))?;
     // Só a troca entre membros (ou que acaba entre membros) devolve a ficha.
-    if matches!(resposta, Ok(Some(_))) {
-        estado.limite.devolver(quem.ip());
+    if matches!(reply, Ok(Some(_))) {
+        state.limit.refund(who.ip());
     }
-    Ok(match resposta.map_err(recusa)? {
-        Some(lista) => Json(lista).into_response(),
+    Ok(match reply.map_err(rejection)? {
+        Some(list) => Json(list).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
     })
 }
 
-async fn blocos(
-    State(estado): State<Arc<Estado>>,
+async fn chunks(
+    State(state): State<Arc<ServerState>>,
     Path(id): Path<String>,
-    Query(Pedido { de, sessao }): Query<Pedido>,
-    ConnectInfo(quem_envia): ConnectInfo<std::net::SocketAddr>,
-    corpo: Body,
-) -> Result<&'static str, Recusada> {
+    Query(Request { from, session }): Query<Request>,
+    ConnectInfo(sender): ConnectInfo<std::net::SocketAddr>,
+    body: Body,
+) -> Result<&'static str, Rejected> {
     // O botão carregado e o ciclo da oferta ainda sem o ver (só o vê de 100 em
     // 100 ms): anuncia-se aqui, e **antes** de responder. O 409 sai com quem
     // envia ainda a mandar o corpo, e a ligação pode cair-lhe antes de o ler;
     // com o aviso já entregue, o sinal dele está ligado e conclui «cancelado»
     // em vez de «falhou».
-    let por_anunciar = matches!(
-        estado.em_curso.lock().unwrap().get(&id),
-        Some(Fase::Pendente(p)) if p.sessao == sessao && !p.anunciado && p.cancelar.load(std::sync::atomic::Ordering::Relaxed)
+    let to_announce = matches!(
+        state.in_progress.lock().unwrap().get(&id),
+        Some(Phase::Pending(p)) if p.session == session && !p.announced && p.cancel.load(std::sync::atomic::Ordering::Relaxed)
     );
-    if por_anunciar {
-        anunciar_cancelamento(&estado, &id, &sessao).await;
+    if to_announce {
+        announce_cancellation(&state, &id, &session).await;
     }
-    let (reserva, proposta) = Reserva::para_blocos(&estado, &id, &sessao)?;
+    let (standby, proposal) = Standby::for_chunks(&state, &id, &session)?;
     // Numa tarefa própria: se a ligação cair, o hyper larga este pedido, e a
     // receção tem de chegar na mesma ao seu fim e dizê-lo.
-    tokio::spawn(receber(reserva, proposta, de, quem_envia.ip(), corpo))
+    tokio::spawn(receive(standby, proposal, from, sender.ip(), body))
         .await
-        .map_err(|_| recusa(Recusa::Interno))?
+        .map_err(|_| rejection(Rejection::Internal))?
 }
 
 /// Como acabou uma receção que não falhou.
-enum Fim {
-    Completo(std::path::PathBuf),
-    Cancelado { blocos: u32 },
+enum End {
+    Complete(std::path::PathBuf),
+    Cancelled { chunks: u32 },
 }
 
 /// A **única saída** de uma receção: aconteça o que acontecer, o identificador
 /// fica livre e a transferência fecha-se com um evento.
-async fn receber(
-    reserva: Reserva,
-    proposta: Box<Proposta>,
-    de: u32,
-    ip_emissor: std::net::IpAddr,
-    corpo: Body,
-) -> Result<&'static str, Recusada> {
-    let estado = reserva.estado.clone();
-    let id = reserva.id.clone();
-    let fim = receber_blocos(&estado, &id, &proposta, de, corpo).await;
-    drop(reserva);
+async fn receive(
+    standby: Standby,
+    proposal: Box<Proposal>,
+    from: u32,
+    sender_ip: std::net::IpAddr,
+    body: Body,
+) -> Result<&'static str, Rejected> {
+    let state = standby.state.clone();
+    let id = standby.id.clone();
+    let end = receive_chunks(&state, &id, &proposal, from, body).await;
+    drop(standby);
 
-    match fim {
-        Ok(Fim::Completo(caminho)) => {
-            (estado.ouvinte)(Evento::Recebido { id, caminho });
+    match end {
+        Ok(End::Complete(path)) => {
+            (state.listener)(Event::Received { id, path });
             Ok("ok")
         }
         // O parcial fica em disco (retomar continua a valer). Avisa-se quem
         // envia por uma ligação nova, e devolve-se 409 — que ele reconhece —
         // para o caso de a resposta ainda lhe chegar apesar de estar a meio do
         // upload.
-        Ok(Fim::Cancelado { blocos }) => {
-            estado.metricas.registar("rececao_cancelada", serde_json::json!({ "id": id, "blocos": blocos }));
+        Ok(End::Cancelled { chunks }) => {
+            state.metrics.register_it("rececao_cancelada", serde_json::json!({ "id": id, "blocos": chunks }));
             // Só se quem envia tiver servidor (porta anunciada na oferta).
-            if proposta.porta_resposta != 0 {
-                let base = format!("http://{}", std::net::SocketAddr::new(ip_emissor, proposta.porta_resposta));
-                let aviso = assinar_cancelamento(&estado.eu, Lado::Rececao, &id, &proposta.sessao);
-                crate::avisar_cancelamento(&base, &id, &proposta.sessao, &aviso).await;
+            if proposal.reply_port != 0 {
+                let base = format!("http://{}", std::net::SocketAddr::new(sender_ip, proposal.reply_port));
+                let notice = sign_cancellation(&state.me, Side::Reception, &id, &proposal.session);
+                crate::notify_cancellation(&base, &id, &proposal.session, &notice).await;
             }
-            (estado.ouvinte)(Evento::Cancelado { id });
-            Err(recusa(Recusa::Cancelado))
+            (state.listener)(Event::Cancelled { id });
+            Err(rejection(Rejection::Cancelled))
         }
         Err(e) => {
-            estado.metricas.registar("rececao_falhou", serde_json::json!({ "id": id, "erro": format!("{e:#}") }));
-            let codigo = codigo_de(&e);
-            (estado.ouvinte)(Evento::Falhou { id, erro: texts::para_quem_recebe(codigo).into() });
-            Err(recusa(codigo))
+            state.metrics.register_it("rececao_falhou", serde_json::json!({ "id": id, "erro": format!("{e:#}") }));
+            let code = code_of(&e);
+            (state.listener)(Event::Failed { id, error: texts::for_receiver(code).into() });
+            Err(rejection(code))
         }
     }
 }
 
 
-async fn receber_blocos(
-    estado: &Estado,
+async fn receive_chunks(
+    state: &ServerState,
     id: &str,
-    proposta: &Proposta,
-    de: u32,
-    corpo: Body,
-) -> Result<Fim> {
-    let Proposta { tenho: ja, marca, manifesto, chave, cancelar, .. } = proposta;
+    proposal: &Proposal,
+    from: u32,
+    body: Body,
+) -> Result<End> {
+    let Proposal { have: already, stamp, manifest, key, cancel, .. } = proposal;
 
-    if de != *ja {
-        return Err(anyhow::Error::new(Recusa::ForaDeOrdem).context(format!("pediu o bloco {de}, tenho {ja}")));
+    if from != *already {
+        return Err(anyhow::Error::new(Rejection::OutOfOrder).context(format!("pediu o bloco {from}, tenho {already}")));
     }
 
     // A oferta verificou o que estava em disco e prometeu `ja` blocos. Se isso
     // mudou entretanto (limpeza, antivírus, outro programa), escrever a seguir
     // publicaria um ficheiro errado. Quem envia volta a oferecer, e o que houver
     // é verificado de novo.
-    let caminho = parcial(estado, id);
-    if Marca::ler(&caminho).context(Recusa::NaoGravou)? != *marca {
-        bail!(Recusa::Mudou);
+    let path = partial(state, id);
+    if Stamp::read(&path).context(Rejection::NotSaved)? != *stamp {
+        bail!(Rejection::Changed);
     }
     // Nunca se recria o que existia, nem se abre o que apareceu entretanto.
-    let mut ficheiro = tokio::fs::OpenOptions::new()
+    let mut file = tokio::fs::OpenOptions::new()
         .write(true)
-        .create_new(marca.is_none())
-        .open(&caminho)
+        .create_new(stamp.is_none())
+        .open(&path)
         .await
-        .context(Recusa::NaoGravou)?;
+        .context(Rejection::NotSaved)?;
     // No sítio do bloco `de`, e não no fim que o ficheiro tiver.
-    let inicio = (de as u64 * manifesto.chunk_size as u64).min(manifesto.size);
-    ficheiro.seek(std::io::SeekFrom::Start(inicio)).await.context(Recusa::NaoGravou)?;
+    let start = (from as u64 * manifest.chunk_size as u64).min(manifest.size);
+    file.seek(std::io::SeekFrom::Start(start)).await.context(Rejection::NotSaved)?;
 
-    let total = manifesto.expected_chunks();
-    let mut indice = de;
-    let mut fluxo = corpo.into_data_stream();
-    let mut sobra: Vec<u8> = Vec::new();
-    let mut movidos: u64 = 0;
+    let total = manifest.expected_chunks();
+    let mut index = from;
+    let mut stream = body.into_data_stream();
+    let mut leftover: Vec<u8> = Vec::new();
+    let mut moved: u64 = 0;
     // Mesma cadência do lado que envia, e pela mesma razão: um evento por bloco
     // inundaria o IPC e o débito mostrado ficaria para trás do real.
-    let mut ultimo_evento = std::time::Instant::now();
-    let mut bytes_no_ultimo_evento: u64 = 0;
+    let mut last_event = std::time::Instant::now();
+    let mut bytes_at_last_event: u64 = 0;
 
     // Diagnóstico: tempo por fase, e uma amostra por segundo com a repartição
     // acumulada. É isto que diz onde a velocidade se perde.
-    let comeco = std::time::Instant::now();
-    let mut fases = Fases::default();
-    let mut ultima_amostra = std::time::Instant::now();
-    estado.metricas.registar(
+    let beginning = std::time::Instant::now();
+    let mut phases = Phases::default();
+    let mut last_sample = std::time::Instant::now();
+    state.metrics.register_it(
         "rececao_inicio",
-        serde_json::json!({ "id": id, "ficheiro": manifesto.name, "tamanho": manifesto.size, "de_bloco": de, "total_blocos": total }),
+        serde_json::json!({ "id": id, "ficheiro": manifest.name, "tamanho": manifest.size, "de_bloco": from, "total_blocos": total }),
     );
 
-    let cancelado = std::sync::atomic::Ordering::Relaxed;
-    'blocos: while indice < total {
+    let cancelled = std::sync::atomic::Ordering::Relaxed;
+    'blocos: while index < total {
         // Cancelado localmente (a interface carregou em cancelar) ou por aviso
         // de quem envia (o endpoint /cancelar acionou o mesmo sinal).
-        if cancelar.load(cancelado) {
+        if cancel.load(cancelled) {
             break 'blocos;
         }
 
-        let esperado = manifesto.plain_len(indice).context("índice fora do manifesto")? + SEAL_OVERHEAD;
+        let expected = manifest.plain_len(index).context("índice fora do manifesto")? + SEAL_OVERHEAD;
 
         // Encher até ter um bloco selado inteiro. O fluxo chega em pedaços de
         // tamanho arbitrário, que não coincidem com as fronteiras dos blocos.
         // O tempo aqui é "rede", mas inclui esperar que o outro lado envie — se
         // domina, o gargalo pode ser a ligação ou o emissor, não este disco.
-        let t_rede = std::time::Instant::now();
-        let mut ultimo_pedaco = Instant::now();
-        while sobra.len() < esperado {
-            if cancelar.load(cancelado) {
+        let t_network = std::time::Instant::now();
+        let mut last_piece = Instant::now();
+        while leftover.len() < expected {
+            if cancel.load(cancelled) {
                 break 'blocos;
             }
             // Em fatias curtas, para o cancelamento não esperar pelo prazo.
-            let fatia = Duration::from_millis(100).min(estado.prazos.inatividade);
-            match tokio::time::timeout(fatia, fluxo.next()).await {
-                Err(_) if ultimo_pedaco.elapsed() >= estado.prazos.inatividade => bail!(Recusa::Calou),
+            let slice = Duration::from_millis(100).min(state.deadlines.inactivity);
+            match tokio::time::timeout(slice, stream.next()).await {
+                Err(_) if last_piece.elapsed() >= state.deadlines.inactivity => bail!(Rejection::WentSilent),
                 Err(_) => {}
-                Ok(Some(Ok(pedaco))) => {
-                    sobra.extend_from_slice(&pedaco);
-                    ultimo_pedaco = Instant::now();
+                Ok(Some(Ok(piece))) => {
+                    leftover.extend_from_slice(&piece);
+                    last_piece = Instant::now();
                 }
                 Ok(Some(Err(_)) | None) => {
                     // O fluxo acabou antes de tempo. Pode ser um cancelamento de
@@ -1055,178 +1058,178 @@ async fn receber_blocos(
                     // a ver se o sinal chega. 2 s cobre um aviso atrasado por
                     // carga; num cancelamento real chega em milissegundos.
                     for _ in 0..20 {
-                        if cancelar.load(cancelado) {
+                        if cancel.load(cancelled) {
                             break 'blocos;
                         }
                         tokio::time::sleep(Duration::from_millis(100)).await;
                     }
-                    bail!(Recusa::Caiu);
+                    bail!(Rejection::Dropped);
                 }
             }
         }
-        fases.rede += t_rede.elapsed();
+        phases.network += t_network.elapsed();
 
-        let selado: Vec<u8> = sobra.drain(..esperado).collect();
-        let claro = cronometrar(&mut fases.decifra, || open_chunk(chave, indice, &selado))
-            .context(Recusa::NaoConfere)?;
-        cronometrar(&mut fases.verifica, || manifesto.verify_chunk(indice, &claro))
-            .context(Recusa::NaoConfere)?;
+        let sealed: Vec<u8> = leftover.drain(..expected).collect();
+        let plain = time_it(&mut phases.decrypts, || open_chunk(key, index, &sealed))
+            .context(Rejection::Mismatch)?;
+        time_it(&mut phases.verifies, || manifest.verify_chunk(index, &plain))
+            .context(Rejection::Mismatch)?;
 
-        let t_disco = std::time::Instant::now();
-        ficheiro.write_all(&claro).await.context(Recusa::NaoGravou)?;
-        fases.disco += t_disco.elapsed();
+        let t_disk = std::time::Instant::now();
+        file.write_all(&plain).await.context(Rejection::NotSaved)?;
+        phases.disk += t_disk.elapsed();
 
-        indice += 1;
-        movidos += claro.len() as u64;
+        index += 1;
+        moved += plain.len() as u64;
 
-        if indice >= total || ultimo_evento.elapsed().as_millis() >= 100 {
-            let dt = ultimo_evento.elapsed().as_secs_f64();
-            let bytes_por_seg = if dt > 0.0 { (movidos - bytes_no_ultimo_evento) as f64 / dt } else { 0.0 };
-            ultimo_evento = std::time::Instant::now();
-            bytes_no_ultimo_evento = movidos;
-            (estado.ouvinte)(Evento::Progresso {
+        if index >= total || last_event.elapsed().as_millis() >= 100 {
+            let dt = last_event.elapsed().as_secs_f64();
+            let bytes_per_sec = if dt > 0.0 { (moved - bytes_at_last_event) as f64 / dt } else { 0.0 };
+            last_event = std::time::Instant::now();
+            bytes_at_last_event = moved;
+            (state.listener)(Event::Progress {
                 id: id.to_string(),
-                feitos: indice,
+                done: index,
                 total,
-                bytes: movidos,
-                bytes_por_seg,
+                bytes: moved,
+                bytes_per_sec,
             });
         }
 
-        if ultima_amostra.elapsed().as_secs_f64() >= 1.0 {
-            ultima_amostra = std::time::Instant::now();
-            let s = comeco.elapsed().as_secs_f64();
-            let mut amostra = fases.json();
-            amostra["blocos"] = indice.into();
-            amostra["bytes"] = movidos.into();
-            amostra["mb_por_s"] = (movidos as f64 / 1e6 / s.max(1e-9)).into();
-            estado.metricas.registar("rececao_amostra", amostra);
+        if last_sample.elapsed().as_secs_f64() >= 1.0 {
+            last_sample = std::time::Instant::now();
+            let s = beginning.elapsed().as_secs_f64();
+            let mut sample = phases.json();
+            sample["blocos"] = index.into();
+            sample["bytes"] = moved.into();
+            sample["mb_por_s"] = (moved as f64 / 1e6 / s.max(1e-9)).into();
+            state.metrics.register_it("rececao_amostra", sample);
         }
     }
 
-    ficheiro.flush().await.context(Recusa::NaoGravou)?;
-    let escrito = Marca::de(&ficheiro.metadata().await.context(Recusa::NaoGravou)?);
-    drop(ficheiro);
+    file.flush().await.context(Rejection::NotSaved)?;
+    let written = Stamp::from(&file.metadata().await.context(Rejection::NotSaved)?);
+    drop(file);
 
     // Saiu do ciclo sem chegar ao fim: foi cancelamento.
-    if indice < total {
-        return Ok(Fim::Cancelado { blocos: indice });
+    if index < total {
+        return Ok(End::Cancelled { chunks: index });
     }
 
     // O que se vai publicar é o que está no caminho: tem de ser o ficheiro onde
     // se escreveu, inteiro.
-    let no_disco = Marca::ler(&caminho).context(Recusa::NaoGravou)?;
-    if !no_disco.is_some_and(|m| m.ficheiro == escrito.ficheiro && m.tamanho == manifesto.size) {
-        bail!(Recusa::Mudou);
+    let no_disk = Stamp::read(&path).context(Rejection::NotSaved)?;
+    if !no_disk.is_some_and(|m| m.file == written.file && m.size == manifest.size) {
+        bail!(Rejection::Changed);
     }
 
-    let final_ = publicar(estado, id, manifesto).await.context(Recusa::NaoGravou)?;
+    let final_ = publish(state, id, manifest).await.context(Rejection::NotSaved)?;
 
-    let s = comeco.elapsed().as_secs_f64();
-    let mut resumo = fases.json();
-    resumo["id"] = id.into();
-    resumo["bytes"] = movidos.into();
-    resumo["segundos"] = s.into();
-    resumo["mb_por_s"] = (movidos as f64 / 1e6 / s.max(1e-9)).into();
-    estado.metricas.registar("rececao_fim", resumo);
+    let s = beginning.elapsed().as_secs_f64();
+    let mut summary = phases.json();
+    summary["id"] = id.into();
+    summary["bytes"] = moved.into();
+    summary["segundos"] = s.into();
+    summary["mb_por_s"] = (moved as f64 / 1e6 / s.max(1e-9)).into();
+    state.metrics.register_it("rececao_fim", summary);
 
-    Ok(Fim::Completo(final_))
+    Ok(End::Complete(final_))
 }
 
-pub async fn servir(
-    eu: Identity,
-    destino: std::path::PathBuf,
-    porteiro: Porteiro,
-    porta: u16,
-    ouvinte: Ouvinte,
-    cancelaveis: Cancelaveis,
-    metricas: Metricas,
+pub async fn serve(
+    me: Identity,
+    destination: std::path::PathBuf,
+    gatekeeper: Gatekeeper,
+    port: u16,
+    listener: Listener,
+    cancellables: Cancellables,
+    metrics: Metrics,
 ) -> Result<()> {
-    servir_em_familia(eu, destino, porteiro, porta, ouvinte, cancelaveis, metricas, Arc::new(crate::family::Familia::nenhuma()))
+    serve_in_family(me, destination, gatekeeper, port, listener, cancellables, metrics, Arc::new(crate::family::Family::none()))
         .await
 }
 
 /// Como [`servir`], numa família: atende convites e trocas de listas.
 #[allow(clippy::too_many_arguments)]
-pub async fn servir_em_familia(
-    eu: Identity,
-    destino: std::path::PathBuf,
-    porteiro: Porteiro,
-    porta: u16,
-    ouvinte: Ouvinte,
-    cancelaveis: Cancelaveis,
-    metricas: Metricas,
-    familia: Arc<crate::family::Familia>,
+pub async fn serve_in_family(
+    me: Identity,
+    destination: std::path::PathBuf,
+    gatekeeper: Gatekeeper,
+    port: u16,
+    listener: Listener,
+    cancellables: Cancellables,
+    metrics: Metrics,
+    family: Arc<crate::family::Family>,
 ) -> Result<()> {
-    servir_com_prazos(eu, destino, porteiro, porta, ouvinte, cancelaveis, metricas, Prazos::default(), familia).await
+    serve_with_deadlines(me, destination, gatekeeper, port, listener, cancellables, metrics, Deadlines::default(), family).await
 }
 
 /// Como [`servir`], com os prazos escolhidos por quem chama.
 #[allow(clippy::too_many_arguments)]
-pub async fn servir_com_prazos(
-    eu: Identity,
-    destino: std::path::PathBuf,
-    porteiro: Porteiro,
-    porta: u16,
-    ouvinte: Ouvinte,
-    cancelaveis: Cancelaveis,
-    metricas: Metricas,
-    prazos: Prazos,
-    familia: Arc<crate::family::Familia>,
+pub async fn serve_with_deadlines(
+    me: Identity,
+    destination: std::path::PathBuf,
+    gatekeeper: Gatekeeper,
+    port: u16,
+    listener: Listener,
+    cancellables: Cancellables,
+    metrics: Metrics,
+    deadlines: Deadlines,
+    family: Arc<crate::family::Family>,
 ) -> Result<()> {
-    tokio::fs::create_dir_all(&destino).await?;
+    tokio::fs::create_dir_all(&destination).await?;
 
-    let estado = Arc::new(Estado {
-        eu,
-        destino: destino.clone(),
-        em_curso: Default::default(),
-        publicacao: Default::default(),
-        verificados: Default::default(),
-        porteiro,
-        cancelaveis,
-        metricas,
-        ouvinte: ouvinte.clone(),
-        prazos,
-        familia,
-        limite: Default::default(),
+    let state = Arc::new(ServerState {
+        me,
+        destination: destination.clone(),
+        in_progress: Default::default(),
+        publication: Default::default(),
+        verified: Default::default(),
+        gatekeeper,
+        cancellables,
+        metrics,
+        listener: listener.clone(),
+        deadlines,
+        family,
+        limit: Default::default(),
     });
 
     // O limite por endereço admite à entrada, antes de ler o corpo.
-    let limitada = || axum::middleware::from_fn_with_state(estado.clone(), por_endereco);
+    let limited = || axum::middleware::from_fn_with_state(state.clone(), per_address);
     let app = Router::new()
-        .route("/identidade", get(identidade))
-        .route("/transferencia", post(propor).layer(DefaultBodyLimit::max(LIMITE_DA_OFERTA)).layer(limitada()))
-        .route("/transferencia/{id}/blocos", put(blocos))
-        .route("/cancelar/{id}", post(cancelar_endpoint))
+        .route("/identidade", get(identity))
+        .route("/transferencia", post(propose).layer(DefaultBodyLimit::max(OFFER_LIMIT)).layer(limited()))
+        .route("/transferencia/{id}/blocos", put(chunks))
+        .route("/cancelar/{id}", post(cancel_endpoint))
         .route(
             "/familia/convite",
-            post(convite).layer(DefaultBodyLimit::max(crate::exchange::LIMITE_DA_ENTREGA)).layer(limitada()),
+            post(invitation).layer(DefaultBodyLimit::max(crate::exchange::DELIVERY_LIMIT)).layer(limited()),
         )
         .route(
             "/familia/troca",
-            post(troca).layer(DefaultBodyLimit::max(crate::exchange::LIMITE_DA_ENTREGA)).layer(limitada()),
+            post(exchange).layer(DefaultBodyLimit::max(crate::exchange::DELIVERY_LIMIT)).layer(limited()),
         )
-        .with_state(estado.clone());
+        .with_state(state.clone());
 
-    let escuta = tokio::net::TcpListener::bind(("0.0.0.0", porta))
+    let tcp_listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
         .await
-        .with_context(|| format!("não consegui escutar na porta {porta} — já está em uso?"))?;
-    let porta_real = escuta.local_addr()?.port();
+        .with_context(|| format!("não consegui escutar na porta {port} — já está em uso?"))?;
+    let real_port = tcp_listener.local_addr()?.port();
 
     // Falhar a anunciar não é motivo para não receber: numa rede que bloqueie
     // multicast, escrever o endereço à mão continua a funcionar.
-    let anuncio = crate::discovery::anunciar(&estado.eu.public(), porta_real).ok();
+    let announcement = crate::discovery::announce(&state.me.public(), real_port).ok();
 
-    ouvinte(Evento::AEscutar {
-        porta: porta_real,
-        anunciado: anuncio.is_some(),
+    listener(Event::Listening {
+        port: real_port,
+        announced: announcement.is_some(),
     });
-    let _anuncio = anuncio;
+    let _announcement = announcement;
 
     // `into_make_service_with_connect_info` para o `blocos` saber o endereço de
     // quem envia, e assim o poder avisar num cancelamento.
     axum::serve(
-        escuta,
+        tcp_listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .await?;
@@ -1240,31 +1243,31 @@ mod tests {
     /// O estado HTTP é o que uma app de antes dos códigos lê (o 401 é o «por
     /// aceitar» dela): não pode mudar. E o corpo leva só o código.
     #[test]
-    fn cada_codigo_tem_o_seu_estado_e_o_corpo_so_leva_o_codigo() {
-        let tabela = [
-            (Recusa::VersaoDiferente, 426),
-            (Recusa::AssinaturaInvalida, 403),
-            (Recusa::NaoEParaMim, 403),
-            (Recusa::Revogado, 403),
-            (Recusa::PorAceitar, 401),
-            (Recusa::Ocupado, 423),
-            (Recusa::Cheio, 503),
-            (Recusa::Cancelado, 409),
-            (Recusa::JaEmFamilia, 409),
-            (Recusa::NaoGravou, 500),
-            (Recusa::Interno, 500),
-            (Recusa::ManifestoInvalido, 400),
-            (Recusa::Desconhecida, 400),
-            (Recusa::Mudou, 400),
-            (Recusa::NaoConfere, 400),
-            (Recusa::ForaDeOrdem, 400),
-            (Recusa::Caiu, 400),
-            (Recusa::Calou, 400),
+    fn each_code_has_its_status_and_the_body_only_carries_the_code() {
+        let table = [
+            (Rejection::DifferentVersion, 426),
+            (Rejection::InvalidSignature, 403),
+            (Rejection::NotForMe, 403),
+            (Rejection::Revoked, 403),
+            (Rejection::NotYetAccepted, 401),
+            (Rejection::Busy, 423),
+            (Rejection::Full, 503),
+            (Rejection::Cancelled, 409),
+            (Rejection::AlreadyInFamily, 409),
+            (Rejection::NotSaved, 500),
+            (Rejection::Internal, 500),
+            (Rejection::InvalidManifest, 400),
+            (Rejection::Unknown, 400),
+            (Rejection::Changed, 400),
+            (Rejection::Mismatch, 400),
+            (Rejection::OutOfOrder, 400),
+            (Rejection::Dropped, 400),
+            (Rejection::WentSilent, 400),
         ];
-        for (codigo, estado) in tabela {
-            let (s, Json(corpo)) = recusa(codigo);
-            assert_eq!(s.as_u16(), estado, "{codigo:?}");
-            assert_eq!(serde_json::to_value(&corpo).unwrap(), serde_json::json!({ "codigo": codigo }));
+        for (code, state) in table {
+            let (s, Json(body)) = rejection(code);
+            assert_eq!(s.as_u16(), state, "{code:?}");
+            assert_eq!(serde_json::to_value(&body).unwrap(), serde_json::json!({ "codigo": code }));
         }
     }
 
@@ -1273,150 +1276,150 @@ mod tests {
     /// publica é o conteúdo, não um marcador vazio.
     #[cfg(unix)]
     #[test]
-    fn uma_ligacao_quebrada_no_nome_passa_ao_seguinte() {
+    fn a_broken_link_at_the_name_moves_to_the_next() {
         let d = std::env::temp_dir().join(format!("pombo-publicar-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        let conteudo = vec![7u8; 3000];
-        let manifesto = Manifest::from_reader("foto.jpg", std::io::Cursor::new(conteudo.clone())).unwrap();
+        let content = vec![7u8; 3000];
+        let manifest = Manifest::from_reader("foto.jpg", std::io::Cursor::new(content.clone())).unwrap();
         std::os::unix::fs::symlink(d.join("nao-existe"), d.join("foto.jpg")).unwrap();
-        let origem = d.join("x.parcial");
-        std::fs::write(&origem, &conteudo).unwrap();
-        let publicado = guardar_sem_substituir(&origem, &d, &manifesto).unwrap();
-        assert_eq!(publicado, d.join("foto (1).jpg"));
-        assert_eq!(std::fs::read(&publicado).unwrap(), conteudo);
-        assert!(!origem.exists());
+        let source_path = d.join("x.parcial");
+        std::fs::write(&source_path, &content).unwrap();
+        let published = save_without_replacing(&source_path, &d, &manifest).unwrap();
+        assert_eq!(published, d.join("foto (1).jpg"));
+        assert_eq!(std::fs::read(&published).unwrap(), content);
+        assert!(!source_path.exists());
         assert!(std::fs::symlink_metadata(d.join("foto.jpg")).unwrap().file_type().is_symlink(), "não se mexe no que lá estava");
         // O mesmo ficheiro outra vez: fica o que já lá está.
-        std::fs::write(&origem, &conteudo).unwrap();
-        assert_eq!(guardar_sem_substituir(&origem, &d, &manifesto).unwrap(), publicado);
-        assert!(!origem.exists());
+        std::fs::write(&source_path, &content).unwrap();
+        assert_eq!(save_without_replacing(&source_path, &d, &manifest).unwrap(), published);
+        assert!(!source_path.exists());
         // Uma ligação válida, para um ficheiro com o mesmo conteúdo, também
         // não serve de nome final: passa ao seguinte.
-        std::fs::write(d.join("fora.jpg"), &conteudo).unwrap();
+        std::fs::write(d.join("fora.jpg"), &content).unwrap();
         std::os::unix::fs::symlink(d.join("fora.jpg"), d.join("outra.jpg")).unwrap();
-        let manifesto = Manifest::from_reader("outra.jpg", std::io::Cursor::new(conteudo.clone())).unwrap();
-        std::fs::write(&origem, &conteudo).unwrap();
-        let publicado = guardar_sem_substituir(&origem, &d, &manifesto).unwrap();
-        assert_eq!(publicado, d.join("outra (1).jpg"));
-        assert!(std::fs::symlink_metadata(&publicado).unwrap().is_file());
+        let manifest = Manifest::from_reader("outra.jpg", std::io::Cursor::new(content.clone())).unwrap();
+        std::fs::write(&source_path, &content).unwrap();
+        let published = save_without_replacing(&source_path, &d, &manifest).unwrap();
+        assert_eq!(published, d.join("outra (1).jpg"));
+        assert!(std::fs::symlink_metadata(&published).unwrap().is_file());
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn o_codigo_sobrevive_a_contexto_por_cima_e_por_baixo() {
+    fn the_code_survives_context_above_and_below() {
         let io = || Err::<(), _>(std::io::Error::other("disco cheio"));
-        assert_eq!(codigo_de(&io().context(Recusa::NaoGravou).unwrap_err()), Recusa::NaoGravou);
-        let fora = anyhow::Error::new(Recusa::ForaDeOrdem).context("pediu o bloco 3");
-        assert_eq!(codigo_de(&fora), Recusa::ForaDeOrdem);
-        assert_eq!(codigo_de(&anyhow::anyhow!("outra coisa")), Recusa::Interno);
+        assert_eq!(code_of(&io().context(Rejection::NotSaved).unwrap_err()), Rejection::NotSaved);
+        let outsider = anyhow::Error::new(Rejection::OutOfOrder).context("pediu o bloco 3");
+        assert_eq!(code_of(&outsider), Rejection::OutOfOrder);
+        assert_eq!(code_of(&anyhow::anyhow!("outra coisa")), Rejection::Internal);
     }
 
     #[test]
-    fn nome_fica_reduzido_ao_ultimo_componente() {
-        assert_eq!(nome_seguro("ferias.mp4"), "ferias.mp4");
-        assert_eq!(nome_seguro("com espaços.mkv"), "com espaços.mkv");
+    fn name_is_reduced_to_the_last_component() {
+        assert_eq!(safe_name("ferias.mp4"), "ferias.mp4");
+        assert_eq!(safe_name("com espaços.mkv"), "com espaços.mkv");
     }
 
     #[test]
-    fn travessia_de_caminho_e_neutralizada() {
+    fn path_traversal_is_neutralized() {
         // O nome vem de outra máquina; sem isto escrevia fora da pasta.
-        assert_eq!(nome_seguro("/etc/passwd"), "passwd");
-        assert_eq!(nome_seguro("../../../etc/passwd"), "passwd");
-        assert_eq!(nome_seguro(".."), "recebido");
-        assert_eq!(nome_seguro("/"), "recebido");
-        assert_eq!(nome_seguro(""), "recebido");
+        assert_eq!(safe_name("/etc/passwd"), "passwd");
+        assert_eq!(safe_name("../../../etc/passwd"), "passwd");
+        assert_eq!(safe_name(".."), "recebido");
+        assert_eq!(safe_name("/"), "recebido");
+        assert_eq!(safe_name(""), "recebido");
     }
 
     #[test]
-    fn carimbo_temporal_de_linux_passa_a_ser_gravavel_no_windows() {
+    fn a_linux_timestamp_becomes_writable_on_windows() {
         // O caso real: nomes assim saem de gravadores de ecrã em Linux e
         // Android, e o Windows recusa-os ao gravar.
         assert_eq!(
-            aceitavel_no_windows("2026-06-22 23:04:58.mkv"),
+            acceptable_on_windows("2026-06-22 23:04:58.mkv"),
             "2026-06-22 23_04_58.mkv"
         );
     }
 
     #[test]
-    fn caracteres_proibidos_no_windows_sao_trocados() {
-        assert_eq!(aceitavel_no_windows(r#"a<b>c:d"e|f?g*h"#), "a_b_c_d_e_f_g_h");
-        assert_eq!(aceitavel_no_windows("com\u{1}controlo"), "com_controlo");
+    fn characters_forbidden_on_windows_are_replaced() {
+        assert_eq!(acceptable_on_windows(r#"a<b>c:d"e|f?g*h"#), "a_b_c_d_e_f_g_h");
+        assert_eq!(acceptable_on_windows("com\u{1}controlo"), "com_controlo");
     }
 
     #[test]
-    fn ponto_ou_espaco_no_fim_e_removido() {
+    fn trailing_dot_or_space_is_removed() {
         // O Windows removia-os em silêncio, e o ficheiro ficava com um nome
         // diferente daquele que se confirmou na oferta.
-        assert_eq!(aceitavel_no_windows("nota."), "nota");
-        assert_eq!(aceitavel_no_windows("nota "), "nota");
+        assert_eq!(acceptable_on_windows("nota."), "nota");
+        assert_eq!(acceptable_on_windows("nota "), "nota");
     }
 
     #[test]
-    fn nomes_de_dispositivo_do_ms_dos_sao_desviados() {
+    fn ms_dos_device_names_are_avoided() {
         // Continuam reservados, com ou sem extensão.
-        assert_eq!(aceitavel_no_windows("CON"), "_CON");
-        assert_eq!(aceitavel_no_windows("con.txt"), "_con.txt");
-        assert_eq!(aceitavel_no_windows("COM1.log"), "_COM1.log");
-        assert_eq!(aceitavel_no_windows("console.txt"), "console.txt");
+        assert_eq!(acceptable_on_windows("CON"), "_CON");
+        assert_eq!(acceptable_on_windows("con.txt"), "_con.txt");
+        assert_eq!(acceptable_on_windows("COM1.log"), "_COM1.log");
+        assert_eq!(acceptable_on_windows("console.txt"), "console.txt");
     }
 
     #[test]
-    fn nomes_alternativos_guardam_a_extensao_e_cabem_no_limite() {
-        assert_eq!(nome_alternativo("foto.jpg", 0), "foto.jpg");
-        assert_eq!(nome_alternativo("foto.jpg", 2), "foto (2).jpg");
-        assert_eq!(nome_alternativo(".bashrc", 1), ".bashrc (1)");
-        assert_eq!(nome_alternativo("LEIAME", 1), "LEIAME (1)");
-        let comprido = format!("{}.mkv", "á".repeat(130));
-        let curto = nome_alternativo(&comprido, 7);
-        assert!(curto.len() <= 255 && curto.ends_with(" (7).mkv"), "{curto}");
+    fn alternative_names_keep_the_extension_and_fit_the_limit() {
+        assert_eq!(alternative_name("foto.jpg", 0), "foto.jpg");
+        assert_eq!(alternative_name("foto.jpg", 2), "foto (2).jpg");
+        assert_eq!(alternative_name(".bashrc", 1), ".bashrc (1)");
+        assert_eq!(alternative_name("LEIAME", 1), "LEIAME (1)");
+        let long = format!("{}.mkv", "á".repeat(130));
+        let short = alternative_name(&long, 7);
+        assert!(short.len() <= 255 && short.ends_with(" (7).mkv"), "{short}");
     }
 
     proptest::proptest! {
         /// O nome vem de outra máquina: venha o que vier, o que se grava é um
         /// só componente, utilizável e dentro do limite.
         #[test]
-        fn qualquer_nome_recebido_da_um_ficheiro_dentro_da_pasta(
-            bruto in proptest::prop_oneof![
+        fn any_received_name_gives_a_file_inside_the_folder(
+            raw in proptest::prop_oneof![
                 "\\PC*",
                 ".{0,400}",
                 r"(\.\.|/|\\|\x00|\n| |\.|a|á){0,300}",
             ],
             n in 0u32..10_000,
         ) {
-            let nome = nome_alternativo(&nome_seguro(&bruto), n);
-            proptest::prop_assert!(!nome.is_empty() && nome.len() <= 255, "{nome:?}");
-            proptest::prop_assert!(!nome.contains('\0'), "{nome:?}");
-            let componentes: Vec<_> = std::path::Path::new(&nome).components().collect();
+            let name = alternative_name(&safe_name(&raw), n);
+            proptest::prop_assert!(!name.is_empty() && name.len() <= 255, "{name:?}");
+            proptest::prop_assert!(!name.contains('\0'), "{name:?}");
+            let components: Vec<_> = std::path::Path::new(&name).components().collect();
             proptest::prop_assert!(
-                matches!(componentes[..], [std::path::Component::Normal(c)] if c == nome.as_str()),
-                "{nome:?} → {componentes:?}"
+                matches!(components[..], [std::path::Component::Normal(c)] if c == name.as_str()),
+                "{name:?} → {components:?}"
             );
         }
     }
 
     #[test]
-    fn um_erro_de_leitura_nao_passa_por_fim_do_parcial() {
+    fn a_read_error_does_not_pass_for_end_of_partial() {
         // Tratá-lo como fim faria truncar blocos bons.
-        struct Avariado;
-        impl std::io::Read for Avariado {
+        struct Broken;
+        impl std::io::Read for Broken {
             fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
                 Err(std::io::Error::other("setor ilegível"))
             }
         }
-        assert!(blocos_bons(Avariado, &Manifest::from_bytes("f", b"ola")).is_err());
+        assert!(good_chunks(Broken, &Manifest::from_bytes("f", b"ola")).is_err());
     }
 
     #[test]
-    fn uma_extensao_desmesurada_conta_como_parte_do_nome() {
-        let justa = format!("f.{}", "x".repeat(31));
-        assert_eq!(nome_alternativo(&justa, 1), format!("f (1).{}", "x".repeat(31)));
-        let desmesurada = format!("f.{}", "x".repeat(32));
-        assert_eq!(nome_alternativo(&desmesurada, 1), format!("{desmesurada} (1)"));
+    fn an_oversized_extension_counts_as_part_of_the_name() {
+        let fair = format!("f.{}", "x".repeat(31));
+        assert_eq!(alternative_name(&fair, 1), format!("f (1).{}", "x".repeat(31)));
+        let oversized = format!("f.{}", "x".repeat(32));
+        assert_eq!(alternative_name(&oversized, 1), format!("{oversized} (1)"));
     }
 
     #[test]
-    fn nome_que_desaparece_todo_tem_recurso() {
-        assert_eq!(aceitavel_no_windows("..."), "recebido");
+    fn a_name_that_vanishes_entirely_has_a_fallback() {
+        assert_eq!(acceptable_on_windows("..."), "recebido");
     }
 }

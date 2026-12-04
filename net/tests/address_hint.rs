@@ -19,17 +19,17 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pombo_correio_core::identity::Identity;
-use pombo_correio_net::{Metricas, discovery, receive};
+use pombo_correio_net::{Metrics, discovery, receive};
 
 /// Diretório temporário que se limpa sozinho.
 /// Os testes de transferência não são sobre aceitação: aceita-se toda a gente.
-fn aceita_todos() -> receive::Porteiro {
-    Arc::new(|_| Ok(pombo_correio_net::trusted::Entrada::Aceite { nome_anterior: None }))
+fn accept_all() -> receive::Gatekeeper {
+    Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::Acceptance { previous_name: None }))
 }
 
 struct Temp(std::path::PathBuf);
 impl Temp {
-    fn novo(n: &str) -> Self {
+    fn new(n: &str) -> Self {
         let d = std::env::temp_dir().join(format!("pombo-dica-{n}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -44,30 +44,30 @@ impl Drop for Temp {
 
 /// Põe um recetor de pé numa porta livre e devolve o endereço e a impressão
 /// digital com que ele se apresenta.
-async fn recetor_de_pe(dir: &Temp, nome: &str) -> (std::net::SocketAddr, String) {
-    let eu = Identity::generate(nome);
-    let impressao = discovery::impressao_curta(&eu.public());
+async fn receiver_up(dir: &Temp, name: &str) -> (std::net::SocketAddr, String) {
+    let me = Identity::generate(name);
+    let fingerprint = discovery::short_fingerprint(&me.public());
 
-    let escuta = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let porta = escuta.local_addr().unwrap().port();
-    drop(escuta);
+    let tcp_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = tcp_listener.local_addr().unwrap().port();
+    drop(tcp_listener);
 
-    let destino = dir.0.join(format!("recebidos-{nome}"));
+    let destination = dir.0.join(format!("recebidos-{name}"));
     tokio::spawn(async move {
-        let _ = receive::servir(
-            eu,
-            destino,
-            aceita_todos(),
-            porta,
+        let _ = receive::serve(
+            me,
+            destination,
+            accept_all(),
+            port,
             Arc::new(|_| {}),
             Default::default(),
-            Metricas::desligada(),
+            Metrics::off(),
         )
         .await;
     });
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    (format!("127.0.0.1:{porta}").parse().unwrap(), impressao)
+    (format!("127.0.0.1:{port}").parse().unwrap(), fingerprint)
 }
 
 /// Uma dica correta é aceite, e depressa.
@@ -77,26 +77,26 @@ async fn recetor_de_pe(dir: &Temp, nome: &str) -> (std::net::SocketAddr, String)
 /// à rede em vez de aproveitar o que já se sabia. É este teste que falha se
 /// alguém repuser a chamada direta ao `resolver`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn dica_certa_evita_a_busca() {
-    let dir = Temp::novo("certa");
-    let (endereco, impressao) = recetor_de_pe(&dir, "recetor").await;
+async fn right_hint_skips_the_search() {
+    let dir = Temp::new("certa");
+    let (address, fingerprint) = receiver_up(&dir, "recetor").await;
 
-    let relogio = Instant::now();
-    let obtido = discovery::resolver_com_dica(
-        Some(endereco),
+    let clock = Instant::now();
+    let obtained = discovery::resolve_with_hint(
+        Some(address),
         "um nome que não existe na rede",
-        Some(&impressao),
+        Some(&fingerprint),
         53318,
         None,
     )
     .await
     .expect("a dica era boa e mesmo assim não resolveu");
-    let demorou = relogio.elapsed();
+    let took = clock.elapsed();
 
-    assert_eq!(obtido, endereco, "não devolveu o endereço da dica");
+    assert_eq!(obtained, address, "não devolveu o endereço da dica");
     assert!(
-        demorou < Duration::from_secs(1),
-        "demorou {demorou:?} — sinal de que foi procurar à rede em vez de usar a dica"
+        took < Duration::from_secs(1),
+        "demorou {took:?} — sinal de que foi procurar à rede em vez de usar a dica"
     );
 }
 
@@ -106,25 +106,25 @@ async fn dica_certa_evita_a_busca() {
 /// exatamente isso que se quer ver: falhar, em vez de entregar o ficheiro a
 /// quem estava naquele endereço.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn dica_para_o_dispositivo_errado_e_recusada() {
-    let dir = Temp::novo("errada");
-    let (endereco, _) = recetor_de_pe(&dir, "outro").await;
+async fn hint_to_the_wrong_device_is_rejected() {
+    let dir = Temp::new("errada");
+    let (address, _) = receiver_up(&dir, "outro").await;
 
     // A impressão de alguém que não é quem está naquele endereço.
-    let esperada = discovery::impressao_curta(&Identity::generate("quem-eu-queria").public());
+    let expected = discovery::short_fingerprint(&Identity::generate("quem-eu-queria").public());
 
-    let resultado = discovery::resolver_com_dica(
-        Some(endereco),
+    let result_of = discovery::resolve_with_hint(
+        Some(address),
         "um nome que não existe na rede",
-        Some(&esperada),
+        Some(&expected),
         53318,
         None,
     )
     .await;
 
     assert!(
-        resultado.is_err(),
-        "aceitou um endereço onde está outro dispositivo: {resultado:?}"
+        result_of.is_err(),
+        "aceitou um endereço onde está outro dispositivo: {result_of:?}"
     );
 }
 
@@ -134,16 +134,16 @@ async fn dica_para_o_dispositivo_errado_e_recusada() {
 /// minutos que o sistema leva a desistir — muito pior do que a busca que se
 /// está a evitar.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn dica_morta_nao_fica_presa() {
+async fn dead_hint_does_not_hang() {
     // Porta livre: liga-se e é recusada, ou fica calada. Em qualquer dos casos
     // não pode demorar mais do que o limite curto.
-    let escuta = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let morto: std::net::SocketAddr = escuta.local_addr().unwrap();
-    drop(escuta);
+    let tcp_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let dead: std::net::SocketAddr = tcp_listener.local_addr().unwrap();
+    drop(tcp_listener);
 
-    let relogio = Instant::now();
-    let _ = discovery::resolver_com_dica(
-        Some(morto),
+    let clock = Instant::now();
+    let _ = discovery::resolve_with_hint(
+        Some(dead),
         "um nome que não existe na rede",
         Some("0123456789abcdef"),
         53318,
@@ -153,8 +153,8 @@ async fn dica_morta_nao_fica_presa() {
 
     // Generoso: o que se quer excluir são os minutos do timeout do sistema.
     assert!(
-        relogio.elapsed() < Duration::from_secs(10),
+        clock.elapsed() < Duration::from_secs(10),
         "ficou presa {:?} numa dica morta",
-        relogio.elapsed()
+        clock.elapsed()
     );
 }
