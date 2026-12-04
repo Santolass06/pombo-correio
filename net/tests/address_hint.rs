@@ -1,19 +1,19 @@
-//! A dica de endereço que a lista já traz, e quando não se pode confiar nela.
+//! The address hint the list already carries, and when it cannot be trusted.
 //!
-//! O que importa provar:
+//! What matters to prove:
 //!
-//! 1. Uma dica boa **evita a busca na rede**. É a razão de tudo isto existir:
-//!    procurar de novo custava a janela inteira do mDNS (3 s) antes de cada
-//!    envio, e no Android antes de o seletor de ficheiros sequer abrir.
-//! 2. Uma dica que aponta para **outro dispositivo é recusada**. Ao guardar
-//!    endereços passa a haver o risco de um IP ter mudado de dono desde que a
-//!    lista foi feita — e entregar o ficheiro a quem não devia é muito pior do
-//!    que demorar.
+//! 1. A good hint **avoids the network search**. That is the reason all this
+//!    exists: searching again cost the whole mDNS window (3 s) before each
+//!    send, and on Android before the file picker even opened.
+//! 2. A hint pointing to **another device is rejected**. Storing addresses
+//!    brings the risk of an IP having changed owner since the list was made,
+//!    and handing the file to the wrong party is far worse than taking
+//!    longer.
 //!
-//! Prova-se em loopback: chega para o que está aqui em causa, que é a decisão
-//! de usar ou deitar fora a dica. O caminho de recurso — a busca por mDNS
-//! quando a dica não serve — não é exercitado aqui, porque depende de multicast
-//! na rede; esse só se dá por validado entre máquinas reais.
+//! Proven on loopback: enough for what is at stake here, which is the decision
+//! to use or drop the hint. The fallback path (the mDNS search when the hint
+//! does not work) is not exercised here, because it depends on multicast on
+//! the network; it only counts as validated between real machines.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 use pombo_correio_core::identity::Identity;
 use pombo_correio_net::{Metrics, discovery, receive};
 
-/// Diretório temporário que se limpa sozinho.
-/// Os testes de transferência não são sobre aceitação: aceita-se toda a gente.
+/// Temporary directory that cleans itself up.
+/// Transfer tests are not about acceptance: everyone is accepted.
 fn accept_all() -> receive::Gatekeeper {
     Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::Acceptance { previous_name: None }))
 }
@@ -42,8 +42,8 @@ impl Drop for Temp {
     }
 }
 
-/// Põe um recetor de pé numa porta livre e devolve o endereço e a impressão
-/// digital com que ele se apresenta.
+/// Brings up a receiver on a free port and returns the address and the
+/// fingerprint it presents.
 async fn receiver_up(dir: &Temp, name: &str) -> (std::net::SocketAddr, String) {
     let me = Identity::generate(name);
     let fingerprint = discovery::short_fingerprint(&me.public());
@@ -70,12 +70,12 @@ async fn receiver_up(dir: &Temp, name: &str) -> (std::net::SocketAddr, String) {
     (format!("127.0.0.1:{port}").parse().unwrap(), fingerprint)
 }
 
-/// Uma dica correta é aceite, e depressa.
+/// A correct hint is accepted, and quickly.
 ///
-/// O limite de tempo é a asserção que interessa: a janela da busca é de 3
-/// segundos, portanto qualquer coisa perto disso significa que se foi procurar
-/// à rede em vez de aproveitar o que já se sabia. É este teste que falha se
-/// alguém repuser a chamada direta ao `resolver`.
+/// The time limit is the assertion that matters: the search window is 3
+/// seconds, so anything close to that means it went searching the network
+/// instead of using what was already known. This is the test that fails if
+/// someone puts back the direct call to `resolver`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn right_hint_skips_the_search() {
     let dir = Temp::new("certa");
@@ -90,27 +90,27 @@ async fn right_hint_skips_the_search() {
         None,
     )
     .await
-    .expect("a dica era boa e mesmo assim não resolveu");
+    .expect("the hint was good and still did not resolve");
     let took = clock.elapsed();
 
-    assert_eq!(obtained, address, "não devolveu o endereço da dica");
+    assert_eq!(obtained, address, "did not return the hint's address");
     assert!(
         took < Duration::from_secs(1),
-        "demorou {took:?} — sinal de que foi procurar à rede em vez de usar a dica"
+        "took {took:?}: a sign it searched the network instead of using the hint"
     );
 }
 
-/// Uma dica que aponta para outro dispositivo não é usada.
+/// A hint pointing to another device is not used.
 ///
-/// O nome dado não existe na rede, por isso o recurso à busca falha — e é
-/// exatamente isso que se quer ver: falhar, em vez de entregar o ficheiro a
-/// quem estava naquele endereço.
+/// The given name does not exist on the network, so the fallback search fails,
+/// and that is exactly what we want to see: failing, instead of handing the
+/// file to whoever was at that address.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hint_to_the_wrong_device_is_rejected() {
     let dir = Temp::new("errada");
     let (address, _) = receiver_up(&dir, "outro").await;
 
-    // A impressão de alguém que não é quem está naquele endereço.
+    // The fingerprint of someone other than whoever is at that address.
     let expected = discovery::short_fingerprint(&Identity::generate("quem-eu-queria").public());
 
     let result_of = discovery::resolve_with_hint(
@@ -124,19 +124,18 @@ async fn hint_to_the_wrong_device_is_rejected() {
 
     assert!(
         result_of.is_err(),
-        "aceitou um endereço onde está outro dispositivo: {result_of:?}"
+        "accepted an address where another device is: {result_of:?}"
     );
 }
 
-/// Uma dica para onde não está ninguém é abandonada depressa.
+/// A hint pointing at nobody is abandoned quickly.
 ///
-/// Sem limite de tempo à ligação, um IP calado prende o envio durante os
-/// minutos que o sistema leva a desistir — muito pior do que a busca que se
-/// está a evitar.
+/// Without a connection timeout, a silent IP holds the send for the minutes
+/// the system takes to give up, far worse than the search being avoided.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dead_hint_does_not_hang() {
-    // Porta livre: liga-se e é recusada, ou fica calada. Em qualquer dos casos
-    // não pode demorar mais do que o limite curto.
+    // Free port: the connection is refused, or stays silent. Either way it must
+    // not take longer than the short limit.
     let tcp_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let dead: std::net::SocketAddr = tcp_listener.local_addr().unwrap();
     drop(tcp_listener);
@@ -151,10 +150,10 @@ async fn dead_hint_does_not_hang() {
     )
     .await;
 
-    // Generoso: o que se quer excluir são os minutos do timeout do sistema.
+    // Generous: what we want to rule out are the minutes of the system timeout.
     assert!(
         clock.elapsed() < Duration::from_secs(10),
-        "ficou presa {:?} numa dica morta",
+        "was stuck {:?} on a dead hint",
         clock.elapsed()
     );
 }

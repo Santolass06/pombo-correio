@@ -251,7 +251,7 @@ impl Manifest {
 mod tests {
     use super::*;
 
-    fn data_dir(n: usize) -> Vec<u8> {
+    fn data(n: usize) -> Vec<u8> {
         (0..n).map(|i| (i % 251) as u8).collect()
     }
 
@@ -259,7 +259,7 @@ mod tests {
     fn manifest_matches_between_memory_and_streaming() {
         // The streaming path is the one used in production; if it diverges from the
         // simple one, large files stop validating.
-        let d = data_dir(CHUNK_SIZE * 2 + 12_345);
+        let d = data(CHUNK_SIZE * 2 + 12_345);
         let a = Manifest::from_bytes("v.mp4", &d);
         let b = Manifest::from_reader("v.mp4", std::io::Cursor::new(&d)).unwrap();
         assert_eq!(a, b);
@@ -278,7 +278,7 @@ mod tests {
             }
         }
 
-        let d = data_dir(CHUNK_SIZE + 5000);
+        let d = data(CHUNK_SIZE + 5000);
         let expected = Manifest::from_bytes("x", &d);
         let obtained = Manifest::from_reader("x", Slow(d, 0)).unwrap();
         assert_eq!(expected, obtained);
@@ -302,12 +302,12 @@ mod tests {
 
     #[test]
     fn validate_accepts_intact_manifest() {
-        assert!(Manifest::from_bytes("x", &data_dir(CHUNK_SIZE * 3)).validate().is_ok());
+        assert!(Manifest::from_bytes("x", &data(CHUNK_SIZE * 3)).validate().is_ok());
     }
 
     #[test]
     fn validate_detects_tampered_root() {
-        let mut m = Manifest::from_bytes("x", &data_dir(5000));
+        let mut m = Manifest::from_bytes("x", &data(5000));
         m.root[0] ^= 1;
         assert!(matches!(m.validate(), Err(Error::RootMismatch)));
     }
@@ -353,20 +353,20 @@ mod tests {
         let mut reader = AlmostEndless(0);
         assert!(Manifest::from_reader_up_to("f", &mut reader, 3).is_err());
         assert!(reader.0 <= 4 * CHUNK_SIZE as u64, "leu {} bytes", reader.0);
-        let exact = Manifest::from_reader_up_to("f", &data_dir(3 * CHUNK_SIZE)[..], 3).unwrap();
+        let exact = Manifest::from_reader_up_to("f", &data(3 * CHUNK_SIZE)[..], 3).unwrap();
         exact.validate().unwrap();
     }
 
     #[test]
     fn validate_detects_inconsistent_count() {
-        let mut m = Manifest::from_bytes("x", &data_dir(CHUNK_SIZE * 2));
+        let mut m = Manifest::from_bytes("x", &data(CHUNK_SIZE * 2));
         m.chunks.pop();
         assert!(matches!(m.validate(), Err(Error::BadManifest(_))));
     }
 
     #[test]
     fn verify_chunk_accepts_the_right_chunk_and_rejects_the_altered_one() {
-        let d = data_dir(CHUNK_SIZE + 100);
+        let d = data(CHUNK_SIZE + 100);
         let m = Manifest::from_bytes("x", &d);
 
         assert!(m.verify_chunk(0, &d[..CHUNK_SIZE]).is_ok());
@@ -380,7 +380,7 @@ mod tests {
     #[test]
     fn right_chunk_at_wrong_index_is_rejected() {
         // The chunk↔position binding is what prevents reordering the file.
-        let d = data_dir(CHUNK_SIZE * 2);
+        let d = data(CHUNK_SIZE * 2);
         let m = Manifest::from_bytes("x", &d);
         assert!(m.verify_chunk(1, &d[..CHUNK_SIZE]).is_err());
     }
@@ -397,7 +397,7 @@ mod tests {
     #[test]
     fn plain_len_adds_up_to_the_total_size() {
         for size in [1, 5000, CHUNK_SIZE, CHUNK_SIZE + 1, CHUNK_SIZE * 3 + 77] {
-            let m = Manifest::from_bytes("x", &data_dir(size));
+            let m = Manifest::from_bytes("x", &data(size));
             let checksum: usize = (0..m.expected_chunks()).map(|i| m.plain_len(i).unwrap()).sum();
             assert_eq!(checksum as u64, m.size, "failed with {size} bytes");
         }
@@ -407,7 +407,7 @@ mod tests {
     fn exact_multiple_of_the_chunk_has_no_empty_last_chunk() {
         // The case `%` gets wrong: with an exact multiple, the remainder is zero but
         // the last chunk is full, not empty.
-        let m = Manifest::from_bytes("x", &data_dir(CHUNK_SIZE * 2));
+        let m = Manifest::from_bytes("x", &data(CHUNK_SIZE * 2));
         assert_eq!(m.expected_chunks(), 2);
         assert_eq!(m.plain_len(1), Some(CHUNK_SIZE));
         assert_eq!(m.plain_len(2), None);

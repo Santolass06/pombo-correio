@@ -1,8 +1,8 @@
-//! Cancelar um envio a meio, e o que fica depois.
+//! Cancelling a send midway, and what is left afterwards.
 //!
-//! O que importa provar: cancelar pára mesmo, é reportado como cancelamento e
-//! não como falha, e o que já passou fica em disco — retomar tem de continuar a
-//! valer.
+//! What matters to prove: cancelling really stops, is reported as a
+//! cancellation and not as a failure, and what already went through stays on
+//! disk; resuming must keep working.
 
 use std::sync::{
     Arc, Mutex,
@@ -13,8 +13,8 @@ use std::time::Duration;
 use pombo_correio_core::identity::Identity;
 use pombo_correio_net::{Event, Metrics, receive, send};
 
-/// Diretório temporário que se limpa sozinho.
-/// Os testes de transferência não são sobre aceitação: aceita-se toda a gente.
+/// Temporary directory that cleans itself up.
+/// Transfer tests are not about acceptance: everyone is accepted.
 fn accept_all() -> receive::Gatekeeper {
     Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::Acceptance { previous_name: None }))
 }
@@ -34,7 +34,7 @@ impl Drop for Temp {
     }
 }
 
-/// Recolhe os eventos por tipo, para o teste os poder interrogar.
+/// Collects the events by kind, so the test can query them.
 #[derive(Default)]
 struct Log {
     kinds: Mutex<Vec<String>>,
@@ -66,11 +66,11 @@ impl Log {
     }
 }
 
-// Várias threads, e mais do que as mínimas: emissor e recetor partilham aqui um
-// runtime (na vida real são máquinas separadas, com cores próprios), e a
-// transferência satura-o com criptografia. Sem folga, a vigia e o handler do
-// /cancelar ficavam esfomeados e o aviso chegava tarde — contenção que só
-// existe no teste.
+// Several threads, and more than the minimum: sender and receiver share one
+// runtime here (in real life they are separate machines, with their own
+// cores), and the transfer saturates it with cryptography. Without slack,
+// the watcher and the /cancelar handler were starved and the notice arrived
+// late, contention that only exists in the test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancel_stops_and_keeps_what_already_arrived() {
     let dir = Temp::new("meio");
@@ -78,7 +78,7 @@ async fn cancel_stops_and_keeps_what_already_arrived() {
     let reg_r = Arc::new(Log::default());
     let reg_e = Arc::new(Log::default());
 
-    // Servidor numa porta escolhida pelo sistema.
+    // Server on a port chosen by the system.
     let tcp_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let port = tcp_listener.local_addr().unwrap().port();
     drop(tcp_listener);
@@ -99,24 +99,24 @@ async fn cancel_stops_and_keeps_what_already_arrived() {
     });
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    // Grande o suficiente para durar bem mais do que a reação ao primeiro bloco
-    // — senão, em loopback, acabava antes.
+    // Large enough to last well beyond the reaction to the first chunk;
+    // otherwise, on loopback, it would finish first.
     let source_path = dir.0.join("grande.bin");
     std::fs::write(&source_path, vec![7u8; 150_000_000]).unwrap();
 
     let sender = Identity::generate("emissor");
     let cancel = Arc::new(AtomicBool::new(false));
 
-    // Dispara o cancelamento assim que o primeiro bloco está em disco do outro
-    // lado. Um prazo fixo não chegava: com a máquina ocupada disparava antes de
-    // haver envio, e aí não há parcial nenhum para guardar.
+    // Fires the cancellation as soon as the first chunk is on disk on the other
+    // side. A fixed delay was not enough: with the machine busy it fired before
+    // there was a send, and then there is no partial file to keep.
     let trigger = cancel.clone();
     let received = dir.0.join("recebidos");
     tokio::spawn(async move {
         loop {
             let already_passed = std::fs::read_dir(&received).is_ok_and(|d| {
-                // Pergunta-se ao próprio ficheiro: no Windows, o tamanho que a
-                // listagem da pasta traz atrasa-se enquanto ele está aberto.
+                // Ask the file itself: on Windows, the size the folder listing reports lags
+                // while the file is open.
                 d.filter_map(Result::ok)
                     .any(|e| std::fs::metadata(e.path()).is_ok_and(|m| m.len() >= 1 << 20))
             });
@@ -133,45 +133,46 @@ async fn cancel_stops_and_keeps_what_already_arrived() {
         .await
         .unwrap();
 
-    // Foi reportado como cancelamento, e não como falha nem como sucesso.
-    assert!(reg_e.saw("cancelado"), "não reportou cancelamento");
-    assert!(!reg_e.saw("enviado"), "reportou envio completo apesar do cancelamento");
-    assert!(!reg_e.saw("falhou"), "reportou falha em vez de cancelamento");
+    // It was reported as a cancellation, not as a failure or a success.
+    assert!(reg_e.saw("cancelado"), "did not report a cancellation");
+    assert!(!reg_e.saw("enviado"), "reported the send complete despite the cancellation");
+    assert!(!reg_e.saw("falhou"), "reported a failure instead of a cancellation");
 
-    // O ficheiro final não existe — foi interrompido — mas o parcial ficou, o
-    // que é o que torna a retoma possível.
+    // The final file does not exist (it was interrupted) but the partial file
+    // stayed, which is what makes resuming possible.
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(
         !dir.0.join("recebidos/grande.bin").exists(),
-        "o ficheiro apareceu completo apesar de cancelado"
+        "the file appeared complete despite being cancelled"
     );
     let has_partial = std::fs::read_dir(dir.0.join("recebidos"))
         .map(|d| d.filter_map(Result::ok).any(|e| e.path().extension().is_some_and(|x| x == "parcial")))
         .unwrap_or(false);
-    assert!(has_partial, "não guardou o que já tinha passado — retomar deixa de valer");
+    assert!(has_partial, "did not keep what already went through: resuming stops working");
 
-    // E — o buraco que faltava — quem RECEBE deu por isso. O aviso do emissor
-    // chegou-lhe por uma ligação nova enquanto ele ainda esperava pelo fluxo, e
-    // mostra cancelamento em vez de uma falha por truncagem. É este o sentido
-    // que estava partido: o emissor cancelava, o recetor continuava a receber.
+    // And (the missing hole) the RECEIVER noticed. The sender's notice reached
+    // it over a new connection while it was still waiting for the stream, and it
+    // shows a cancellation instead of a truncation failure. This is the
+    // direction that was broken: the sender cancelled, the receiver kept
+    // receiving.
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(
         reg_r.saw("cancelado"),
-        "quem recebe não deu por o cancelamento do emissor — continuou a receber"
+        "the receiver did not notice the sender's cancellation: it kept receiving"
     );
-    assert!(!reg_r.saw("recebido"), "quem recebe deu o ficheiro por completo apesar do cancelamento");
+    assert!(!reg_r.saw("recebido"), "the receiver reported the file complete despite the cancellation");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel_on_the_receiver_stops_the_sender() {
-    // O buraco encontrado a testar na placa ARM: cancelar do lado de quem recebe não
-    // parava quem enviava. Agora o recetor regista um sinal por transferência,
-    // e accioná-lo fecha a ligação, o que faz o envio terminar.
+    // The hole found testing on the ARM board: cancelling on the receiver's side
+    // did not stop the sender. Now the receiver registers a signal per transfer,
+    // and firing it closes the connection, which makes the send end.
     let dir = Temp::new("recetor");
     let receiver = Identity::generate("recetor");
     let reg_e = Arc::new(Log::default());
 
-    // Registo de canceláveis partilhado com o servidor, como faz a app.
+    // Registry of cancellables shared with the server, as the app does.
     let cancellables: pombo_correio_net::Cancellables = Default::default();
 
     let tcp_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
@@ -179,8 +180,8 @@ async fn cancel_on_the_receiver_stops_the_sender() {
     drop(tcp_listener);
 
     let dd = dir.0.join("recebidos");
-    // Assim que a transferência aparece, aciona o cancelamento — é o que o
-    // botão da app faz, pelo identificador.
+    // As soon as the transfer appears, it fires the cancellation: that is what
+    // the app's button does, by identifier.
     let button = cancellables.clone();
     let listener: pombo_correio_net::Listener = Arc::new(move |e: Event| {
         if let Event::Offer { id, .. } = &e {
@@ -202,43 +203,43 @@ async fn cancel_on_the_receiver_stops_the_sender() {
     });
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    // Grande o suficiente para a transferência durar bem mais do que a latência
-    // do cancelamento — senão, em loopback, acabava antes de o vigia disparar.
+    // Large enough for the transfer to last well beyond the cancellation's
+    // latency; otherwise, on loopback, it would finish before the watcher fired.
     let source_path = dir.0.join("grande.bin");
     std::fs::write(&source_path, vec![3u8; 200_000_000]).unwrap();
 
 
     let addr = format!("127.0.0.1:{port}").parse().unwrap();
-    // O envio tem de TERMINAR — é o que falhava, ficava preso a comunicar.
+    // The send must END: that is what failed, it stayed stuck communicating.
     let r = tokio::time::timeout(
         Duration::from_secs(10),
         send::send(&Identity::generate("e"), &source_path, addr, reg_e.listener(), Default::default(), &Metrics::off(), 0, &|_| Ok(())),
     )
     .await;
-    assert!(r.is_ok(), "o envio não terminou — ficou preso apesar do cancelamento no recetor");
+    assert!(r.is_ok(), "the send did not end: it got stuck despite the receiver's cancellation");
 
-    // O importante: não ficou preso (já provado pelo timeout) e não reportou
-    // sucesso. Quem envia chega a um estado terminal — cancelado, se o 409 do
-    // recetor lhe chegou, ou falhou, se a ligação caiu antes (o comum a meio de
-    // um upload grande). Ambos são aceitáveis; ficar pendurado ou dar por
-    // enviado não são.
-    assert!(!reg_e.saw("enviado"), "reportou envio completo apesar de cancelado no recetor");
+    // What matters: it did not get stuck (already proven by the timeout) and
+    // did not report success. The sender reaches a terminal state: cancelled, if
+    // the receiver's 409 reached it, or failed, if the connection dropped first
+    // (the usual case midway through a large upload). Both are acceptable;
+    // hanging or reporting it as sent are not.
+    assert!(!reg_e.saw("enviado"), "reported the send complete despite the receiver's cancellation");
     assert!(
         reg_e.saw("cancelado") || reg_e.saw("falhou"),
-        "quem envia não chegou a nenhum estado terminal"
+        "the sender never reached a terminal state"
     );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancel_reaches_both_sides_through_the_channel() {
-    // O cenário que o utilizador descreveu: cancelar num lado não aparecia no
-    // outro, porque o aviso ia pela ligação da transferência, que estava a ser
-    // cortada. Agora quem cancela abre uma ligação NOVA ao servidor do outro
-    // (/cancelar). Aqui os dois lados correm servidor, como a app: A envia para
-    // B, B cancela, e A tem de dar por isso.
+    // The scenario the user described: cancelling on one side did not show on
+    // the other, because the notice went over the transfer's connection, which
+    // was being cut. Now whoever cancels opens a NEW connection to the other's
+    // server (/cancelar). Here both sides run a server, like the app: A sends to
+    // B, B cancels, and A must notice.
     let dir = Temp::new("canal");
 
-    // Servidor de B (quem recebe).
+    // B's server (the receiver).
     let b = Identity::generate("B");
     let canc_b: pombo_correio_net::Cancellables = Default::default();
     let tcp_listener_b = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
@@ -246,7 +247,7 @@ async fn cancel_reaches_both_sides_through_the_channel() {
     drop(tcp_listener_b);
     let dd_b = dir.0.join("b/recebidos");
     let canc_b_srv = canc_b.clone();
-    // B cancela assim que vê a transferência.
+    // B cancels as soon as it sees the transfer.
     let button_b = canc_b.clone();
     let listener_b: pombo_correio_net::Listener = Arc::new(move |e: Event| {
         if let Event::Offer { id, .. } = &e {
@@ -257,9 +258,9 @@ async fn cancel_reaches_both_sides_through_the_channel() {
         let _ = receive::serve(b, dd_b, accept_all(), port_b, listener_b, canc_b_srv, Metrics::off()).await;
     });
 
-    // Servidor de A (quem envia — mas também corre servidor, para poder ser
-    // avisado). O registo partilhado liga o /cancelar recebido ao token do
-    // envio, tal como na app.
+    // A's server (the sender, which also runs a server, so it can be notified).
+    // The shared registry links the received /cancelar to the send's token, as
+    // in the app.
     let a = Identity::generate("A");
     let canc_a: pombo_correio_net::Cancellables = Default::default();
     let tcp_listener_a = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
@@ -275,30 +276,30 @@ async fn cancel_reaches_both_sides_through_the_channel() {
     let source_path = dir.0.join("grande.bin");
     std::fs::write(&source_path, vec![9u8; 200_000_000]).unwrap();
 
-    // Ouvinte de A que, como a app, inscreve o envio no registo de A.
+    // A's listener which, like the app, registers the send in A's registry.
     let reg_a = Arc::new(Log::default());
     let token_a = Arc::new(AtomicBool::new(false));
     let listener_a = canc_a.follow_send(token_a.clone(), reg_a.listener());
 
     let addr_b = format!("127.0.0.1:{port_b}").parse().unwrap();
     let a_id = Identity::generate("A-envio");
-    // A envia para B, anunciando a SUA porta de servidor para B a poder avisar.
+    // A sends to B, announcing ITS server port so B can notify it.
     let r = tokio::time::timeout(
         Duration::from_secs(15),
         send::send(&a_id, &source_path, addr_b, listener_a, token_a, &Metrics::off(), port_a, &|_| Ok(())),
     )
     .await;
-    assert!(r.is_ok(), "o envio ficou preso");
+    assert!(r.is_ok(), "the send got stuck");
 
-    // O essencial: A soube que foi cancelado — pelo canal à parte, não pela
-    // ligação cortada. É exatamente o que faltava.
-    assert!(reg_a.saw("cancelado"), "quem envia não deu por o cancelamento do outro lado: {:?}", reg_a.kinds.lock().unwrap());
-    assert!(!reg_a.saw("enviado"), "quem envia deu por concluído apesar de cancelado");
+    // The essential part: A learned it was cancelled, through the separate
+    // channel, not through the cut connection. Exactly what was missing.
+    assert!(reg_a.saw("cancelado"), "the sender did not notice the other side's cancellation: {:?}", reg_a.kinds.lock().unwrap());
+    assert!(!reg_a.saw("enviado"), "the sender reported done despite being cancelled");
 }
 
 #[tokio::test]
 async fn cancel_before_start_does_not_crash() {
-    // Cancelar com o sinal já ligado não deve estoirar nem enviar nada.
+    // Cancelling with the signal already set must not blow up or send anything.
     let dir = Temp::new("cedo");
     let receiver = Identity::generate("r");
     let reg = Arc::new(Log::default());
@@ -332,6 +333,6 @@ async fn cancel_before_start_does_not_crash() {
 
     assert!(reg.saw("cancelado"));
     assert!(!reg.saw("enviado"));
-    // Parou no resumo do ficheiro: a oferta nem saiu.
-    assert!(!reg.saw("oferta"), "a oferta saiu depois de cancelar");
+    // It stopped at hashing the file: the offer never went out.
+    assert!(!reg.saw("oferta"), "the offer went out after cancelling");
 }

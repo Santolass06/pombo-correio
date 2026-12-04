@@ -205,8 +205,8 @@ mod tests {
     #[test]
     fn sealed_chunk_reopens_identical() {
         let k = TransferKey::generate();
-        let data_dir = b"some photo";
-        assert_eq!(open_chunk(&k, 7, &seal_chunk(&k, 7, data_dir)).unwrap(), data_dir);
+        let data = b"some photo";
+        assert_eq!(open_chunk(&k, 7, &seal_chunk(&k, 7, data)).unwrap(), data);
     }
 
     #[test]
@@ -335,7 +335,7 @@ mod tests {
     #[test]
     fn announced_overhead_matches_the_real_one() {
         let k = TransferKey::generate();
-        let data_dir = vec![0u8; 1000];
-        assert_eq!(seal_chunk(&k, 0, &data_dir).len(), data_dir.len() + SEAL_OVERHEAD);
+        let data = vec![0u8; 1000];
+        assert_eq!(seal_chunk(&k, 0, &data).len(), data.len() + SEAL_OVERHEAD);
     }
 }

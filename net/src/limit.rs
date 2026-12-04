@@ -1,18 +1,19 @@
-//! Limite por endereço para pedidos que não chegam a trabalho aceite (ver
-//! «Arrumações» e «Revisão de `arrumacoes`» no PLANO): um balde por endereço.
-//! Cada pedido **reserva** uma ficha à entrada, antes de ler o corpo; devolve-a
-//! se acabar em trabalho aceite. Uma rajada concorrente não passa toda.
+//! Per-address limit for requests that do not end in accepted work (see
+//! «Arrumações» and «Revisão de `arrumacoes`» in PLANO): one bucket per
+//! address. Each request **reserves** a token on entry, before reading the
+//! body; it refunds it if it ends in accepted work. A concurrent burst does
+//! not all get through.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// Quantos pedidos recusados seguidos um endereço tem.
+/// How many rejected requests in a row an address has.
 const CAPACITY: f64 = 10.0;
-/// De quanto em quanto tempo volta um.
+/// How often one comes back.
 const REFILL: Duration = Duration::from_secs(6);
-/// Quantos endereços se lembram.
+/// How many addresses are remembered.
 const MAX: usize = 1024;
 
 #[derive(Clone, Copy)]
@@ -31,8 +32,8 @@ impl Bucket {
 #[derive(Default)]
 pub struct Limit(Mutex<HashMap<IpAddr, Bucket>>);
 
-/// O endereço que conta: no IPv6, a rede /64 (mudar de endereço dentro dela é
-/// de graça para quem ataca).
+/// The address that counts: on IPv6, the /64 network (changing address
+/// inside it is free for an attacker).
 fn key(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
@@ -47,12 +48,13 @@ fn key(ip: IpAddr) -> IpAddr {
 }
 
 impl Limit {
-    /// Tira uma ficha a este endereço, se houver: `false` recusa-se já.
+    /// Takes a token from this address, if there is one: `false` is rejected at
+    /// once.
     pub fn reserve(&self, ip: IpAddr) -> bool {
         self.reserve_at(ip, Instant::now())
     }
 
-    /// O pedido acabou em trabalho aceite: a ficha volta.
+    /// The request ended in accepted work: the token comes back.
     pub fn refund(&self, ip: IpAddr) {
         let now = Instant::now();
         if let Some(b) = self.0.lock().unwrap().get_mut(&key(ip)) {
@@ -60,8 +62,8 @@ impl Limit {
         }
     }
 
-    /// Ver e gastar sob o mesmo trinco: dois pedidos ao mesmo tempo não veem
-    /// os dois a última ficha.
+    /// Check and spend under the same lock: two requests at once do not both see
+    /// the last token.
     fn reserve_at(&self, ip: IpAddr, now: Instant) -> bool {
         let mut buckets = self.0.lock().unwrap();
         if buckets.get(&key(ip)).is_some_and(|b| b.now(now) < 1.0) {
@@ -84,7 +86,7 @@ impl Limit {
     fn spend_with(buckets: &mut HashMap<IpAddr, Bucket>, ip: IpAddr, now: Instant) {
         let k = key(ip);
         if !buckets.contains_key(&k) && buckets.len() >= MAX {
-            // Primeiro os cheios, que não guardam nada; senão, o mais antigo.
+            // Full ones first, which hold nothing; otherwise, the oldest.
             buckets.retain(|_, b| b.now(now) < CAPACITY);
             if buckets.len() >= MAX
                 && let Some(old) = buckets.iter().min_by_key(|(_, b)| b.when).map(|(k, _)| *k)
@@ -117,12 +119,12 @@ mod tests {
             l.spend_at(ip, t0);
         }
         assert!(!l.may_at(ip, t0));
-        assert!(l.may_at(other, t0), "cada endereço tem o seu");
+        assert!(l.may_at(other, t0), "each address has its own");
         assert!(!l.may_at(ip, t0 + Duration::from_secs(5)));
         assert!(l.may_at(ip, t0 + REFILL));
     }
 
-    /// Uma rajada de 64 pedidos ao mesmo tempo: passam 10. Devolver repõe uma.
+    /// A burst of 64 requests at once: 10 get through. Refunding restores one.
     #[test]
     fn a_concurrent_burst_lets_only_ten_through() {
         let l = std::sync::Arc::new(Limit::default());
@@ -161,7 +163,7 @@ mod tests {
         let l = Limit::default();
         let t0 = Instant::now();
         let ip = |i: u32| IpAddr::V4(std::net::Ipv4Addr::from(0x0a00_0000 + i));
-        // O primeiro esgota-se; os outros gastam um, e voltam a cheios.
+        // The first runs out; the others spend one, and go back to full.
         for _ in 0..10 {
             l.spend_at(ip(0), t0);
         }
@@ -172,6 +174,6 @@ mod tests {
         let after = t0 + REFILL * 2;
         l.spend_at(ip(5000), after);
         assert!(l.remembered() <= MAX);
-        assert!(!l.may_at(ip(0), t0 + REFILL / 2), "o esgotado não se esqueceu");
+        assert!(!l.may_at(ip(0), t0 + REFILL / 2), "the exhausted one was not forgotten");
     }
 }

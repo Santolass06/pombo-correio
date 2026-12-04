@@ -1,13 +1,14 @@
-//! Registo de métricas para diagnóstico.
+//! Metrics log for diagnosis.
 //!
-//! Existe porque validar entre dispositivos é difícil: quem desenvolve não vê a
-//! placa ARM nem a rede de casa. Cada acontecimento relevante vai para um ficheiro
-//! JSONL — uma linha JSON por acontecimento — que se pode ler, filtrar com
-//! ferramentas de linha de comandos, ou colar para análise.
+//! It exists because validating across devices is hard: whoever develops does
+//! not see the ARM board or the home network. Each relevant event goes into a
+//! JSONL file (one JSON line per event) that can be read, filtered with
+//! command-line tools, or pasted for analysis.
 //!
-//! A peça mais útil é o **tempo por fase** de cada transferência: ler da rede,
-//! decifrar, verificar, escrever no disco. É isso que responde à pergunta "onde
-//! se perde a velocidade?", que de outra forma só se responde por adivinhação.
+//! The most useful piece is the **time per phase** of each transfer: reading
+//! from the network, decrypting, verifying, writing to disk. That answers the
+//! question "where is the speed lost?", which otherwise is only answered by
+//! guessing.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -16,17 +17,17 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-/// Escreve acontecimentos, ou não faz nada se estiver desligado.
+/// Writes events, or does nothing if switched off.
 ///
-/// Clonável de propósito: o servidor de receção e cada envio partilham o mesmo
-/// ficheiro, e o `Mutex` partilhado serializa as escritas para que as linhas não
-/// se entrelacem.
+/// Clonable on purpose: the reception server and each send share the same
+/// file, and the shared `Mutex` serializes the writes so lines do not
+/// interleave.
 #[derive(Clone)]
 pub struct Metrics(Option<Arc<Mutex<Log>>>);
 
-/// Acima disto, o registo passa a `eventos.1.jsonl` (que substitui o
-/// anterior) e recomeça: no máximo duas vezes isto em disco, também num
-/// recetor que corra meses num cartão SD.
+/// Above this, the log moves to `eventos.1.jsonl` (replacing the previous
+/// one) and starts again: at most twice this on disk, even on a receiver that
+/// runs for months on an SD card.
 const MAX_LOG: u64 = 5 << 20;
 
 pub struct Log {
@@ -36,14 +37,15 @@ pub struct Log {
 }
 
 impl Log {
-    /// Só o dono lê: leva nomes de ficheiros e endereços de outros aparelhos.
+    /// Only the owner reads it: it carries file names and other devices'
+    /// addresses.
     fn open(path: PathBuf) -> std::io::Result<Self> {
         let mut options = std::fs::OpenOptions::new();
         options.create(true).append(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let file = options.open(&path)?;
-        // Um registo de antes, criado com o umask.
+        // An older log, created with the umask.
         #[cfg(unix)]
         file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
         let size = file.metadata()?.len();
@@ -67,11 +69,11 @@ impl Log {
 }
 
 impl Metrics {
-    /// Abre `<dir>/metricas/eventos.jsonl` para acrescentar (pasta `0700`,
-    /// ficheiro `0600`).
+    /// Opens `<dir>/metricas/eventos.jsonl` for appending (folder `0700`, file
+    /// `0600`).
     ///
-    /// Não é fatal falhar: sem métricas ainda se transfere. Um erro aqui vira
-    /// registo desligado, não um erro que sobe.
+    /// Failing is not fatal: without metrics, transfers still work. An error here
+    /// becomes a switched-off log, not an error that propagates.
     pub fn in_dir(dir: &Path) -> Self {
         let dir = dir.join("metricas");
         let mut create = std::fs::DirBuilder::new();
@@ -89,14 +91,15 @@ impl Metrics {
         Self(log.map(|r| Arc::new(Mutex::new(r))))
     }
 
-    /// Um registo que deita tudo fora, para testes e para quem não quer medir.
+    /// A log that throws everything away, for tests and for those who do not
+    /// want to measure.
     pub fn off() -> Self {
         Self(None)
     }
 
-    /// Acrescenta um acontecimento. `dados` tem de ser um objeto JSON; as suas
-    /// chaves juntam-se às de sempre (`ts`, `tipo`).
-    pub fn register_it(&self, kind: &str, data_dir: Value) {
+    /// Appends an event. `data` must be a JSON object; its keys are added to the
+    /// usual ones (`ts`, `tipo`).
+    pub fn register_it(&self, kind: &str, data: Value) {
         let Some(blocking) = &self.0 else { return };
 
         let ms = SystemTime::now()
@@ -105,23 +108,23 @@ impl Metrics {
             .as_millis();
 
         let mut obj = json!({ "ts": ms, "tipo": kind });
-        if let (Some(base), Value::Object(extra)) = (obj.as_object_mut(), data_dir) {
+        if let (Some(base), Value::Object(extra)) = (obj.as_object_mut(), data) {
             base.extend(extra);
         }
 
-        // Um erro a escrever não pode derrubar uma transferência: o registo é
-        // observação, não parte do trabalho.
+        // A write error must not bring down a transfer: the log is observation, not
+        // part of the work.
         if let Ok(mut r) = blocking.lock() {
             r.write(&obj.to_string());
         }
     }
 }
 
-/// Acumula o tempo gasto em cada fase de uma transferência.
+/// Accumulates the time spent in each phase of a transfer.
 ///
-/// Os quatro campos somam (aproximadamente) o tempo total: se um domina, é o
-/// gargalo. `rede` a dominar aponta para a ligação ou para o outro lado; `disco`
-/// a dominar numa placa ARM aponta para o cartão SD.
+/// The four fields add up (roughly) to the total time: if one dominates, it is
+/// the bottleneck. `network` dominating points to the connection or the other
+/// side; `disk` dominating on an ARM board points to the SD card.
 #[derive(Default, Clone, Copy)]
 pub struct Phases {
     pub network: Duration,
@@ -131,7 +134,7 @@ pub struct Phases {
 }
 
 impl Phases {
-    /// As fases como objeto JSON, em milissegundos.
+    /// The phases as a JSON object, in milliseconds.
     pub fn json(&self) -> Value {
         json!({
             "rede_ms": self.network.as_millis(),
@@ -142,9 +145,9 @@ impl Phases {
     }
 }
 
-/// Mede quanto tempo um bloco demora e soma-o à fase indicada.
+/// Measures how long a chunk takes and adds it to the given phase.
 ///
-/// `let claro = cronometrar(&mut fases.decifra, || open_chunk(...))?;`
+/// `let plain = time_it(&mut phases.decrypts, || open_chunk(...))?;`
 pub fn time_it<T>(phase: &mut Duration, f: impl FnOnce() -> T) -> T {
     let start = std::time::Instant::now();
     let r = f();
@@ -162,7 +165,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         let path = d.join("metricas/eventos.jsonl");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        // Um registo de antes, legível por todos e já no limite.
+        // An older log, world-readable and already at the limit.
         std::fs::write(&path, vec![b'x'; MAX_LOG as usize]).unwrap();
         #[cfg(unix)]
         {
@@ -181,7 +184,7 @@ mod tests {
         m.register_it("teste", json!({}));
         assert_eq!(std::fs::metadata(path.with_extension("1.jsonl")).unwrap().len(), MAX_LOG);
         let new = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(new.lines().count(), 1, "recomeçou");
+        assert_eq!(new.lines().count(), 1, "started over");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

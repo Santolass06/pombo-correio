@@ -1,5 +1,5 @@
-//! Destino confirmado: quem envia só cifra para um destino cujo número de
-//! segurança foi comparado. Em loopback.
+//! Confirmed destination: the sender only encrypts for a destination whose
+//! safety number was compared. On loopback.
 
 use std::{
     path::{Path, PathBuf},
@@ -14,7 +14,7 @@ use pombo_correio_net::{
     send, receive, no_cancellation,
 };
 
-/// Os testes de transferência não são sobre aceitação: aceita-se toda a gente.
+/// Transfer tests are not about acceptance: everyone is accepted.
 fn accept_all() -> receive::Gatekeeper {
     Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::Acceptance { previous_name: None }))
 }
@@ -58,10 +58,10 @@ impl Receiver {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        panic!("o recetor não arrancou");
+        panic!("the receiver did not start");
     }
 
-    /// Não viu oferta nenhuma nem guardou nada.
+    /// It saw no offer and stored nothing.
     fn untouched(&self) -> bool {
         !self.events.lock().unwrap().iter().any(|e| matches!(e, Event::Offer { .. }))
             && std::fs::read_dir(self.root.join("recebidos")).unwrap().next().is_none()
@@ -83,7 +83,7 @@ async fn send_to(r: &Receiver, source_path: &Path, destinations: &Destinations, 
 }
 
 fn to_confirm(r: anyhow::Result<send::Outcome>) -> ToConfirm {
-    r.expect_err("devia parar antes de enviar").downcast::<ToConfirm>().expect("devia pedir confirmação")
+    r.expect_err("devia parar antes de enviar").downcast::<ToConfirm>().expect("should ask for confirmation")
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -96,14 +96,14 @@ async fn unknown_destination_receives_nothing_until_confirmed() {
     let p = to_confirm(send_to(&r, &source_path, &destinations, None).await);
     assert_eq!(p.who, r.public);
     assert!(!p.changed);
-    assert!(r.untouched(), "o destino por confirmar recebeu uma oferta");
+    assert!(r.untouched(), "the unconfirmed destination received an offer");
 
-    // Com o número de outro aparelho continua parado.
+    // With another device's number it stays stopped.
     let other = Identity::generate("Outro").public().safety_number();
     to_confirm(send_to(&r, &source_path, &destinations, Some(&other)).await);
     assert!(r.untouched());
 
-    // Com o número dele, envia; daí em diante já não o pede.
+    // With its number, it sends; from then on it no longer asks.
     let number = r.public.safety_number();
     assert_eq!(send_to(&r, &source_path, &destinations, Some(&number)).await.unwrap(), send::Outcome::Sent);
     assert_eq!(send_to(&r, &source_path, &destinations, None).await.unwrap(), send::Outcome::Sent);
@@ -118,17 +118,19 @@ async fn another_device_with_the_same_name_does_not_inherit_the_confirmation() {
     let number = genuine.public.safety_number();
     send_to(&genuine, &source_path, &destinations, Some(&number)).await.unwrap();
 
-    // Um impostor com o mesmo nome, ou a app reinstalada: aviso, e nada sai.
+    // An impostor with the same name, or the app reinstalled: a warning, and
+    // nothing goes out.
     let impostor = Receiver::new("impostor", "PC").await;
     let p = to_confirm(send_to(&impostor, &source_path, &destinations, None).await);
     assert!(p.changed);
-    assert!(impostor.untouched(), "o impostor recebeu uma oferta");
-    // Nem com o número do verdadeiro, que é o que alguém distraído repetiria.
+    assert!(impostor.untouched(), "the impostor received an offer");
+    // Not even with the genuine one's number, which is what someone distracted
+    // would repeat.
     to_confirm(send_to(&impostor, &source_path, &destinations, Some(&number)).await);
     assert!(impostor.untouched());
 }
 
-/// Conta as vezes que o ficheiro foi aberto.
+/// Counts how many times the file was opened.
 struct Counted(PathBuf, Arc<std::sync::atomic::AtomicUsize>);
 
 impl pombo_correio_net::Source for Counted {
@@ -160,6 +162,6 @@ async fn the_file_is_only_read_after_the_destination_passes() {
     )
     .await;
     to_confirm(outgoing);
-    // Num ficheiro grande, lê-lo antes atrasava o cartão de confirmação.
+    // For a large file, reading it first delayed the confirmation card.
     assert_eq!(openings.load(std::sync::atomic::Ordering::Relaxed), 0);
 }

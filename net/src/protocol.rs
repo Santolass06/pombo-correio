@@ -1,29 +1,30 @@
-//! Tipos que atravessam a rede.
+//! Types that cross the network.
 //!
-//! O modelo é sempre o mesmo, seja o outro lado um dispositivo na LAN, pelo
-//! Tailscale, ou o relay de casa: quem recebe expõe um servidor, quem envia
-//! empurra. Manter uma só direção evita ter duas implementações de servidor.
+//! The model is always the same, whether the other side is a device on the
+//! LAN, over Tailscale, or the home relay: the receiver exposes a server, the
+//! sender pushes. Keeping a single direction avoids two server
+//! implementations.
 
 use pombo_correio_core::{crypto::Envelope, identity::PublicIdentity};
 use serde::{Deserialize, Serialize};
 
-/// Versão do formato de fio. Muda sempre que os dois lados deixem de se
-/// entender; versões diferentes recusam-se com uma mensagem, em vez de falharem
-/// a meio. Começa em 2: o 1 foi usado por trabalho que se descartou.
+/// Wire format version. Changes whenever the two sides stop understanding
+/// each other; different versions reject each other with a message instead
+/// of failing midway. Starts at 2: 1 was used by work that was discarded.
 pub const VERSION: u32 = 2;
 
-/// Maior pedido de oferta aceite. O manifesto leva um resumo por MiB e viaja
-/// como JSON (cerca de 400 bytes por MiB de ficheiro), por isso 64 MiB chegam
-/// para ficheiros de mais de 100 GiB.
+/// Largest offer request accepted. The manifest carries one hash per MiB and
+/// travels as JSON (about 400 bytes per MiB of file), so 64 MiB is enough for
+/// files over 100 GiB.
 pub const OFFER_LIMIT: usize = 64 << 20;
 
-/// Proposta de transferência: o envelope com a chave, e o manifesto selado.
+/// Transfer proposal: the envelope with the key, and the sealed manifest.
 ///
-/// O manifesto vai selado porque traz o nome do ficheiro. O envelope vai em
-/// claro — é a chave embrulhada e só o destinatário a consegue abrir.
+/// The manifest is sealed because it carries the file name. The envelope goes
+/// in the clear: it is the wrapped key and only the recipient can open it.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Offer {
-    /// Ausente numa app antiga, e então vale zero.
+    /// Absent in an old app, and then it counts as zero.
     #[serde(default)]
     #[serde(rename = "versao")]
     pub version: u32,
@@ -32,114 +33,114 @@ pub struct Offer {
     pub envelope: Envelope,
     #[serde(rename = "manifesto_selado")]
     pub sealed_manifest: Vec<u8>,
-    /// Assinatura de quem envia sobre o manifesto selado.
+    /// Sender's signature over the sealed manifest.
     #[serde(with = "sig")]
     #[serde(rename = "assinatura")]
     pub signature: [u8; 64],
-    /// Porta do servidor de quem envia, para quem recebe o poder avisar de um
-    /// cancelamento. Zero se não tiver servidor (o CLI a enviar), e então não se
-    /// avisa — nada mau, o CLI interrompe-se com Ctrl+C.
+    /// Port of the sender's server, so the receiver can notify it of a
+    /// cancellation. Zero if it has no server (the CLI sending), and then no
+    /// notice is sent; no harm, the CLI is interrupted with Ctrl+C.
     #[serde(default)]
     #[serde(rename = "porta_resposta")]
     pub reply_port: u16,
 }
 
-/// Resposta a uma oferta.
+/// Reply to an offer.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Acceptance {
     #[serde(default)]
     #[serde(rename = "versao")]
     pub version: u32,
-    /// Identifica a transferência. É a raiz de Merkle em hexadecimal, por isso
-    /// duas tentativas do mesmo ficheiro reencontram o mesmo trabalho a meio.
+    /// Identifies the transfer. It is the Merkle root in hexadecimal, so two
+    /// attempts of the same file find the same half-done work.
     pub id: String,
-    /// Blocos que quem recebe já tem verificados. Zero numa transferência nova.
+    /// Chunks the receiver already has verified. Zero in a new transfer.
     #[serde(rename = "tenho")]
     pub have: u32,
-    /// Distingue esta oferta de outra do mesmo ficheiro; vai no envio dos
-    /// blocos. Vazio quando já não há blocos a enviar.
+    /// Tells this offer apart from another of the same file; it goes with the
+    /// chunk upload. Empty when there are no chunks left to send.
     #[serde(default)]
     #[serde(rename = "sessao")]
     pub session: String,
 }
 
-/// Porque é que quem recebe recusou. Viaja como código, e não como texto, para
-/// cada lado o mostrar na sua língua (ver [`crate::texts`]).
+/// Why the receiver rejected. Travels as a code, not as text, so each side
+/// shows it in its own language (see [`crate::texts`]).
 ///
-/// Os nomes no fio são para sempre: um código novo acrescenta-se; um antigo
-/// nunca muda de nome nem de sentido.
+/// Names on the wire are forever: a new code is added; an old one never
+/// changes name or meaning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Rejection {
-    /// Os dois lados falam versões diferentes do formato.
+    /// The two sides speak different versions of the format.
     #[serde(rename = "versao_diferente")]
     DifferentVersion,
     #[serde(rename = "assinatura_invalida")]
     InvalidSignature,
-    /// O envelope não abre com a chave de quem recebe.
+    /// The envelope does not open with the receiver's key.
     #[serde(rename = "nao_e_para_mim")]
     NotForMe,
     #[serde(rename = "manifesto_invalido")]
     InvalidManifest,
-    /// Quem recebe ainda não aceitou quem envia.
+    /// The receiver has not accepted the sender yet.
     #[serde(rename = "por_aceitar")]
     NotYetAccepted,
-    /// O mesmo ficheiro já está a ser recebido noutra ligação.
+    /// The same file is already being received on another connection.
     #[serde(rename = "ocupado")]
     Busy,
-    /// Demasiadas transferências a decorrer.
+    /// Too many transfers running.
     #[serde(rename = "cheio")]
     Full,
-    /// Blocos para uma transferência que não está à espera deles.
+    /// Chunks for a transfer that is not waiting for them.
     #[serde(rename = "desconhecida")]
     Unknown,
-    /// Quem recebe cancelou.
+    /// The receiver cancelled.
     #[serde(rename = "cancelado")]
     Cancelled,
-    /// Quem recebe não conseguiu gravar.
+    /// The receiver could not save.
     #[serde(rename = "nao_gravou")]
     NotSaved,
-    /// O que já tinha chegado mudou entretanto em disco.
+    /// What had already arrived changed on disk in the meantime.
     #[serde(rename = "mudou")]
     Changed,
-    /// Chegou um bloco que não confere.
+    /// A chunk arrived that does not check out.
     #[serde(rename = "nao_confere")]
     Mismatch,
-    /// Os blocos não começaram onde quem recebe esperava.
+    /// The chunks did not start where the receiver expected.
     #[serde(rename = "fora_de_ordem")]
     OutOfOrder,
-    /// A ligação caiu a meio.
+    /// The connection dropped midway.
     #[serde(rename = "caiu")]
     Dropped,
-    /// Quem envia deixou de mandar.
+    /// The sender stopped sending.
     #[serde(rename = "calou")]
     WentSilent,
-    /// Outra falha de quem recebe.
+    /// Another failure on the receiver's side.
     #[serde(rename = "interno")]
     Internal,
-    /// Quem envia foi revogado pela família de quem recebe.
+    /// The sender was revoked by the receiver's family.
     #[serde(rename = "revogado")]
     Revoked,
-    /// Um convite para a família a um aparelho que já está numa.
+    /// A family invitation to a device that is already in one.
     #[serde(rename = "ja_em_familia")]
     AlreadyInFamily,
-    /// Um código que esta versão não conhece: veio de uma mais nova.
+    /// A code this version does not know: it came from a newer one.
     #[serde(other)]
     #[serde(rename = "desconhecido")]
     UnknownCode,
 }
 
-/// O corpo de uma resposta de recusa: só o código. O pormenor fica em quem
-/// recusa (pode ter caminhos e erros locais); um campo a mais, de uma versão
-/// antiga ou nova, ignora-se.
+/// The body of a rejection reply: just the code. The detail stays with the
+/// rejecting side (it may contain paths and local errors); an extra field,
+/// from an older or newer version, is ignored.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct RejectionBody {
     #[serde(rename = "codigo")]
     pub code: Rejection,
 }
 
-/// O `serde` não trata arrays grandes por omissão: em hexadecimal na
-/// fronteira (assinaturas de 64 bytes, chaves de 32).
+/// `serde` does not handle large arrays by default: hexadecimal at the
+/// boundary (64-byte signatures, 32-byte keys).
 mod sig {
     use serde::{Deserialize, Deserializer, Serializer};
 
@@ -157,8 +158,8 @@ mod sig {
     }
 }
 
-/// Bytes em hexadecimal: a lista selada pode ter 16 MiB, e em números JSON
-/// seria quatro vezes isso.
+/// Bytes in hexadecimal: the sealed list can be 16 MiB, and as JSON numbers
+/// it would be four times that.
 mod hexa {
     use serde::{Deserialize, Deserializer, Serializer};
 
@@ -171,23 +172,24 @@ mod hexa {
     }
 }
 
-/// Para que serve uma lista assinada: o domínio da assinatura, para uma não
-/// servir pela outra.
+/// What a signed list is for: the signature's domain, so one cannot serve
+/// for another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
-    /// Um administrador convida um aparelho para a família.
+    /// An admin invites a device to the family.
     Invitation,
-    /// Dois membros trocam listas depois de uma transferência.
+    /// Two members exchange lists after a transfer.
     Exchange,
 }
 
-/// Uma lista da família entregue por um aparelho, assinado pela identidade
-/// dele, já decifrada (no fio vai como [`EncryptedList`]): o corpo de
-/// `POST /familia/convite` e de `/familia/troca`, e a resposta da troca. A lista vale por si (cada ato é assinado); a assinatura
-/// diz **quem** a entrega, para quem recebe saber se é de um membro.
+/// A family list delivered by a device, signed by its identity, already
+/// decrypted (on the wire it goes as [`EncryptedList`]): the body of
+/// `POST /familia/convite` and of `/familia/troca`, and the exchange's reply.
+/// The list stands on its own (each entry is signed); the signature says
+/// **who** delivers it, so the receiver knows whether it comes from a member.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeliveredList {
-    /// A lista (`ListaTransporte` em JSON), tal como foi assinada.
+    /// The list (`Transport` as JSON), exactly as it was signed.
     #[serde(rename = "lista")]
     pub list: String,
     #[serde(rename = "de")]
@@ -195,17 +197,18 @@ pub struct DeliveredList {
     #[serde(with = "sig")]
     #[serde(rename = "assinatura")]
     pub signature: [u8; 64],
-    /// Num convite, a chave de administração de quem convida e a assinatura
-    /// dela: prova que quem entrega administra a família (ver
+    /// In an invitation, the inviter's admin key and its signature: proves that
+    /// whoever delivers it administers the family (see
     /// [`DeliveredList::inviter_key`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admin: Option<AdminSignature>,
 }
 
-/// O que viaja: a [`DeliveredList`] com a lista cifrada para quem a recebe
-/// (o envelope das transferências, domínio `pombo-lista-v1`). As assinaturas
-/// são sobre a lista em claro: quem recebe decifra e depois confere. Um
-/// impostor com a identidade pública de um membro recebe bytes que não abre.
+/// What travels: the [`DeliveredList`] with the list encrypted for its
+/// recipient (the transfer envelope, domain `pombo-lista-v1`). The
+/// signatures are over the plaintext list: the recipient decrypts and then
+/// verifies. An impostor with a member's public identity receives bytes it
+/// cannot open.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EncryptedList {
     #[serde(rename = "de")]
@@ -222,8 +225,8 @@ pub struct EncryptedList {
 }
 
 impl EncryptedList {
-    /// Decifra com a chave de `eu`. `None` se não for para `eu`, ou se não
-    /// abrir. Falta conferir as assinaturas (quem chama).
+    /// Decrypts with `me`'s key. `None` if it is not for `me`, or does not open.
+    /// The signatures still have to be verified (by the caller).
     pub fn open(self, me: &pombo_correio_core::identity::Identity) -> Option<DeliveredList> {
         let key = self.envelope.open(me).ok()?;
         let list = String::from_utf8(pombo_correio_core::crypto::open_list(&key, &self.sealed).ok()?).ok()?;
@@ -260,7 +263,7 @@ fn list_message(purpose: Purpose, list: &str, to: &PublicIdentity) -> Vec<u8> {
 }
 
 impl DeliveredList {
-    /// `eu` entrega `lista` a `para`.
+    /// `me` delivers `list` to `to`.
     pub fn sign(me: &pombo_correio_core::identity::Identity, purpose: Purpose, list: String, to: &PublicIdentity) -> Self {
         let signature = me.sign(&list_message(purpose, &list, to));
         Self {
@@ -271,8 +274,7 @@ impl DeliveredList {
         }
     }
 
-    /// Um convite de `eu` para `para`, assinado também pela chave de
-    /// administração de `eu`.
+    /// An invitation from `me` to `to`, also signed by `me`'s admin key.
     pub fn invitation(
         me: &pombo_correio_core::identity::Identity,
         key: &pombo_correio_core::family::FamilyKey,
@@ -288,8 +290,9 @@ impl DeliveredList {
         e
     }
 
-    /// Num convite para `eu` que confere, a chave de administração que o
-    /// assinou. Falta ver se está em funções na lista (quem chama).
+    /// In an invitation for `me` that checks out, the admin key that signed it.
+    /// Whether it is in office in the list is still to be checked (by the
+    /// caller).
     pub fn inviter_key(&self, me: &PublicIdentity) -> Option<[u8; 32]> {
         let a = self.admin.as_ref()?;
         (self.verify(Purpose::Invitation, me)
@@ -301,7 +304,8 @@ impl DeliveredList {
         .then_some(a.key)
     }
 
-    /// Cifra a lista para `para` (a quem já foi assinada), para ir no fio.
+    /// Encrypts the list for `to` (whom it was already signed for), to go on the
+    /// wire.
     pub fn encrypt(&self, to: &PublicIdentity) -> pombo_correio_core::Result<EncryptedList> {
         let key = pombo_correio_core::crypto::TransferKey::generate();
         Ok(EncryptedList {
@@ -313,7 +317,7 @@ impl DeliveredList {
         })
     }
 
-    /// Se `de` assinou esta lista para `eu`, com este propósito.
+    /// Whether `from` signed this list for `me`, with this purpose.
     pub fn verify(&self, purpose: Purpose, me: &PublicIdentity) -> bool {
         self.from.verify(&list_message(purpose, &self.list, me), &self.signature).is_ok()
     }
@@ -329,8 +333,8 @@ mod delivered_list_tests {
         let (a, n, other) = (Identity::generate("A"), Identity::generate("N"), Identity::generate("O"));
         let e = DeliveredList::sign(&a, Purpose::Invitation, "{}".into(), &n.public());
         assert!(e.verify(Purpose::Invitation, &n.public()));
-        assert!(!e.verify(Purpose::Exchange, &n.public()), "um convite não serve de troca");
-        assert!(!e.verify(Purpose::Invitation, &other.public()), "nem para outro aparelho");
+        assert!(!e.verify(Purpose::Exchange, &n.public()), "an invitation does not serve as an exchange");
+        assert!(!e.verify(Purpose::Invitation, &other.public()), "nor for another device");
         let mut touched = e.clone();
         touched.list = "{ }".into();
         assert!(!touched.verify(Purpose::Invitation, &n.public()));
@@ -353,9 +357,10 @@ mod delivered_list_tests {
         assert_eq!(
             c.inviter_key(&other.public()),
             None,
-            "para outro aparelho"
+            "for another device"
         );
-        // Sem a assinatura da chave, ou com outra lista, não há convite.
+        // Without the key's signature, or with another list, there is no
+        // invitation.
         assert_eq!(
             DeliveredList::sign(&a, Purpose::Invitation, "{}".into(), &n.public())
                 .inviter_key(&n.public()),
@@ -371,9 +376,9 @@ mod delivered_list_tests {
         assert_eq!(
             touched.inviter_key(&n.public()),
             None,
-            "a chave assinou outra lista"
+            "the key signed another list"
         );
-        // A chave de um não serve para a entrega de outro.
+        // One device's key does not work for another's delivery.
         let mut swapped = c;
         swapped.from = other.public();
         swapped.signature = other.sign(&list_message(
@@ -385,7 +390,7 @@ mod delivered_list_tests {
     }
 }
 
-/// Os dois lados de uma transferência.
+/// The two sides of a transfer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     Sending,
@@ -401,8 +406,9 @@ impl Side {
     }
 }
 
-/// O que quem cancela assina: o lado de onde vem o aviso, a transferência e a
-/// sessão. Com o lado, um aviso de um sentido não serve no outro.
+/// What the canceller signs: the side the notice comes from, the transfer and
+/// the session. With the side, a notice from one direction does not work in
+/// the other.
 fn cancellation_notice(from: Side, id: &str, session: &str) -> Vec<u8> {
     let mut m = b"pombo-cancelar-v1\0".to_vec();
     m.push(match from {
@@ -415,27 +421,26 @@ fn cancellation_notice(from: Side, id: &str, session: &str) -> Vec<u8> {
     m
 }
 
-/// Assina o aviso de que `eu`, deste `lado`, cancela esta transferência.
+/// Signs the notice that `me`, from this `side`, cancels this transfer.
 pub fn sign_cancellation(me: &pombo_correio_core::identity::Identity, from: Side, id: &str, session: &str) -> Cancellation {
     Cancellation { signature: hex::encode(me.sign(&cancellation_notice(from, id, session))) }
 }
 
-/// O corpo de `POST /cancelar/{id}?sessao=…`.
+/// The body of `POST /cancelar/{id}?sessao=…`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Cancellation {
-    /// Ed25519, em hexadecimal.
+    /// Ed25519, in hexadecimal.
     #[serde(rename = "assinatura")]
     pub signature: String,
 }
 
 impl Cancellation {
-    /// Se foi `par`, do lado `de`, quem assinou o cancelamento desta
-    /// transferência.
-    pub fn verify(&self, par: &PublicIdentity, from: Side, id: &str, session: &str) -> bool {
+    /// Whether `peer`, on side `from`, signed the cancellation of this transfer.
+    pub fn verify(&self, peer: &PublicIdentity, from: Side, id: &str, session: &str) -> bool {
         let Ok(Ok(signature)) = hex::decode(&self.signature).map(<[u8; 64]>::try_from) else {
             return false;
         };
-        par.verify(&cancellation_notice(from, id, session), &signature).is_ok()
+        peer.verify(&cancellation_notice(from, id, session), &signature).is_ok()
     }
 }
 
@@ -444,7 +449,8 @@ mod encrypted_list_tests {
     use super::*;
     use pombo_correio_core::identity::Identity;
 
-    /// Só o destinatário abre; no fio não vai nada da lista em claro (P3).
+    /// Only the recipient opens it; nothing of the list goes on the wire in the
+    /// clear (P3).
     #[test]
     fn only_the_recipient_opens_the_list() {
         let (a, n, impostor) = (Identity::generate("a"), Identity::generate("n"), Identity::generate("i"));
@@ -470,15 +476,15 @@ mod cancellation_tests {
         let (me, other) = (Identity::generate("emissor"), Identity::generate("outro"));
         let notice = sign_cancellation(&me, Side::Sending, "raiz", "5e55");
         assert!(notice.verify(&me.public(), Side::Sending, "raiz", "5e55"));
-        // Outro aparelho, outra transferência, outra sessão, o outro sentido.
+        // Another device, another transfer, another session, the other direction.
         assert!(!notice.verify(&other.public(), Side::Sending, "raiz", "5e55"));
         assert!(!notice.verify(&me.public(), Side::Sending, "outra", "5e55"));
         assert!(!notice.verify(&me.public(), Side::Sending, "raiz", "5e56"));
         assert!(!notice.verify(&me.public(), Side::Reception, "raiz", "5e55"));
-        // As fronteiras entre campos contam: «ab»+«c» não é «a»+«bc».
+        // Field boundaries count: "ab"+"c" is not "a"+"bc".
         let together = sign_cancellation(&me, Side::Sending, "ab", "c");
         assert!(!together.verify(&me.public(), Side::Sending, "a", "bc"));
-        // Lixo não rebenta.
+        // Garbage does not crash.
         assert!(!Cancellation { signature: "zz".into() }.verify(&me.public(), Side::Sending, "raiz", "5e55"));
     }
 }
@@ -492,11 +498,11 @@ mod limit_tests {
         identity::Identity,
     };
 
-    /// O maior manifesto que o core aceita cabe na oferta, com folga para um
-    /// nome de 255 bytes: os dois limites não se desalinham (CORE-9).
+    /// The largest manifest the core accepts fits in the offer, with room for a
+    /// 255-byte name: the two limits do not drift apart (CORE-9).
     #[test]
     fn an_offer_with_the_most_chunks_fits_the_limit() {
-        // Bytes de três algarismos: o pior caso, se a forma for de números.
+        // Three-digit bytes: the worst case, if the form is numbers.
         let chunks: Vec<ChunkHash> = (0..MAX_CHUNKS)
             .map(|i| {
                 let mut h = [200u8; 32];
@@ -522,6 +528,6 @@ mod limit_tests {
             reply_port: 53318,
         };
         let size = serde_json::to_vec(&offer).unwrap().len();
-        assert!(size < OFFER_LIMIT, "a oferta tem {size} bytes; o limite é {OFFER_LIMIT}");
+        assert!(size < OFFER_LIMIT, "the offer has {size} bytes; the limit is {OFFER_LIMIT}");
     }
 }

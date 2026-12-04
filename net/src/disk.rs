@@ -1,15 +1,15 @@
-//! Os registos de confiança em disco (`destinos.json`, `aceites.json`): gravados
-//! como a identidade — de uma só vez, só para o dono, sem seguir ligações
-//! simbólicas — e lidos com limite.
+//! The trust records on disk (`destinos.json`, `aceites.json`): saved like the
+//! identity (all at once, owner-only, without following symbolic links) and
+//! read with a limit.
 
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
 };
 
-/// Maior registo que se lê. Um aparelho por linha de umas cem letras dá para
-/// milhares de aparelhos; um ficheiro maior é lixo ou um ataque, e lê-se como
-/// vazio (volta a perguntar, nunca deixa passar).
+/// Largest record that is read. One device per line of about a hundred
+/// letters allows thousands of devices; a larger file is garbage or an
+/// attack, and reads as empty (asks again, never lets anything through).
 pub(crate) const LIMIT: u64 = 1 << 20;
 
 fn beside(path: &Path) -> PathBuf {
@@ -22,11 +22,12 @@ fn link(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink())
 }
 
-/// Grava `bytes` em `caminho` de uma só vez: escreve ao lado, sincroniza e
-/// troca. Uma escrita interrompida deixa o ficheiro antigo intacto. Em Unix o
-/// ficheiro nasce `0600`. Recusa uma ligação simbólica no lugar do registo; a
-/// do lado, que alguém tenha posto, apaga-se (apagar uma ligação não toca no
-/// ficheiro para onde aponta) e o ficheiro novo só se cria se não existir.
+/// Saves `bytes` to `path` all at once: writes alongside, syncs and swaps. An
+/// interrupted write leaves the old file intact. On Unix the file is born
+/// `0600`. Rejects a symbolic link in place of the record; one alongside,
+/// which someone may have put there, is deleted (deleting a link does not
+/// touch the file it points to) and the new file is only created if it does
+/// not exist.
 pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if link(path) {
         return Err(std::io::Error::other("o registo é uma ligação simbólica"));
@@ -57,14 +58,14 @@ pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Grava `bytes` num ficheiro que **ainda não existe** (nunca por cima de
-/// outro, nem através de uma ligação simbólica), `0600` em Unix. Para o que se
-/// leva do aparelho, como o ficheiro da raiz: escrever por cima podia apagar a
-/// única cópia de uma chave.
+/// Saves `bytes` to a file that **does not exist yet** (never over another,
+/// nor through a symbolic link), `0600` on Unix. For what is taken off the
+/// device, like the root file: writing over could erase the only copy of a
+/// key.
 ///
-/// Escreve-se ao lado, sincroniza-se e só então se publica com o nome final:
-/// um processo morto a meio deixa, no máximo, o ficheiro do lado — nunca um
-/// ficheiro vazio ou a meio com o nome do backup.
+/// It is written alongside, synced, and only then published under the final
+/// name: a process killed midway leaves, at most, the file alongside, never
+/// an empty or half-written file under the backup's name.
 pub(crate) fn save_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let already_exists = || std::io::Error::from(std::io::ErrorKind::AlreadyExists);
     if std::fs::symlink_metadata(path).is_ok() {
@@ -86,9 +87,9 @@ pub(crate) fn save_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         f.write_all(bytes)?;
         f.sync_all()
     });
-    // Uma ligação física falha se o nome já existir: publica sem sobrepor.
-    // Onde o sistema de ficheiros não as tem (FAT, numa pen), muda-se o nome,
-    // depois de ver que está livre.
+    // A hard link fails if the name already exists: publishes without
+    // overwriting. Where the file system has none (FAT, on a USB stick), it is
+    // renamed, after checking the name is free.
     let published = written.and_then(|()| match std::fs::hard_link(&new, path) {
         Ok(()) => std::fs::remove_file(&new),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
@@ -103,8 +104,8 @@ pub(crate) fn save_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Sincroniza a pasta, para a entrada nova não se perder num corte de energia.
-/// Só em Unix; noutros sistemas a pasta não se abre assim.
+/// Syncs the folder, so the new entry is not lost in a power cut. Unix only;
+/// on other systems the folder cannot be opened like this.
 pub(crate) fn sync_dir(path: &Path) {
     #[cfg(unix)]
     if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -114,18 +115,18 @@ pub(crate) fn sync_dir(path: &Path) {
     let _ = path;
 }
 
-/// Lê um registo. Em falta, ilegível, ligação simbólica ou maior do que
-/// [`LIMIT`]: `None`, que quem chama trata como vazio. Em Unix, um registo de
-/// uma versão antiga, legível por todos, fica só para o dono (como a
-/// identidade ao carregar).
+/// Reads a record. Missing, unreadable, a symbolic link or larger than
+/// [`LIMIT`]: `None`, which the caller treats as empty. On Unix, a record
+/// from an old version, world-readable, becomes owner-only (like the identity
+/// when loading).
 pub(crate) fn read(path: &Path) -> Option<Vec<u8>> {
     read_with_limit(path, LIMIT)
 }
 
-/// Como [`read`], com outro limite.
+/// Like [`read`], with another limit.
 pub(crate) fn read_with_limit(path: &Path, limit: u64) -> Option<Vec<u8>> {
-    // Só um ficheiro normal: nem ligação simbólica, nem um FIFO, que prendia
-    // quem o abrisse à espera de alguém a escrever.
+    // Only a regular file: neither a symbolic link, nor a FIFO, which would hang
+    // whoever opened it waiting for a writer.
     if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
         return None;
     }
@@ -140,18 +141,18 @@ pub(crate) fn read_with_limit(path: &Path, limit: u64) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= limit).then_some(bytes)
 }
 
-/// Um registo de impressão digital → nome, como o guardam `destinos.json` e
-/// `aceites.json`.
+/// A fingerprint → name record, as `destinos.json` and `aceites.json` store
+/// it.
 pub(crate) type Log = std::collections::HashMap<String, String>;
 
-/// Lê um registo; qualquer problema dá um vazio.
+/// Reads a record; any problem gives an empty one.
 pub(crate) fn read_record_map(path: &Path) -> Log {
     read(path).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-/// Acrescenta `chave → nome` ao registo, gravando **primeiro** e só depois
-/// mudando a memória: se a gravação falhar, a memória fica como o disco, e o
-/// aparelho volta a ser perguntado em vez de passar só nesta sessão.
+/// Adds `key → name` to the record, saving **first** and only then changing
+/// memory: if saving fails, memory stays as the disk is, and the device is
+/// asked again instead of passing only for this session.
 pub(crate) fn append(
     path: Option<&Path>,
     log: &mut Log,
@@ -198,7 +199,7 @@ mod tests {
     #[test]
     fn if_saving_fails_memory_stays_as_it_was() {
         let d = dir("falha");
-        // Uma pasta no lugar do ficheiro: a troca final falha.
+        // A folder in place of the file: the final swap fails.
         let f = d.join("r.json");
         std::fs::create_dir_all(f.join("dentro")).unwrap();
         let mut log = Log::new();
@@ -224,10 +225,10 @@ mod tests {
     fn save_new_never_overwrites() {
         let d = dir("novo");
         let f = d.join("raiz.pombo");
-        // Um ficheiro do lado deixado por um processo morto não atrapalha.
+        // A file alongside left by a killed process does not get in the way.
         std::fs::write(beside(&f), b"meio").unwrap();
         save_new(&f, b"primeiro").unwrap();
-        assert!(!beside(&f).exists(), "ficou o ficheiro do lado");
+        assert!(!beside(&f).exists(), "the file alongside was left");
         assert_eq!(save_new(&f, b"segundo").unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(std::fs::read(&f).unwrap(), b"primeiro");
         #[cfg(unix)]
@@ -268,14 +269,14 @@ mod tests {
         let target = d.join("alvo");
         std::fs::write(&target, b"intacto").unwrap();
 
-        // Uma ligação posta no lugar do ficheiro do lado: apaga-se, e o alvo
-        // fica como estava.
+        // A link put in place of the file alongside: it is deleted, and the target
+        // stays as it was.
         let f = d.join("r.json");
         std::os::unix::fs::symlink(&target, beside(&f)).unwrap();
         write_whole(&f, b"{}").unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"intacto");
 
-        // No lugar do próprio registo: recusa gravar e lê-se como nada.
+        // In place of the record itself: refuses to save and reads as nothing.
         let g = d.join("g.json");
         std::os::unix::fs::symlink(&target, &g).unwrap();
         assert!(write_whole(&g, b"{}").is_err());

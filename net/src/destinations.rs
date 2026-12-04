@@ -1,16 +1,16 @@
-//! Destinos confirmados: para quem este aparelho aceita cifrar.
+//! Confirmed destinations: who this device agrees to encrypt for.
 //!
-//! Quem envia cifra para a identidade que o endereço devolver. Sem esta lista,
-//! quem respondesse nesse endereço ficava com o ficheiro. Com ela, um destino
-//! só recebe depois de alguém ter comparado o número de segurança dele com o
-//! que o outro aparelho mostra.
+//! The sender encrypts for the identity the address returns. Without this
+//! list, whoever answered at that address would get the file. With it, a
+//! destination only receives after someone compared its safety number with
+//! the one the other device shows.
 //!
-//! Guarda-se a impressão digital **completa**, nunca a curta do anúncio mDNS,
-//! que qualquer um pode copiar para o seu.
+//! The **full** fingerprint is stored, never the short one from the mDNS
+//! announcement, which anyone can copy into their own.
 //!
-//! A conferência faz-se dentro do envio, sobre a identidade para a qual se vai
-//! cifrar (ver [`crate::send`]). Pedi-la à parte e enviar depois deixaria
-//! trocar a identidade pelo meio.
+//! The check happens inside the send, on the identity about to be encrypted
+//! for (see [`crate::send`]). Asking for it separately and sending afterwards
+//! would let the identity be swapped in between.
 
 use std::{
     path::PathBuf,
@@ -22,14 +22,14 @@ use pombo_correio_core::{family::Membership, identity::PublicIdentity};
 
 use crate::family::Family;
 
-/// O envio parou antes de abrir transferência nenhuma: falta comparar o número
-/// de segurança do destino.
+/// The send stopped before opening any transfer: the destination's safety
+/// number still has to be compared.
 #[derive(Debug, Clone)]
 pub struct ToConfirm {
-    /// A identidade que o destino apresentou neste envio.
+    /// The identity the destination presented in this send.
     pub who: PublicIdentity,
-    /// Já se confirmou um aparelho com este nome, mas com outra chave: a app
-    /// foi reinstalada, ou alguém se faz passar por ele.
+    /// A device with this name was already confirmed, but with another key: the
+    /// app was reinstalled, or someone is impersonating it.
     pub changed: bool,
 }
 
@@ -46,8 +46,8 @@ impl std::fmt::Display for ToConfirm {
 
 impl std::error::Error for ToConfirm {}
 
-/// O envio parou antes de abrir transferência nenhuma: a família revogou o
-/// destino. Confirmado à mão ou não, não se cifra para ele.
+/// The send stopped before opening any transfer: the family revoked the
+/// destination. Confirmed by hand or not, nothing is encrypted for it.
 #[derive(Debug, Clone)]
 pub struct Revoked {
     pub who: PublicIdentity,
@@ -55,7 +55,8 @@ pub struct Revoked {
 
 impl std::fmt::Display for Revoked {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // O nome escolhe-o o revogado: limpo, para não se fazer passar por outra coisa.
+        // The revoked device picks the name: cleaned, so it cannot pass itself off
+        // as something else.
         write!(f, "«{}» foi revogado pela família; não se envia para ele", crate::displayable(&self.who.label))
     }
 }
@@ -65,42 +66,43 @@ impl std::error::Error for Revoked {}
 use crate::digits;
 
 pub struct Destinations {
-    /// `None`: só em memória, para testes.
+    /// `None`: in memory only, for tests.
     path: Option<PathBuf>,
-    /// Impressão digital em hexadecimal → nome com que foi confirmado.
+    /// Fingerprint in hexadecimal → name it was confirmed under.
     map: Mutex<crate::disk::Log>,
-    /// A lista da família: os membros passam sem comparação, os revogados nunca.
+    /// The family list: members pass without comparison, revoked devices never.
     family: Arc<Family>,
 }
 
 impl Destinations {
-    /// Lê a lista. Um ficheiro em falta ou ilegível é uma lista vazia: o pior
-    /// que acontece é voltar a pedir a confirmação, nunca enviar sem ela.
+    /// Reads the list. A missing or unreadable file is an empty list: the worst
+    /// that happens is asking for confirmation again, never sending without it.
     pub fn load(path: PathBuf) -> Self {
         let map = crate::disk::read_record_map(&path);
         Self { path: Some(path), map: Mutex::new(map), ..Self::in_memory() }
     }
 
-    /// Uma lista que não fica em disco.
+    /// A list that does not go to disk.
     pub fn in_memory() -> Self {
         Self { path: None, map: Default::default(), family: Arc::new(Family::none()) }
     }
 
-    /// Passa a ouvir a lista da família.
+    /// Starts listening to the family list.
     pub fn with_family(self, family: Arc<Family>) -> Self {
         Self { family, ..self }
     }
 
-    /// Deixa seguir o envio para `quem` se já foi confirmado, ou se `confirmar`
-    /// é o número de segurança **desta** identidade; nesse caso fica guardado.
+    /// Lets the send to `who` go ahead if it was already confirmed, or if
+    /// `confirm` is the safety number of **this** identity; in that case it is
+    /// saved.
     ///
-    /// Caso contrário devolve [`ToConfirm`] (embrulhado no `anyhow`, de onde
-    /// se tira com `downcast_ref`). Um aparelho conhecido com outra chave nunca
-    /// se substitui sozinho: só com o número novo confirmado.
+    /// Otherwise returns [`ToConfirm`] (wrapped in `anyhow`, from which it is
+    /// taken with `downcast_ref`). A known device with another key is never
+    /// replaced on its own: only with the new number confirmed.
     pub fn verify(&self, who: &PublicIdentity, confirm: Option<&str>) -> Result<()> {
         match self.family.membership(who) {
             Membership::Revoked => return Err(Revoked { who: who.clone() }.into()),
-            // O administrador comparou o número ao inscrevê-lo.
+            // The admin compared the number when enrolling it.
             Membership::Member { .. } => return Ok(()),
             Membership::Outsider => {}
         }
@@ -124,7 +126,7 @@ mod tests {
     use pombo_correio_core::identity::Identity;
 
     fn to_confirm(r: Result<()>) -> ToConfirm {
-        r.unwrap_err().downcast::<ToConfirm>().expect("devia pedir confirmação")
+        r.unwrap_err().downcast::<ToConfirm>().expect("should ask for confirmation")
     }
 
     #[test]
@@ -136,11 +138,11 @@ mod tests {
         assert!(!p.changed);
         assert_eq!(p.who, tablet);
 
-        // O número de outro aparelho não serve.
+        // Another device's number does not work.
         let other = Identity::generate("Outro").public();
         to_confirm(d.verify(&tablet, Some(&other.safety_number())));
 
-        // O certo, escrito de qualquer maneira, serve e fica.
+        // The right one, written any old way, works and stays.
         let written = tablet.safety_number().replace(' ', "-");
         d.verify(&tablet, Some(&written)).unwrap();
         d.verify(&tablet, None).unwrap();
@@ -154,7 +156,7 @@ mod tests {
 
         let impostor = Identity::generate("PC").public();
         assert!(to_confirm(d.verify(&impostor, None)).changed);
-        // O antigo continua confirmado: o aviso não apagou nada.
+        // The old one stays confirmed: the warning erased nothing.
         d.verify(&old, None).unwrap();
     }
 
@@ -168,7 +170,7 @@ mod tests {
         Destinations::load(path.clone()).verify(&pc, Some(&pc.safety_number())).unwrap();
         Destinations::load(path.clone()).verify(&pc, None).unwrap();
 
-        // Ilegível: volta a pedir, não deixa passar.
+        // Unreadable: asks again, does not let it through.
         std::fs::write(&path, b"lixo").unwrap();
         to_confirm(Destinations::load(path).verify(&pc, None));
         let _ = std::fs::remove_dir_all(&dir);

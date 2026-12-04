@@ -1,12 +1,12 @@
-//! Descoberta na rede local, por mDNS.
+//! Discovery on the local network, through mDNS.
 //!
-//! Acaba com os endereços escritos à mão. Cada dispositivo à espera anuncia-se,
-//! e quem envia procura pelo nome — `pombo enviar foto.jpg "Portátil"` em vez
-//! de decorar `192.168.1.50:53318`.
+//! Does away with hand-typed addresses. Each waiting device announces itself,
+//! and the sender looks it up by name (`pombo enviar foto.jpg "Portátil"`
+//! instead of memorizing `192.168.1.50:53318`).
 //!
-//! Só cobre a rede local, por desenho: o mDNS é multicast e não atravessa
-//! routers. Pelo Tailscale ou pela internet o endereço continua a escrever-se,
-//! até o relay de S7 trazer um registo próprio.
+//! It only covers the local network, by design: mDNS is multicast and does
+//! not cross routers. Over Tailscale or the internet the address is still
+//! typed, until the S7 relay brings its own registry.
 
 use std::{collections::HashMap, net::SocketAddr, time::Duration};
 
@@ -14,24 +14,25 @@ use anyhow::{Context, Result};
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use pombo_correio_core::identity::PublicIdentity;
 
-/// Tipo de serviço. O sufixo `._tcp.local.` é o que o mDNS exige.
+/// Service type. The `._tcp.local.` suffix is what mDNS requires.
 const SERVICE: &str = "_pombo._tcp.local.";
 
-/// Chave TXT com a impressão digital, para distinguir dois dispositivos com o
-/// mesmo nome — dois telemóveis "Android" na mesma casa não são improváveis.
+/// TXT key with the fingerprint, to tell apart two devices with the same name
+/// (two "Android" phones in the same home are not unlikely).
 const FP_KEY: &str = "fp";
 
-/// Um dispositivo encontrado na rede.
+/// A device found on the network.
 pub struct Discovered {
     pub name: String,
     pub address: SocketAddr,
-    /// Impressão digital anunciada. **Não é de confiar**: qualquer um pode
-    /// anunciar o que quiser. Serve para distinguir e para mostrar, nunca para
-    /// autenticar — quem autentica é o envelope, que só o dono da chave abre.
+    /// Announced fingerprint. **Not to be trusted**: anyone can announce whatever
+    /// they want. It is for telling apart and displaying, never for
+    /// authenticating; what authenticates is the envelope, which only the key's
+    /// owner can open.
     pub fingerprint: Option<String>,
 }
 
-/// Mantém o anúncio vivo enquanto existir.
+/// Keeps the announcement alive while it exists.
 pub struct Announcement {
     daemon: ServiceDaemon,
     full_name: String,
@@ -39,39 +40,39 @@ pub struct Announcement {
 
 impl Drop for Announcement {
     fn drop(&mut self) {
-        // Sem isto o dispositivo continuaria a aparecer na lista dos outros
-        // durante minutos depois de desligado, e quem enviasse falhava sem
-        // perceber porquê.
+        // Without this the device would keep showing up in the others' lists for
+        // minutes after switching off, and senders would fail without understanding
+        // why.
         let _ = self.daemon.unregister(&self.full_name);
         let _ = self.daemon.shutdown();
     }
 }
 
-/// Impressão digital curta, tal como vai no anúncio.
+/// Short fingerprint, as it goes in the announcement.
 ///
-/// Um só sítio a decidir a forma, para que o anúncio e o filtro do próprio
-/// dispositivo comparem exatamente a mesma coisa.
+/// One place decides the format, so the announcement and the device's own
+/// filter compare exactly the same thing.
 pub fn short_fingerprint(me: &PublicIdentity) -> String {
     hex::encode(me.fingerprint())[..16].to_string()
 }
 
-/// Anuncia este dispositivo na rede local.
+/// Announces this device on the local network.
 pub fn announce(me: &PublicIdentity, port: u16) -> Result<Announcement> {
     let daemon = ServiceDaemon::new().context("não consegui arrancar o mDNS")?;
 
-    // O nome de anfitrião tem de ser único na rede; o nome legível não serve,
-    // porque pode repetir-se. A impressão digital resolve, e como só entram
-    // dígitos hexadecimais não há caracteres a escapar.
+    // The host name must be unique on the network; the readable name will not
+    // do, because it can repeat. The fingerprint solves it, and since it only
+    // holds hexadecimal digits there are no characters to escape.
     let fp = short_fingerprint(me);
     let host = format!("pombo-{fp}.local.");
 
     let properties: HashMap<String, String> =
         HashMap::from([(FP_KEY.to_string(), fp)]);
 
-    // Endereço vazio: a biblioteca deteta sozinha os das interfaces ativas.
-    // Fixar um IP aqui partiria em qualquer máquina com Wi-Fi e cabo, ou com o
-    // Tailscale a somar mais uma interface.
-    // Uma identidade de antes do limite pode ter um nome comprido.
+    // Empty address: the library detects those of the active interfaces on its
+    // own. Pinning an IP here would break on any machine with Wi-Fi and cable,
+    // or with Tailscale adding one more interface.
+    // An identity from before the limit may have a long name.
     let info = ServiceInfo::new(SERVICE, &crate::device_name::limit_to(&me.label), &host, "", port, properties)
         .context("dados de anúncio inválidos")?
         .enable_addr_auto();
@@ -82,20 +83,20 @@ pub fn announce(me: &PublicIdentity, port: u16) -> Result<Announcement> {
     Ok(Announcement { daemon, full_name })
 }
 
-/// Preferência de um endereço: menor é melhor.
+/// Preference of an address: lower is better.
 ///
-/// A ordem importa muito mais do que parece. Um dispositivo na mesma casa
-/// anuncia o IP da LAN (`192.168.x`, `10.x`) **e** o do Tailscale (`100.x`). Se
-/// se escolher o do Tailscale estando ambos na LAN, o tráfego sai de casa e
-/// volta pelo relay do Tailscale — uns míseros ~2 MB/s — em vez dos ~100 MB/s
-/// da rede local. Por isso a gama do Tailscale (CGNAT, 100.64.0.0/10) fica
-/// **abaixo** de qualquer outro IPv4. O IPv6 fica por último: numa rede
-/// doméstica depende do que o router e a firewall deixam passar.
+/// The order matters far more than it seems. A device in the same home
+/// announces its LAN IP (`192.168.x`, `10.x`) **and** its Tailscale one
+/// (`100.x`). If the Tailscale one is picked while both are on the LAN, the
+/// traffic leaves home and comes back through the Tailscale relay (a paltry
+/// ~2 MB/s) instead of the local network's ~100 MB/s. So the Tailscale range
+/// (CGNAT, 100.64.0.0/10) goes **below** any other IPv4. IPv6 goes last: on a
+/// home network it depends on what the router and the firewall let through.
 fn preference(ip: &std::net::IpAddr) -> u8 {
     match ip {
         std::net::IpAddr::V4(a) => {
             let o = a.octets();
-            // 100.64.0.0/10 — a gama que o Tailscale usa.
+            // 100.64.0.0/10: the range Tailscale uses.
             if o[0] == 100 && (64..=127).contains(&o[1]) {
                 1
             } else {
@@ -106,30 +107,32 @@ fn preference(ip: &std::net::IpAddr) -> u8 {
     }
 }
 
-/// Escolhe com que endereço falar, de entre os que um dispositivo anuncia.
+/// Picks which address to talk to, among those a device announces.
 ///
-/// A biblioteca entrega-os num conjunto sem ordem; sem uma ordenação estável,
-/// pegar no primeiro daria endereços diferentes a cada execução, sentido como
-/// falhas ao calhas. Ordena-se pela preferência acima e, dentro dela, pelo
-/// texto, só para o resultado ser reproduzível.
+/// The library hands them over in an unordered set; without a stable order,
+/// taking the first would give different addresses on each run, felt as
+/// random failures. Sorted by the preference above and, within it, by text,
+/// just so the result is reproducible.
 ///
-/// O `loopback` é descartado: um dispositivo que anuncie `127.0.0.1` está a
-/// falar de si próprio, e enviar para lá nunca sairia da máquina de origem.
+/// `loopback` is dropped: a device announcing `127.0.0.1` is talking about
+/// itself, and sending there would never leave the source machine.
 fn choose_ip(addresses: impl Iterator<Item = std::net::IpAddr>) -> Option<std::net::IpAddr> {
     let mut ips: Vec<_> = addresses.filter(|i| !i.is_loopback()).collect();
     ips.sort_by_key(|i| (preference(i), i.to_string()));
     ips.into_iter().next()
 }
 
-/// Procura dispositivos durante `prazo`, sem contar o próprio.
+/// Looks for devices during `deadline`, not counting itself.
 ///
-/// É preciso um prazo porque o mDNS não tem fim: as respostas vão chegando e
-/// nada indica que chegaram todas. Espera-se um bocado e mostra-se o que houver.
+/// A deadline is needed because mDNS has no end: answers keep arriving and
+/// nothing says they have all arrived. It waits a while and shows what there
+/// is.
 ///
-/// `ignorar` é a impressão digital deste dispositivo: como cada aparelho também
-/// se vê a si próprio na rede, filtra-se pela impressão — nunca pelo IP, que é
-/// múltiplo (Wi-Fi, cabo, Tailscale) e muda, nem pelo nome, que se pode repetir
-/// entre aparelhos distintos. A impressão deriva das chaves e é única.
+/// `ignore` is this device's fingerprint: since each device also sees itself
+/// on the network, it filters by fingerprint, never by IP, which is multiple
+/// (Wi-Fi, cable, Tailscale) and changes, nor by name, which can repeat
+/// across distinct devices. The fingerprint derives from the keys and is
+/// unique.
 pub fn search(deadline: Duration, ignore: Option<&str>) -> Result<Vec<Discovered>> {
     let daemon = ServiceDaemon::new().context("não consegui arrancar o mDNS")?;
     let receiver = daemon.browse(SERVICE).context("não consegui procurar")?;
@@ -148,9 +151,9 @@ pub fn search(deadline: Duration, ignore: Option<&str>) -> Result<Vec<Discovered
                 .get_property_val_str(FP_KEY)
                 .map(str::to_string);
 
-            // Sou eu próprio — não me mostro a mim mesmo. O `is_some` evita que
-            // um `ignorar` a `None` coincida com um anúncio sem impressão e o
-            // esconda por engano.
+            // That is me: I do not show myself. The `is_some` keeps an `ignore` set to
+            // `None` from matching an announcement without a fingerprint and hiding it
+            // by mistake.
             if ignore.is_some() && fingerprint.as_deref() == ignore {
                 continue;
             }
@@ -179,8 +182,8 @@ pub fn search(deadline: Duration, ignore: Option<&str>) -> Result<Vec<Discovered
     Ok(list)
 }
 
-/// O endereço, se o que se escreveu já o for (com ou sem porta): então não há
-/// busca na rede.
+/// The address, if what was typed already is one (with or without a port):
+/// then there is no network search.
 pub fn literal(destination: &str, default_port: u16) -> Option<SocketAddr> {
     destination
         .parse::<SocketAddr>()
@@ -188,20 +191,20 @@ pub fn literal(destination: &str, default_port: u16) -> Option<SocketAddr> {
         .or_else(|| destination.parse::<std::net::IpAddr>().ok().map(|ip| SocketAddr::new(ip, default_port)))
 }
 
-/// Traduz o que o utilizador escreveu num endereço.
+/// Turns what the user typed into an address.
 ///
-/// Um endereço literal usa-se tal e qual — é o que serve o Tailscale e tudo o
-/// que esteja fora da rede local. Só se recorre ao mDNS quando o que veio não
-/// se parece com um endereço, o que evita esperar pela rede à toa.
+/// A literal address is used as is: that is what serves Tailscale and
+/// anything outside the local network. mDNS is only used when the input does
+/// not look like an address, which avoids waiting on the network for nothing.
 ///
-/// Não escreve no terminal (esta camada nunca escreve): quem quiser dizer «à
-/// procura de…» pergunta antes a [`literal`].
+/// Does not write to the terminal (this layer never writes): whoever wants to
+/// say "searching…" asks [`literal`] first.
 pub fn resolver(destination: &str, default_port: u16, ignore: Option<&str>) -> Result<SocketAddr> {
     Ok(find(destination, default_port, ignore)?.0)
 }
 
-/// Como [`resolver`], e também a impressão curta anunciada (nenhuma para um
-/// endereço escrito à mão), para conferir com a identidade que lá responder.
+/// Like [`resolver`], plus the short fingerprint announced (none for a
+/// hand-typed address), to check against the identity that answers there.
 pub fn find(
     destination: &str,
     default_port: u16,
@@ -234,8 +237,8 @@ pub fn find(
             )
         }
         several => {
-            // Não se escolhe por adivinhação: enviar um ficheiro ao dispositivo
-            // errado é pior do que falhar com uma pergunta.
+            // No picking by guesswork: sending a file to the wrong device is worse than
+            // failing with a question.
             let detail: Vec<_> = several
                 .iter()
                 .map(|d| format!("{} ({})", d.address, crate::readable(d.fingerprint.as_deref().unwrap_or("?"))))
@@ -250,15 +253,16 @@ pub fn find(
     }
 }
 
-/// Diz se em `endereco` está mesmo o dispositivo esperado.
+/// Says whether the expected device really is at `address`.
 ///
-/// Devolve `false` a qualquer falha. Não vale a pena distinguir "não respondeu"
-/// de "respondeu outra coisa": em ambos os casos o caminho certo é o mesmo —
-/// deitar a dica fora e procurar.
+/// Returns `false` on any failure. There is no point telling "did not answer"
+/// from "answered something else": in both cases the right path is the same,
+/// drop the hint and search.
 ///
-/// O tempo de ligação é curto de propósito. Um IP que já não tem ninguém não
-/// recusa a ligação, fica calado, e o sistema só desiste ao fim de minutos —
-/// esperar isso seria muito pior do que a busca que se está a evitar.
+/// The connection timeout is short on purpose. An IP with nobody behind it no
+/// longer refuses the connection, it stays silent, and the system only gives
+/// up after minutes; waiting for that would be far worse than the search
+/// being avoided.
 async fn who_is_at(address: SocketAddr, fingerprint: Option<&str>) -> bool {
     let Ok(client) = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(1))
@@ -279,26 +283,26 @@ async fn who_is_at(address: SocketAddr, fingerprint: Option<&str>) -> bool {
     };
     match fingerprint {
         Some(expected) => short_fingerprint(&theirs) == expected,
-        // Sem impressão para comparar, ter respondido é quanto se pode exigir.
+        // With no fingerprint to compare, having answered is as much as can be asked.
         None => true,
     }
 }
 
-/// Resolve um destino aproveitando o endereço que a lista já conhece.
+/// Resolves a destination using the address the list already knows.
 ///
-/// A lista de dispositivos vem da descoberta e já traz o endereço de cada um;
-/// mandar o [`resolver`] procurá-lo outra vez custava os 3 segundos inteiros da
-/// janela de mDNS **antes** de o envio sequer começar — no Android, antes de o
-/// seletor de ficheiros abrir, que é onde mais se notava.
+/// The device list comes from discovery and already carries each one's
+/// address; having [`resolver`] look for it again cost the full 3 seconds of
+/// the mDNS window **before** the send even started (on Android, before the
+/// file picker opened, which is where it was most noticeable).
 ///
-/// Aqui esse endereço entra como dica e confirma-se com um pedido curto. Só se
-/// a dica não servir — a máquina mudou de IP, ou o IP passou entretanto para
-/// outro dispositivo — é que se paga a busca.
+/// Here that address goes in as a hint and is confirmed with a short request.
+/// Only if the hint does not work (the machine changed IP, or the IP moved to
+/// another device in the meantime) is the search paid for.
 ///
-/// A impressão comparada aqui **não autentica** ninguém (ver [`Discovered`]):
-/// serve para não entregar o ficheiro ao dispositivo errado por o endereço
-/// estar velho. Quem autentica continua a ser o envelope, que só o dono da
-/// chave abre.
+/// The fingerprint compared here **does not authenticate** anyone (see
+/// [`Discovered`]): it is there so the file is not handed to the wrong device
+/// because the address was stale. What authenticates is still the envelope,
+/// which only the key's owner can open.
 pub async fn resolve_with_hint(
     hint: Option<SocketAddr>,
     destination: &str,
@@ -312,8 +316,8 @@ pub async fn resolve_with_hint(
         return Ok(d);
     }
 
-    // A busca é bloqueante (espera a janela toda), por isso sai da thread do
-    // runtime.
+    // The search blocks (it waits the whole window), so it leaves the runtime
+    // thread.
     let destination = destination.to_string();
     let ignore = ignore.map(str::to_string);
     tokio::task::spawn_blocking(move || resolver(&destination, default_port, ignore.as_deref()))
@@ -344,8 +348,8 @@ mod tests {
 
     #[test]
     fn loopback_is_discarded() {
-        // Anunciar 127.0.0.1 é falar de si próprio; enviar para lá nunca sairia
-        // da máquina de origem.
+        // Announcing 127.0.0.1 is talking about itself; sending there would never
+        // leave the source machine.
         let chosen = choose_ip(ips(&["127.0.0.1", "192.168.1.50"]).into_iter());
         assert_eq!(chosen, Some("192.168.1.50".parse().unwrap()));
         assert_eq!(choose_ip(ips(&["127.0.0.1", "::1"]).into_iter()), None);
@@ -353,8 +357,8 @@ mod tests {
 
     #[test]
     fn the_choice_does_not_depend_on_input_order() {
-        // O conjunto que a biblioteca entrega não tem ordem definida; sem esta
-        // garantia o mesmo dispositivo dava endereços diferentes a cada corrida.
+        // The set the library hands over has no defined order; without this
+        // guarantee the same device would give different addresses on each run.
         let a = choose_ip(ips(&["192.168.1.50", "192.168.1.20", "10.0.0.5"]).into_iter());
         let b = choose_ip(ips(&["10.0.0.5", "192.168.1.50", "192.168.1.20"]).into_iter());
         assert_eq!(a, b);
@@ -362,18 +366,18 @@ mod tests {
 
     #[test]
     fn lan_beats_tailscale() {
-        // O bug do ~2 MB/s: com ambos na mesma casa, escolher o 100.x do
-        // Tailscale mandava o tráfego pelo relay em vez da rede local. O IP da
-        // LAN tem de ganhar, apesar de "100..." vir antes de "192..." no texto.
+        // The ~2 MB/s bug: with both in the same home, picking Tailscale's 100.x
+        // sent traffic through the relay instead of the local network. The LAN IP
+        // must win, even though "100..." comes before "192..." as text.
         for lan in ["192.168.1.50", "10.0.0.5", "172.16.3.4"] {
             let chosen = choose_ip(ips(&["100.100.20.30", lan]).into_iter());
-            assert_eq!(chosen, Some(lan.parse().unwrap()), "não escolheu a LAN sobre o Tailscale");
+            assert_eq!(chosen, Some(lan.parse().unwrap()), "did not pick the LAN over Tailscale");
         }
     }
 
     #[test]
     fn only_the_tailscale_range_is_deprioritized() {
-        // 100.64.0.0/10, e nada à volta dela.
+        // 100.64.0.0/10, and nothing around it.
         for (ip, penalized) in [
             ("100.63.255.255", false),
             ("100.64.0.0", true),
@@ -387,7 +391,7 @@ mod tests {
 
     #[test]
     fn tailscale_serves_when_it_is_the_only_one() {
-        // Fora de casa, o Tailscale é o único caminho — e aí tem de ser usado.
+        // Away from home, Tailscale is the only path, and then it must be used.
         let chosen = choose_ip(ips(&["100.100.20.30"]).into_iter());
         assert_eq!(chosen, Some("100.100.20.30".parse().unwrap()));
     }
@@ -402,18 +406,18 @@ mod tests {
         use pombo_correio_core::identity::Identity;
         let id = Identity::generate("x");
         let a = short_fingerprint(&id.public());
-        // Estável entre chamadas...
+        // Stable across calls...
         assert_eq!(a, short_fingerprint(&id.public()));
         assert_eq!(a.len(), 16);
-        // ...e diferente para outra identidade — é isto que garante que o filtro
-        // do próprio dispositivo nunca esconde um aparelho diferente.
+        // ...and different for another identity: this is what guarantees the
+        // device's own filter never hides a different device.
         assert_ne!(a, short_fingerprint(&Identity::generate("x").public()));
     }
 
     #[test]
     fn literal_address_skips_the_network() {
-        // Escrever o endereço tem de continuar a funcionar: é o caminho do
-        // Tailscale e de tudo o que esteja fora da rede local.
+        // Typing the address must keep working: it is the path for Tailscale and
+        // for anything outside the local network.
         assert_eq!(
             resolver("192.168.1.50:9999", 53318, None).unwrap(),
             "192.168.1.50:9999".parse().unwrap()

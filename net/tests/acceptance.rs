@@ -1,5 +1,5 @@
-//! Aceitação na receção: um aparelho só entrega ficheiros depois de quem recebe
-//! o aceitar. Em loopback.
+//! Acceptance on reception: a device only delivers files after the receiver
+//! accepts it. On loopback.
 
 use std::{
     path::{Path, PathBuf},
@@ -52,7 +52,7 @@ impl Receiver {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        panic!("o recetor não arrancou");
+        panic!("the receiver did not start");
     }
 
     fn requests(&self) -> Vec<(PublicIdentity, String, u64)> {
@@ -101,19 +101,20 @@ async fn unknown_is_rejected_until_accepted() {
     let phone = Identity::generate("Telemóvel");
 
     let error = send_from(&phone, &r, &source_path).await.expect_err("devia ser recusado");
-    assert!(error.downcast_ref::<NotYetAccepted>().is_some(), "não foi recusado por aceitar: {error:#}");
-    // Quem recebe vê o pedido, com o ficheiro, e nada ficou em disco.
+    assert!(error.downcast_ref::<NotYetAccepted>().is_some(), "was not rejected as awaiting acceptance: {error:#}");
+    // The receiver sees the request, with the file, and nothing was left on
+    // disk.
     assert_eq!(r.requests(), [(phone.public(), "foto.jpg".to_string(), 1234)]);
     assert!(r.offers().is_empty());
     assert!(!r.root.join("recebidos/foto.jpg").exists());
-    assert!(std::fs::read_dir(r.root.join("recebidos")).unwrap().next().is_none(), "ficou um parcial");
+    assert!(std::fs::read_dir(r.root.join("recebidos")).unwrap().next().is_none(), "a partial file was left");
 
-    // Aceite, a repetição passa.
+    // Accepted, the retry passes.
     r.trusted.accept(&phone.public()).unwrap();
     assert_eq!(send_from(&phone, &r, &source_path).await.unwrap(), send::Outcome::Sent);
     assert_eq!(std::fs::read(r.root.join("recebidos/foto.jpg")).unwrap(), [3u8; 1234]);
 
-    // Outro aparelho com o mesmo nome não herda a aceitação.
+    // Another device with the same name does not inherit the acceptance.
     let impostor = Identity::generate("Telemóvel");
     let error = send_from(&impostor, &r, &source_path).await.expect_err("o impostor passou");
     assert!(error.downcast_ref::<NotYetAccepted>().is_some());
@@ -137,8 +138,8 @@ async fn trusted_device_that_renames_passes_and_tells_its_old_name() {
     assert_eq!(r.offers(), [None, Some("Portátil".to_string())]);
 }
 
-/// Limite por endereço: dez recusas seguidas e o pedido seguinte leva «cheio»
-/// à entrada, sem cartão novo; uma oferta aceite não gasta.
+/// Per-address limit: ten rejections in a row and the next request gets
+/// "full" on entry, without a new card; an accepted offer spends nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn too_many_rejections_from_one_address_wait() {
     let r = Receiver::new("limite").await;
@@ -156,7 +157,7 @@ async fn too_many_rejections_from_one_address_wait() {
         assert!(error.downcast_ref::<NotYetAccepted>().is_some(), "{error:#}");
     }
     let error = send_from(&stranger, &r, &source_path).await.unwrap_err();
-    assert!(error.downcast_ref::<NotYetAccepted>().is_none(), "não esperou: {error:#}");
+    assert!(error.downcast_ref::<NotYetAccepted>().is_none(), "did not wait: {error:#}");
     assert!(format!("{error:#}").contains("ocupado"), "{error:#}");
-    assert_eq!(r.requests().len(), 10, "o 11.º não chegou à janela");
+    assert_eq!(r.requests().len(), 10, "the 11th did not reach the window");
 }

@@ -1,11 +1,11 @@
-//! Transferência pela rede: descoberta, envio, receção.
+//! Network transfer: discovery, sending, receiving.
 //!
-//! Separada do `cli` porque a interface gráfica precisa exatamente da mesma
-//! lógica. O que muda entre as duas é apenas o que se faz com os
-//! acontecimentos — o CLI imprime-os, a interface desenha-os.
+//! Kept apart from `cli` because the graphical interface needs exactly the
+//! same logic. The only difference between the two is what is done with the
+//! events: the CLI prints them, the interface draws them.
 //!
-//! Por isso esta camada **não escreve no terminal**. Comunica por [`Event`],
-//! entregue a um fecho que quem chama fornece.
+//! That is why this layer **does not write to the terminal**. It communicates
+//! through [`Event`], delivered to a closure the caller provides.
 
 pub mod trusted;
 pub mod discovery;
@@ -30,18 +30,18 @@ use std::{sync::Arc, time::Duration};
 
 use pombo_correio_core::identity::PublicIdentity;
 
-/// Quanto se espera antes de dar o outro lado por perdido. Os valores por
-/// omissão servem a rede de casa; os testes encurtam-nos.
+/// How long to wait before giving the other side up as lost. The defaults
+/// suit a home network; tests shorten them.
 #[derive(Debug, Clone, Copy)]
 pub struct Deadlines {
-    /// Quem envia: quanto espera por uma ligação ao destino.
+    /// Sender: how long it waits for a connection to the destination.
     pub link: Duration,
-    /// Quem envia: quanto espera por uma resposta curta do destino.
+    /// Sender: how long it waits for a short reply from the destination.
     pub reply: Duration,
-    /// Quanto tempo uma receção aguenta sem chegarem bytes. Quem envia aguenta o
-    /// dobro, para a explicação de quem recebe chegar primeiro.
+    /// How long a reception holds out without bytes arriving. The sender holds
+    /// out twice as long, so the receiver's explanation arrives first.
     pub inactivity: Duration,
-    /// Quanto tempo uma oferta aceite espera pelo envio dos blocos.
+    /// How long an accepted offer waits for the chunks to be sent.
     pub pending_offer: Duration,
 }
 
@@ -57,53 +57,53 @@ impl Default for Deadlines {
 }
 
 impl Deadlines {
-    /// Folga para o outro lado ler ou sincronizar `bytes` em disco, no pior caso
-    /// razoável (um cartão lento, a 20 MB/s).
+    /// Slack for the other side to read or sync `bytes` on disk, in the worst
+    /// reasonable case (a slow card, at 20 MB/s).
     fn disk_slack(&self, bytes: u64) -> Duration {
         Duration::from_secs(bytes / 20_000_000)
     }
 }
 
-/// Tudo o que acontece durante uma transferência.
+/// Everything that happens during a transfer.
 ///
-/// Um só tipo para os dois lados: a interface junta-os no mesmo painel, e
-/// separá-los obrigaria a duplicar o encaminhamento sem nada em troca.
+/// One type for both sides: the interface puts them in the same panel, and
+/// splitting them would mean duplicating the routing for nothing in return.
 #[derive(Debug, Clone)]
 pub enum Event {
-    /// O servidor está de pé. `anunciado` é falso se o mDNS falhou — não
-    /// impede receber, mas obriga a escrever o endereço à mão.
+    /// The server is up. `announced` is false if mDNS failed: that does not
+    /// stop receiving, but the address has to be typed by hand.
     Listening { port: u16, announced: bool },
 
-    /// Chegou uma proposta de transferência.
+    /// A transfer proposal arrived.
     Offer {
         id: String,
-        /// Distingue esta transferência de outra do mesmo conteúdo. Vazia quando
-        /// já não há blocos a mandar.
+        /// Tells this transfer apart from another of the same content. Empty when
+        /// there are no chunks left to send.
         session: String,
         from: PublicIdentity,
         file: String,
         size: u64,
-        /// Nome anterior, se o dispositivo foi aceite com outro nome.
+        /// Previous name, if the device was accepted under another name.
         previous_name: Option<String>,
-        /// Blocos já em disco de uma tentativa anterior.
+        /// Chunks already on disk from an earlier attempt.
         resume: u32,
         total: u32,
     },
 
-    /// Para quem recebe: um aparelho ainda por aceitar quis enviar. A oferta
-    /// foi recusada; se a pessoa o aceitar, quem envia repete.
+    /// For the receiver: a device not yet accepted wanted to send. The offer
+    /// was rejected; if the person accepts it, the sender tries again.
     NotYetAccepted { from: PublicIdentity, file: String, size: u64 },
 
-    /// Para quem envia: com quem se está a falar.
+    /// For the sender: who it is talking to.
     Destination { who: PublicIdentity },
 
-    /// Blocos concluídos até agora, bytes movidos nesta sessão, e a velocidade
-    /// em bytes por segundo.
+    /// Chunks completed so far, bytes moved in this session, and the speed in
+    /// bytes per second.
     ///
-    /// A velocidade é medida **aqui**, dentro do ciclo de transferência, onde o
-    /// tempo é exato. A interface não a pode calcular a partir da chegada dos
-    /// eventos: eles atravessam o IPC aos solavancos, e o tempo entre chegadas
-    /// não é o tempo real da transferência.
+    /// The speed is measured **here**, inside the transfer loop, where the time
+    /// is exact. The interface cannot compute it from when events arrive: they
+    /// cross the IPC in bursts, and the time between arrivals is not the real
+    /// time of the transfer.
     Progress {
         id: String,
         done: u32,
@@ -112,41 +112,41 @@ pub enum Event {
         bytes_per_sec: f64,
     },
 
-    /// Ficheiro completo e verificado.
+    /// File complete and verified.
     Received { id: String, path: std::path::PathBuf },
 
-    /// Envio completo.
+    /// Send complete.
     Sent { id: String },
 
-    /// Cancelado por quem enviava. O que já chegou fica em disco, por isso
-    /// retomar continua a valer — cancelar não é perder o trabalho feito.
+    /// Cancelled by the sender. What already arrived stays on disk, so resuming
+    /// still works: cancelling does not lose the work done.
     Cancelled { id: String },
 
-    /// Correu mal. A transferência pode ser retomada.
+    /// Something went wrong. The transfer can be resumed.
     Failed { id: String, error: String },
 
-    /// Para quem recebe: um administrador convidou este aparelho para a
-    /// família, e o convite confere. Aceitar é da pessoa
-    /// ([`exchange::accept`]), depois de comparar o número de quem convida.
+    /// For the receiver: an admin invited this device to the family, and the
+    /// invitation checks out. Accepting is up to the person
+    /// ([`exchange::accept`]), after comparing the inviter's number.
     Invitation(exchange::Invitation),
 }
 
-/// Origem de um ficheiro a enviar.
+/// Source of a file to send.
 ///
-/// Mantém o `enviar` agnóstico à plataforma: no desktop e no CLI a origem é um
-/// caminho no disco; no Android é um URI `content://` do seletor, que não é um
-/// caminho mas que o plugin resolve num `std::fs::File`. O `enviar` só precisa
-/// de saber o nome e de abrir um leitor fresco — abre duas vezes, uma para o
-/// manifesto e outra para o streaming — por isso `abrir` dá sempre um handle
-/// novo, posicionado no início.
+/// Keeps `send` platform-agnostic: on desktop and in the CLI the source is a
+/// path on disk; on Android it is a `content://` URI from the picker, which
+/// is not a path but which the plugin resolves into a `std::fs::File`. `send`
+/// only needs to know the name and to open a fresh reader (it opens twice,
+/// once for the manifest and once for streaming), so `open` always gives a
+/// new handle, positioned at the start.
 pub trait Source: Send + Sync {
     fn name(&self) -> String;
     fn open(&self) -> std::io::Result<std::fs::File>;
 }
 
-/// Texto vindo de outra máquina, pronto a mostrar: sem caracteres de controlo
-/// (um nome com sequências de escape manda no terminal) nem os que invertem o
-/// sentido da leitura (fazem `fdp.exe` parecer um PDF).
+/// Text from another machine, ready to display: no control characters (a
+/// name with escape sequences takes over the terminal) nor the ones that
+/// reverse reading direction (they make `fdp.exe` look like a PDF).
 pub fn readable(text: &str) -> String {
     text
         .chars()
@@ -158,17 +158,17 @@ pub fn readable(text: &str) -> String {
         .collect()
 }
 
-/// Maior nome (de aparelho ou de ficheiro) que se mostra.
+/// Longest name (of a device or a file) that is displayed.
 pub const MAX_NAME: usize = 120;
 
-/// Só os algarismos de um número de segurança contam: pode chegar com
-/// espaços, hífenes ou sem nada pelo meio, conforme quem o escreveu.
+/// Only the digits of a safety number count: it may arrive with spaces,
+/// hyphens or nothing in between, depending on who wrote it.
 pub fn digits(number: &str) -> String {
     number.chars().filter(char::is_ascii_digit).collect()
 }
 
-/// Um nome vindo da rede, pronto a mostrar: [`readable`] e com limite, para um
-/// nome enorme não arrastar a janela nem o terminal.
+/// A name from the network, ready to display: [`readable`] and capped, so a
+/// huge name does not stretch the window or the terminal.
 pub fn displayable(name: &str) -> String {
     let clean = readable(name);
     if clean.chars().count() <= MAX_NAME {
@@ -177,7 +177,7 @@ pub fn displayable(name: &str) -> String {
     clean.chars().take(MAX_NAME - 1).chain(std::iter::once('…')).collect()
 }
 
-/// A origem mais comum: um caminho no disco (desktop, CLI).
+/// The most common source: a path on disk (desktop, CLI).
 pub struct PathSource(pub std::path::PathBuf);
 
 impl Source for PathSource {
@@ -192,39 +192,40 @@ impl Source for PathSource {
     }
 }
 
-/// Sinal de cancelamento partilhado entre quem envia e quem manda parar.
+/// Cancellation signal shared between the sender and whoever says stop.
 pub type Cancel = std::sync::Arc<std::sync::atomic::AtomicBool>;
 
-/// Um sinal que nunca dispara, para quem não precisa de cancelar — o CLI
-/// interrompe-se com Ctrl+C, que mata o processo.
+/// A signal that never fires, for those who do not need to cancel: the CLI
+/// is interrupted with Ctrl+C, which kills the process.
 pub fn no_cancellation() -> Cancel {
     Default::default()
 }
 
-/// Porta em que todos os dispositivos escutam. Fora dos intervalos reservados e
-/// fácil de decorar.
+/// Port every device listens on. Outside the reserved ranges and easy to
+/// remember.
 pub const DEFAULT_PORT: u16 = 53318;
 
-/// Avisa o outro lado de que uma transferência foi cancelada.
+/// Tells the other side that a transfer was cancelled.
 ///
-/// Numa **ligação nova**, de propósito: o cancelamento não pode viajar pela
-/// ligação da transferência, que está precisamente a ser cortada — o aviso
-/// morreria com ela. Cada dispositivo corre um servidor, por isso quem cancela
-/// bate à porta do outro para lho dizer.
+/// On a **new connection**, on purpose: the cancellation cannot travel over
+/// the transfer's connection, which is precisely being cut; the notice would
+/// die with it. Each device runs a server, so whoever cancels knocks on the
+/// other's door to tell it.
 ///
-/// É best-effort: se o outro lado não tiver servidor (o CLI a enviar, por
-/// exemplo) ou já tiver desligado, não há nada a fazer e não é erro.
+/// Best-effort: if the other side has no server (the CLI sending, for
+/// instance) or has already disconnected, there is nothing to do and it is
+/// not an error.
 ///
-/// Leva a sessão, para o outro lado parar só esta transferência e não outra do
-/// mesmo conteúdo, e a assinatura de quem cancela, sem a qual o outro lado não
-/// para.
+/// It carries the session, so the other side stops only this transfer and not
+/// another of the same content, and the canceller's signature, without which
+/// the other side does not stop.
 pub(crate) async fn notify_cancellation(base: &str, id: &str, session: &str, notice: &protocol::Cancellation) {
     let client = reqwest::Client::new();
     let url = format!("{base}/cancelar/{id}?sessao={session}");
-    // Tenta mais do que uma vez: o aviso tem de chegar antes de o outro lado
-    // desistir do fluxo cortado, e um único POST pode falhar ou atrasar-se se o
-    // servidor do outro lado estiver ocupado a receber. Best-effort — se nenhuma
-    // tentativa passar, não é erro (o outro lado pode nem ter servidor).
+    // Tries more than once: the notice must arrive before the other side gives
+    // up on the cut stream, and a single POST can fail or be delayed if the
+    // other side's server is busy receiving. Best-effort: if no attempt gets
+    // through, it is not an error (the other side may not even have a server).
     for _ in 0..3 {
         if client
             .post(&url)
@@ -240,10 +241,11 @@ pub(crate) async fn notify_cancellation(base: &str, id: &str, session: &str, not
     }
 }
 
-/// Para onde vão os acontecimentos.
+/// Where the events go.
 pub type Listener = Arc<dyn Fn(Event) + Send + Sync>;
 
-/// Um ouvinte que deita tudo fora, para testes e para quem não quer saber.
+/// A listener that throws everything away, for tests and for those who do
+/// not care.
 pub fn silence() -> Listener {
     Arc::new(|_| {})
 }
@@ -262,9 +264,9 @@ mod readable_tests {
 
 #[cfg(test)]
 mod contract {
-    /// Esta camada não escreve no terminal: comunica por `Evento`. Um
-    /// `println!` aqui partia a app sem consola, e com o `stdout` fechado
-    /// (`| head`) o `std` entra em pânico (já pago duas vezes).
+    /// This layer does not write to the terminal: it communicates through
+    /// `Event`. A `println!` here would break the app without a console, and
+    /// with `stdout` closed (`| head`) `std` panics (paid for twice already).
     #[test]
     fn the_net_crate_does_not_write_to_the_terminal() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -273,7 +275,7 @@ mod contract {
             let code = std::fs::read_to_string(&path).unwrap();
             for forbidden in ["println!", "print!(", "eprintln!", "eprint!(", "dbg!("] {
                 let found = code.lines().filter(|l| l.contains(forbidden) && !l.trim_start().starts_with("//")).count();
-                // Esta função nomeia-os, e é a única exceção.
+                // This function names them, and is the only exception.
                 let here = path.ends_with("lib.rs") as usize;
                 assert!(found <= here, "{} usa {forbidden}", path.display());
             }

@@ -1,12 +1,12 @@
-//! Os textos que a camada de rede entrega para mostrar, num só sítio.
+//! The texts the network layer hands over for display, in one place.
 //!
-//! O que atravessa a rede é o código ([`Rejection`]); cada lado escolhe aqui o
-//! texto. Traduzir (no S16) é acrescentar uma língua a este ficheiro, sem mexer
-//! no protocolo nem no resto do código.
+//! What crosses the network is the code ([`Rejection`]); each side picks the
+//! text here. Translating (in S16) means adding a language to this file,
+//! without touching the protocol or the rest of the code.
 
 use crate::protocol::Rejection;
 
-/// O texto de uma recusa para **quem recebe**, que é quem a deu.
+/// The text of a rejection for **the receiver**, who is the one who gave it.
 pub fn for_receiver(r: Rejection) -> &'static str {
     match r {
         Rejection::DifferentVersion => "as duas apps são de versões diferentes — atualiza a mais antiga",
@@ -31,7 +31,8 @@ pub fn for_receiver(r: Rejection) -> &'static str {
     }
 }
 
-/// O texto de uma recusa para **quem envia**, que a recebeu do destino.
+/// The text of a rejection for **the sender**, who got it from the
+/// destination.
 pub fn for_sender(r: Rejection) -> &'static str {
     match r {
         Rejection::DifferentVersion => "o destino tem uma versão diferente da app — atualiza a mais antiga",
@@ -56,7 +57,7 @@ pub fn for_sender(r: Rejection) -> &'static str {
     }
 }
 
-/// Para registar uma recusa como erro: mostra-se como quem recebe a diz.
+/// To log a rejection as an error: shown as the receiver says it.
 impl std::fmt::Display for Rejection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(for_receiver(*self))
@@ -65,7 +66,7 @@ impl std::fmt::Display for Rejection {
 
 impl std::error::Error for Rejection {}
 
-// Falhas de quem envia, antes de haver resposta do destino.
+// Sender failures, before there is a reply from the destination.
 pub const NO_CONNECTION: &str = "não consegui ligar-me ao destino — está aberto e na mesma rede?";
 pub const TOOK: &str = "o destino demorou demasiado a responder";
 pub const CONNECTION_ENDED: &str = "a ligação ao destino terminou — podes tentar enviar de novo";
@@ -77,7 +78,7 @@ pub const STOPPED: &str = "o destino deixou de responder — podes tentar enviar
 mod tests {
     use super::*;
 
-    /// Os nomes no fio são para sempre: este teste parte se algum mudar.
+    /// Names on the wire are forever: this test breaks if any changes.
     #[test]
     fn the_codes_on_the_wire_do_not_change() {
         let everyone = [
@@ -105,7 +106,7 @@ mod tests {
             assert_eq!(serde_json::from_value::<Rejection>(name.into()).unwrap(), r);
             assert!(!for_receiver(r).is_empty() && !for_sender(r).is_empty());
         }
-        // Um código de uma versão mais nova não rebenta: fica «desconhecido».
+        // A code from a newer version does not crash: it stays "unknown".
         assert_eq!(serde_json::from_value::<Rejection>("de_amanha".into()).unwrap(), Rejection::UnknownCode);
     }
 }

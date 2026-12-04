@@ -1,4 +1,4 @@
-//! Lado de quem recebe: servidor HTTP.
+//! The receiver's side: HTTP server.
 
 use std::{
     collections::HashMap,
@@ -32,16 +32,17 @@ use crate::{
     texts,
 };
 
-/// Decide se uma oferta de um aparelho passa. Em produção é
+/// Decides whether an offer from a device passes. In production it is
 /// [`crate::trusted::Trusted::item`].
 pub type Gatekeeper = Arc<dyn Fn(&PublicIdentity) -> Result<Admission> + Send + Sync>;
 
-/// Uma recusa, pronta a responder: o código no corpo e o estado HTTP que lhe
-/// corresponde. O estado serve só quem não lê o corpo (uma app antiga).
+/// A rejection, ready to send: the code in the body and the matching HTTP
+/// status. The status only serves those who do not read the body (an old
+/// app).
 type Rejected = (StatusCode, Json<RejectionBody>);
 
-/// Só o código viaja: o pormenor de uma falha pode ter caminhos e erros deste
-/// aparelho, que não são da conta de quem envia.
+/// Only the code travels: a failure's detail may contain paths and errors of
+/// this device, which are none of the sender's business.
 fn rejection(code: Rejection) -> Rejected {
     let state = match code {
         Rejection::DifferentVersion => StatusCode::UPGRADE_REQUIRED,
@@ -63,9 +64,9 @@ fn rejection(code: Rejection) -> Rejected {
     (state, Json(RejectionBody { code }))
 }
 
-/// O código de uma falha de receção, posto por `context` ou `bail!`; sem
-/// nenhum, é interno. O `downcast_ref` do próprio erro é o que alcança um
-/// contexto (a cadeia só mostra os erros, embrulhados).
+/// The code of a reception failure, set by `context` or `bail!`; without one,
+/// it is internal. The error's own `downcast_ref` is what reaches a context
+/// (the chain only shows the errors, wrapped).
 fn code_of(e: &anyhow::Error) -> Rejection {
     e.downcast_ref::<Rejection>()
         .or_else(|| e.chain().find_map(|c| c.downcast_ref::<Rejection>()))
@@ -73,47 +74,47 @@ fn code_of(e: &anyhow::Error) -> Rejection {
         .unwrap_or(Rejection::Internal)
 }
 
-/// Em que ponto está uma receção. Há no máximo uma por identificador.
+/// What stage a reception is at. At most one per identifier.
 enum Phase {
-    /// A oferta chegou e está a ser preparada.
+    /// The offer arrived and is being prepared.
     Verifying,
-    /// Aceite, à espera dos blocos.
+    /// Accepted, waiting for the chunks.
     Pending(Box<Proposal>),
-    /// Há um `PUT` a escrever no parcial.
+    /// A `PUT` is writing to the partial file.
     Receiving,
 }
 
 struct Proposal {
-    /// Ver [`Acceptance::session`].
+    /// See [`Acceptance::session`].
     session: String,
-    /// Blocos verificados em disco quando a oferta foi aceite.
+    /// Verified chunks on disk when the offer was accepted.
     have: u32,
-    /// Como o parcial ficou nesse momento; `None` se não havia.
+    /// How the partial file was at that moment; `None` if there was none.
     stamp: Option<Stamp>,
     manifest: Manifest,
     key: TransferKey,
-    /// Porta do servidor de quem envia, anunciada na oferta. Zero = sem
-    /// servidor, não avisar de cancelamentos.
+    /// Port of the sender's server, announced in the offer. Zero = no server, do
+    /// not send cancellation notices.
     reply_port: u16,
-    /// De onde veio a oferta: para onde vai o aviso de cancelamento.
+    /// Where the offer came from: where the cancellation notice goes.
     sender_ip: std::net::IpAddr,
-    /// O botão de cancelar já fechou o cartão e avisou quem envia; a oferta só
-    /// fica para responder «cancelado» a um `PUT` que ainda chegue.
+    /// The cancel button already closed the card and notified the sender; the
+    /// offer only stays to answer "cancelled" to a `PUT` that may still arrive.
     announced: bool,
-    /// Sinal de cancelamento desta transferência. Criado quando a oferta é
-    /// aceite — não quando o PUT começa. Senão há uma janela entre os dois em
-    /// que um aviso /cancelar chega e não encontra token, e o cancelamento
-    /// perde-se (era o bug do emissor cancelar cedo).
+    /// Cancellation signal of this transfer. Created when the offer is accepted,
+    /// not when the PUT starts. Otherwise there is a window between the two in
+    /// which a /cancelar notice arrives and finds no token, and the cancellation
+    /// is lost (that was the early-sender-cancel bug).
     cancel: crate::Cancel,
 }
 
 struct ServerState {
     me: Identity,
     destination: std::path::PathBuf,
-    /// Trinco síncrono, nunca detido através de um `await`.
+    /// Synchronous lock, never held across an `await`.
     in_progress: Mutex<HashMap<String, Phase>>,
     publication: Arc<tokio::sync::Mutex<()>>,
-    /// O que se concluiu da última leitura de cada parcial.
+    /// What was concluded from the last read of each partial file.
     verified: Mutex<HashMap<String, Verified>>,
     gatekeeper: Gatekeeper,
     cancellables: Cancellables,
@@ -121,35 +122,35 @@ struct ServerState {
     listener: Listener,
     deadlines: Deadlines,
     family: Arc<crate::family::Family>,
-    /// Pedidos recusados por endereço (ver «Arrumações» no PLANO).
+    /// Rejected requests per address (see «Arrumações» in PLANO).
     limit: crate::limit::Limit,
 }
 
-/// A posse de um identificador. Só quem a tem mexe no parcial, e ao ser largada
-/// — por que caminho for — o identificador fica livre.
+/// Ownership of an identifier. Only its holder touches the partial file, and
+/// when it is dropped (by whatever path) the identifier becomes free.
 ///
-/// Pertence à **tarefa** que faz o trabalho, não ao pedido HTTP: se o pedido for
-/// largado a meio, ninguém começa um segundo trabalho sobre o mesmo parcial.
+/// It belongs to the **task** doing the work, not to the HTTP request: if the
+/// request is dropped midway, nobody starts a second job on the same partial
+/// file.
 struct Standby {
     state: Arc<ServerState>,
     id: String,
-    /// O sinal inscrito para esta transferência, quando já o há.
+    /// The signal registered for this transfer, once there is one.
     signal_value: Option<crate::Cancel>,
     delivered: bool,
 }
 
 impl Standby {
-    /// Recusa se alguém está a trabalhar neste identificador, ou se já há
-    /// demasiados. Uma oferta ainda pendente é substituída: ganha a mais
-    /// recente.
+    /// Rejects if someone is working on this identifier, or if there are already
+    /// too many. A still pending offer is replaced: the most recent one wins.
     fn for_offer(state: &Arc<ServerState>, id: &str) -> Result<Self, Rejected> {
         let mut map = state.in_progress.lock().unwrap();
         match map.get(id) {
             Some(Phase::Verifying | Phase::Receiving) => {
                 return Err(rejection(Rejection::Busy));
             }
-            // Cada oferta guarda o manifesto em memória, e qualquer um na rede
-            // pode fazê-las.
+            // Each offer keeps the manifest in memory, and anyone on the network can
+            // make them.
             None if map.len() >= MAX_IN_PROGRESS => {
                 return Err(rejection(Rejection::Full));
             }
@@ -161,7 +162,7 @@ impl Standby {
         Ok(Self { state: state.clone(), id: id.to_string(), signal_value: None, delivered: false })
     }
 
-    /// Toma a oferta pendente desta sessão, para receber os blocos.
+    /// Takes this session's pending offer, to receive the chunks.
     fn for_chunks(
         state: &Arc<ServerState>,
         id: &str,
@@ -170,8 +171,8 @@ impl Standby {
         let busy = || rejection(Rejection::Busy);
         let mut map = state.in_progress.lock().unwrap();
         match map.remove(id) {
-            // Já cancelada pelo botão: quem envia reconhece o 409 como
-            // cancelamento, mesmo que o aviso não lhe tenha chegado.
+            // Already cancelled by the button: the sender recognizes the 409 as a
+            // cancellation, even if the notice did not reach it.
             Some(Phase::Pending(p)) if p.session == session && p.announced => Err(rejection(Rejection::Cancelled)),
             Some(Phase::Pending(p)) if p.session == session => {
                 map.insert(id.to_string(), Phase::Receiving);
@@ -191,9 +192,9 @@ impl Standby {
         }
     }
 
-    /// Deixa a oferta à espera dos blocos, e dá-lhe um prazo. O botão de
-    /// cancelar fecha-a logo: o sinal vê-se em fatias de 100 ms, como no ciclo
-    /// dos blocos, em vez de esperar pelo prazo inteiro.
+    /// Leaves the offer waiting for the chunks, and gives it a deadline. The
+    /// cancel button closes it at once: the signal is checked in 100 ms slices,
+    /// as in the chunk loop, instead of waiting for the whole deadline.
     fn pending(mut self, proposal: Proposal) {
         let (state, id, session) = (self.state.clone(), self.id.clone(), proposal.session.clone());
         let signal_value = proposal.cancel.clone();
@@ -216,7 +217,8 @@ impl Standby {
                 announce_cancellation(&state, &id, &session).await;
                 tokio::time::sleep_until(end).await;
             }
-            // Se os blocos já começaram, já não está pendente e isto não faz nada.
+            // If the chunks already started, it is no longer pending and this does
+            // nothing.
             close_pending(&state, &id, Some(&session));
         });
     }
@@ -233,18 +235,19 @@ impl Drop for Standby {
     }
 }
 
-/// Transferências abertas ao mesmo tempo, entre ofertas à espera e receções.
+/// Transfers open at once, between waiting offers and receptions.
 const MAX_IN_PROGRESS: usize = 32;
 
-/// O botão de cancelar numa oferta ainda sem blocos: o cartão fecha logo e
-/// quem envia é avisado. A oferta fica, marcada, até ao prazo: se o aviso se
-/// perder (quem envia ainda não tinha inscrito o envio), o `PUT` que vier leva
-/// um 409, que também diz «cancelado». Sai do registo dos canceláveis, para um
-/// aviso que chegue depois não dar um segundo «cancelado».
+/// The cancel button on an offer with no chunks yet: the card closes at once
+/// and the sender is notified. The offer stays, marked, until the deadline:
+/// if the notice is lost (the sender had not registered the send yet), the
+/// `PUT` that comes gets a 409, which also says "cancelled". It leaves the
+/// registry of cancellables, so a notice arriving later does not produce a
+/// second "cancelled".
 async fn announce_cancellation(state: &ServerState, id: &str, session: &str) {
     let (signal_value, destination) = {
         let mut map = state.in_progress.lock().unwrap();
-        // Se um aviso de quem envia já a fechou, já foi tudo dito.
+        // If a notice from the sender already closed it, everything has been said.
         let Some(Phase::Pending(p)) = map.get_mut(id) else { return };
         if p.session != session || p.announced {
             return;
@@ -261,9 +264,9 @@ async fn announce_cancellation(state: &ServerState, id: &str, session: &str) {
     }
 }
 
-/// Fecha uma oferta que não vai ser seguida de blocos, para o cartão não ficar
-/// à espera para sempre. Com `sessao`, só fecha essa. Uma oferta já anunciada
-/// como cancelada sai sem mais nada.
+/// Closes an offer that will not be followed by chunks, so the card does not
+/// wait forever. With `session`, only closes that one. An offer already
+/// announced as cancelled leaves with nothing more.
 fn close_pending(state: &ServerState, id: &str, session: Option<&str>) {
     let signal_value = {
         let mut map = state.in_progress.lock().unwrap();
@@ -288,30 +291,30 @@ fn close_pending(state: &ServerState, id: &str, session: Option<&str>) {
     });
 }
 
-/// Reduz o nome recebido ao seu último componente.
+/// Reduces the received name to its last component.
 ///
-/// O nome vem de outra máquina e nunca pode ser usado como caminho: `..` ou uma
-/// barra à frente escreveriam fora da pasta de destino. Ficar só com o nome do
-/// ficheiro fecha isso, nos dois sistemas — o `Path` do Windows trata `/` e `\`
-/// como separadores, o do Unix só `/`, e nenhum dos dois deixa passar um `..`
-/// inteiro.
+/// The name comes from another machine and can never be used as a path: `..`
+/// or a leading slash would write outside the destination folder. Keeping
+/// only the file name closes that, on both systems: Windows `Path` treats `/`
+/// and `\` as separators, Unix only `/`, and neither lets a whole `..`
+/// through.
 fn safe_name(raw: &str) -> String {
     let base = std::path::Path::new(raw)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .filter(|n| !n.is_empty() && n != "." && n != "..")
         .unwrap_or_else(|| "recebido".into())
-        // Nenhum sistema aceita o byte nulo num nome: a receção falharia sempre.
+        // No system accepts the null byte in a name: reception would always fail.
         .replace('\0', "_");
 
-    // Só no Windows. Em Unix estes caracteres são legítimos e trocá-los seria
-    // estragar nomes perfeitamente válidos.
+    // Windows only. On Unix these characters are legitimate and replacing them
+    // would spoil perfectly valid names.
     #[cfg(windows)]
     let base = acceptable_on_windows(&base);
 
-    // `.parcial` é dos parciais, que vivem na mesma pasta: quem envia escolhe o
-    // nome, e com este apagava o próprio ficheiro ou mexia no de outra
-    // transferência.
+    // `.parcial` belongs to partial files, which live in the same folder: the
+    // sender picks the name, and with this one it would delete its own file or
+    // touch another transfer's.
     if base.to_ascii_lowercase().ends_with(PARTIAL_SUFFIX) {
         return format!("{base}_");
     }
@@ -320,16 +323,16 @@ fn safe_name(raw: &str) -> String {
 
 const PARTIAL_SUFFIX: &str = ".parcial";
 
-/// Torna um nome aceitável para o sistema de ficheiros do Windows.
+/// Makes a name acceptable to the Windows file system.
 ///
-/// Um nome vindo de Linux ou Android traz com frequência `:` — carimbos
-/// temporais como `2026-06-22 23:04:58.mkv` são o caso comum — e o Windows
-/// recusa-o ao gravar. Sem isto, a transferência corria até ao fim, verificava
-/// todos os blocos, e só falhava no `rename` final.
+/// A name from Linux or Android often carries `:` (timestamps like
+/// `2026-06-22 23:04:58.mkv` are the common case) and Windows rejects it on
+/// saving. Without this, the transfer ran to the end, verified every chunk,
+/// and only failed at the final `rename`.
 ///
-/// Compilado em todas as plataformas para poder ser testado em todas; só é
-/// aplicado no Windows. Sem isto, esta lógica só teria cobertura de testes na
-/// máquina onde é mais incómodo corrê-los.
+/// Compiled on every platform so it can be tested on all of them; only
+/// applied on Windows. Without this, this logic would only have test coverage
+/// on the machine where running them is most awkward.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn acceptable_on_windows(name: &str) -> String {
     const FORBIDDEN_CHARS: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
@@ -337,7 +340,7 @@ fn acceptable_on_windows(name: &str) -> String {
     let clean: String = name
         .chars()
         .map(|c| {
-            // Os de controlo também são recusados, e passam despercebidos.
+            // Control characters are rejected too, and go unnoticed.
             if FORBIDDEN_CHARS.contains(&c) || (c as u32) < 0x20 {
                 '_'
             } else {
@@ -346,12 +349,12 @@ fn acceptable_on_windows(name: &str) -> String {
         })
         .collect();
 
-    // Pontos e espaços no fim são silenciosamente removidos pelo Windows, o que
-    // faria o ficheiro aparecer com outro nome do que aquele que se confirmou.
+    // Trailing dots and spaces are silently removed by Windows, which would make
+    // the file appear under a different name from the one confirmed.
     let clean = clean.trim_end_matches(['.', ' ']);
 
-    // Nomes de dispositivo herdados do MS-DOS. Continuam reservados, com ou sem
-    // extensão: `CON.txt` é tão inutilizável como `CON`.
+    // Device names inherited from MS-DOS. Still reserved, with or without an
+    // extension: `CON.txt` is as unusable as `CON`.
     const RESERVED: &[&str] = &[
         "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
         "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
@@ -372,16 +375,16 @@ fn partial(state: &ServerState, id: &str) -> std::path::PathBuf {
     state.destination.join(format!("{id}{PARTIAL_SUFFIX}"))
 }
 
-/// O bastante para reconhecer um parcial que deixou de ser o que era.
+/// Enough to recognize a partial file that is no longer what it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Stamp {
     size: u64,
     altered: Option<std::time::SystemTime>,
-    /// Dispositivo e inode, que denunciam a troca por outro ficheiro. No Windows
-    /// não há forma portável de os saber.
+    /// Device and inode, which give away a swap for another file. On Windows
+    /// there is no portable way to get them.
     file: (u64, u64),
-    /// A hora de mudança de estado, que muda a cada escrita e não se repõe sem
-    /// privilégios, ao contrário da de alteração. Só em Unix.
+    /// The status change time, which changes on every write and cannot be
+    /// restored without privileges, unlike the modification time. Unix only.
     state: (i64, i64),
 }
 
@@ -397,7 +400,8 @@ impl Stamp {
         Self { size: m.len(), altered: m.modified().ok(), file, state }
     }
 
-    /// A do que está em `caminho`, sem seguir ligações; `None` se não há nada.
+    /// That of whatever is at `path`, without following links; `None` if there
+    /// is nothing.
     fn read(path: &std::path::Path) -> std::io::Result<Option<Self>> {
         match std::fs::symlink_metadata(path) {
             Ok(m) => Ok(Some(Self::from(&m))),
@@ -407,7 +411,7 @@ impl Stamp {
     }
 }
 
-/// Quantos blocos, a contar do início, conferem com o manifesto.
+/// How many chunks, from the start, match the manifest.
 fn good_chunks(mut reader: impl std::io::Read, manifest: &Manifest) -> std::io::Result<u32> {
     let mut buf = vec![0u8; manifest.chunk_size as usize];
     let mut good = 0;
@@ -425,14 +429,15 @@ fn good_chunks(mut reader: impl std::io::Read, manifest: &Manifest) -> std::io::
     Ok(good)
 }
 
-/// Deixa o parcial num estado de onde se pode continuar: só blocos que
-/// conferem, e nada depois deles. Devolve quantos são.
+/// Leaves the partial file in a state it can be continued from: only chunks
+/// that match, and nothing after them. Returns how many there are.
 ///
-/// Não se confia no que está em disco: uma queda de energia deixa meio bloco, e
-/// o ficheiro pode ter sido alterado entretanto. Um ficheiro vazio não tem
-/// blocos a receber, por isso o parcial é criado já aqui.
+/// What is on disk is not trusted: a power cut leaves half a chunk, and the
+/// file may have been changed in the meantime. An empty file has no chunks to
+/// receive, so the partial file is created right here.
 fn prepare_partial(path: &std::path::Path, manifest: &Manifest) -> std::io::Result<u32> {
-    // Uma ligação simbólica no lugar do parcial faria cortar e escrever no alvo.
+    // A symbolic link in place of the partial file would truncate and write to
+    // the target.
     if std::fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) {
         std::fs::remove_file(path)?;
     }
@@ -454,7 +459,8 @@ fn prepare_partial(path: &std::path::Path, manifest: &Manifest) -> std::io::Resu
     Ok(good)
 }
 
-/// O resultado de uma leitura do parcial, válido enquanto ele não mudar.
+/// The result of reading the partial file, valid as long as it does not
+/// change.
 #[derive(Debug, Clone, Copy)]
 struct Verified {
     stamp: Stamp,
@@ -463,22 +469,23 @@ struct Verified {
     good: u32,
 }
 
-/// O que há no parcial, pronto a continuar.
+/// What is in the partial file, ready to continue.
 struct Partial {
     good: u32,
     stamp: Option<Stamp>,
-    /// Foi preciso lê-lo.
+    /// It had to be read.
     parsed: bool,
-    /// O que vale a pena lembrar para a próxima oferta.
+    /// What is worth remembering for the next offer.
     remember: Option<Verified>,
 }
 
-/// Como [`prepare_partial`], sem reler o que já foi lido e não mudou desde
-/// então: cada oferta custa uns quilobytes a quem a faz, e a leitura pode custar
-/// gigabytes.
+/// Like [`prepare_partial`], without rereading what was already read and has
+/// not changed since: each offer costs its sender a few kilobytes, and the
+/// read can cost gigabytes.
 ///
-/// No Windows lê sempre: sem a hora de mudança de estado, um programa que repusesse
-/// a de alteração passaria despercebido, e a publicação não volta a conferir.
+/// On Windows it always reads: without the status change time, a program that
+/// restored the modification time would go unnoticed, and publication does
+/// not check again.
 fn verify_partial(
     path: &std::path::Path,
     manifest: &Manifest,
@@ -494,8 +501,8 @@ fn verify_partial(
     }
     let good = prepare_partial(path, manifest)?;
     let stamp = Stamp::read(path)?;
-    // Só se lembra o que não mudou durante a própria leitura (nem por ela, que
-    // corta o que não confere).
+    // Only remembers what did not change during the read itself (nor because of
+    // it, since it truncates what does not match).
     let remember = stamp
         .filter(|m| cfg!(unix) && good > 0 && Some(*m) == before)
         .map(|stamp| Verified {
@@ -507,17 +514,17 @@ fn verify_partial(
     Ok(Partial { good, stamp, parsed: true, remember })
 }
 
-/// O nome a tentar na `n`-ésima vez: `foto.jpg`, `foto (1).jpg`, … Encurta o
-/// nome se for preciso para caber no limite dos sistemas de ficheiros.
+/// The name to try on the `n`-th attempt: `foto.jpg`, `foto (1).jpg`, …
+/// Shortens the name if needed to fit the file systems' limit.
 fn alternative_name(name: &str, n: u32) -> String {
-    // 255 bytes é o limite comum.
+    // 255 bytes is the common limit.
     const LIMIT: usize = 255;
     let path = std::path::Path::new(name);
     let (mut root, mut extension) = match (path.file_stem(), path.extension()) {
         (Some(r), Some(e)) => (r.to_string_lossy().into_owned(), format!(".{}", e.to_string_lossy())),
         _ => (name.to_string(), String::new()),
     };
-    // Uma «extensão» desmesurada é parte do nome.
+    // An oversized "extension" is part of the name.
     if extension.len() > 32 {
         root = name.to_string();
         extension.clear();
@@ -534,8 +541,8 @@ fn alternative_name(name: &str, n: u32) -> String {
     format!("{root}{suffix}{extension}")
 }
 
-/// Só um ficheiro normal: uma ligação simbólica, mesmo para um ficheiro com o
-/// mesmo conteúdo, não conta (o alvo pode mudar depois, fora da pasta).
+/// Only a regular file: a symbolic link, even to a file with the same
+/// content, does not count (the target may change later, outside the folder).
 fn same_content(path: &std::path::Path, manifest: &Manifest) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == manifest.size)
         && std::fs::File::open(path)
@@ -543,18 +550,20 @@ fn same_content(path: &std::path::Path, manifest: &Manifest) -> bool {
             .is_ok_and(|n| n == manifest.expected_chunks())
 }
 
-/// Dá ao parcial completo um nome final **sem nunca substituir** um ficheiro.
+/// Gives the complete partial file a final name **without ever replacing** a
+/// file.
 ///
-/// Se o nome já existe com o mesmo conteúdo, fica esse e o parcial apaga-se; se
-/// o conteúdo é outro, passa ao nome seguinte.
+/// If the name already exists with the same content, that one stays and the
+/// partial file is deleted; if the content is different, it moves on to the
+/// next name.
 fn save_without_replacing(
     source_path: &std::path::Path,
     destination: &std::path::Path,
     manifest: &Manifest,
 ) -> std::io::Result<std::path::PathBuf> {
-    // Em disco antes de aparecer com o nome final: um corte de energia não pode
-    // deixar um ficheiro com nome de completo e conteúdo a meio. E nunca se
-    // publica um parcial que não tenha o tamanho declarado.
+    // On disk before appearing under the final name: a power cut must not leave
+    // a file with a complete name and half its content. And a partial file
+    // without the declared size is never published.
     let partial = std::fs::OpenOptions::new().write(true).open(source_path)?;
     if partial.metadata()?.len() != manifest.size {
         return Err(std::io::Error::other("o parcial não tem o tamanho do ficheiro"));
@@ -567,13 +576,13 @@ fn save_without_replacing(
         let target = destination.join(alternative_name(&name, n));
         match publish_at(source_path, &target) {
             Ok(()) => {
-                // A entrada nova em disco: sem isto, um corte de energia podia
-                // desfazer a publicação depois de a anunciar.
+                // The new entry on disk: without this, a power cut could undo the
+                // publication after announcing it.
                 crate::disk::sync_dir(&target);
                 return Ok(target);
             }
-            // Qualquer coisa com esse nome, também uma ligação simbólica
-            // quebrada (que `exists()` dava como livre e bloqueava o nome).
+            // Anything with that name, including a broken symbolic link (which
+            // `exists()` reported as free while it blocked the name).
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 if same_content(&target, manifest) {
                     std::fs::remove_file(source_path)?;
@@ -587,14 +596,14 @@ fn save_without_replacing(
     Err(std::io::Error::other("há demasiados ficheiros com este nome"))
 }
 
-/// Dá a `origem` o nome `alvo` sem substituir nada; `AlreadyExists` se o nome
-/// estiver tomado.
+/// Gives `source_path` the name `target` without replacing anything;
+/// `AlreadyExists` if the name is taken.
 ///
-/// Uma ligação física é atómica e não deixa rasto se falhar. Onde não as há
-/// (Android, FAT numa pen), reserva-se o nome em exclusivo e muda-se o nome
-/// por cima do que é nosso: `rename` sozinho substituiria o que lá estivesse.
-/// Só neste caminho, um processo morto entre os dois passos deixa um ficheiro
-/// vazio com o nome final.
+/// A hard link is atomic and leaves no trace if it fails. Where there are
+/// none (Android, FAT on a USB stick), the name is reserved exclusively and
+/// renamed over what is ours: `rename` alone would replace whatever was
+/// there. Only on this path does a process killed between the two steps
+/// leave an empty file with the final name.
 fn publish_at(source_path: &std::path::Path, target: &std::path::Path) -> std::io::Result<()> {
     match std::fs::hard_link(source_path, target) {
         Ok(()) => return std::fs::remove_file(source_path),
@@ -607,8 +616,9 @@ fn publish_at(source_path: &std::path::Path, target: &std::path::Path) -> std::i
     })
 }
 
-/// Publica um de cada vez: dois ficheiros com o mesmo nome não podem disputar o
-/// mesmo candidato (um marcador vazio pareceria um ficheiro vazio já recebido).
+/// Publishes one at a time: two files with the same name must not compete for
+/// the same candidate (an empty marker would look like an already received
+/// empty file).
 async fn publish(state: &ServerState, id: &str, manifest: &Manifest) -> Result<std::path::PathBuf> {
     let turn = state.publication.clone().lock_owned().await;
     let (source_path, destination, manifest) = (partial(state, id), state.destination.clone(), manifest.clone());
@@ -625,15 +635,15 @@ async fn identity(State(e): State<Arc<ServerState>>) -> Json<pombo_correio_core:
     Json(e.me.public())
 }
 
-/// Confere e abre uma oferta até à decisão de a aceitar: tudo o que se faz
-/// antes de reservar. Um erro aqui gasta do limite do endereço.
+/// Checks and opens an offer up to the decision to accept it: everything done
+/// before reserving. An error here spends from the address's limit.
 fn open_offer(state: &ServerState, offer: &Offer) -> Result<(Manifest, TransferKey, Option<String>), Rejected> {
     if offer.version != VERSION {
         return Err(rejection(Rejection::DifferentVersion));
     }
 
-    // Autenticar antes de abrir seja o que for: a assinatura prova que o
-    // manifesto vem mesmo de quem diz vir.
+    // Authenticate before opening anything: the signature proves the manifest
+    // really comes from who it claims.
     offer
         .from
         .verify(&offer.sealed_manifest, &offer.signature)
@@ -649,13 +659,13 @@ fn open_offer(state: &ServerState, offer: &Offer) -> Result<(Manifest, TransferK
     let manifest: Manifest = serde_json::from_slice(&raw)
         .map_err(|_| rejection(Rejection::InvalidManifest))?;
 
-    // Validar antes de alocar o que quer que seja com base nele.
+    // Validate before allocating anything based on it.
     manifest
         .validate()
         .map_err(|_| rejection(Rejection::InvalidManifest))?;
 
-    // Antes de reservar ou ler o que quer que seja: de um aparelho por aceitar
-    // não fica nada à espera, só o pedido na janela.
+    // Before reserving or reading anything: nothing is left waiting from a
+    // device not yet accepted, only the request in the window.
     let previous_name = match (state.gatekeeper)(&offer.from) {
         Ok(Admission::Acceptance { previous_name }) => previous_name,
         Ok(Admission::NotYetAccepted) => {
@@ -666,11 +676,11 @@ fn open_offer(state: &ServerState, offer: &Offer) -> Result<(Manifest, TransferK
             });
             return Err(rejection(Rejection::NotYetAccepted));
         }
-        // Sem pergunta nem cartão: a família já decidiu.
+        // No question and no card: the family already decided.
         Ok(Admission::Revoked) => return Err(rejection(Rejection::Revoked)),
         Err(e) => {
-            // Por exemplo, não conseguiu gravar a aceitação: quem envia só
-            // sabe que falhou deste lado; o pormenor fica aqui.
+            // For instance, it could not save the acceptance: the sender only learns it
+            // failed on this side; the detail stays here.
             (state.listener)(Event::Failed { id: hex::encode(manifest.root), error: format!("{e:#}") });
             return Err(rejection(Rejection::Internal));
         }
@@ -678,8 +688,8 @@ fn open_offer(state: &ServerState, offer: &Offer) -> Result<(Manifest, TransferK
     Ok((manifest, key, previous_name))
 }
 
-/// Reserva uma ficha do limite por endereço antes de o pedido seguir (e antes
-/// de se ler o corpo). Sem ficha: 503 `cheio`, com `Retry-After`.
+/// Reserves a token from the per-address limit before the request goes on
+/// (and before the body is read). No token: 503 `cheio`, with `Retry-After`.
 async fn per_address(
     State(state): State<Arc<ServerState>>,
     ConnectInfo(who): ConnectInfo<std::net::SocketAddr>,
@@ -700,23 +710,24 @@ async fn propose(
     ConnectInfo(sender): ConnectInfo<std::net::SocketAddr>,
     Json(offer): Json<Offer>,
 ) -> Result<Json<Acceptance>, Rejected> {
-    // A ficha reservada à entrada (`por_endereco`) volta se quem envia foi
-    // aceite: só as recusas esvaziam o balde.
+    // The token reserved on entry (`per_address`) comes back if the sender was
+    // accepted: only rejections empty the bucket.
     let (manifest, key, previous_name) = open_offer(&state, &offer)?;
     state.limit.refund(sender.ip());
 
     let id = hex::encode(manifest.root);
     let standby = Standby::for_offer(&state, &id)?;
 
-    // Numa tarefa própria: verificar um parcial grande demora, e se quem envia
-    // desistir entretanto, a reserva só se larga quando o trabalho acabar.
+    // In its own task: verifying a large partial file takes time, and if the
+    // sender gives up meanwhile, the reservation is only released when the work
+    // ends.
     tokio::spawn(prepare(standby, offer, sender.ip(), manifest, key, previous_name))
         .await
         .map_err(|_| rejection(Rejection::Internal))?
         .map(Json)
 }
 
-/// A segunda metade da oferta, já com o identificador reservado.
+/// The second half of the offer, with the identifier already reserved.
 async fn prepare(
     mut standby: Standby,
     offer: Offer,
@@ -757,10 +768,10 @@ async fn prepare(
         );
     }
 
-    // Se já cá está tudo não há sessão: não vai chegar nenhum `PUT`.
+    // If everything is already here there is no session: no `PUT` will come.
     let session = if already == total { String::new() } else { hex::encode(&offer.signature[..16]) };
     let cancel: crate::Cancel = Default::default();
-    // Quem envia é quem pode mandar parar: a identidade que assinou a oferta.
+    // The sender is who may say stop: the identity that signed the offer.
     state.cancellables.enroll(Side::Reception, &id, &session, &offer.from, &cancel);
     standby.signal_value = Some(cancel.clone());
 
@@ -775,7 +786,8 @@ async fn prepare(
         total,
     });
 
-    // Já cá está tudo: publica-se agora, porque não vai chegar nenhum `PUT`.
+    // Everything is already here: it is published now, because no `PUT` will
+    // come.
     if already == total {
         let published = publish(&state, &id, &manifest).await;
         drop(standby);
@@ -823,10 +835,10 @@ struct Notice {
     session: String,
 }
 
-/// O outro lado de uma transferência avisa que a cancelou. Só vale assinado por
-/// ele, e para esta sessão: aciona o sinal local — de um envio ou de uma
-/// receção — e o resto trata-se sozinho no ciclo respetivo. Uma oferta ainda
-/// sem blocos fecha-se logo.
+/// The other side of a transfer says it cancelled it. Only counts if signed
+/// by them, and for this session: fires the local signal (of a send or of a
+/// reception) and the rest is handled in the respective loop. An offer with
+/// no chunks yet is closed at once.
 async fn cancel_endpoint(
     State(state): State<Arc<ServerState>>,
     Path(id): Path<String>,
@@ -836,22 +848,23 @@ async fn cancel_endpoint(
     match state.cancellables.warned(&id, &session, &notice) {
         Warned::Stopped => close_pending(&state, &id, Some(&session)),
         Warned::Mismatch => return Err(rejection(Rejection::InvalidSignature)),
-        // Já acabou: não há nada a parar.
+        // Already over: there is nothing to stop.
         Warned::Nobody => {}
     }
     Ok(StatusCode::OK)
 }
 
-/// Um administrador convida este aparelho: confere-se e mostra-se; aceitar é
-/// da pessoa. 202: entregue, por decidir.
+/// An admin invites this device: it is checked and shown; accepting is up to
+/// the person. 202: delivered, pending a decision.
 async fn invitation(
     State(state): State<Arc<ServerState>>,
     Json(body): Json<crate::protocol::EncryptedList>,
 ) -> Result<StatusCode, Rejected> {
-    // Quem convida ainda não é ninguém para este aparelho: a ficha reservada
-    // à entrada não volta.
-    // Decifrar e conferir cada ato da lista (até 16 MiB): fora do executor,
-    // como a troca, para um convite grande não parar o servidor.
+    // The inviter is nobody to this device yet: the token reserved on entry does
+    // not come back.
+    // Decrypting and verifying each entry of the list (up to 16 MiB): off the
+    // executor, like the exchange, so a large invitation does not stall the
+    // server.
     let e = state.clone();
     let invitation = tokio::task::spawn_blocking(move || {
         let body = body.open(&e.me).ok_or(Rejection::NotForMe)?;
@@ -864,15 +877,16 @@ async fn invitation(
     Ok(StatusCode::ACCEPTED)
 }
 
-/// Um membro troca listas: junta-se a dele e devolve-se a deste aparelho; 204
-/// quando não há troca (sem família, outra, ou quem pede não é membro).
+/// A member exchanges lists: theirs is merged and this device's is returned;
+/// 204 when there is no exchange (no family, another one, or the requester is
+/// not a member).
 async fn exchange(
     State(state): State<Arc<ServerState>>,
     ConnectInfo(who): ConnectInfo<std::net::SocketAddr>,
     Json(body): Json<crate::protocol::EncryptedList>,
 ) -> Result<axum::response::Response, Rejected> {
     use axum::response::IntoResponse;
-    // Decifra, junta, grava em disco e cifra a resposta: fora do executor.
+    // Decrypts, merges, saves to disk and encrypts the reply: off the executor.
     let e = state.clone();
     let reply = tokio::task::spawn_blocking(move || {
         let body = body.open(&e.me).ok_or(Rejection::NotForMe)?;
@@ -884,7 +898,8 @@ async fn exchange(
     })
     .await
     .map_err(|_| rejection(Rejection::Internal))?;
-    // Só a troca entre membros (ou que acaba entre membros) devolve a ficha.
+    // Only an exchange between members (or one that ends between members)
+    // returns the token.
     if matches!(reply, Ok(Some(_))) {
         state.limit.refund(who.ip());
     }
@@ -901,11 +916,11 @@ async fn chunks(
     ConnectInfo(sender): ConnectInfo<std::net::SocketAddr>,
     body: Body,
 ) -> Result<&'static str, Rejected> {
-    // O botão carregado e o ciclo da oferta ainda sem o ver (só o vê de 100 em
-    // 100 ms): anuncia-se aqui, e **antes** de responder. O 409 sai com quem
-    // envia ainda a mandar o corpo, e a ligação pode cair-lhe antes de o ler;
-    // com o aviso já entregue, o sinal dele está ligado e conclui «cancelado»
-    // em vez de «falhou».
+    // The button was pressed and the offer loop has not seen it yet (it only
+    // checks every 100 ms): it is announced here, and **before** replying. The
+    // 409 goes out while the sender is still sending the body, and the
+    // connection may drop before it reads it; with the notice already delivered,
+    // its signal is set and it concludes "cancelled" instead of "failed".
     let to_announce = matches!(
         state.in_progress.lock().unwrap().get(&id),
         Some(Phase::Pending(p)) if p.session == session && !p.announced && p.cancel.load(std::sync::atomic::Ordering::Relaxed)
@@ -914,21 +929,21 @@ async fn chunks(
         announce_cancellation(&state, &id, &session).await;
     }
     let (standby, proposal) = Standby::for_chunks(&state, &id, &session)?;
-    // Numa tarefa própria: se a ligação cair, o hyper larga este pedido, e a
-    // receção tem de chegar na mesma ao seu fim e dizê-lo.
+    // In its own task: if the connection drops, hyper drops this request, and
+    // the reception must still reach its end and say so.
     tokio::spawn(receive(standby, proposal, from, sender.ip(), body))
         .await
         .map_err(|_| rejection(Rejection::Internal))?
 }
 
-/// Como acabou uma receção que não falhou.
+/// How a reception that did not fail ended.
 enum End {
     Complete(std::path::PathBuf),
     Cancelled { chunks: u32 },
 }
 
-/// A **única saída** de uma receção: aconteça o que acontecer, o identificador
-/// fica livre e a transferência fecha-se com um evento.
+/// The **only exit** of a reception: whatever happens, the identifier
+/// becomes free and the transfer closes with an event.
 async fn receive(
     standby: Standby,
     proposal: Box<Proposal>,
@@ -946,13 +961,13 @@ async fn receive(
             (state.listener)(Event::Received { id, path });
             Ok("ok")
         }
-        // O parcial fica em disco (retomar continua a valer). Avisa-se quem
-        // envia por uma ligação nova, e devolve-se 409 — que ele reconhece —
-        // para o caso de a resposta ainda lhe chegar apesar de estar a meio do
+        // The partial file stays on disk (resuming still works). The sender is
+        // notified over a new connection, and 409 is returned (which it recognizes)
+        // in case the reply still reaches it despite being midway through the
         // upload.
         Ok(End::Cancelled { chunks }) => {
             state.metrics.register_it("rececao_cancelada", serde_json::json!({ "id": id, "blocos": chunks }));
-            // Só se quem envia tiver servidor (porta anunciada na oferta).
+            // Only if the sender has a server (port announced in the offer).
             if proposal.reply_port != 0 {
                 let base = format!("http://{}", std::net::SocketAddr::new(sender_ip, proposal.reply_port));
                 let notice = sign_cancellation(&state.me, Side::Reception, &id, &proposal.session);
@@ -984,22 +999,22 @@ async fn receive_chunks(
         return Err(anyhow::Error::new(Rejection::OutOfOrder).context(format!("pediu o bloco {from}, tenho {already}")));
     }
 
-    // A oferta verificou o que estava em disco e prometeu `ja` blocos. Se isso
-    // mudou entretanto (limpeza, antivírus, outro programa), escrever a seguir
-    // publicaria um ficheiro errado. Quem envia volta a oferecer, e o que houver
-    // é verificado de novo.
+    // The offer checked what was on disk and promised `already` chunks. If that
+    // changed meanwhile (cleanup, antivirus, another program), writing on would
+    // publish a wrong file. The sender offers again, and whatever is there is
+    // verified anew.
     let path = partial(state, id);
     if Stamp::read(&path).context(Rejection::NotSaved)? != *stamp {
         bail!(Rejection::Changed);
     }
-    // Nunca se recria o que existia, nem se abre o que apareceu entretanto.
+    // What existed is never recreated, nor is what appeared meanwhile opened.
     let mut file = tokio::fs::OpenOptions::new()
         .write(true)
         .create_new(stamp.is_none())
         .open(&path)
         .await
         .context(Rejection::NotSaved)?;
-    // No sítio do bloco `de`, e não no fim que o ficheiro tiver.
+    // At the position of chunk `from`, not at whatever end the file has.
     let start = (from as u64 * manifest.chunk_size as u64).min(manifest.size);
     file.seek(std::io::SeekFrom::Start(start)).await.context(Rejection::NotSaved)?;
 
@@ -1008,13 +1023,14 @@ async fn receive_chunks(
     let mut stream = body.into_data_stream();
     let mut leftover: Vec<u8> = Vec::new();
     let mut moved: u64 = 0;
-    // Mesma cadência do lado que envia, e pela mesma razão: um evento por bloco
-    // inundaria o IPC e o débito mostrado ficaria para trás do real.
+    // Same cadence as the sending side, for the same reason: one event per chunk
+    // would flood the IPC and the displayed throughput would lag behind the
+    // real one.
     let mut last_event = std::time::Instant::now();
     let mut bytes_at_last_event: u64 = 0;
 
-    // Diagnóstico: tempo por fase, e uma amostra por segundo com a repartição
-    // acumulada. É isto que diz onde a velocidade se perde.
+    // Diagnosis: time per phase, and one sample per second with the accumulated
+    // breakdown. This is what says where speed is lost.
     let beginning = std::time::Instant::now();
     let mut phases = Phases::default();
     let mut last_sample = std::time::Instant::now();
@@ -1025,25 +1041,26 @@ async fn receive_chunks(
 
     let cancelled = std::sync::atomic::Ordering::Relaxed;
     'blocos: while index < total {
-        // Cancelado localmente (a interface carregou em cancelar) ou por aviso
-        // de quem envia (o endpoint /cancelar acionou o mesmo sinal).
+        // Cancelled locally (the interface pressed cancel) or by the sender's notice
+        // (the /cancelar endpoint fired the same signal).
         if cancel.load(cancelled) {
             break 'blocos;
         }
 
         let expected = manifest.plain_len(index).context("índice fora do manifesto")? + SEAL_OVERHEAD;
 
-        // Encher até ter um bloco selado inteiro. O fluxo chega em pedaços de
-        // tamanho arbitrário, que não coincidem com as fronteiras dos blocos.
-        // O tempo aqui é "rede", mas inclui esperar que o outro lado envie — se
-        // domina, o gargalo pode ser a ligação ou o emissor, não este disco.
+        // Fill up until there is a whole sealed chunk. The stream arrives in pieces
+        // of arbitrary size, which do not line up with chunk boundaries.
+        // The time here is "network", but it includes waiting for the other side to
+        // send; if it dominates, the bottleneck may be the connection or the sender,
+        // not this disk.
         let t_network = std::time::Instant::now();
         let mut last_piece = Instant::now();
         while leftover.len() < expected {
             if cancel.load(cancelled) {
                 break 'blocos;
             }
-            // Em fatias curtas, para o cancelamento não esperar pelo prazo.
+            // In short slices, so the cancellation does not wait for the deadline.
             let slice = Duration::from_millis(100).min(state.deadlines.inactivity);
             match tokio::time::timeout(slice, stream.next()).await {
                 Err(_) if last_piece.elapsed() >= state.deadlines.inactivity => bail!(Rejection::WentSilent),
@@ -1053,10 +1070,10 @@ async fn receive_chunks(
                     last_piece = Instant::now();
                 }
                 Ok(Some(Err(_)) | None) => {
-                    // O fluxo acabou antes de tempo. Pode ser um cancelamento de
-                    // quem envia cujo aviso ainda vem a caminho — dá-se uma folga
-                    // a ver se o sinal chega. 2 s cobre um aviso atrasado por
-                    // carga; num cancelamento real chega em milissegundos.
+                    // The stream ended early. It may be a cancellation from the sender whose
+                    // notice is still on its way: some slack is given to see if the signal
+                    // arrives. 2 s covers a notice delayed by load; in a real cancellation it
+                    // arrives in milliseconds.
                     for _ in 0..20 {
                         if cancel.load(cancelled) {
                             break 'blocos;
@@ -1111,13 +1128,13 @@ async fn receive_chunks(
     let written = Stamp::from(&file.metadata().await.context(Rejection::NotSaved)?);
     drop(file);
 
-    // Saiu do ciclo sem chegar ao fim: foi cancelamento.
+    // Left the loop without reaching the end: it was a cancellation.
     if index < total {
         return Ok(End::Cancelled { chunks: index });
     }
 
-    // O que se vai publicar é o que está no caminho: tem de ser o ficheiro onde
-    // se escreveu, inteiro.
+    // What will be published is what is at the path: it must be the file that
+    // was written to, whole.
     let no_disk = Stamp::read(&path).context(Rejection::NotSaved)?;
     if !no_disk.is_some_and(|m| m.file == written.file && m.size == manifest.size) {
         bail!(Rejection::Changed);
@@ -1149,7 +1166,7 @@ pub async fn serve(
         .await
 }
 
-/// Como [`serve`], numa família: atende convites e trocas de listas.
+/// Like [`serve`], in a family: handles invitations and list exchanges.
 #[allow(clippy::too_many_arguments)]
 pub async fn serve_in_family(
     me: Identity,
@@ -1164,7 +1181,7 @@ pub async fn serve_in_family(
     serve_with_deadlines(me, destination, gatekeeper, port, listener, cancellables, metrics, Deadlines::default(), family).await
 }
 
-/// Como [`serve`], com os prazos escolhidos por quem chama.
+/// Like [`serve`], with deadlines chosen by the caller.
 #[allow(clippy::too_many_arguments)]
 pub async fn serve_with_deadlines(
     me: Identity,
@@ -1194,7 +1211,7 @@ pub async fn serve_with_deadlines(
         limit: Default::default(),
     });
 
-    // O limite por endereço admite à entrada, antes de ler o corpo.
+    // The per-address limit admits on entry, before reading the body.
     let limited = || axum::middleware::from_fn_with_state(state.clone(), per_address);
     let app = Router::new()
         .route("/identidade", get(identity))
@@ -1216,8 +1233,8 @@ pub async fn serve_with_deadlines(
         .with_context(|| format!("não consegui escutar na porta {port} — já está em uso?"))?;
     let real_port = tcp_listener.local_addr()?.port();
 
-    // Falhar a anunciar não é motivo para não receber: numa rede que bloqueie
-    // multicast, escrever o endereço à mão continua a funcionar.
+    // Failing to announce is no reason not to receive: on a network that blocks
+    // multicast, typing the address by hand still works.
     let announcement = crate::discovery::announce(&state.me.public(), real_port).ok();
 
     listener(Event::Listening {
@@ -1226,8 +1243,8 @@ pub async fn serve_with_deadlines(
     });
     let _announcement = announcement;
 
-    // `into_make_service_with_connect_info` para o `blocos` saber o endereço de
-    // quem envia, e assim o poder avisar num cancelamento.
+    // `into_make_service_with_connect_info` so `chunks` knows the sender's
+    // address, and can notify it on a cancellation.
     axum::serve(
         tcp_listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
@@ -1240,8 +1257,9 @@ pub async fn serve_with_deadlines(
 mod tests {
     use super::*;
 
-    /// O estado HTTP é o que uma app de antes dos códigos lê (o 401 é o «por
-    /// aceitar» dela): não pode mudar. E o corpo leva só o código.
+    /// The HTTP status is what an app from before the codes reads (the 401 is
+    /// its "awaiting acceptance"): it must not change. And the body carries only
+    /// the code.
     #[test]
     fn each_code_has_its_status_and_the_body_only_carries_the_code() {
         let table = [
@@ -1271,9 +1289,9 @@ mod tests {
         }
     }
 
-    /// Uma ligação simbólica quebrada com o nome final é um nome tomado: passa
-    /// ao seguinte, em vez de falhar para sempre (receber-7). E o que se
-    /// publica é o conteúdo, não um marcador vazio.
+    /// A broken symbolic link with the final name is a taken name: it moves on to
+    /// the next, instead of failing forever (receber-7). And what is published is
+    /// the content, not an empty marker.
     #[cfg(unix)]
     #[test]
     fn a_broken_link_at_the_name_moves_to_the_next() {
@@ -1289,13 +1307,13 @@ mod tests {
         assert_eq!(published, d.join("foto (1).jpg"));
         assert_eq!(std::fs::read(&published).unwrap(), content);
         assert!(!source_path.exists());
-        assert!(std::fs::symlink_metadata(d.join("foto.jpg")).unwrap().file_type().is_symlink(), "não se mexe no que lá estava");
-        // O mesmo ficheiro outra vez: fica o que já lá está.
+        assert!(std::fs::symlink_metadata(d.join("foto.jpg")).unwrap().file_type().is_symlink(), "what was there is not touched");
+        // The same file again: what is already there stays.
         std::fs::write(&source_path, &content).unwrap();
         assert_eq!(save_without_replacing(&source_path, &d, &manifest).unwrap(), published);
         assert!(!source_path.exists());
-        // Uma ligação válida, para um ficheiro com o mesmo conteúdo, também
-        // não serve de nome final: passa ao seguinte.
+        // A valid link, to a file with the same content, does not serve as the final
+        // name either: it moves on to the next.
         std::fs::write(d.join("fora.jpg"), &content).unwrap();
         std::os::unix::fs::symlink(d.join("fora.jpg"), d.join("outra.jpg")).unwrap();
         let manifest = Manifest::from_reader("outra.jpg", std::io::Cursor::new(content.clone())).unwrap();
@@ -1323,7 +1341,8 @@ mod tests {
 
     #[test]
     fn path_traversal_is_neutralized() {
-        // O nome vem de outra máquina; sem isto escrevia fora da pasta.
+        // The name comes from another machine; without this it would write outside
+        // the folder.
         assert_eq!(safe_name("/etc/passwd"), "passwd");
         assert_eq!(safe_name("../../../etc/passwd"), "passwd");
         assert_eq!(safe_name(".."), "recebido");
@@ -1333,8 +1352,8 @@ mod tests {
 
     #[test]
     fn a_linux_timestamp_becomes_writable_on_windows() {
-        // O caso real: nomes assim saem de gravadores de ecrã em Linux e
-        // Android, e o Windows recusa-os ao gravar.
+        // The real case: names like this come from screen recorders on Linux and
+        // Android, and Windows rejects them on saving.
         assert_eq!(
             acceptable_on_windows("2026-06-22 23:04:58.mkv"),
             "2026-06-22 23_04_58.mkv"
@@ -1349,15 +1368,15 @@ mod tests {
 
     #[test]
     fn trailing_dot_or_space_is_removed() {
-        // O Windows removia-os em silêncio, e o ficheiro ficava com um nome
-        // diferente daquele que se confirmou na oferta.
+        // Windows silently removed them, and the file ended up with a different name
+        // from the one confirmed in the offer.
         assert_eq!(acceptable_on_windows("nota."), "nota");
         assert_eq!(acceptable_on_windows("nota "), "nota");
     }
 
     #[test]
     fn ms_dos_device_names_are_avoided() {
-        // Continuam reservados, com ou sem extensão.
+        // Still reserved, with or without an extension.
         assert_eq!(acceptable_on_windows("CON"), "_CON");
         assert_eq!(acceptable_on_windows("con.txt"), "_con.txt");
         assert_eq!(acceptable_on_windows("COM1.log"), "_COM1.log");
@@ -1376,8 +1395,8 @@ mod tests {
     }
 
     proptest::proptest! {
-        /// O nome vem de outra máquina: venha o que vier, o que se grava é um
-        /// só componente, utilizável e dentro do limite.
+        /// The name comes from another machine: whatever comes, what is saved is a
+        /// single component, usable and within the limit.
         #[test]
         fn any_received_name_gives_a_file_inside_the_folder(
             raw in proptest::prop_oneof![
@@ -1400,7 +1419,7 @@ mod tests {
 
     #[test]
     fn a_read_error_does_not_pass_for_end_of_partial() {
-        // Tratá-lo como fim faria truncar blocos bons.
+        // Treating it as the end would truncate good chunks.
         struct Broken;
         impl std::io::Read for Broken {
             fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {

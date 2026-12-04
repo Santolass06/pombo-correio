@@ -1,4 +1,4 @@
-//! Lado de quem envia.
+//! The sender's side.
 
 use anyhow::{Context, Result, bail};
 use pombo_correio_core::{
@@ -19,24 +19,26 @@ use crate::{
     texts,
 };
 
-/// Traduz um erro de rede numa frase que alguém sem conhecimentos técnicos
-/// entenda. O erro cru do `reqwest` — "error sending request for url ..." — não
-/// diz nada a quem só quer saber se o ficheiro chegou.
+/// Turns a network error into a sentence someone without technical knowledge
+/// understands. The raw `reqwest` error ("error sending request for url
+/// ...") says nothing to someone who only wants to know whether the file
+/// arrived.
 fn friendly(e: &reqwest::Error) -> String {
     if e.is_connect() {
         texts::NO_CONNECTION.into()
     } else if e.is_timeout() {
         texts::TOOK.into()
     } else {
-        // A meio de um upload, a ligação a cair pode ser rede ou o outro lado a
-        // cancelar — não há como distinguir por HTTP. A mensagem é neutra e
-        // convida a retomar, que é seguro: o parcial ficou do outro lado.
+        // Midway through an upload, a dropped connection may be the network or the
+        // other side cancelling; HTTP cannot tell them apart. The message is neutral
+        // and invites resuming, which is safe: the partial file stayed on the other
+        // side.
         texts::CONNECTION_ENDED.into()
     }
 }
 
-/// O que o destino respondeu numa recusa: o código, se o trouxer; uma app antiga
-/// só manda texto, e então é ele que se mostra.
+/// What the destination answered in a rejection: the code, if it brings one;
+/// an old app only sends text, and then that is what is shown.
 async fn rejection_of(reply: reqwest::Response) -> (Option<Rejection>, String) {
     read_rejection(&reply.text().await.unwrap_or_default())
 }
@@ -49,17 +51,18 @@ fn read_rejection(body: &str) -> (Option<Rejection>, String) {
     }
 }
 
-/// A proposta foi recusada por o destino ainda não aceitar este aparelho: pelo
-/// código, ou pelo 401 sem código de uma app de antes dos códigos.
+/// The proposal was rejected because the destination does not accept this
+/// device yet: by the code, or by the code-less 401 of an app from before the
+/// codes.
 fn is_awaiting_acceptance(state: u16, code: Option<Rejection>) -> bool {
     code == Some(Rejection::NotYetAccepted) || (code.is_none() && state == 401)
 }
 
-/// Um `Aceite` tem de bater certo com o que se ofereceu: a mesma raiz, não
-/// mais blocos do que o ficheiro tem, e uma sessão que possa ir num URL. Senão
-/// é um destino que mente ou uma resposta forjada, e dizer «enviado» seria
-/// falso. Fica de fora o «já tenho tudo» legítimo, que só um recibo assinado
-/// distingue de uma mentira (enviar-3).
+/// An `Acceptance` must match what was offered: the same root, no more chunks
+/// than the file has, and a session that can go in a URL. Otherwise it is a
+/// lying destination or a forged reply, and saying "sent" would be false.
+/// The legitimate "I already have everything" is left out; only a signed
+/// receipt tells it apart from a lie (enviar-3).
 fn verify_acceptance(accepted: &Acceptance, manifest: &Manifest) -> Result<()> {
     if accepted.version != VERSION {
         bail!(texts::for_sender(Rejection::DifferentVersion));
@@ -77,22 +80,23 @@ mod rejection_tests {
 
     #[test]
     fn a_401_without_a_code_is_awaiting_acceptance_as_in_old_apps() {
-        // Com o código novo, com o texto da versão anterior, sem corpo nenhum.
+        // With the new code, with the previous version's text, with no body at all.
         assert!(is_awaiting_acceptance(401, Some(Rejection::NotYetAccepted)));
         assert!(is_awaiting_acceptance(401, read_rejection("o destino ainda não aceitou este aparelho").0));
         assert!(is_awaiting_acceptance(401, read_rejection("").0));
-        // Outro código manda, mesmo com 401; e outro estado sem código não é.
+        // Another code wins, even with 401; and another status without a code does
+        // not count.
         assert!(!is_awaiting_acceptance(401, Some(Rejection::Revoked)));
         assert!(!is_awaiting_acceptance(403, None));
     }
 
-    /// Arame: o 401 é dívida de compatibilidade (o RFC 9110 guarda-o para
-    /// credenciais e exige `WWW-Authenticate`). Vive só até à reinstalação
-    /// única, que muda a versão do protocolo. Quando este teste falhar, tira-se
-    /// o 401 (passa a 403, com o código) e este teste com ele.
+    /// Tripwire: the 401 is compatibility debt (RFC 9110 reserves it for
+    /// credentials and requires `WWW-Authenticate`). It only lives until the
+    /// one-time reinstall, which changes the protocol version. When this test
+    /// fails, the 401 goes (it becomes 403, with the code) and this test with it.
     #[test]
     fn the_old_401_goes_at_the_reinstall() {
-        assert_eq!(VERSION, 2, "mudou a versão: é a reinstalação; tira o 401 «por aceitar» (PLANO, Transição)");
+        assert_eq!(VERSION, 2, "the version changed: this is the reinstall; remove the \"awaiting acceptance\" 401 (PLANO, Transição)");
     }
 
     #[test]
@@ -105,7 +109,8 @@ mod rejection_tests {
             session: "ab".repeat(16),
         };
         verify_acceptance(&good, &manifest).unwrap();
-        // «Já tenho tudo» passa (sem recibo, não se distingue de uma mentira).
+        // "I already have everything" passes (without a receipt, it cannot be told
+        // from a lie).
         let total = manifest.expected_chunks();
         verify_acceptance(&Acceptance { have: total, session: String::new(), ..good.clone() }, &manifest).unwrap();
         for bad in [
@@ -122,19 +127,19 @@ mod rejection_tests {
     fn shows_the_codes_text_and_copes_with_old_and_new_apps() {
         let (c, t) = read_rejection(r#"{"codigo":"ocupado","detalhe":"x"}"#);
         assert_eq!((c, t.as_str()), (Some(Rejection::Busy), texts::for_sender(Rejection::Busy)));
-        // Mais nova: código que esta não conhece.
+        // Newer: a code this one does not know.
         assert_eq!(read_rejection(r#"{"codigo":"de_amanha"}"#).0, Some(Rejection::UnknownCode));
-        // Mais antiga: só texto, que se mostra limpo.
+        // Older: text only, shown cleaned.
         assert_eq!(read_rejection("assinatura inválida\u{1b}[2J"), (None, "assinatura inválida?[2J".into()));
         assert_eq!(read_rejection("").1, texts::for_sender(Rejection::UnknownCode));
     }
 }
 
-/// Como acabou uma transferência que chegou a ser proposta. Os erros anteriores
-/// à proposta (ligar, abrir o ficheiro, ser recusado) vêm como `Err`.
+/// How a transfer that got as far as being proposed ended. Errors before the
+/// proposal (connecting, opening the file, being rejected) come as `Err`.
 ///
-/// Quem tem interface fica a saber pelos eventos; isto é para quem precisa de
-/// um resultado, como o código de saída do terminal.
+/// Whoever has an interface learns from the events; this is for those who
+/// need a result, like the terminal's exit code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Sent,
@@ -142,7 +147,7 @@ pub enum Outcome {
     Failed,
 }
 
-/// Lê de `dentro` até `cancelar` ficar ligado; daí em diante, dá erro.
+/// Reads from `inner` until `cancel` is set; from then on, it errors.
 struct CancellableReader<R> {
     inside: R,
     cancel: Cancel,
@@ -157,13 +162,13 @@ impl<R: std::io::Read> std::io::Read for CancellableReader<R> {
     }
 }
 
-/// Decide se se pode cifrar para a identidade que o destino apresentou. Em
-/// produção é [`crate::destinations::Destinations::verify`]; um `Err` para o envio
-/// antes de sair o que quer que seja.
+/// Decides whether it may encrypt for the identity the destination presented.
+/// In production it is [`crate::destinations::Destinations::verify`]; an
+/// `Err` stops the send before anything goes out.
 pub type Gatekeeper<'a> = &'a (dyn Fn(&PublicIdentity) -> Result<()> + Sync);
 
-/// O destino ainda não aceitou este aparelho. Nada saiu; quando o aceitar,
-/// repete-se o envio.
+/// The destination has not accepted this device yet. Nothing went out; once
+/// it accepts, the send is repeated.
 #[derive(Debug, Clone)]
 pub struct NotYetAccepted {
     pub destination: PublicIdentity,
@@ -177,15 +182,15 @@ impl std::fmt::Display for NotYetAccepted {
 
 impl std::error::Error for NotYetAccepted {}
 
-/// Quando é que o envio andou pela última vez.
+/// When the send last made progress.
 struct Pulse {
     last: Instant,
-    /// Já saiu tudo: o que falta é a resposta.
+    /// Everything has gone out: what is missing is the reply.
     all_left: bool,
 }
 
-/// Só volta quando se deve desistir do envio: nada anda há demasiado tempo, ou
-/// foi cancelado e o pedido continua preso.
+/// Only returns when the send should be given up: nothing has moved for too
+/// long, or it was cancelled and the request is still stuck.
 async fn no_progress(
     pulse: &Mutex<Pulse>,
     cancel: &Cancel,
@@ -212,19 +217,19 @@ async fn no_progress(
     }
 }
 
-/// Fixa o tipo do fluxo produzido pela macro.
+/// Pins down the type of the stream the macro produces.
 ///
-/// `try_stream!` não permite anotar os tipos e o `wrap_stream` é genérico
-/// demais para os inferir. Uma identidade tipada resolve-o sem custo.
+/// `try_stream!` does not allow annotating types and `wrap_stream` is too
+/// generic to infer them. A typed identity function solves it at no cost.
 fn type_it<S: futures_util::Stream<Item = std::io::Result<bytes::Bytes>>>(s: S) -> S {
     s
 }
 
-/// Lê um bloco inteiro, insistindo até o encher.
+/// Reads a whole chunk, insisting until it is full.
 ///
-/// O mesmo cuidado do manifesto: `read` pode devolver menos do que foi pedido
-/// sem estar no fim. Sem isto, os blocos sairiam com tamanhos que não batem
-/// certo com o manifesto e nada abriria do outro lado.
+/// The same care as for the manifest: `read` may return less than requested
+/// without being at the end. Without this, chunks would come out with sizes
+/// that do not match the manifest and nothing would open on the other side.
 async fn read_chunk<R: AsyncReadExt + Unpin>(r: &mut R, buf: &mut [u8]) -> std::io::Result<usize> {
     let mut full = 0;
     while full < buf.len() {
@@ -236,10 +241,11 @@ async fn read_chunk<R: AsyncReadExt + Unpin>(r: &mut R, buf: &mut [u8]) -> std::
     Ok(full)
 }
 
-/// Envia um ficheiro identificado por um caminho no disco (desktop, CLI).
+/// Sends a file identified by a path on disk (desktop, CLI).
 ///
-/// Fino invólucro sobre [`send_source`]: só embrulha o caminho numa
-/// [`crate::PathSource`]. Existe para os chamadores de sempre não mudarem.
+/// Thin wrapper over [`send_source`]: it only wraps the path in a
+/// [`crate::PathSource`]. It exists so the long-standing callers do not
+/// change.
 #[allow(clippy::too_many_arguments)]
 pub async fn send(
     me: &Identity,
@@ -255,8 +261,8 @@ pub async fn send(
     send_source(me, &source, destination, listener, cancel, metrics, reply_port, gatekeeper).await
 }
 
-/// Envia o que quer que uma [`crate::Source`] descreva — no Android, um URI
-/// `content://`; no desktop, um caminho.
+/// Sends whatever a [`crate::Source`] describes: on Android, a `content://`
+/// URI; on desktop, a path.
 #[allow(clippy::too_many_arguments)]
 pub async fn send_source(
     me: &Identity,
@@ -272,7 +278,7 @@ pub async fn send_source(
     send_source_with_deadlines(me, source, destination, listener, cancel, metrics, reply_port, gatekeeper, deadlines).await
 }
 
-/// Como [`send_source`], com os prazos escolhidos por quem chama.
+/// Like [`send_source`], with deadlines chosen by the caller.
 #[allow(clippy::too_many_arguments)]
 pub async fn send_source_with_deadlines(
     me: &Identity,
@@ -285,18 +291,18 @@ pub async fn send_source_with_deadlines(
     gatekeeper: Gatekeeper<'_>,
     deadlines: Deadlines,
 ) -> Result<Outcome> {
-    // O `Display` de um endereço IPv6 já traz os parênteses retos que o URL
-    // exige, por isso não é preciso tratá-lo à parte.
+    // The `Display` of an IPv6 address already brings the square brackets the
+    // URL requires, so it needs no special handling.
     let base = format!("http://{destination}");
 
-    // Sem prazo total: um ficheiro grande demora o que demorar. Os prazos são
-    // por fase.
+    // No overall timeout: a large file takes as long as it takes. Deadlines are
+    // per phase.
     let client = reqwest::Client::builder()
         .connect_timeout(deadlines.link)
         .build()?;
 
-    // Quem recebe publica a sua chave pública; é para ela que a chave da
-    // transferência vai embrulhada.
+    // The receiver publishes its public key; that is what the transfer key gets
+    // wrapped for.
     let theirs: PublicIdentity = client
         .get(format!("{base}/identidade"))
         .timeout(deadlines.reply)
@@ -306,22 +312,23 @@ pub async fn send_source_with_deadlines(
         .json()
         .await?;
 
-    // Antes de selar o que quer que seja, e sobre esta mesma identidade: é para
-    // ela que a chave vai embrulhada. Recusado aqui, o destino não viu mais do
-    // que o pedido da identidade.
+    // Before sealing anything, and on this very identity: that is what the key
+    // gets wrapped for. Rejected here, the destination has seen no more than
+    // the identity request.
     gatekeeper(&theirs)?;
     listener(Event::Destination { who: theirs.clone() });
 
-    // Só agora se lê o ficheiro inteiro para o manifesto, que não depende do
-    // destino: num ficheiro grande, ler antes atrasava o pedido de confirmação.
+    // Only now is the whole file read for the manifest, which does not depend on
+    // the destination: for a large file, reading earlier delayed the
+    // confirmation request.
     let name = source.name();
     let opened = source.open().context("não consegui abrir o ficheiro a enviar")?;
-    // Um ficheiro grande demais diz-se já, sem o ler todo.
+    // A file that is too large is reported at once, without reading all of it.
     if opened.metadata().is_ok_and(|m| !Manifest::fits(m.len())) {
         bail!("o ficheiro tem mais de 128 GiB: não se envia");
     }
-    // O resumo lê o ficheiro inteiro: fora do executor, e a parar se se
-    // cancelar (ainda não há cartão, mas o envio já pode cancelar-se).
+    // Hashing reads the whole file: off the executor, and stopping if cancelled
+    // (there is no card yet, but the send can already be cancelled).
     let reader = CancellableReader { inside: opened, cancel: cancel.clone() };
     let n = name.clone();
     let summary = tokio::task::spawn_blocking(move || Manifest::from_reader(&n, reader)).await?;
@@ -343,7 +350,7 @@ pub async fn send_source_with_deadlines(
         reply_port,
     };
 
-    // Antes de responder, quem recebe verifica o que já tem deste ficheiro.
+    // Before replying, the receiver checks what it already has of this file.
     let reply = client
         .post(format!("{base}/transferencia"))
         .timeout(deadlines.reply + deadlines.disk_slack(manifest.size))
@@ -364,8 +371,8 @@ pub async fn send_source_with_deadlines(
     verify_acceptance(&accepted, &manifest)?;
 
     let total = manifest.expected_chunks();
-    // Abre-se a fonte de novo (handle fresco) e envolve-se no I/O assíncrono.
-    // Antes de anunciar a transferência: se falhar, não fica nada por fechar.
+    // The source is opened again (fresh handle) and wrapped in async I/O. Before
+    // announcing the transfer: if it fails, nothing is left to close.
     let mut source_path = tokio::fs::File::from_std(source.open()?);
     source_path
         .seek(std::io::SeekFrom::Start(
@@ -395,20 +402,21 @@ pub async fn send_source_with_deadlines(
     );
     let beginning = std::time::Instant::now();
 
-    // Um pedido só, com os blocos a sair em fluxo. Um pedido por bloco daria
-    // um ida-e-volta por MiB e limitaria o débito à latência da ligação.
+    // A single request, with the chunks streaming out. One request per chunk
+    // would mean a round trip per MiB and would cap throughput at the link's
+    // latency.
 
-    // Vigia à parte: espera que o cancelamento seja acionado e avisa quem recebe
-    // por uma ligação nova, no instante em que acontece — em paralelo com o
-    // envio, sem depender do timing do fluxo. Enquanto quem recebe ainda processa
-    // os blocos em curso, o aviso chega e ele para pela verificação no topo do
-    // ciclo. Abortada assim que o envio termina.
+    // Separate watcher: waits for the cancellation to fire and notifies the
+    // receiver over a new connection, the moment it happens, in parallel with
+    // the send, without depending on the stream's timing. While the receiver is
+    // still processing the chunks in flight, the notice arrives and it stops at
+    // the check at the top of the loop. Aborted as soon as the send ends.
     let watch = {
         let cancel = cancel.clone();
         let base = base.clone();
         let id = accepted.id.clone();
         let session = accepted.session.clone();
-        // Assinado já: a identidade não vai para dentro da tarefa.
+        // Signed now: the identity does not go into the task.
         let notice = crate::protocol::sign_cancellation(me, crate::protocol::Side::Sending, &id, &session);
         tokio::spawn(async move {
             loop {
@@ -431,26 +439,27 @@ pub async fn send_source_with_deadlines(
     let stream = type_it(async_stream::try_stream! {
         let mut buf = vec![0u8; m.chunk_size as usize];
         let mut moved: u64 = 0;
-        // Um evento por bloco inundaria o IPC do Tauri a mais de cem por segundo,
-        // e os eventos acumulavam-se ao ponto de o débito mostrado ficar preso
-        // muito abaixo do real. Uma cadência de 100 ms chega ao olho e mantém o
-        // canal livre; o último bloco desenha-se sempre, para a barra fechar.
+        // One event per chunk would flood the Tauri IPC at over a hundred per
+        // second, and events piled up to the point where the displayed throughput
+        // got stuck far below the real one. A 100 ms cadence is enough for the eye
+        // and keeps the channel free; the last chunk is always drawn, so the bar
+        // closes.
         let mut last_event = std::time::Instant::now();
         let mut bytes_at_last_event: u64 = 0;
 
         for index in accepted.have..total {
-            // Só se chega aqui quando a ligação pede mais: é sinal de que anda.
+            // We only get here when the connection asks for more: a sign that it is
+            // moving.
             pulse_stream.lock().unwrap().last = Instant::now();
-            // Parar antes de ler o bloco seguinte: o que já saiu fica em disco do
-            // outro lado, por isso cancelar não deita fora o trabalho feito.
+            // Stop before reading the next chunk: what already went out stays on disk
+            // on the other side, so cancelling does not throw away the work done.
             if cancel_stream.load(Relaxed) {
-                // Para de enviar. O aviso a quem recebe é dado por uma tarefa
-                // vigia à parte (ver abaixo), para não depender do timing deste
-                // fluxo.
+                // Stops sending. The receiver is notified by a separate watcher task (see
+                // below), so it does not depend on this stream's timing.
                 break;
             }
 
-            let expected = m.plain_len(index).expect("índice dentro do total");
+            let expected = m.plain_len(index).expect("index within the total");
             let parsed = read_chunk(&mut source_path, &mut buf[..expected]).await?;
             if parsed != expected {
                 Err(std::io::Error::other(format!(
@@ -459,9 +468,9 @@ pub async fn send_source_with_deadlines(
             }
             yield bytes::Bytes::from(seal_chunk(&key, index, &buf[..expected]));
 
-            // Depois do `yield`: o fluxo é preguiçoso e só chega aqui quando o
-            // bloco anterior saiu mesmo pela ligação. Contar antes mostraria o
-            // ritmo a que se lê do disco, não o que está a ir para a rede.
+            // After the `yield`: the stream is lazy and only gets here when the previous
+            // chunk really went out over the connection. Counting earlier would show
+            // the pace of reading from disk, not what is going onto the network.
             moved += expected as u64;
             let done = index + 1;
             if done >= total || last_event.elapsed().as_millis() >= 100 {
@@ -483,29 +492,29 @@ pub async fn send_source_with_deadlines(
         .body(reqwest::Body::wrap_stream(stream))
         .send();
     let stalled = deadlines.inactivity * 2;
-    // `None` = desistiu-se; largar o pedido corta a ligação.
+    // `None` = gave up; dropping the request cuts the connection.
     let outgoing = tokio::select! {
         r = request => Some(r),
         _ = no_progress(
             &pulse,
             &cancel,
             stalled,
-            // No fim, quem recebe ainda sincroniza e publica o ficheiro.
+            // At the end, the receiver still syncs and publishes the file.
             stalled + deadlines.disk_slack(manifest.size),
             deadlines.reply,
         ) => None,
     };
 
-    // O envio acabou (de que maneira for): a vigia já não é precisa. Se cancelou,
-    // ela já disparou o aviso; se não, estava só à espera.
+    // The send ended (however it did): the watcher is no longer needed. If it
+    // was cancelled, it already fired the notice; if not, it was just waiting.
     watch.abort();
 
-    // O cancelamento vem primeiro: interromper o fluxo deixa o servidor a
-    // receber menos do que esperava, o que ele reporta como erro — mas isso é a
-    // consequência do cancelamento, não uma falha a mostrar como tal.
+    // Cancellation comes first: interrupting the stream leaves the server
+    // receiving less than it expected, which it reports as an error; but that is
+    // the consequence of the cancellation, not a failure to show as such.
     if cancel.load(Relaxed) {
         metrics.register_it("envio_cancelado", serde_json::json!({ "id": accepted.id }));
-        // O aviso a quem recebe foi dado pela vigia, no instante do cancelamento.
+        // The receiver was notified by the watcher, the moment it was cancelled.
         listener(Event::Cancelled { id: accepted.id });
         return Ok(Outcome::Cancelled);
     }
@@ -513,9 +522,9 @@ pub async fn send_source_with_deadlines(
     let s = beginning.elapsed().as_secs_f64();
     let sent = manifest.size - accepted.have as u64 * manifest.chunk_size as u64;
 
-    // A partir daqui os erros já não sobem: há um cartão de transferência que
-    // precisa de ser fechado, e deixar o erro propagar deixava-o preso para
-    // sempre. Reporta-se pelo evento e pelo desfecho.
+    // From here on errors no longer propagate: there is a transfer card that
+    // needs closing, and letting the error propagate would leave it stuck
+    // forever. It is reported through the event and the outcome.
     let failed = |id: String, error: String| {
         listener(Event::Failed { id, error });
         Ok(Outcome::Failed)
@@ -529,8 +538,8 @@ pub async fn send_source_with_deadlines(
             metrics.register_it("envio_falhou", serde_json::json!({ "id": accepted.id, "erro": e.to_string() }));
             failed(accepted.id, friendly(&e))
         }
-        // 409: foi o outro lado a cancelar. É um cancelamento, não uma falha —
-        // os dois lados mostram o mesmo estado.
+        // 409: the other side cancelled. It is a cancellation, not a failure: both
+        // sides show the same state.
         Ok(r) if r.status() == reqwest::StatusCode::CONFLICT => {
             metrics.register_it("envio_cancelado_pelo_destino", serde_json::json!({ "id": accepted.id }));
             listener(Event::Cancelled { id: accepted.id });

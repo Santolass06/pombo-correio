@@ -1,11 +1,11 @@
-//! Aparelhos aceites: de quem este aparelho recebe.
+//! Accepted devices: the ones this device receives from.
 //!
-//! Na primeira vez que um aparelho quer enviar, quem recebe vê o número de
-//! segurança dele e decide. Só depois de aceite é que as ofertas passam.
+//! The first time a device wants to send, the receiver sees its safety number
+//! and decides. Offers only get through once it is accepted.
 //!
-//! A chave é a impressão digital completa, nunca o nome: o nome escolhe-o o dono
-//! do aparelho; a impressão só muda se o aparelho for outro, que é precisamente
-//! o caso que interessa apanhar.
+//! The key is the full fingerprint, never the name: the device's owner picks
+//! the name; the fingerprint only changes if the device is a different one,
+//! which is precisely the case worth catching.
 
 use std::{
     path::PathBuf,
@@ -17,19 +17,19 @@ use pombo_correio_core::{family::Membership, identity::PublicIdentity};
 
 use crate::family::Family;
 
-/// O que quem recebe faz a uma oferta de `quem`.
+/// What the receiver does with an offer from `who`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Admission {
-    /// Passa. `nome_anterior` se o aparelho mudou de nome desde que foi aceite.
+    /// Passes. `previous_name` if the device changed name since it was accepted.
     Acceptance { previous_name: Option<String> },
-    /// Ainda ninguém o aceitou: recusa-se, e a pessoa decide.
+    /// Nobody has accepted it yet: rejected, and the person decides.
     NotYetAccepted,
-    /// A família revogou-o: recusa-se sempre, mesmo que aceite à mão.
+    /// The family revoked it: always rejected, even if accepted by hand.
     Revoked,
 }
 
-/// A impressão digital completa em hexadecimal: a chave dos registos, e o que
-/// identifica um pedido na janela.
+/// The full fingerprint in hexadecimal: the key of the records, and what
+/// identifies a request in the window.
 pub fn fingerprint(who: &PublicIdentity) -> String {
     hex::encode(who.fingerprint())
 }
@@ -37,20 +37,20 @@ pub fn fingerprint(who: &PublicIdentity) -> String {
 use crate::digits;
 
 pub struct Trusted {
-    /// `None`: só em memória.
+    /// `None`: in memory only.
     path: Option<PathBuf>,
-    /// Impressão digital em hexadecimal → nome com que foi aceite.
+    /// Fingerprint in hexadecimal → name it was accepted under.
     map: Mutex<crate::disk::Log>,
-    /// Números aceites de antemão (no terminal, `--aceitar`), ainda sem
-    /// identidade: valem para a primeira que tiver esse número, e aí ficam.
+    /// Numbers accepted in advance (in the terminal, `--aceitar`), still without
+    /// an identity: they count for the first one with that number, and stay there.
     numbers: Mutex<Vec<String>>,
-    /// A lista da família: os membros entram sem pergunta, os revogados nunca.
+    /// The family list: members get in without a question, revoked devices never.
     family: Arc<Family>,
 }
 
 impl Trusted {
-    /// Lê o registo. Em falta ou ilegível é vazio: o pior que acontece é voltar
-    /// a perguntar, nunca aceitar sem perguntar.
+    /// Reads the record. Missing or unreadable is empty: the worst that happens
+    /// is asking again, never accepting without asking.
     pub fn load(path: PathBuf) -> Self {
         let map = crate::disk::read_record_map(&path);
         Self { path: Some(path), map: Mutex::new(map), ..Self::in_memory() }
@@ -65,19 +65,19 @@ impl Trusted {
         }
     }
 
-    /// Passa a ouvir a lista da família.
+    /// Starts listening to the family list.
     pub fn with_family(self, family: Arc<Family>) -> Self {
         Self { family, ..self }
     }
 
-    /// Aceita de antemão o aparelho cujo número de segurança é `numero`.
+    /// Accepts in advance the device whose safety number is `number`.
     pub fn accept_number(&self, number: &str) {
         self.numbers.lock().unwrap().push(digits(number));
     }
 
-    /// Decide sobre uma oferta de `quem`.
+    /// Decides on an offer from `who`.
     pub fn item(&self, who: &PublicIdentity) -> Result<Admission> {
-        // A revogação ganha sempre, à aceitação local incluída.
+        // Revocation always wins, local acceptance included.
         let membership = self.family.membership(who);
         if membership == Membership::Revoked {
             return Ok(Admission::Revoked);
@@ -91,8 +91,8 @@ impl Trusted {
             return Ok(Admission::Acceptance { previous_name: None });
         }
         let number = digits(&who.safety_number());
-        // O número só se gasta depois de gravada a aceitação: se a gravação
-        // falhar, continua à espera dessa identidade.
+        // The number is only spent after the acceptance is saved: if saving fails,
+        // it keeps waiting for that identity.
         if self.numbers.lock().unwrap().contains(&number) {
             self.accept(who)?;
             self.numbers.lock().unwrap().retain(|n| *n != number);
@@ -101,7 +101,7 @@ impl Trusted {
         Ok(Admission::NotYetAccepted)
     }
 
-    /// Grava `quem` como aceite.
+    /// Saves `who` as accepted.
     pub fn accept(&self, who: &PublicIdentity) -> Result<()> {
         let mut map = self.map.lock().unwrap();
         crate::disk::append(self.path.as_deref(), &mut map, fingerprint(who), who.label.clone())
@@ -121,12 +121,12 @@ mod tests {
         a.accept(&pc).unwrap();
         assert_eq!(a.item(&pc).unwrap(), Admission::Acceptance { previous_name: None });
 
-        // Mudar de nome não o torna estranho, e diz-se como se chamava.
+        // Changing name does not make it a stranger, and its old name is shown.
         let mut renamed = pc.clone();
         renamed.label = "PC da sala".into();
         assert_eq!(a.item(&renamed).unwrap(), Admission::Acceptance { previous_name: Some("PC".into()) });
 
-        // Outro aparelho com o mesmo nome continua estranho.
+        // Another device with the same name stays a stranger.
         assert_eq!(a.item(&Identity::generate("PC").public()).unwrap(), Admission::NotYetAccepted);
     }
 

@@ -1,12 +1,11 @@
-//! Quem pode ser mandado parar.
+//! Who can be told to stop.
 //!
-//! O identificador de uma transferência é a raiz do conteúdo, por isso não
-//! distingue o mesmo ficheiro a ir para dois destinos, nem a sair e a entrar ao
-//! mesmo tempo. O registo guarda uma entrada por transferência e cada uma retira
-//! só a sua.
+//! A transfer's identifier is the content root, so it does not tell apart the
+//! same file going to two destinations, or going out and coming in at once.
+//! The registry keeps one entry per transfer and each removes only its own.
 //!
-//! Cada entrada guarda quem é o outro lado: um aviso de cancelamento só vale se
-//! vier assinado por ele (ver [`crate::protocol::Cancellation`]).
+//! Each entry keeps who the other side is: a cancellation notice only counts
+//! if signed by them (see [`crate::protocol::Cancellation`]).
 
 use std::sync::{Arc, Mutex, atomic::Ordering::Relaxed};
 
@@ -20,27 +19,29 @@ use crate::{
 struct Registered {
     side: Side,
     id: String,
-    /// Ver [`crate::protocol::Acceptance::session`].
+    /// See [`crate::protocol::Acceptance::session`].
     session: String,
-    /// O outro lado: quem pode mandar parar.
+    /// The other side: who may say stop.
     par: PublicIdentity,
     signal_value: Cancel,
 }
 
-/// O que se fez com um aviso do outro lado.
+/// What was done with a notice from the other side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Warned {
-    /// Conferiu: a transferência vai parar.
+    /// It checked out: the transfer will stop.
     Stopped,
-    /// Há essa transferência, mas o aviso não vem de quem está do outro lado.
+    /// That transfer exists, but the notice does not come from whoever is on the
+    /// other side.
     Mismatch,
-    /// Não há transferência com esse identificador e sessão (já acabou, ou
-    /// nunca houve).
+    /// No transfer with that identifier and session (it already ended, or never
+    /// existed).
     Nobody,
 }
 
-/// Registo dos sinais de cancelamento do que está a decorrer, partilhado entre o
-/// servidor (que ouve os avisos do outro lado), os envios e os botões.
+/// Registry of the cancellation signals of what is running, shared between
+/// the server (which hears the other side's notices), the sends and the
+/// buttons.
 #[derive(Clone, Default)]
 pub struct Cancellables(Arc<Mutex<Vec<Registered>>>);
 
@@ -55,13 +56,13 @@ impl Cancellables {
         });
     }
 
-    /// Retira a transferência a que este sinal pertence, e nenhuma outra.
+    /// Removes the transfer this signal belongs to, and no other.
     pub(crate) fn remove(&self, signal_value: &Cancel) {
         self.0.lock().unwrap().retain(|i| !Arc::ptr_eq(&i.signal_value, signal_value));
     }
 
-    /// Aviso vindo do outro lado: para a transferência desta sessão se vier
-    /// assinado por quem está do outro lado dela.
+    /// Notice from the other side: stops this session's transfer if signed by
+    /// whoever is on its other side.
     pub(crate) fn warned(&self, id: &str, session: &str, notice: &Cancellation) -> Warned {
         let mut seen = Warned::Nobody;
         for i in self.0.lock().unwrap().iter().filter(|i| i.id == id && i.session == session) {
@@ -75,7 +76,7 @@ impl Cancellables {
         seen
     }
 
-    /// O botão de cancelar de quem recebe. Não toca num envio do mesmo conteúdo.
+    /// The receiver's cancel button. Does not touch a send of the same content.
     pub fn cancel_reception(&self, id: &str) {
         for i in self.0.lock().unwrap().iter() {
             if i.id == id && i.side == Side::Reception {
@@ -84,10 +85,10 @@ impl Cancellables {
         }
     }
 
-    /// Envolve o ouvinte de **um** envio, para que o aviso de quem recebe chegue
-    /// ao sinal dele: inscreve-o quando a transferência é aceite e retira-o
-    /// quando acaba. O destino, que é quem pode avisar, é o do `Evento::Destino`
-    /// que o envio dá antes da oferta.
+    /// Wraps the listener of **one** send, so the receiver's notice reaches its
+    /// signal: registers it when the transfer is accepted and removes it when it
+    /// ends. The destination, which is who may send the notice, is the one in
+    /// the `Event::Destination` the send emits before the offer.
     pub fn follow_send(&self, signal_value: Cancel, listener: Listener) -> Listener {
         let log = self.clone();
         let destination: Mutex<Option<PublicIdentity>> = Mutex::new(None);

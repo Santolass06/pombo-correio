@@ -1,10 +1,10 @@
-//! Falhas a meio de uma receção.
+//! Failures midway through a reception.
 //!
-//! Cada teste afirma o comportamento correto perante algo que corre mal: um
-//! parcial estragado, uma ligação que cai, um lado que se cala, duas ligações
-//! para o mesmo ficheiro.
+//! Each test asserts the correct behaviour when something goes wrong: a
+//! broken partial file, a dropped connection, a side that goes silent, two
+//! connections for the same file.
 //!
-//! Tudo em loopback.
+//! All on loopback.
 
 use std::{
     path::{Path, PathBuf},
@@ -33,14 +33,14 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-/// Os testes de transferência não são sobre aceitação: aceita-se toda a gente.
+/// Transfer tests are not about acceptance: everyone is accepted.
 fn accept_all() -> receive::Gatekeeper {
     Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::Acceptance { previous_name: None }))
 }
 
 const CHUNK: usize = CHUNK_SIZE;
 
-/// Um recetor a correr, com a sua pasta e os eventos que emitiu.
+/// A running receiver, with its folder and the events it emitted.
 struct Receiver {
     root: PathBuf,
     port: u16,
@@ -63,7 +63,7 @@ impl Receiver {
         Self::with(name, deadlines, false).await
     }
 
-    /// `recusa`: carrega em cancelar assim que a oferta chega, como na app.
+    /// `rejection`: presses cancel as soon as the offer arrives, as in the app.
     async fn with(name: &str, deadlines: Deadlines, rejection: bool) -> Self {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("falhas-{name}-{}", std::process::id()));
@@ -101,7 +101,7 @@ impl Receiver {
         let r = Self { root, port, public, events };
         assert!(
             r.wait(|e| matches!(e, Event::Listening { .. }), 5).await,
-            "o recetor não arrancou"
+            "the receiver did not start"
         );
         r
     }
@@ -116,7 +116,7 @@ impl Receiver {
         false
     }
 
-    /// Quantas vezes o recetor releu um parcial com blocos bons.
+    /// How many times the receiver reread a partial file with good chunks.
     #[cfg(unix)]
     fn checks(&self) -> usize {
         std::fs::read_to_string(self.root.join("metricas/eventos.jsonl"))
@@ -130,13 +130,13 @@ impl Receiver {
         self.root.join("recebidos")
     }
 
-    /// O parcial que o recetor usaria para este conteúdo.
-    fn partial(&self, name: &str, data_dir: &[u8]) -> PathBuf {
-        let root = Manifest::from_bytes(name, data_dir).root;
+    /// The partial file the receiver would use for this content.
+    fn partial(&self, name: &str, data: &[u8]) -> PathBuf {
+        let root = Manifest::from_bytes(name, data).root;
         self.dir().join(format!("{}.parcial", hex::encode(root)))
     }
 
-    /// Envia 100 bytes e devolve o desfecho de quem envia.
+    /// Sends 100 bytes and returns the sender's outcome.
     async fn outcome(&self, name: &str) -> anyhow::Result<send::Outcome> {
         let source_path = self.root.join(name);
         std::fs::write(&source_path, [9u8; 100]).unwrap();
@@ -153,12 +153,12 @@ impl Receiver {
         .await
     }
 
-    /// Envia pelo caminho de produção e exige que quem envia o dê por enviado:
-    /// se o ficheiro depois faltar, foi um falso sucesso.
-    async fn send(&self, name: &str, data_dir: &[u8]) {
+    /// Sends through the production path and requires the sender to report it as
+    /// sent: if the file is then missing, it was a false success.
+    async fn send(&self, name: &str, data: &[u8]) {
         let source_path = self.root.join("origem");
         std::fs::create_dir_all(&source_path).unwrap();
-        std::fs::write(source_path.join(name), data_dir).unwrap();
+        std::fs::write(source_path.join(name), data).unwrap();
         let seen_devices: Arc<Mutex<Vec<Event>>> = Default::default();
         let guard = seen_devices.clone();
         send::send(
@@ -175,7 +175,7 @@ impl Receiver {
         .unwrap();
         assert!(
             seen_devices.lock().unwrap().iter().any(|e| matches!(e, Event::Sent { .. })),
-            "quem envia não deu o ficheiro por enviado"
+            "the sender did not report the file as sent"
         );
         sleep(Duration::from_millis(200)).await;
     }
@@ -189,27 +189,28 @@ impl Receiver {
             .unwrap()
     }
 
-    /// Faz uma oferta e devolve quantos blocos o recetor diz que já tem.
+    /// Makes an offer and returns how many chunks the receiver says it already
+    /// has.
     #[cfg(unix)]
-    async fn have(&self, name: &str, data_dir: &[u8]) -> u32 {
-        let (target, _) = self.propose(name, data_dir).await;
+    async fn have(&self, name: &str, data: &[u8]) -> u32 {
+        let (target, _) = self.propose(name, data).await;
         let from = target.split("de=").nth(1).unwrap();
         from.split('&').next().unwrap().parse().unwrap()
     }
 
-    /// Faz só a oferta e devolve o caminho do `PUT` e os blocos já selados, para
-    /// o teste o controlar à mão.
-    async fn propose(&self, name: &str, data_dir: &[u8]) -> (String, Vec<Vec<u8>>) {
-        self.propose_from(&Identity::generate("emissor"), name, data_dir).await
+    /// Only makes the offer and returns the `PUT` path and the already sealed
+    /// chunks, so the test controls it by hand.
+    async fn propose(&self, name: &str, data: &[u8]) -> (String, Vec<Vec<u8>>) {
+        self.propose_from(&Identity::generate("emissor"), name, data).await
     }
 
-    async fn propose_from(&self, me: &Identity, name: &str, data_dir: &[u8]) -> (String, Vec<Vec<u8>>) {
-        let manifest = Manifest::from_bytes(name, data_dir);
+    async fn propose_from(&self, me: &Identity, name: &str, data: &[u8]) -> (String, Vec<Vec<u8>>) {
+        let manifest = Manifest::from_bytes(name, data);
         let key = TransferKey::generate();
         let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
         let reply = self.make_offer(&offer(me, &key, &self.public, sealed)).await;
         let accepted: Acceptance = reply.json().await.unwrap();
-        let chunks = data_dir
+        let chunks = data
             .chunks(CHUNK)
             .enumerate()
             .map(|(i, b)| seal_chunk(&key, i as u32, b))
@@ -218,7 +219,7 @@ impl Receiver {
         (target, chunks)
     }
 
-    /// Abre um `PUT` cru, com o tamanho anunciado e ainda sem corpo.
+    /// Opens a raw `PUT`, with the announced size and no body yet.
     async fn open_put(&self, target: &str, size: usize) -> TcpStream {
         let mut s = TcpStream::connect(("127.0.0.1", self.port)).await.unwrap();
         s.write_all(
@@ -245,8 +246,8 @@ fn offer(me: &Identity, key: &TransferKey, to: &PublicIdentity, sealed: Vec<u8>)
     }
 }
 
-/// Bytes que não se repetem de bloco para bloco, para um deslocamento se notar.
-fn data_dir(size: usize, seed: u64) -> Vec<u8> {
+/// Bytes that do not repeat from chunk to chunk, so a shift is noticed.
+fn data(size: usize, seed: u64) -> Vec<u8> {
     let mut x = seed | 1;
     (0..size)
         .map(|_| {
@@ -260,10 +261,10 @@ fn data_dir(size: usize, seed: u64) -> Vec<u8> {
 
 fn equal(path: &Path, expected: &[u8]) {
     let parsed = std::fs::read(path)
-        .unwrap_or_else(|e| panic!("{} não existe: {e}", path.display()));
+        .unwrap_or_else(|e| panic!("{} does not exist: {e}", path.display()));
     assert!(
         parsed == expected,
-        "conteúdo diferente: {} bytes em disco, esperados {}",
+        "different content: {} bytes on disk, {} expected",
         parsed.len(),
         expected.len()
     );
@@ -273,14 +274,14 @@ fn failed(e: &Event) -> bool {
     matches!(e, Event::Failed { .. })
 }
 
-// --- Controlos: têm de passar -----------------------------------------------
+// --- Controls: they must pass ------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread")]
 async fn partial_with_another_files_content_does_not_contaminate() {
     let r = Receiver::new("alheio").await;
-    let d = data_dir(2 * CHUNK + 100, 20);
-    // Maior do que o ficheiro, e sem um único bloco que sirva.
-    std::fs::write(r.partial("f.bin", &d), data_dir(4 * CHUNK, 21)).unwrap();
+    let d = data(2 * CHUNK + 100, 20);
+    // Larger than the file, and without a single usable chunk.
+    std::fs::write(r.partial("f.bin", &d), data(4 * CHUNK, 21)).unwrap();
     r.send("f.bin", &d).await;
     equal(&r.dir().join("f.bin"), &d);
 }
@@ -288,7 +289,7 @@ async fn partial_with_another_files_content_does_not_contaminate() {
 #[tokio::test(flavor = "multi_thread")]
 async fn exact_multiple_of_the_chunk_arrives_identical() {
     let r = Receiver::new("multiplo").await;
-    let d = data_dir(3 * CHUNK, 1);
+    let d = data(3 * CHUNK, 1);
     r.send("exato.bin", &d).await;
     equal(&r.dir().join("exato.bin"), &d);
 }
@@ -296,7 +297,7 @@ async fn exact_multiple_of_the_chunk_arrives_identical() {
 #[tokio::test(flavor = "multi_thread")]
 async fn resume_from_aligned_partial_arrives_identical() {
     let r = Receiver::new("alinhado").await;
-    let d = data_dir(2 * CHUNK + 100, 2);
+    let d = data(2 * CHUNK + 100, 2);
     std::fs::write(r.partial("f.bin", &d), &d[..CHUNK]).unwrap();
     r.send("f.bin", &d).await;
     equal(&r.dir().join("f.bin"), &d);
@@ -304,7 +305,7 @@ async fn resume_from_aligned_partial_arrives_identical() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn offer_of_a_20_gib_file_is_accepted() {
-    // Só a oferta: o manifesto de um ficheiro grande tem de caber no pedido.
+    // Only the offer: the manifest of a large file must fit in the request.
     let r = Receiver::new("grande").await;
     let me = Identity::generate("emissor");
     let chunks = vec![ChunkHash([7; 32]); 20 * 1024];
@@ -333,7 +334,7 @@ async fn offer_from_another_version_is_rejected_without_a_card() {
         o.version = version;
         let reply = r.make_offer(&o).await;
         assert_eq!(reply.status(), 426);
-        // Recusa por código, para cada lado a mostrar na sua língua.
+        // Rejection by code, so each side shows it in its own language.
         let body: pombo_correio_net::protocol::RejectionBody = reply.json().await.unwrap();
         assert_eq!(body.code, pombo_correio_net::protocol::Rejection::DifferentVersion);
     }
@@ -341,13 +342,13 @@ async fn offer_from_another_version_is_rejected_without_a_card() {
     assert!(!events.iter().any(|e| matches!(e, Event::Offer { .. })));
 }
 
-// --- Falhas -----------------------------------------------------------------
+// --- Failures -----------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread")]
 async fn partial_with_half_a_chunk_extra_arrives_identical() {
-    // O que fica depois de disco cheio ou falta de energia a meio de um bloco.
+    // What is left after a full disk or a power cut midway through a chunk.
     let r = Receiver::new("meio").await;
-    let d = data_dir(3 * CHUNK, 3);
+    let d = data(3 * CHUNK, 3);
     std::fs::write(r.partial("f.bin", &d), &d[..CHUNK + CHUNK / 2]).unwrap();
     r.send("f.bin", &d).await;
     equal(&r.dir().join("f.bin"), &d);
@@ -356,7 +357,7 @@ async fn partial_with_half_a_chunk_extra_arrives_identical() {
 #[tokio::test(flavor = "multi_thread")]
 async fn complete_partial_not_yet_renamed_arrives_identical() {
     let r = Receiver::new("completo").await;
-    let d = data_dir(2 * CHUNK + 100, 4);
+    let d = data(2 * CHUNK + 100, 4);
     std::fs::write(r.partial("f.bin", &d), &d).unwrap();
     r.send("f.bin", &d).await;
     equal(&r.dir().join("f.bin"), &d);
@@ -365,7 +366,7 @@ async fn complete_partial_not_yet_renamed_arrives_identical() {
 #[tokio::test(flavor = "multi_thread")]
 async fn complete_partial_of_exact_size_is_published() {
     let r = Receiver::new("completo-exato").await;
-    let d = data_dir(2 * CHUNK, 5);
+    let d = data(2 * CHUNK, 5);
     std::fs::write(r.partial("f.bin", &d), &d).unwrap();
     r.send("f.bin", &d).await;
     equal(&r.dir().join("f.bin"), &d);
@@ -374,7 +375,7 @@ async fn complete_partial_of_exact_size_is_published() {
 #[tokio::test(flavor = "multi_thread")]
 async fn altered_byte_in_partial_does_not_reach_the_file() {
     let r = Receiver::new("alterado").await;
-    let d = data_dir(2 * CHUNK + 100, 6);
+    let d = data(2 * CHUNK + 100, 6);
     let mut broken = d[..CHUNK].to_vec();
     broken[1000] ^= 1;
     std::fs::write(r.partial("f.bin", &d), broken).unwrap();
@@ -382,32 +383,32 @@ async fn altered_byte_in_partial_does_not_reach_the_file() {
     equal(&r.dir().join("f.bin"), &d);
 }
 
-/// Repetir a oferta custa pouco a quem a faz; reler o parcial a cada uma
-/// custava muito a quem a recebe.
+/// Repeating the offer costs its sender little; rereading the partial file on
+/// each one would cost the receiver a lot.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn repeated_offers_do_not_reread_an_unchanged_partial() {
     let r = Receiver::new("releitura").await;
-    let d = data_dir(2 * CHUNK + 100, 31);
+    let d = data(2 * CHUNK + 100, 31);
     std::fs::write(r.partial("f.bin", &d), &d[..CHUNK]).unwrap();
-    // As horas do sistema de ficheiros têm poucos milissegundos de resolução.
+    // File system times have a resolution of only a few milliseconds.
     sleep(Duration::from_millis(50)).await;
     for _ in 0..5 {
         assert_eq!(r.have("f.bin", &d).await, 1);
     }
     assert_eq!(r.checks(), 1);
-    // E o que se lembra continua a servir para receber o resto.
+    // And what is remembered still serves to receive the rest.
     r.send("f.bin", &d).await;
     equal(&r.dir().join("f.bin"), &d);
     assert_eq!(r.checks(), 1);
 }
 
-/// A hora de alteração repõe-se; a de mudança de estado não.
+/// The modification time is restored; the status change time is not.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_partial_altered_with_its_time_restored_is_read_again() {
     let r = Receiver::new("hora").await;
-    let d = data_dir(2 * CHUNK + 100, 32);
+    let d = data(2 * CHUNK + 100, 32);
     let partial = r.partial("f.bin", &d);
     std::fs::write(&partial, &d[..CHUNK]).unwrap();
     sleep(Duration::from_millis(50)).await;
@@ -420,7 +421,7 @@ async fn a_partial_altered_with_its_time_restored_is_read_again() {
     std::fs::write(&partial, broken).unwrap();
     std::fs::File::options().write(true).open(&partial).unwrap().set_modified(hour).unwrap();
 
-    assert_eq!(r.have("f.bin", &d).await, 0, "aceitou um bloco que já não confere");
+    assert_eq!(r.have("f.bin", &d).await, 0, "accepted a chunk that no longer checks out");
     r.send("f.bin", &d).await;
     equal(&r.dir().join("f.bin"), &d);
 }
@@ -428,16 +429,16 @@ async fn a_partial_altered_with_its_time_restored_is_read_again() {
 #[tokio::test(flavor = "multi_thread")]
 async fn same_name_with_other_content_does_not_erase_the_previous() {
     let r = Receiver::new("nome").await;
-    let (a, b) = (data_dir(1000, 7), data_dir(1000, 8));
+    let (a, b) = (data(1000, 7), data(1000, 8));
     r.send("foto.jpg", &a).await;
     r.send("foto.jpg", &b).await;
     let saved: Vec<Vec<u8>> = std::fs::read_dir(r.dir())
         .unwrap()
         .map(|f| std::fs::read(f.unwrap().path()).unwrap())
         .collect();
-    assert!(saved.contains(&b), "o segundo não chegou");
-    assert!(saved.contains(&a), "o primeiro foi apagado");
-    // Repetir um deles não cria um terceiro.
+    assert!(saved.contains(&b), "the second did not arrive");
+    assert!(saved.contains(&a), "the first one was deleted");
+    // Repeating one of them does not create a third.
     r.send("foto.jpg", &b).await;
     r.send("foto.jpg", &a).await;
     assert_eq!(std::fs::read_dir(r.dir()).unwrap().count(), 2);
@@ -453,12 +454,12 @@ async fn empty_file_arrives() {
 #[tokio::test(flavor = "multi_thread")]
 async fn connection_cut_midway_emits_failed() {
     let r = Receiver::new("corte").await;
-    let d = data_dir(3 * CHUNK, 9);
+    let d = data(3 * CHUNK, 9);
     let (target, chunks) = r.propose("f.bin", &d).await;
     let total: usize = chunks.iter().map(Vec::len).sum();
     let mut put = r.open_put(&target, total).await;
     put.write_all(&chunks[0]).await.unwrap();
-    // O corte só vale depois de o primeiro bloco estar em disco.
+    // The cut only counts after the first chunk is on disk.
     let partial = r.partial("f.bin", &d);
     timeout(Duration::from_secs(5), async {
         while std::fs::metadata(&partial).map_or(0, |m| m.len()) < CHUNK as u64 {
@@ -466,15 +467,15 @@ async fn connection_cut_midway_emits_failed() {
         }
     })
     .await
-    .expect("o primeiro bloco não chegou ao disco");
+    .expect("the first chunk did not reach the disk");
     drop(put);
-    assert!(r.wait(failed, 5).await, "o cartão ficaria preso em «a passar»");
+    assert!(r.wait(failed, 5).await, "the card would be stuck \"in progress\"");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn tampered_chunk_emits_failed() {
     let r = Receiver::new("adulterado").await;
-    let d = data_dir(CHUNK, 10);
+    let d = data(CHUNK, 10);
     let (target, mut chunks) = r.propose("f.bin", &d).await;
     *chunks[0].last_mut().unwrap() ^= 1;
     let mut put = r.open_put(&target, chunks[0].len()).await;
@@ -482,31 +483,32 @@ async fn tampered_chunk_emits_failed() {
     let mut reply = [0u8; 12];
     put.read_exact(&mut reply).await.unwrap();
     assert_eq!(&reply, b"HTTP/1.1 400");
-    assert!(r.wait(failed, 5).await, "o cartão ficaria preso em «a passar»");
+    assert!(r.wait(failed, 5).await, "the card would be stuck \"in progress\"");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn two_simultaneous_sends_do_not_corrupt() {
     let r = Receiver::new("duplo").await;
-    let d = data_dir(3 * CHUNK, 11);
+    let d = data(3 * CHUNK, 11);
     let (target, chunks) = r.propose("f.bin", &d).await;
     let total: usize = chunks.iter().map(Vec::len).sum();
-    // Os dois abrem com o parcial vazio, por isso ambos passam a verificação.
+    // Both open with the partial file empty, so both pass the check.
     let mut a = r.open_put(&target, total).await;
     let mut b = r.open_put(&target, total).await;
-    // Um recetor correto recusa logo um deles; continua-se com o outro. Espera-se
-    // pela recusa, e não um tempo fixo: com a máquina ocupada chega mais tarde.
+    // A correct receiver rejects one of them at once; the other carries on. It
+    // waits for the rejection, not a fixed time: with the machine busy it
+    // arrives later.
     let a_rejected = timeout(Duration::from_secs(5), async {
         tokio::select! { _ = a.readable() => true, _ = b.readable() => false }
     })
     .await
-    .expect("nenhuma das duas ligações foi recusada");
+    .expect("neither of the two connections was rejected");
     if a_rejected {
         std::mem::swap(&mut a, &mut b);
     }
     a.write_all(&chunks[0]).await.unwrap();
     sleep(Duration::from_millis(200)).await;
-    // Um recetor correto recusa o segundo e pode fechar-lhe a ligação.
+    // A correct receiver rejects the second and may close its connection.
     let _ = b.write_all(&chunks[0]).await;
     sleep(Duration::from_millis(200)).await;
     a.write_all(&chunks[1]).await.unwrap();
@@ -519,11 +521,11 @@ async fn two_simultaneous_sends_do_not_corrupt() {
 async fn stalled_sender_frees_the_receiver() {
     let deadlines = Deadlines { inactivity: Duration::from_secs(1), ..Default::default() };
     let r = Receiver::with_deadlines("parado", deadlines).await;
-    let d = data_dir(2 * CHUNK, 12);
+    let d = data(2 * CHUNK, 12);
     let (target, chunks) = r.propose("f.bin", &d).await;
     let mut put = r.open_put(&target, chunks.iter().map(Vec::len).sum()).await;
     put.write_all(&chunks[0]).await.unwrap();
-    assert!(r.wait(failed, 5).await, "o recetor esperou para sempre");
+    assert!(r.wait(failed, 5).await, "the receiver waited forever");
     drop(put);
 }
 
@@ -535,16 +537,16 @@ fn cancelled(e: &Event) -> bool {
 async fn offer_without_chunks_expires() {
     let deadlines = Deadlines { pending_offer: Duration::from_millis(500), ..Default::default() };
     let r = Receiver::with_deadlines("expira", deadlines).await;
-    let (target, chunks) = r.propose("f.bin", &data_dir(100, 13)).await;
-    assert!(r.wait(failed, 5).await, "o cartão ficaria à espera para sempre");
-    // Chegar tarde já não vale.
+    let (target, chunks) = r.propose("f.bin", &data(100, 13)).await;
+    assert!(r.wait(failed, 5).await, "the card would wait forever");
+    // Arriving late no longer counts.
     let mut put = r.open_put(&target, chunks[0].len()).await;
     let mut reply = [0u8; 12];
     put.read_exact(&mut reply).await.unwrap();
     assert_eq!(&reply, b"HTTP/1.1 400");
 }
 
-/// Manda um aviso de cancelamento; devolve o estado HTTP.
+/// Sends a cancellation notice; returns the HTTP status.
 async fn notify(r: &Receiver, id: &str, session: &str, notice: Option<&Cancellation>) -> u16 {
     let request = reqwest::Client::new().post(format!("http://127.0.0.1:{}/cancelar/{id}?sessao={session}", r.port));
     let request = match notice {
@@ -558,37 +560,38 @@ async fn notify(r: &Receiver, id: &str, session: &str, notice: Option<&Cancellat
 async fn only_the_sender_cancels_the_offer_and_by_signing() {
     let r = Receiver::new("pendente").await;
     let sender = Identity::generate("emissor");
-    let (target, _) = r.propose_from(&sender, "f.bin", &data_dir(100, 14)).await;
+    let (target, _) = r.propose_from(&sender, "f.bin", &data(100, 14)).await;
     let id = target.split('/').next().unwrap();
     let session = target.split("sessao=").nth(1).unwrap();
 
-    // Sem assinatura, ou assinado por quem viu o identificador e a sessão.
+    // Unsigned, or signed by someone who saw the identifier and the session.
     assert_ne!(notify(&r, id, session, None).await, 200);
     let intruder = sign_cancellation(&Identity::generate("intruso"), Side::Sending, id, session);
     assert_eq!(notify(&r, id, session, Some(&intruder)).await, 403);
-    // Um aviso de quem recebe não serve como se viesse de quem envia.
+    // A notice from the receiver does not work as if it came from the sender.
     let reversed = sign_cancellation(&sender, Side::Reception, id, session);
     assert_eq!(notify(&r, id, session, Some(&reversed)).await, 403);
-    // De quem enviou, mas para outra sessão: não há nada a parar.
+    // From the sender, but for another session: there is nothing to stop.
     let other = sign_cancellation(&sender, Side::Sending, id, "00");
     assert_eq!(notify(&r, id, "00", Some(&other)).await, 200);
     sleep(Duration::from_millis(100)).await;
-    assert!(!r.events.lock().unwrap().iter().any(cancelled), "um aviso falso fechou a oferta");
+    assert!(!r.events.lock().unwrap().iter().any(cancelled), "a fake notice closed the offer");
 
     let right = sign_cancellation(&sender, Side::Sending, id, session);
     assert_eq!(notify(&r, id, session, Some(&right)).await, 200);
     assert!(r.wait(cancelled, 5).await);
 }
 
-/// O botão de quem recebe numa oferta que ainda não tem blocos fecha o cartão
-/// logo, não só no fim do prazo da oferta (60 s).
+/// The receiver's button on an offer that has no chunks yet closes the card
+/// at once, not only at the end of the offer's deadline (60 s).
 #[tokio::test(flavor = "multi_thread")]
 async fn the_button_on_a_pending_offer_closes_at_once() {
     let r = Receiver::with("botao-pendente", Deadlines::default(), true).await;
-    let (target, chunks) = r.propose_from(&Identity::generate("emissor"), "f.bin", &data_dir(100, 16)).await;
-    assert!(r.wait(cancelled, 2).await, "o cartão ficou à espera do prazo");
-    // Se o aviso se perdeu, o `PUT` que ainda vier leva 409, que quem envia
-    // lê como cancelamento; e o cartão não ganha um segundo «cancelado».
+    let (target, chunks) = r.propose_from(&Identity::generate("emissor"), "f.bin", &data(100, 16)).await;
+    assert!(r.wait(cancelled, 2).await, "the card waited for the deadline");
+    // If the notice was lost, the `PUT` that may still come gets 409, which the
+    // sender reads as a cancellation; and the card does not get a second
+    // "cancelled".
     assert_eq!(send_it(&r, &target, &chunks).await.as_deref(), Some("HTTP/1.1 409"));
     sleep(Duration::from_millis(200)).await;
     assert_eq!(r.events.lock().unwrap().iter().filter(|e| cancelled(e)).count(), 1);
@@ -598,7 +601,7 @@ async fn the_button_on_a_pending_offer_closes_at_once() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_second_offer_during_reception_does_not_spoil_it() {
     let r = Receiver::new("ocupado").await;
-    let d = data_dir(2 * CHUNK, 15);
+    let d = data(2 * CHUNK, 15);
     let (target, chunks) = r.propose("f.bin", &d).await;
     let mut put = r.open_put(&target, chunks.iter().map(Vec::len).sum()).await;
     put.write_all(&chunks[0]).await.unwrap();
@@ -619,7 +622,7 @@ async fn a_second_offer_during_reception_does_not_spoil_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_larger_file_with_the_same_beginning_does_not_count_as_equal() {
     let r = Receiver::new("principio").await;
-    let d = data_dir(1000, 31);
+    let d = data(1000, 31);
     let largest = [&d[..], b"mais"].concat();
     std::fs::write(r.dir().join("foto.jpg"), &largest).unwrap();
     r.send("foto.jpg", &d).await;
@@ -630,7 +633,7 @@ async fn a_larger_file_with_the_same_beginning_does_not_count_as_equal() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_last_progress_covers_the_whole_file() {
     let r = Receiver::new("progresso").await;
-    let d = data_dir(3 * CHUNK + 7, 32);
+    let d = data(3 * CHUNK + 7, 32);
     r.send("f.bin", &d).await;
     let events = r.events.lock().unwrap();
     let last = events.iter().rev().find_map(|e| match e {
@@ -639,22 +642,22 @@ async fn the_last_progress_covers_the_whole_file() {
         }
         _ => None,
     });
-    let (done, total, bytes, pace) = last.expect("sem progresso");
+    let (done, total, bytes, pace) = last.expect("no progress");
     assert_eq!((done, total, bytes), (4, 4, d.len() as u64));
-    assert!(pace.is_finite() && pace > 0.0, "débito {pace}");
+    assert!(pace.is_finite() && pace > 0.0, "throughput {pace}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn wrong_session_does_not_touch_the_offer() {
     let r = Receiver::new("sessao").await;
-    let d = data_dir(100, 30);
+    let d = data(100, 30);
     let (target, chunks) = r.propose("f.bin", &d).await;
     let fake = target.replace("sessao=", "sessao=00");
     let mut intruder = r.open_put(&fake, chunks[0].len()).await;
     let mut reply = [0u8; 12];
     intruder.read_exact(&mut reply).await.unwrap();
     assert_eq!(&reply, b"HTTP/1.1 423");
-    // A oferta continua de pé para quem a fez.
+    // The offer stays up for whoever made it.
     let mut put = r.open_put(&target, chunks[0].len()).await;
     put.write_all(&chunks[0]).await.unwrap();
     assert!(r.wait(|e| matches!(e, Event::Received { .. }), 5).await);
@@ -707,10 +710,10 @@ async fn cancel_with_a_stuck_destination_does_not_wait_for_the_deadline() {
     );
     let outcome = timeout(Duration::from_secs(10), outgoing).await;
     let _ = std::fs::remove_file(&source_path);
-    assert_eq!(outcome.expect("ficou preso").unwrap(), send::Outcome::Cancelled);
+    assert_eq!(outcome.expect("got stuck").unwrap(), send::Outcome::Cancelled);
 }
 
-/// Envia `tamanho` bytes a `addr` com prazos curtos, e diz o que se viu.
+/// Sends `size` bytes to `addr` with short deadlines, and says what was seen.
 async fn short_send(name: &str, addr: std::net::SocketAddr, size: usize) -> (bool, Vec<Event>) {
     let source_path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("falhas-{name}.bin"));
     std::fs::write(&source_path, vec![1u8; size]).unwrap();
@@ -742,7 +745,7 @@ async fn short_send(name: &str, addr: std::net::SocketAddr, size: usize) -> (boo
 
 #[tokio::test(flavor = "multi_thread")]
 async fn silent_destination_does_not_hold_the_sender() {
-    // Aceita a ligação e nunca responde.
+    // Accepts the connection and never answers.
     let tcp_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let addr = tcp_listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -750,12 +753,13 @@ async fn silent_destination_does_not_hold_the_sender() {
         sleep(Duration::from_secs(600)).await;
     });
     let (finished, _) = short_send("mudo", addr, 1).await;
-    assert!(finished, "quem envia ficou preso");
+    assert!(finished, "the sender got stuck");
 }
 
-/// Um destino que aceita a oferta e depois ignora os blocos. Aceita com a raiz
-/// certa — a de um ficheiro de `tamanho` bytes a 1, o que os testes enviam —,
-/// senão quem envia recusa o `Aceite` antes de mandar o que quer que seja.
+/// A destination that accepts the offer and then ignores the chunks. It
+/// accepts with the right root (that of a file of `size` bytes set to 1,
+/// which the tests send), or the sender rejects the `Acceptance` before
+/// sending anything.
 async fn destination_that_stalls(size: usize) -> std::net::SocketAddr {
     let public = Identity::generate("encravado").public();
     let id = hex::encode(Manifest::from_bytes("f", &vec![1u8; size]).root);
@@ -781,50 +785,52 @@ async fn destination_that_stalls(size: usize) -> std::net::SocketAddr {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn destination_that_stops_reading_or_answering_ends_in_failed() {
-    // Pequeno: sai tudo e a resposta não vem. Grande: encrava a meio.
+    // Small: everything goes out and the reply never comes. Large: it jams
+    // midway.
     for (name, size) in [("sem-resposta", 100), ("sem-ler", 64 * CHUNK)] {
         let start = std::time::Instant::now();
         let (finished, seen_devices) = short_send(name, destination_that_stalls(size).await, size).await;
-        assert!(finished, "{name}: quem envia ficou preso");
-        // Quem envia aguenta o dobro do prazo de quem recebe (aqui 500 ms), para
-        // a explicação do outro lado chegar primeiro.
+        assert!(finished, "{name}: the sender got stuck");
+        // The sender holds out twice the receiver's deadline (here 500 ms), so the
+        // other side's explanation arrives first.
         assert!(start.elapsed() >= Duration::from_millis(950), "{name}: desistiu cedo demais");
-        assert!(seen_devices.iter().any(failed), "{name}: sem evento de falha");
+        assert!(seen_devices.iter().any(failed), "{name}: no failure event");
     }
 }
 
-// --- O parcial muda debaixo dos pés do recetor ------------------------------
+// --- The partial file changes under the receiver's feet ---------------------
 
-/// Manda os blocos de uma só vez e devolve a linha de estado da resposta, se
-/// chegar: o recetor recusa sem ler o corpo, e no Windows isso corta a ligação
-/// antes de a resposta se ler.
+/// Sends the chunks all at once and returns the reply's status line, if it
+/// arrives: the receiver rejects without reading the body, and on Windows
+/// that cuts the connection before the reply is read.
 async fn send_it(r: &Receiver, target: &str, chunks: &[Vec<u8>]) -> Option<String> {
     let body = chunks.concat();
     let mut put = r.open_put(target, body.len()).await;
-    // O recetor pode recusar e fechar antes de o corpo sair todo.
+    // The receiver may reject and close before the whole body goes out.
     let _ = put.write_all(&body).await;
     let mut state = [0u8; 12];
     put.read_exact(&mut state).await.ok()?;
     Some(String::from_utf8_lossy(&state).into_owned())
 }
 
-/// Há um bloco bom em disco, a oferta conta com ele, e `estraga` mexe no
-/// parcial antes de chegarem os restantes. Nada pode ser publicado.
+/// There is a good chunk on disk, the offer counts on it, and `breaks`
+/// touches the partial file before the rest arrive. Nothing may be
+/// published.
 async fn partial_touched_after_the_offer(name: &str, breaks: impl Fn(&Path)) {
     let r = Receiver::new(name).await;
-    let d = data_dir(3 * CHUNK + 100, 31);
+    let d = data(3 * CHUNK + 100, 31);
     let partial = r.partial("f.bin", &d);
     std::fs::write(&partial, &d[..CHUNK]).unwrap();
     let (target, chunks) = r.propose("f.bin", &d).await;
-    assert!(target.contains("de=1&"), "a oferta devia contar com o bloco em disco");
-    // Para a data de alteração poder mudar em qualquer sistema de ficheiros.
+    assert!(target.contains("de=1&"), "the offer should count the chunk on disk");
+    // So the modification time can change on any file system.
     sleep(Duration::from_millis(50)).await;
     breaks(&partial);
     if let Some(state) = send_it(&r, &target, &chunks[1..]).await {
         assert_eq!(state, "HTTP/1.1 400");
     }
     assert!(r.wait(failed, 5).await);
-    assert!(!r.dir().join("f.bin").exists(), "publicou um ficheiro errado");
+    assert!(!r.dir().join("f.bin").exists(), "published a wrong file");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -837,11 +843,11 @@ async fn partial_rewritten_after_the_offer_is_not_published() {
     partial_touched_after_the_offer("reescrito", |p| std::fs::write(p, vec![0u8; CHUNK]).unwrap()).await;
 }
 
-/// Troca o parcial por outro ficheiro, de `tamanho` bytes, já com blocos a
-/// chegar.
+/// Swaps the partial file for another file, of `size` bytes, with chunks
+/// already arriving.
 async fn partial_swapped_during_reception(name: &str, size: usize) {
     let r = Receiver::new(name).await;
-    let d = data_dir(3 * CHUNK, 32);
+    let d = data(3 * CHUNK, 32);
     let (target, chunks) = r.propose("f.bin", &d).await;
     let mut put = r.open_put(&target, chunks.iter().map(Vec::len).sum()).await;
     put.write_all(&chunks[0]).await.unwrap();
@@ -852,13 +858,13 @@ async fn partial_swapped_during_reception(name: &str, size: usize) {
         }
     })
     .await
-    .expect("o primeiro bloco não chegou ao disco");
+    .expect("the first chunk did not reach the disk");
     std::fs::rename(&partial, r.root.join("levado")).unwrap();
     std::fs::write(&partial, vec![0u8; size]).unwrap();
     put.write_all(&chunks[1]).await.unwrap();
     put.write_all(&chunks[2]).await.unwrap();
-    assert!(r.wait(failed, 5).await, "deu por recebido um ficheiro que não é o que escreveu");
-    assert!(!r.dir().join("f.bin").exists(), "publicou um ficheiro errado");
+    assert!(r.wait(failed, 5).await, "reported as received a file other than the one it wrote");
+    assert!(!r.dir().join("f.bin").exists(), "published a wrong file");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -866,23 +872,23 @@ async fn partial_swapped_midway_for_a_shorter_one_is_not_published() {
     partial_swapped_during_reception("trocado-curto", CHUNK).await;
 }
 
-// No Windows só o tamanho denuncia a troca.
+// On Windows only the size gives away the swap.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn partial_swapped_midway_for_one_of_the_same_size_is_not_published() {
     partial_swapped_during_reception("trocado-igual", 3 * CHUNK).await;
 }
 
-/// Quem envia escolhe o nome, e pode escolher o de um parcial: o seu (o
-/// ficheiro era apagado e dado por recebido) ou o de outra transferência.
+/// The sender picks the name, and may pick a partial file's: its own (the
+/// file was deleted and reported as received) or another transfer's.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_partials_name_is_not_a_received_file_name() {
     let r = Receiver::new("nome-parcial").await;
-    let d = data_dir(CHUNK + 100, 33);
+    let d = data(CHUNK + 100, 33);
     let own = r.partial("", &d);
     let name = own.file_name().unwrap().to_str().unwrap().to_string();
     r.send(&name, &d).await;
-    assert!(!own.exists(), "ficou um ficheiro com nome de parcial");
+    assert!(!own.exists(), "a file with a partial file's name was left");
     equal(&r.dir().join(format!("{name}_")), &d);
 }
 
@@ -890,7 +896,7 @@ async fn a_partials_name_is_not_a_received_file_name() {
 #[tokio::test(flavor = "multi_thread")]
 async fn symlink_in_place_of_the_partial_does_not_touch_the_target() {
     let r = Receiver::new("ligacao").await;
-    let d = data_dir(CHUNK + 100, 34);
+    let d = data(CHUNK + 100, 34);
     let foreign = r.root.join("alheio");
     std::fs::write(&foreign, b"nao mexer").unwrap();
     std::os::unix::fs::symlink(&foreign, r.partial("f.bin", &d)).unwrap();
@@ -899,7 +905,7 @@ async fn symlink_in_place_of_the_partial_does_not_touch_the_target() {
     equal(&r.dir().join("f.bin"), &d);
 }
 
-/// Abre uma vez (para o manifesto) e falha quando se vai enviar.
+/// Opens once (for the manifest) and fails when it is time to send.
 struct OpensOnce(PathBuf, std::sync::atomic::AtomicBool);
 
 impl pombo_correio_net::Source for OpensOnce {
@@ -933,9 +939,10 @@ async fn file_that_vanishes_before_leaving_does_not_leave_the_send_open() {
     )
     .await;
     assert!(outcome.is_err());
-    // Um cartão aberto pela oferta tinha de ser fechado; sem oferta não há cartão.
+    // A card opened by the offer would have to be closed; without an offer there
+    // is no card.
     let seen_devices = seen_devices.lock().unwrap();
-    assert!(!seen_devices.iter().any(|e| matches!(e, Event::Offer { .. })), "ficou um envio «a passar»");
+    assert!(!seen_devices.iter().any(|e| matches!(e, Event::Offer { .. })), "a send was left \"in progress\"");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -943,7 +950,7 @@ async fn offers_without_chunks_have_a_limit() {
     let r = Receiver::new("limite").await;
     let me = Identity::generate("emissor");
     let make_offer = async |n: u64| {
-        let manifest = Manifest::from_bytes("f.bin", &data_dir(64, 1001 + 2 * n)); // sementes ímpares: dados diferentes
+        let manifest = Manifest::from_bytes("f.bin", &data(64, 1001 + 2 * n)); // odd seeds: different data
         let key = TransferKey::generate();
         let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
         r.make_offer(&offer(&me, &key, &r.public, sealed)).await.status().as_u16()
@@ -952,6 +959,6 @@ async fn offers_without_chunks_have_a_limit() {
         assert_eq!(make_offer(n).await, 200, "oferta {n}");
     }
     assert_eq!(make_offer(32).await, 503);
-    // Repetir uma que já está à espera não conta como nova.
+    // Repeating one that is already waiting does not count as new.
     assert_eq!(make_offer(0).await, 200);
 }

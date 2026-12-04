@@ -27,14 +27,14 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
     #[test]
-    fn manifest_seal_and_open_return_the_original(data_dir in content()) {
-        let m = Manifest::from_bytes("f", &data_dir);
+    fn manifest_seal_and_open_return_the_original(data in content()) {
+        let m = Manifest::from_bytes("f", &data);
         prop_assert!(m.validate().is_ok());
-        prop_assert_eq!(&m, &Manifest::from_reader("f", &data_dir[..]).unwrap());
+        prop_assert_eq!(&m, &Manifest::from_reader("f", &data[..]).unwrap());
 
         let key = TransferKey::generate();
         let mut reassembled = Vec::new();
-        for (i, chunk) in data_dir.chunks(CHUNK_SIZE).enumerate() {
+        for (i, chunk) in data.chunks(CHUNK_SIZE).enumerate() {
             let i = i as u32;
             prop_assert_eq!(m.plain_len(i), Some(chunk.len()));
             let opened = open_chunk(&key, i, &seal_chunk(&key, i, chunk)).unwrap();
@@ -42,18 +42,18 @@ proptest! {
             reassembled.extend(opened);
         }
         prop_assert_eq!(m.plain_len(m.expected_chunks()), None);
-        prop_assert!(reassembled == data_dir);
+        prop_assert!(reassembled == data);
     }
 
     #[test]
     fn any_altered_bit_or_misplaced_chunk_is_rejected(
-        data_dir in content().prop_filter("with data", |d| !d.is_empty()),
+        data in content().prop_filter("with data", |d| !d.is_empty()),
         spot in any::<proptest::sample::Index>(),
         bit in 0u8..8,
     ) {
-        let m = Manifest::from_bytes("f", &data_dir);
+        let m = Manifest::from_bytes("f", &data);
         let key = TransferKey::generate();
-        let chunk = &data_dir[..data_dir.len().min(CHUNK_SIZE)];
+        let chunk = &data[..data.len().min(CHUNK_SIZE)];
 
         let mut altered = chunk.to_vec();
         altered[spot.index(chunk.len())] ^= 1 << bit;

@@ -1,5 +1,5 @@
-//! O corpo de `POST /transferencia`, de quem quer que seja na rede: ler,
-//! verificar a assinatura e tentar abrir o envelope nunca rebenta.
+//! The body of `POST /transferencia`, from anyone on the network: reading,
+//! verifying the signature and trying to open the envelope never crash.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
