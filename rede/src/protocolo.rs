@@ -129,6 +129,20 @@ mod sig {
     }
 }
 
+/// Bytes em hexadecimal: a lista selada pode ter 16 MiB, e em números JSON
+/// seria quatro vezes isso.
+mod hexa {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&hex::encode(v))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        hex::decode(String::deserialize(d)?).map_err(serde::de::Error::custom)
+    }
+}
+
 /// Para que serve uma lista assinada: o domínio da assinatura, para uma não
 /// servir pela outra.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,8 +154,8 @@ pub enum Proposito {
 }
 
 /// Uma lista da família entregue por um aparelho, assinado pela identidade
-/// dele: o corpo de `POST /familia/convite` e de `/familia/troca`, e a
-/// resposta da troca. A lista vale por si (cada ato é assinado); a assinatura
+/// dele, já decifrada (no fio vai como [`ListaCifrada`]): o corpo de
+/// `POST /familia/convite` e de `/familia/troca`, e a resposta da troca. A lista vale por si (cada ato é assinado); a assinatura
 /// diz **quem** a entrega, para quem recebe saber se é de um membro.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ListaEntregue {
@@ -155,6 +169,32 @@ pub struct ListaEntregue {
     /// [`ListaEntregue::chave_de_quem_convida`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admin: Option<PeloAdmin>,
+}
+
+/// O que viaja: a [`ListaEntregue`] com a lista cifrada para quem a recebe
+/// (o envelope das transferências, domínio `pombo-lista-v1`). As assinaturas
+/// são sobre a lista em claro: quem recebe decifra e depois confere. Um
+/// impostor com a identidade pública de um membro recebe bytes que não abre.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListaCifrada {
+    pub de: PublicIdentity,
+    pub envelope: Envelope,
+    #[serde(with = "hexa")]
+    pub selada: Vec<u8>,
+    #[serde(with = "sig")]
+    pub assinatura: [u8; 64],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin: Option<PeloAdmin>,
+}
+
+impl ListaCifrada {
+    /// Decifra com a chave de `eu`. `None` se não for para `eu`, ou se não
+    /// abrir. Falta conferir as assinaturas (quem chama).
+    pub fn abrir(self, eu: &pombo_correio_core::identity::Identity) -> Option<ListaEntregue> {
+        let chave = self.envelope.open(eu).ok()?;
+        let lista = String::from_utf8(pombo_correio_core::crypto::open_list(&chave, &self.selada).ok()?).ok()?;
+        Some(ListaEntregue { lista, de: self.de, assinatura: self.assinatura, admin: self.admin })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -223,6 +263,18 @@ impl ListaEntregue {
                 &a.assinatura,
             ))
         .then_some(a.chave)
+    }
+
+    /// Cifra a lista para `para` (a quem já foi assinada), para ir no fio.
+    pub fn cifrar(&self, para: &PublicIdentity) -> pombo_correio_core::Result<ListaCifrada> {
+        let chave = pombo_correio_core::crypto::TransferKey::generate();
+        Ok(ListaCifrada {
+            de: self.de.clone(),
+            envelope: Envelope::seal(&chave, para)?,
+            selada: pombo_correio_core::crypto::seal_list(&chave, self.lista.as_bytes()),
+            assinatura: self.assinatura,
+            admin: self.admin.clone(),
+        })
     }
 
     /// Se `de` assinou esta lista para `eu`, com este propósito.
@@ -347,6 +399,27 @@ impl Cancelamento {
             return false;
         };
         par.verify(&aviso_de_cancelamento(de, id, sessao), &assinatura).is_ok()
+    }
+}
+
+#[cfg(test)]
+mod testes_lista_cifrada {
+    use super::*;
+    use pombo_correio_core::identity::Identity;
+
+    /// Só o destinatário abre; no fio não vai nada da lista em claro (P3).
+    #[test]
+    fn so_quem_recebe_abre_a_lista() {
+        let (a, n, impostor) = (Identity::generate("a"), Identity::generate("n"), Identity::generate("i"));
+        let lista = r#"{"raiz":"segredo-da-familia"}"#.to_string();
+        let e = ListaEntregue::assinar(&a, Proposito::Troca, lista.clone(), &n.public());
+        let fio = serde_json::to_string(&e.cifrar(&n.public()).unwrap()).unwrap();
+        assert!(!fio.contains("segredo-da-familia"));
+        let chegou: ListaCifrada = serde_json::from_str(&fio).unwrap();
+        assert!(chegou.clone().abrir(&impostor).is_none());
+        let aberta = chegou.abrir(&n).unwrap();
+        assert_eq!(aberta.lista, lista);
+        assert!(aberta.confere(Proposito::Troca, &n.public()));
     }
 }
 

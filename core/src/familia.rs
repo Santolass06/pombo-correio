@@ -421,6 +421,10 @@ impl Lista {
         if outra.raiz != self.raiz {
             return Err(erro("lista de outra família"));
         }
+        // Nada de novo (quase todas as trocas): nada a verificar.
+        if outra.atos.keys().all(|id| self.atos.contains_key(id)) {
+            return Ok(0);
+        }
         let mut uniao = self.exportar();
         uniao.atos.extend(outra.atos.values().map(|(a, _)| a.clone()));
         let junta = Self::importar(uniao, Rigor::Tudo)?;
@@ -684,6 +688,12 @@ impl Lista {
                     || (vista.administradores.iter().any(|(a, _)| *a == e.autor)
                         && !aparelho_revogado(&e.autor)))
         })
+    }
+
+    /// O `quando` do ato mais recente (pelo relógio de quem o assinou): uma
+    /// lista com uma data velha pode ser uma cópia de antes.
+    pub fn mais_recente(&self) -> u64 {
+        self.atos.values().map(|(_, e)| e.quando).max().unwrap_or(0)
     }
 
     /// O aparelho que guarda a chave `admin`, se a nomeação o disse (a mais

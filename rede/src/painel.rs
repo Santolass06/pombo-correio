@@ -96,7 +96,14 @@ pub struct Painel {
     pub membros: Vec<Aparelho>,
     /// Quantos membros há.
     pub membros_total: usize,
+    /// No máximo [`MAIS_MEMBROS`]; primeiro os que ainda guardam uma chave
+    /// de administração em funções (o painel avisa).
     pub revogados: Vec<Aparelho>,
+    /// Quantos revogados há.
+    pub revogados_total: usize,
+    /// Nenhum membro reconhece este aparelho (ver [`Familia::desconhecida`]):
+    /// pode ser a cópia velha de um administrador retirado. Pode sair-se.
+    pub desconhecida: bool,
     /// Do mais recente para o mais antigo, no máximo [`LINHAS_DO_REGISTO`].
     pub registo: Vec<Linha>,
     /// Quantas linhas tem o registo inteiro.
@@ -117,7 +124,7 @@ pub const MAIS_MEMBROS: usize = 500;
 
 /// O maior `quando` que se mostra (31-12-9999): é assinado por quem assina,
 /// e um valor absurdo não pode partir quem formata datas.
-const MAIOR_QUANDO: u64 = 253_402_300_799;
+pub(crate) const MAIOR_QUANDO: u64 = 253_402_300_799;
 
 /// Lê um ficheiro da raiz de `leitor`, no máximo o tamanho que um pode ter.
 pub fn ler_raiz_de(leitor: impl std::io::Read) -> Result<Vec<u8>> {
@@ -247,6 +254,9 @@ impl Familia {
                 revogados.push(aparelho(impressao, nome));
             }
         }
+        let revogados_total = revogados.len();
+        revogados.sort_by_key(|r| r.administra.is_none());
+        revogados.truncate(MAIS_MEMBROS);
         // As presenças são uma por semana e por administrador: encheriam o
         // registo sem dizer nada a quem o lê.
         let visiveis: Vec<_> = atos.iter().rev().filter(|e| !matches!(e.acao, Acao::Presenca)).collect();
@@ -282,6 +292,8 @@ impl Familia {
             membros,
             membros_total,
             revogados,
+            revogados_total,
+            desconhecida: self.desconhecida(eu),
             registo,
             registo_total,
         })
@@ -418,10 +430,40 @@ impl Familia {
         self.assinar(&eu, Acao::Revogar { impressao: *impressao, nome })
     }
 
+    /// Revoga o membro com este nome, ou cuja impressão começa por `nome`
+    /// (pelo menos 4 algarismos). Procura na lista inteira, não no painel,
+    /// que mostra só os primeiros [`MAIS_MEMBROS`].
+    pub fn revogar_por_nome(&self, nome: &str, caminho_admin: &Path) -> Result<()> {
+        let lista = self.lista().context("este aparelho não está em nenhuma família")?;
+        let membros: Vec<(String, String)> =
+            lista.membros(&self.cumpridos()).into_iter().map(|(i, n)| (hex::encode(i), mostravel(&n))).collect();
+        let impressao = escolher(membros.iter().map(|(i, n)| (i.as_str(), n.as_str())), nome, "nenhum membro")?;
+        let impressao: Impressao = hex::decode(impressao).ok().and_then(|v| v.try_into().ok()).expect("hexadecimal da lista");
+        self.revogar(&impressao, caminho_admin)
+    }
+
     /// Muda a validade da lista: um dos `VALIDADES`, ou `None` (nunca).
     pub fn mudar_validade(&self, dias: Option<u32>, caminho_admin: &Path) -> Result<()> {
         let eu = self.chave_de_quem_administra(caminho_admin)?;
         self.assinar(&eu, Acao::Validade { dias })
+    }
+}
+
+/// O único candidato `(chave, nome)` com este nome, ou cuja chave (em
+/// hexadecimal) começa por `nome`; devolve a chave.
+pub fn escolher<'a>(candidatos: impl Iterator<Item = (&'a str, &'a str)>, nome: &str, o_que: &str) -> Result<String> {
+    let nome_hex = nome.to_ascii_lowercase();
+    // Por chave, não por vizinhos: o mesmo visado pode ter vários pedidos.
+    let achados: Vec<&str> = candidatos
+        .filter(|(chave, n)| *n == nome || (nome.len() >= 4 && chave.starts_with(&nome_hex)))
+        .map(|(chave, _)| chave)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    match achados.as_slice() {
+        [um] => Ok((*um).to_string()),
+        [] => bail!("não há {o_que} «{}»", mostravel(nome)),
+        _ => bail!("há mais de um «{}»: usa o início da impressão ou da chave", mostravel(nome)),
     }
 }
 
@@ -468,6 +510,14 @@ mod tests {
     /// 10 000 revogações e um `quando` absurdo: o painel sai depressa, com o
     /// registo cortado, e a data não passa de 9999.
     #[test]
+    fn o_mesmo_visado_em_pedidos_afastados_e_um_so() {
+        let candidatos = [("aaaa1111", "Tablet"), ("bbbb2222", "Telefone"), ("aaaa1111", "Tablet")];
+        assert_eq!(escolher(candidatos.into_iter(), "Tablet", "nada").unwrap(), "aaaa1111");
+        assert_eq!(escolher(candidatos.into_iter(), "BBBB", "nada").unwrap(), "bbbb2222");
+        assert!(escolher(candidatos.into_iter(), "bbb", "nada").is_err(), "menos de 4 algarismos");
+    }
+
+    #[test]
     fn uma_lista_grande_ou_hostil_nao_congela_nem_parte_o_painel() {
         let casa = Casa::nova("grande");
         let chave = casa.familia.minha_chave(&casa.admin()).unwrap();
@@ -483,7 +533,8 @@ mod tests {
         let p = casa.painel();
         let demorou = inicio.elapsed();
         assert!(demorou < std::time::Duration::from_secs(3), "o painel levou {demorou:?}");
-        assert_eq!(p.revogados.len(), 10_000);
+        assert_eq!(p.revogados.len(), MAIS_MEMBROS);
+        assert_eq!(p.revogados_total, 10_000);
         assert_eq!(p.registo.len(), LINHAS_DO_REGISTO);
         assert_eq!(p.registo_total, 10_003);
         assert_eq!(p.registo[0].quando, MAIOR_QUANDO);

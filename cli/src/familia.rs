@@ -98,6 +98,10 @@ pub enum AcaoFamilia {
     /// Repara um familia.json com atos que não valem: guarda-o ao lado, tal
     /// como está, e grava só o que vale.
     Reparar,
+    /// Sai da família (por exemplo, uma em que nenhum membro reconhece este
+    /// aparelho). O familia.json fica guardado ao lado; não se apaga nada.
+    /// Um aparelho de administração não sai.
+    Sair,
 }
 
 /// `resolver` encontra o endereço de um destino (só o `inscrever` o usa).
@@ -105,7 +109,7 @@ pub async fn correr(
     acao: AcaoFamilia,
     eu: &Identity,
     dados: &Path,
-    familia: &Familia,
+    familia: &std::sync::Arc<Familia>,
     resolver: impl Fn(&str) -> Result<(std::net::SocketAddr, Option<String>)>,
 ) -> Result<()> {
     match acao {
@@ -134,6 +138,11 @@ pub async fn correr(
         AcaoFamilia::Validade { dias } => validade(dados, familia, &dias),
         AcaoFamilia::Estado => estado(eu, dados, familia),
         AcaoFamilia::Registo => registo(eu, dados, familia),
+        AcaoFamilia::Sair => {
+            familia.sair(&dados.join("administracao"))?;
+            println!("Saiu da família. O familia.json ficou guardado ao lado (familia.json.saida-…).");
+            Ok(())
+        }
         AcaoFamilia::Reparar => {
             let copia = familia.reparar()?;
             println!("Reparado. O ficheiro como estava ficou em {}.", copia.display());
@@ -148,7 +157,7 @@ pub async fn correr(
 async fn inscrever(
     eu: &Identity,
     dados: &Path,
-    familia: &Familia,
+    familia: &std::sync::Arc<Familia>,
     endereco: std::net::SocketAddr,
     anunciada: Option<&str>,
     confirmar: Option<&str>,
@@ -366,21 +375,9 @@ fn painel(eu: &Identity, dados: &Path, familia: &Familia) -> Result<Painel> {
     familia.painel(&dados.join("administracao"), &eu.public()).context("este aparelho não está em nenhuma família")
 }
 
-/// O único com este nome, ou cuja chave começa por `nome`; devolve a chave.
+/// [`pombo_correio_rede::painel::escolher`], com a dica do comando que mostra as chaves.
 fn escolher<'a>(candidatos: impl Iterator<Item = (&'a str, &'a str)>, nome: &str, o_que: &str) -> Result<String> {
-    let nome_hex = nome.to_ascii_lowercase();
-    // Por chave, não por vizinhos: o mesmo visado pode ter vários pedidos.
-    let achados: Vec<&str> = candidatos
-        .filter(|(chave, n)| *n == nome || (nome.len() >= 4 && chave.starts_with(&nome_hex)))
-        .map(|(chave, _)| chave)
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    match achados.as_slice() {
-        [um] => Ok((*um).to_string()),
-        [] => bail!("não há {o_que} «{}»; vê `pombo familia estado`", mostravel(nome)),
-        _ => bail!("há mais de um «{}»: usa o início da chave, que o `estado` mostra", mostravel(nome)),
-    }
+    pombo_correio_rede::painel::escolher(candidatos, nome, o_que).map_err(|e| anyhow::anyhow!("{e}; vê `pombo familia estado`"))
 }
 
 fn de_hex<const N: usize>(hex: &str) -> [u8; N] {
@@ -438,21 +435,7 @@ fn cancelar(eu: &Identity, dados: &Path, familia: &Familia, nome: Option<&str>, 
 
 fn revogar(eu: &Identity, dados: &Path, familia: &Familia, nome: &str) -> Result<()> {
     painel(eu, dados, familia)?;
-    // A lista inteira, não o painel (que mostra só os primeiros 500).
-    let lista = familia
-        .lista()
-        .context("este aparelho não está em nenhuma família")?;
-    let membros: Vec<(String, String)> = lista
-        .membros(&familia.cumpridos())
-        .into_iter()
-        .map(|(i, n)| (hex::encode(i), mostravel(&n)))
-        .collect();
-    let impressao = escolher(
-        membros.iter().map(|(i, n)| (i.as_str(), n.as_str())),
-        nome,
-        "nenhum membro",
-    )?;
-    familia.revogar(&de_hex(&impressao), &dados.join("administracao"))?;
+    familia.revogar_por_nome(nome, &dados.join("administracao"))?;
     println!("Revogado, para sempre. Os outros sabem-no quando receberem a lista.");
     Ok(())
 }
@@ -476,7 +459,7 @@ fn validade(dados: &Path, familia: &Familia, dias: &str) -> Result<()> {
 
 /// A data (UTC) de um instante em segundos desde 1970, sem dependência:
 /// o algoritmo dos dias civis de Howard Hinnant.
-fn data(segundos: u64) -> String {
+pub(crate) fn data(segundos: u64) -> String {
     let dias = (segundos / 86_400) as i64 + 719_468;
     let era = dias.div_euclid(146_097);
     let doe = dias - era * 146_097;
@@ -575,6 +558,13 @@ fn estado(eu: &Identity, dados: &Path, familia: &Familia) -> Result<()> {
     if !p.revogados.is_empty() {
         println!("  Revogados: {}", p.revogados.iter().map(|r| r.nome.as_str()).collect::<Vec<_>>().join(", "));
     }
+    if p.revogados_total > p.revogados.len() {
+        println!("    … e mais {} revogados.", p.revogados_total - p.revogados.len());
+    }
+    if p.desconhecida {
+        println!("  Atenção: nenhum membro reconhece este aparelho. Pode ser um convite de uma cópia velha da lista.");
+        println!("  Pede um convite novo a um administrador, ou sai com: pombo familia sair");
+    }
     for r in p.revogados.iter().filter(|r| r.administra.is_some()) {
         println!(
             "  Atenção: {} foi revogado mas guarda a chave de \"{}\": retira-a com pombo familia retirar.",
@@ -587,12 +577,6 @@ fn estado(eu: &Identity, dados: &Path, familia: &Familia) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn o_mesmo_visado_em_pedidos_afastados_e_um_so() {
-        let candidatos = [("aaaa1111", "Tablet"), ("bbbb2222", "Telefone"), ("aaaa1111", "Tablet")];
-        assert_eq!(super::escolher(candidatos.into_iter(), "Tablet", "nada").unwrap(), "aaaa1111");
-    }
-
     #[test]
     fn datas() {
         assert_eq!(super::data(0), "1970-01-01");

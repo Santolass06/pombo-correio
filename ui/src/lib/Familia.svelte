@@ -18,6 +18,8 @@
     familiaReparar,
     familiaRetirar,
     familiaRevogar,
+    familiaRevogarNome,
+    familiaSair,
     familiaSugerir,
     familiaValidade,
     familiaVista,
@@ -62,6 +64,10 @@
 
   /** A impressão digital do membro a revogar, depois do primeiro toque. */
   let aRevogar = $state<string | null>(null);
+  /** Revogar pelo nome, quando o painel mostra só parte dos membros. */
+  let nomeARevogar = $state("");
+  /** O primeiro toque em «Sair» arma; o segundo, logo a seguir, sai. */
+  let aSair = $state(false);
 
   /** Inscrever: o aparelho escolhido e o número que mostrou. */
   let aInscrever = $state<{ destino: Vizinho; nome: string; numero: string } | null>(null);
@@ -221,6 +227,29 @@
     agir(() => familiaRevogar(impressao));
   }
 
+  function revogarPorNome() {
+    const nome = nomeARevogar.trim();
+    if (aRevogar !== `nome:${nome}`) {
+      aRevogar = `nome:${nome}`;
+      clearTimeout(desarmar);
+      desarmar = setTimeout(() => (aRevogar = null), 8000);
+      return;
+    }
+    nomeARevogar = "";
+    agir(() => familiaRevogarNome(nome));
+  }
+
+  function sair() {
+    if (!aSair) {
+      aSair = true;
+      clearTimeout(desarmar);
+      desarmar = setTimeout(() => (aSair = false), 8000);
+      return;
+    }
+    aSair = false;
+    agir(familiaSair);
+  }
+
   const reparar = () =>
     correr(async () => {
       const [v, copia] = await familiaReparar();
@@ -295,7 +324,7 @@
   {#each vista.convites as c (c.impressao)}
     <div class="card elev-sm" style="margin-bottom: var(--space-4)">
       <div class="card-title">{t.convite.titulo(c.nome)}</div>
-      <p class="text-muted">{t.convite.de(c.administrador, c.familia)}</p>
+      <p class="text-muted">{t.convite.de(c.administrador, c.familia, data(c.atualizada))}</p>
       <p class="text-muted">{t.convite.corpo}</p>
       <div class="numero-seguranca">{c.numero_seguranca}</div>
       <div class="linha" style="margin-top: var(--space-3)">
@@ -386,6 +415,17 @@
         </div>
       {/if}
       {#if p.validade === null}<div class="card-meta text-muted">{t.validade.nuncaAviso}</div>{/if}
+      {#if p.desconhecida}
+        <div class="card-meta" role="alert"><strong>{t.desconhecida}</strong></div>
+        {#if !p.administro}
+          <div class="linha" style="margin-top: var(--space-2)">
+            <span class="cresce"></span>
+            <button class="btn {aSair ? 'btn-primary' : 'btn-ghost'}" disabled={ocupado} onclick={sair}>
+              {aSair ? t.sairConfirma : t.sair}
+            </button>
+          </div>
+        {/if}
+      {/if}
       <div class="card-meta text-muted">{t.outros}</div>
       {#if p.administro}
         <div class="linha" style="margin-top: var(--space-3); flex-wrap: wrap">
@@ -479,6 +519,17 @@
       {/each}
       {#if p.membros_total > p.membros.length}
         <div class="card-meta text-muted">{t.membrosCortados(p.membros.length, p.membros_total)}</div>
+        {#if p.administro}
+          <label class="card-meta text-muted" for="revogar-nome">{t.revogarPorNome}</label>
+          <div class="linha">
+            <input id="revogar-nome" class="input cresce" autocomplete="off" spellcheck="false"
+              bind:value={nomeARevogar} />
+            <button class="btn {aRevogar === `nome:${nomeARevogar.trim()}` ? 'btn-primary' : 'btn-ghost'}"
+              disabled={ocupado || !nomeARevogar.trim()} onclick={revogarPorNome}>
+              {aRevogar === `nome:${nomeARevogar.trim()}` ? t.acoes.revogarConfirma(nomeARevogar.trim()) : t.acoes.revogar}
+            </button>
+          </div>
+        {/if}
       {/if}
       {#each p.revogados.filter((r) => r.administra) as r (r.impressao)}
         <div class="card-meta text-muted">{t.revogadoAdministra(r.nome, r.administra ?? "")}</div>
@@ -486,6 +537,7 @@
       {#if p.revogados.length > 0}
         <div class="card-meta text-muted" style="margin-top: var(--space-3)">
           {t.revogados}: {p.revogados.map((r) => r.nome).join(", ")}
+          {#if p.revogados_total > p.revogados.length}{t.revogadosCortados(p.revogados_total - p.revogados.length)}{/if}
         </div>
       {/if}
     </div>

@@ -186,6 +186,18 @@ pub fn open_manifest(key: &TransferKey, sealed: &[u8]) -> Result<Vec<u8>> {
     open_with(key, AAD_MANIFEST, sealed)
 }
 
+const AAD_LISTA: &[u8] = b"pombo-lista-v1";
+
+/// Sela a lista da família para quem a recebe: traz os nomes dos aparelhos,
+/// as impressões e as chaves de administração, que não são de terceiros.
+pub fn seal_list(key: &TransferKey, plaintext: &[u8]) -> Vec<u8> {
+    seal_with(key, AAD_LISTA, plaintext)
+}
+
+pub fn open_list(key: &TransferKey, sealed: &[u8]) -> Result<Vec<u8>> {
+    open_with(key, AAD_LISTA, sealed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,6 +296,15 @@ mod tests {
         fn apaga<T: ZeroizeOnDrop>() {}
         apaga::<TransferKey>();
         assert!(std::mem::needs_drop::<TransferKey>());
+    }
+
+    /// Um manifesto selado não se abre como lista, nem o contrário.
+    #[test]
+    fn a_lista_e_o_manifesto_tem_dominios_separados() {
+        let k = TransferKey::generate();
+        assert_eq!(open_list(&k, &seal_list(&k, b"l")).unwrap(), b"l");
+        assert!(open_list(&k, &seal_manifest(&k, b"m")).is_err());
+        assert!(open_manifest(&k, &seal_list(&k, b"l")).is_err());
     }
 
     #[test]

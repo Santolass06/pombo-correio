@@ -179,10 +179,11 @@ fn ouvinte_terminal() -> Ouvinte {
         Evento::Convite(c) => {
             let numero = c.de.safety_number();
             println!(
-                "\n  \"{}\" convidou este aparelho para a família {} (administrador \"{}\").",
+                "\n  \"{}\" convidou este aparelho para a família {} (administrador \"{}\", lista de {}).",
                 mostravel(&c.de.label),
                 c.familia(),
-                c.administrador
+                c.administrador,
+                familia::data(c.atualizada())
             );
             println!("  Compara este número com o que esse aparelho mostra:");
             println!("    {numero}");
@@ -369,7 +370,7 @@ async fn main() -> Result<()> {
         Comando::Familia { acao } => {
             let fp = descoberta::impressao_curta(&eu.public());
             let resolver = |destino: &str| resolver_dizendo(destino, &fp);
-            familia::correr(acao, &eu, &dados, &carregar_familia(&dados), resolver).await
+            familia::correr(acao, &eu, &dados, &Arc::new(carregar_familia(&dados)), resolver).await
         }
 
         Comando::Identidade => {

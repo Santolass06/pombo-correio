@@ -7,10 +7,14 @@ use std::{
     time::Duration,
 };
 
-use pombo_correio_core::{familia::Acao, identity::Identity};
+use pombo_correio_core::{
+    familia::{Acao, ChaveDeFamilia, Pertenca},
+    identity::Identity,
+};
 use pombo_correio_rede::{
     Evento, Metricas,
     familia::{Familia, Fundacao},
+    protocolo::ListaEntregue,
     receber,
     troca::{self, Convidado, Convite},
 };
@@ -171,60 +175,120 @@ async fn um_convite_para_quem_ja_tem_familia_nao_deixa_rasto() {
     assert_eq!(a.familia.lista(), antes);
 }
 
-/// Um ex-administrador (retirado), com uma cópia da lista que já inscrevia N,
-/// já não põe um cartão em N: a chave dele não está em funções.
-#[tokio::test(flavor = "multi_thread")]
-async fn um_retirado_com_uma_copia_nao_convida() {
-    let a = Aparelho::novo("a4").await;
-    let n = Aparelho::novo("n4").await;
-    let fundacao = Fundacao::nova(&a.eu.public()).unwrap();
-    let raiz = pombo_correio_core::familia::ChaveDeFamilia::de_bytes(fundacao.raiz().bytes());
-    a.familia.criar(fundacao, &a.admin()).unwrap();
-    let antiga = pombo_correio_core::familia::ChaveDeFamilia::gerar();
-    a.familia
-        .assinar(
-            &raiz,
-            Acao::Nomear {
-                admin: antiga.publica(),
-                nome: "Antigo".into(),
-                aparelho: None,
-            },
-        )
-        .unwrap();
-    a.familia
-        .assinar(
-            &antiga,
-            Acao::Inscrever {
-                impressao: n.eu.public().fingerprint(),
-                nome: "n".into(),
-            },
-        )
-        .unwrap();
-    a.familia
-        .assinar(
-            &raiz,
-            Acao::Retirar {
-                admin: antiga.publica(),
-                nome: "Antigo".into(),
-                mantem: vec![],
-            },
-        )
-        .unwrap();
-    let lista = serde_json::to_string(&a.familia.lista().unwrap().exportar()).unwrap();
-    let corpo = pombo_correio_rede::protocolo::ListaEntregue::convite(
-        &a.eu,
-        &antiga,
-        lista,
-        &n.eu.public(),
-    );
-    let r = reqwest::Client::new()
-        .post(format!("http://{}/familia/convite", n.endereco))
+/// Entrega um convite feito à mão (cifrado para `para`) e devolve o estado.
+async fn entregar(
+    de: &Identity,
+    chave: &ChaveDeFamilia,
+    familia: &Familia,
+    para: &Aparelho,
+) -> reqwest::StatusCode {
+    let lista = serde_json::to_string(&familia.lista().unwrap().exportar()).unwrap();
+    let corpo = ListaEntregue::convite(de, chave, lista, &para.eu.public()).cifrar(&para.eu.public()).unwrap();
+    reqwest::Client::new()
+        .post(format!("http://{}/familia/convite", para.endereco))
         .json(&corpo)
         .send()
         .await
-        .unwrap();
-    assert_eq!(r.status(), 403);
+        .unwrap()
+        .status()
+}
+
+/// Só convida uma chave em funções, entregue por um membro e, se a nomeação
+/// diz o aparelho, por esse aparelho. Cada caso isola a sua condição: N é
+/// sempre membro na lista que chega.
+#[tokio::test(flavor = "multi_thread")]
+async fn so_convida_uma_chave_em_funcoes_pelo_seu_aparelho() {
+    let a = Aparelho::novo("a4").await;
+    let n = Aparelho::novo("n4").await;
+    let fundacao = Fundacao::nova(&a.eu.public()).unwrap();
+    let raiz = ChaveDeFamilia::de_bytes(fundacao.raiz().bytes());
+    a.familia.criar(fundacao, &a.admin()).unwrap();
+    let minha = a.familia.minha_chave(&a.admin()).unwrap();
+    let inscrever = |quem: &Identity| Acao::Inscrever { impressao: quem.public().fingerprint(), nome: quem.label.clone() };
+    a.familia.assinar(&minha, inscrever(&n.eu)).unwrap();
+    // Uma chave retirada (N inscrito por outra, em funções).
+    let antiga = ChaveDeFamilia::gerar();
+    a.familia.assinar(&raiz, Acao::Nomear { admin: antiga.publica(), nome: "Antigo".into(), aparelho: None }).unwrap();
+    a.familia.assinar(&raiz, Acao::Retirar { admin: antiga.publica(), nome: "Antigo".into(), mantem: vec![] }).unwrap();
+    assert_eq!(entregar(&a.eu, &antiga, &a.familia, &n).await, 403, "chave retirada");
+    // A chave deste aparelho, entregue por outro membro.
+    let outro = Identity::generate("Outro");
+    a.familia.assinar(&minha, inscrever(&outro)).unwrap();
+    assert_eq!(entregar(&outro, &minha, &a.familia, &n).await, 403, "chave de outro aparelho");
+    // Uma chave em funções sem aparelho dito, entregue por quem não é membro.
+    let solta = ChaveDeFamilia::gerar();
+    a.familia.assinar(&raiz, Acao::Nomear { admin: solta.publica(), nome: "Solta".into(), aparelho: None }).unwrap();
+    assert_eq!(entregar(&Identity::generate("Estranho"), &solta, &a.familia, &n).await, 403, "quem entrega não é membro");
+    // O aparelho de administração revogado, com a chave ainda em funções.
+    a.familia.assinar(&minha, Acao::Revogar { impressao: outro.public().fingerprint(), nome: "Outro".into() }).unwrap();
+    assert_eq!(entregar(&outro, &solta, &a.familia, &n).await, 403, "quem entrega foi revogado");
     assert!(n.convites.lock().unwrap().is_empty());
+    // E o caso certo passa.
+    assert_eq!(entregar(&a.eu, &minha, &a.familia, &n).await, 202);
+    assert_eq!(n.convites.lock().unwrap().len(), 1);
+}
+
+/// O 202 perdido: N entra, A não gravou. A troca de N com A fecha-o (P1 da
+/// revisão de `arrumacoes`).
+#[tokio::test(flavor = "multi_thread")]
+async fn o_202_perdido_fecha_na_troca_seguinte() {
+    let a = Aparelho::novo("a6").await;
+    let n = Aparelho::novo("n6").await;
+    a.familia.criar(Fundacao::nova(&a.eu.public()).unwrap(), &a.admin()).unwrap();
+    let chave = a.familia.minha_chave(&a.admin()).unwrap();
+    // A cópia que `convidar` manda, sem o `juntar` do 202.
+    let mut copia = a.familia.lista().unwrap();
+    copia
+        .assinar(&chave, Acao::Inscrever { impressao: n.eu.public().fingerprint(), nome: "n".into() }, 1)
+        .unwrap();
+    troca::aceitar(&n.familia, Convite { de: a.eu.public(), administrador: "a".into(), lista: copia }).unwrap();
+    assert_eq!(a.familia.pertenca(&n.eu.public()), Pertenca::Fora);
+    troca::trocar(&n.eu, &n.familia, &n.admin(), a.endereco, &a.eu.public()).await.unwrap();
+    assert!(matches!(a.familia.pertenca(&n.eu.public()), Pertenca::Membro { .. }), "a troca não fechou o 202 perdido");
+    assert!(!n.familia.desconhecida(&n.eu.public()));
+}
+
+/// A cópia velha de um administrador retirado ainda convida (não se apanha
+/// offline), mas N vê que nenhum membro o reconhece e pode sair.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copia_velha_de_um_retirado_avisa_e_deixa_sair() {
+    let a = Aparelho::novo("a7").await;
+    let b = Aparelho::novo("b7").await;
+    let n = Aparelho::novo("n7").await;
+    let fundacao = Fundacao::nova(&a.eu.public()).unwrap();
+    let raiz = ChaveDeFamilia::de_bytes(fundacao.raiz().bytes());
+    a.familia.criar(fundacao, &a.admin()).unwrap();
+    let minha = a.familia.minha_chave(&a.admin()).unwrap();
+    let kb = ChaveDeFamilia::gerar();
+    a.familia.assinar(&minha, Acao::Inscrever { impressao: b.eu.public().fingerprint(), nome: "b".into() }).unwrap();
+    a.familia
+        .assinar(&raiz, Acao::Nomear { admin: kb.publica(), nome: "B".into(), aparelho: Some(b.eu.public().fingerprint()) })
+        .unwrap();
+    // B guarda a cópia; depois a raiz retira-o. B segue a lista atual.
+    let velha = Familia::nenhuma();
+    velha.seguir(a.familia.lista().unwrap()).unwrap();
+    a.familia.assinar(&raiz, Acao::Retirar { admin: kb.publica(), nome: "B".into(), mantem: vec![] }).unwrap();
+    b.familia.seguir(a.familia.lista().unwrap()).unwrap();
+    // Na cópia, B inscreve N e convida: o cartão aparece.
+    velha.assinar(&kb, Acao::Inscrever { impressao: n.eu.public().fingerprint(), nome: "n".into() }).unwrap();
+    assert_eq!(entregar(&b.eu, &kb, &velha, &n).await, 202);
+    let convite = n.convites.lock().unwrap().pop().unwrap();
+    assert!(convite.atualizada() > 0);
+    troca::aceitar(&n.familia, convite).unwrap();
+    // Nenhum membro o reconhece: a família fica marcada, e pode sair-se.
+    for (quem, onde) in [(&a, a.endereco), (&b, b.endereco)] {
+        troca::trocar(&n.eu, &n.familia, &n.admin(), onde, &quem.eu.public()).await.unwrap();
+    }
+    assert!(n.familia.desconhecida(&n.eu.public()));
+    assert!(n.familia.painel(&n.admin(), &n.eu.public()).unwrap().desconhecida);
+    assert_eq!(a.familia.pertenca(&n.eu.public()), Pertenca::Fora, "A não aceitou N");
+    n.familia.sair(&n.admin()).unwrap();
+    assert!(n.familia.lista().is_none());
+    assert!(!n.pasta.join("familia.json").exists());
+    let postos: Vec<_> = std::fs::read_dir(&n.pasta).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+    assert!(postos.iter().any(|f| f.starts_with("familia.json.saida-")), "não ficou guardado: {postos:?}");
+    // Um administrador não sai.
+    assert!(a.familia.sair(&a.admin()).is_err());
 }
 
 /// A troca periódica só troca com quem apresenta a identidade que o anúncio
@@ -253,13 +317,81 @@ async fn a_troca_periodica_confere_a_impressao_do_anuncio() {
         endereco,
         impressao: Some(impressao_curta(&impressao.public())),
     };
-    // Um anúncio com a impressão de outro aparelho, à frente de N (que é
-    // membro): A não troca, porque quem responde não é quem se anunciou.
-    let vistos = vec![visto(n.endereco, &intruso.eu)];
+    // A impressão de N (membro) à frente de outro aparelho: A não troca,
+    // porque quem responde não é quem se anunciou. (Um anúncio com a
+    // impressão de quem não é membro nem chega a ser contactado.)
+    let vistos = vec![visto(intruso.endereco, &n.eu), visto(n.endereco, &intruso.eu)];
     assert_eq!(troca::trocar_com_os_vistos(&a.eu, &a.familia, &a.admin(), vistos).await, 0);
     assert_ne!(n.familia.lista(), a.familia.lista(), "N não devia ter recebido a lista");
     // Com o anúncio certo de A, N aprende a validade nova.
     let vistos = vec![visto(a.endereco, &a.eu)];
     assert_eq!(troca::trocar_com_os_vistos(&n.eu, &n.familia, &n.admin(), vistos).await, 1);
     assert_eq!(n.familia.lista(), a.familia.lista());
+}
+
+/// O limite por endereço admite à entrada: esgotadas as fichas com pedidos
+/// recusados, o seguinte leva 503 `cheio` com `Retry-After`, mesmo com um
+/// corpo que nem se chega a ler.
+#[tokio::test(flavor = "multi_thread")]
+async fn o_limite_recusa_antes_de_ler_o_corpo() {
+    let n = Aparelho::novo("n8").await;
+    let cliente = reqwest::Client::new();
+    let url = format!("http://{}/familia/convite", n.endereco);
+    for _ in 0..10 {
+        let r = cliente.post(&url).header("content-type", "application/json").body("{}").send().await.unwrap();
+        assert_eq!(r.status(), 422);
+    }
+    let r = cliente.post(&url).header("content-type", "application/json").body("lixo").send().await.unwrap();
+    assert_eq!(r.status(), 503);
+    assert_eq!(r.headers().get("retry-after").unwrap(), "6");
+}
+
+/// Anúncios mudos não prendem a volta: os que não são de membros nem se
+/// contactam, e um membro mudo desiste ao fim do prazo da identidade.
+#[tokio::test(flavor = "multi_thread")]
+async fn uma_volta_com_anuncios_mudos_acaba_depressa() {
+    use pombo_correio_rede::descoberta::{Descoberto, impressao_curta};
+    let a = Aparelho::novo("a9").await;
+    let n = Identity::generate("Mudo");
+    a.familia.criar(Fundacao::nova(&a.eu.public()).unwrap(), &a.admin()).unwrap();
+    let chave = a.familia.minha_chave(&a.admin()).unwrap();
+    a.familia.assinar(&chave, Acao::Inscrever { impressao: n.public().fingerprint(), nome: "n".into() }).unwrap();
+    // Aceita ligações e nunca responde; conta quantas chegam.
+    let mudo = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endereco = mudo.local_addr().unwrap();
+    let ligacoes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let conta = ligacoes.clone();
+    tokio::spawn(async move {
+        let mut presas = Vec::new();
+        while let Ok((s, _)) = mudo.accept().await {
+            conta.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            presas.push(s);
+        }
+    });
+    let mut vistos: Vec<Descoberto> = (0..50)
+        .map(|i| Descoberto { nome: format!("x{i}"), endereco, impressao: Some(format!("{i:016x}")) })
+        .collect();
+    vistos.push(Descoberto { nome: "n".into(), endereco, impressao: Some(impressao_curta(&n.public())) });
+    let inicio = std::time::Instant::now();
+    assert_eq!(troca::trocar_com_os_vistos(&a.eu, &a.familia, &a.admin(), vistos).await, 0);
+    assert!(inicio.elapsed() < Duration::from_secs(6), "a volta levou {:?}", inicio.elapsed());
+    assert_eq!(ligacoes.load(std::sync::atomic::Ordering::SeqCst), 1, "só o anúncio do membro se contacta");
+}
+
+/// A troca entre membros devolve a ficha do limite: muitas trocas seguidas
+/// do mesmo endereço continuam a passar.
+#[tokio::test(flavor = "multi_thread")]
+async fn as_trocas_entre_membros_nao_esgotam_o_limite() {
+    let a = Aparelho::novo("a10").await;
+    let n = Aparelho::novo("n10").await;
+    a.familia.criar(Fundacao::nova(&a.eu.public()).unwrap(), &a.admin()).unwrap();
+    let quem = troca::identidade_em(n.endereco).await.unwrap();
+    troca::convidar(&a.eu, &a.familia, &a.admin(), n.endereco, &quem).await.unwrap();
+    troca::aceitar(&n.familia, n.convites.lock().unwrap().pop().unwrap()).unwrap();
+    for _ in 0..15 {
+        troca::trocar(&n.eu, &n.familia, &n.admin(), a.endereco, &a.eu.public()).await.unwrap();
+    }
+    let chave = a.familia.minha_chave(&a.admin()).unwrap();
+    a.familia.assinar(&chave, Acao::Validade { dias: Some(30) }).unwrap();
+    assert_eq!(troca::trocar(&n.eu, &n.familia, &n.admin(), a.endereco, &a.eu.public()).await.unwrap(), 1);
 }

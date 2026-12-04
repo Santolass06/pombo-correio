@@ -341,6 +341,8 @@ def ensaio_convite():
             verifica(numero_admin in app.texto(), "o cartão mostra o número de quem convida")
             verifica(re.search(r"Família [0-9a-f]{16}, convite do administrador «", app.texto()) is not None,
                      "o cartão mostra a família e o administrador que assinou")
+            verifica(re.search(r"», lista de \d{4}-\d{2}-\d{2}\.", app.texto()) is not None,
+                     "o cartão mostra a data da lista")
             app.carregar("É igual — entrar")
             app.espera_texto("Administradores", 20)
             verifica("este aparelho" in app.texto(), "a app entrou e aparece como membro")

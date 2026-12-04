@@ -962,6 +962,8 @@ pub fn run() {
             familia::familia_retirar,
             familia::familia_cancelar,
             familia::familia_revogar,
+            familia::familia_revogar_nome,
+            familia::familia_sair,
             familia::familia_validade,
             familia::familia_aceitar_convite,
             familia::familia_recusar_convite,

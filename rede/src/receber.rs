@@ -534,8 +534,10 @@ fn nome_alternativo(nome: &str, n: u32) -> String {
     format!("{raiz}{sufixo}{extensao}")
 }
 
+/// Só um ficheiro normal: uma ligação simbólica, mesmo para um ficheiro com o
+/// mesmo conteúdo, não conta (o alvo pode mudar depois, fora da pasta).
 fn mesmo_conteudo(caminho: &std::path::Path, manifesto: &Manifest) -> bool {
-    std::fs::metadata(caminho).is_ok_and(|m| m.is_file() && m.len() == manifesto.size)
+    std::fs::symlink_metadata(caminho).is_ok_and(|m| m.is_file() && m.len() == manifesto.size)
         && std::fs::File::open(caminho)
             .and_then(|f| blocos_bons(f, manifesto))
             .is_ok_and(|n| n == manifesto.expected_chunks())
@@ -676,17 +678,32 @@ fn abrir_oferta(estado: &Estado, oferta: &Oferta) -> Result<(Manifest, TransferK
     Ok((manifesto, chave, nome_anterior))
 }
 
+/// Reserva uma ficha do limite por endereço antes de o pedido seguir (e antes
+/// de se ler o corpo). Sem ficha: 503 `cheio`, com `Retry-After`.
+async fn por_endereco(
+    State(estado): State<Arc<Estado>>,
+    ConnectInfo(quem): ConnectInfo<std::net::SocketAddr>,
+    pedido: axum::extract::Request,
+    seguinte: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if !estado.limite.reservar(quem.ip()) {
+        let mut r = recusa(Recusa::Cheio).into_response();
+        r.headers_mut().insert(axum::http::header::RETRY_AFTER, axum::http::HeaderValue::from_static("6"));
+        return r;
+    }
+    seguinte.run(pedido).await
+}
+
 async fn propor(
     State(estado): State<Arc<Estado>>,
     ConnectInfo(quem_envia): ConnectInfo<std::net::SocketAddr>,
     Json(oferta): Json<Oferta>,
 ) -> Result<Json<Aceite>, Recusada> {
-    // Antes de qualquer cifra: um endereço que só tem tido recusas espera.
-    if !estado.limite.pode(quem_envia.ip()) {
-        return Err(recusa(Recusa::Cheio));
-    }
-    let (manifesto, chave, nome_anterior) =
-        abrir_oferta(&estado, &oferta).inspect_err(|_| estado.limite.gastar(quem_envia.ip()))?;
+    // A ficha reservada à entrada (`por_endereco`) volta se quem envia foi
+    // aceite: só as recusas esvaziam o balde.
+    let (manifesto, chave, nome_anterior) = abrir_oferta(&estado, &oferta)?;
+    estado.limite.devolver(quem_envia.ip());
 
     let id = hex::encode(manifesto.root);
     let reserva = Reserva::para_oferta(&estado, &id)?;
@@ -826,18 +843,15 @@ async fn cancelar_endpoint(
 /// da pessoa. 202: entregue, por decidir.
 async fn convite(
     State(estado): State<Arc<Estado>>,
-    ConnectInfo(quem): ConnectInfo<std::net::SocketAddr>,
-    Json(corpo): Json<crate::protocolo::ListaEntregue>,
+    Json(corpo): Json<crate::protocolo::ListaCifrada>,
 ) -> Result<StatusCode, Recusada> {
-    // Quem convida ainda não é ninguém para este aparelho: gasta sempre.
-    if !estado.limite.pode(quem.ip()) {
-        return Err(recusa(Recusa::Cheio));
-    }
-    estado.limite.gastar(quem.ip());
-    // Conferir verifica cada ato da lista (até 17 MiB): fora do executor,
+    // Quem convida ainda não é ninguém para este aparelho: a ficha reservada
+    // à entrada não volta.
+    // Decifrar e conferir cada ato da lista (até 16 MiB): fora do executor,
     // como a troca, para um convite grande não parar o servidor.
     let e = estado.clone();
     let convite = tokio::task::spawn_blocking(move || {
+        let corpo = corpo.abrir(&e.eu).ok_or(Recusa::NaoEParaMim)?;
         crate::troca::conferir_convite(&e.eu.public(), &e.familia, &corpo)
     })
     .await
@@ -852,20 +866,24 @@ async fn convite(
 async fn troca(
     State(estado): State<Arc<Estado>>,
     ConnectInfo(quem): ConnectInfo<std::net::SocketAddr>,
-    Json(corpo): Json<crate::protocolo::ListaEntregue>,
+    Json(corpo): Json<crate::protocolo::ListaCifrada>,
 ) -> Result<axum::response::Response, Recusada> {
     use axum::response::IntoResponse;
-    if !estado.limite.pode(quem.ip()) {
-        return Err(recusa(Recusa::Cheio));
-    }
-    // Junta e grava em disco: fora do executor.
+    // Decifra, junta, grava em disco e cifra a resposta: fora do executor.
     let e = estado.clone();
-    let resposta = tokio::task::spawn_blocking(move || crate::troca::atender_troca(&e.eu, &e.familia, &corpo))
-        .await
-        .map_err(|_| recusa(Recusa::Interno))?;
-    // Só a troca entre membros não gasta.
-    if !matches!(resposta, Ok(Some(_))) {
-        estado.limite.gastar(quem.ip());
+    let resposta = tokio::task::spawn_blocking(move || {
+        let corpo = corpo.abrir(&e.eu).ok_or(Recusa::NaoEParaMim)?;
+        let de = corpo.de.clone();
+        match crate::troca::atender_troca(&e.eu, &e.familia, &corpo)? {
+            Some(lista) => lista.cifrar(&de).map(Some).map_err(|_| Recusa::Interno),
+            None => Ok(None),
+        }
+    })
+    .await
+    .map_err(|_| recusa(Recusa::Interno))?;
+    // Só a troca entre membros (ou que acaba entre membros) devolve a ficha.
+    if matches!(resposta, Ok(Some(_))) {
+        estado.limite.devolver(quem.ip());
     }
     Ok(match resposta.map_err(recusa)? {
         Some(lista) => Json(lista).into_response(),
@@ -1173,16 +1191,21 @@ pub async fn servir_com_prazos(
         limite: Default::default(),
     });
 
+    // O limite por endereço admite à entrada, antes de ler o corpo.
+    let limitada = || axum::middleware::from_fn_with_state(estado.clone(), por_endereco);
     let app = Router::new()
         .route("/identidade", get(identidade))
-        .route("/transferencia", post(propor).layer(DefaultBodyLimit::max(LIMITE_DA_OFERTA)))
+        .route("/transferencia", post(propor).layer(DefaultBodyLimit::max(LIMITE_DA_OFERTA)).layer(limitada()))
         .route("/transferencia/{id}/blocos", put(blocos))
         .route("/cancelar/{id}", post(cancelar_endpoint))
         .route(
             "/familia/convite",
-            post(convite).layer(DefaultBodyLimit::max(crate::troca::LIMITE_DA_ENTREGA)),
+            post(convite).layer(DefaultBodyLimit::max(crate::troca::LIMITE_DA_ENTREGA)).layer(limitada()),
         )
-        .route("/familia/troca", post(troca).layer(DefaultBodyLimit::max(crate::troca::LIMITE_DA_ENTREGA)))
+        .route(
+            "/familia/troca",
+            post(troca).layer(DefaultBodyLimit::max(crate::troca::LIMITE_DA_ENTREGA)).layer(limitada()),
+        )
         .with_state(estado.clone());
 
     let escuta = tokio::net::TcpListener::bind(("0.0.0.0", porta))
@@ -1268,6 +1291,15 @@ mod tests {
         std::fs::write(&origem, &conteudo).unwrap();
         assert_eq!(guardar_sem_substituir(&origem, &d, &manifesto).unwrap(), publicado);
         assert!(!origem.exists());
+        // Uma ligação válida, para um ficheiro com o mesmo conteúdo, também
+        // não serve de nome final: passa ao seguinte.
+        std::fs::write(d.join("fora.jpg"), &conteudo).unwrap();
+        std::os::unix::fs::symlink(d.join("fora.jpg"), d.join("outra.jpg")).unwrap();
+        let manifesto = Manifest::from_reader("outra.jpg", std::io::Cursor::new(conteudo.clone())).unwrap();
+        std::fs::write(&origem, &conteudo).unwrap();
+        let publicado = guardar_sem_substituir(&origem, &d, &manifesto).unwrap();
+        assert_eq!(publicado, d.join("outra (1).jpg"));
+        assert!(std::fs::symlink_metadata(&publicado).unwrap().is_file());
         let _ = std::fs::remove_dir_all(&d);
     }
 

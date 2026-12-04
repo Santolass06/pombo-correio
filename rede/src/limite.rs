@@ -1,6 +1,7 @@
 //! Limite por endereço para pedidos que não chegam a trabalho aceite (ver
-//! «Arrumações» no PLANO): um balde por endereço, que só os pedidos recusados
-//! esvaziam, e que se confere à entrada, antes de qualquer cifra.
+//! «Arrumações» e «Revisão de `arrumacoes`» no PLANO): um balde por endereço.
+//! Cada pedido **reserva** uma ficha à entrada, antes de ler o corpo; devolve-a
+//! se acabar em trabalho aceite. Uma rajada concorrente não passa toda.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -46,22 +47,41 @@ fn chave(ip: IpAddr) -> IpAddr {
 }
 
 impl Limite {
-    /// Ainda há fichas para este endereço.
-    pub fn pode(&self, ip: IpAddr) -> bool {
-        self.pode_em(ip, Instant::now())
+    /// Tira uma ficha a este endereço, se houver: `false` recusa-se já.
+    pub fn reservar(&self, ip: IpAddr) -> bool {
+        self.reservar_em(ip, Instant::now())
     }
 
-    /// Um pedido deste endereço acabou sem trabalho aceite.
-    pub fn gastar(&self, ip: IpAddr) {
-        self.gastar_em(ip, Instant::now());
+    /// O pedido acabou em trabalho aceite: a ficha volta.
+    pub fn devolver(&self, ip: IpAddr) {
+        let agora = Instant::now();
+        if let Some(b) = self.0.lock().unwrap().get_mut(&chave(ip)) {
+            *b = Balde { fichas: (b.agora(agora) + 1.0).min(CAPACIDADE), quando: agora };
+        }
     }
 
+    /// Ver e gastar sob o mesmo trinco: dois pedidos ao mesmo tempo não veem
+    /// os dois a última ficha.
+    fn reservar_em(&self, ip: IpAddr, agora: Instant) -> bool {
+        let mut baldes = self.0.lock().unwrap();
+        if baldes.get(&chave(ip)).is_some_and(|b| b.agora(agora) < 1.0) {
+            return false;
+        }
+        Self::gastar_com(&mut baldes, ip, agora);
+        true
+    }
+
+    #[cfg(test)]
     fn pode_em(&self, ip: IpAddr, agora: Instant) -> bool {
         self.0.lock().unwrap().get(&chave(ip)).is_none_or(|b| b.agora(agora) >= 1.0)
     }
 
+    #[cfg(test)]
     fn gastar_em(&self, ip: IpAddr, agora: Instant) {
-        let mut baldes = self.0.lock().unwrap();
+        Self::gastar_com(&mut self.0.lock().unwrap(), ip, agora);
+    }
+
+    fn gastar_com(baldes: &mut HashMap<IpAddr, Balde>, ip: IpAddr, agora: Instant) {
         let k = chave(ip);
         if !baldes.contains_key(&k) && baldes.len() >= MAXIMO {
             // Primeiro os cheios, que não guardam nada; senão, o mais antigo.
@@ -100,6 +120,26 @@ mod testes {
         assert!(l.pode_em(outro, t0), "cada endereço tem o seu");
         assert!(!l.pode_em(ip, t0 + Duration::from_secs(5)));
         assert!(l.pode_em(ip, t0 + REPOE));
+    }
+
+    /// Uma rajada de 64 pedidos ao mesmo tempo: passam 10. Devolver repõe uma.
+    #[test]
+    fn uma_rajada_concorrente_so_passa_dez() {
+        let l = std::sync::Arc::new(Limite::default());
+        let ip: IpAddr = "192.168.1.9".parse().unwrap();
+        let passaram: usize = (0..64)
+            .map(|_| {
+                let l = l.clone();
+                std::thread::spawn(move || l.reservar(ip) as usize)
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .sum();
+        assert_eq!(passaram, 10);
+        l.devolver(ip);
+        assert!(l.reservar(ip));
+        assert!(!l.reservar(ip));
     }
 
     #[test]

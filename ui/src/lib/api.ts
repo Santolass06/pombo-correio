@@ -193,7 +193,12 @@ export type Painel = {
   membros: Aparelho[];
   /** Quantos membros há. */
   membros_total: number;
+  /** No máximo 500; primeiro os que guardam uma chave de administração. */
   revogados: Aparelho[];
+  /** Quantos revogados há. */
+  revogados_total: number;
+  /** Nenhum membro reconhece este aparelho: pode sair-se. */
+  desconhecida: boolean;
   /** As linhas mais recentes (no máximo 200). */
   registo: Linha[];
   /** Quantas linhas tem o registo inteiro. */
@@ -208,6 +213,8 @@ export type ConviteVisto = {
   administrador: string;
   /** O início da raiz da família. */
   familia: string;
+  /** Data (segundos) do ato mais recente da lista: velha pode ser uma cópia de antes. */
+  atualizada: number;
 };
 export type VistaDaFamilia = {
   problema: string | null;
@@ -243,6 +250,10 @@ export const familiaCancelar = (visado: string | null, raiz: Raiz | null) =>
   invoke<VistaDaFamilia>("familia_cancelar", { visado, raiz });
 export const familiaRevogar = (impressao: string) =>
   invoke<VistaDaFamilia>("familia_revogar", { impressao });
+/** Pelo nome ou pelo início da impressão, na lista inteira. */
+export const familiaRevogarNome = (nome: string) =>
+  invoke<VistaDaFamilia>("familia_revogar_nome", { nome });
+export const familiaSair = () => invoke<VistaDaFamilia>("familia_sair");
 export const familiaValidade = (dias: number | null) =>
   invoke<VistaDaFamilia>("familia_validade", { dias });
 export const familiaAceitarConvite = (impressao: string) =>

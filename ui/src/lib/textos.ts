@@ -97,6 +97,13 @@ export const textos = {
     cancelado: "cancelado",
     membros: "Membros",
     membrosCortados: (n: number, total: number) => `Mostram-se ${n} de ${total} membros.`,
+    revogarPorNome: "Revogar outro, pelo nome ou pelo início da impressão:",
+    revogadosCortados: (n: number) => `… e mais ${n}.`,
+    desconhecida:
+      "Nenhum membro reconhece este aparelho: pode ser um convite de uma cópia velha da lista. " +
+      "Pede um convite novo a um administrador, ou sai desta família.",
+    sair: "Sair da família",
+    sairConfirma: "Sair? (o ficheiro fica guardado)",
     administra: (admin: string) => `administra «${admin}»`,
     revogadoAdministra: (nome: string, admin: string) =>
       `${nome} foi revogado mas guarda a chave de «${admin}»: retira-a em Administradores.`,
@@ -120,7 +127,8 @@ export const textos = {
     },
     convite: {
       titulo: (nome: string) => `${nome} convidou este aparelho para a família`,
-      de: (administrador: string, familia: string) => `Família ${familia}, convite do administrador «${administrador}».`,
+      de: (administrador: string, familia: string, lista: string) =>
+        `Família ${familia}, convite do administrador «${administrador}», lista de ${lista}.`,
       corpo: "Compara este número com o que esse aparelho mostra. Só aceita se for igual.",
       aceitar: "É igual — entrar",
       recusar: "Recusar",

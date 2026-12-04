@@ -11,7 +11,7 @@
 //! ato se apaga: as revogações vistas ficam para sempre.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -19,7 +19,7 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use pombo_correio_core::{
-    familia::{Acao, Chave, ChaveDeFamilia, Cumpridos, IdDeAto, Lista, Pertenca, Rigor, Transporte},
+    familia::{Acao, Chave, ChaveDeFamilia, Cumpridos, IdDeAto, Impressao, Lista, Pertenca, Rigor, Transporte},
     raiz,
     identity::PublicIdentity,
 };
@@ -49,7 +49,7 @@ const PINO: &str = "familia-raiz";
 /// Devolve o estado junto (o que ficou no disco, se gravou).
 fn gravar_juntando(caminho: &Path, estado: &Estado) -> Estado {
     let _trava = trancar(caminho);
-    let mut f = fundir(estado, ler_do_disco(caminho));
+    let mut f = fundir(estado, ler_do_disco(caminho), caminho);
     if f.problema.is_none() && escrever(caminho, &f).is_ok() {
         f.visto_gravado = f.maior_visto;
         f.marca = marca(caminho);
@@ -166,10 +166,17 @@ fn trancar(caminho: &Path) -> Option<std::fs::File> {
 /// (são assinados, a união é segura), a renovação mais recente, o maior
 /// instante, e cada pedido visto desde a primeira vez. Um disco com problema
 /// manda: não se escreve até se resolver.
-fn fundir(memoria: &Estado, disco: Estado) -> Estado {
+fn fundir(memoria: &Estado, disco: Estado, caminho: &Path) -> Estado {
     let mut f = disco;
     if f.problema.is_some() {
         return f;
+    }
+    // O ficheiro desapareceu com a lista em memória (e o pino lá): fica a da
+    // memória, e quem chama regrava-a. Sair da família tira o pino primeiro.
+    if f.lista.is_none() && memoria.lista.is_some() && std::fs::symlink_metadata(caminho.with_file_name(PINO)).is_ok() {
+        f.lista = memoria.lista.clone();
+        f.renovada = memoria.renovada;
+        f.pedidos_vistos = memoria.pedidos_vistos.clone();
     }
     if let (Some(m), Some(d)) = (&memoria.lista, &mut f.lista)
         && m.raiz() == d.raiz()
@@ -322,6 +329,17 @@ pub struct Familia {
     /// `None`: só em memória.
     caminho: Option<PathBuf>,
     estado: Mutex<Estado>,
+    /// O que as trocas disseram deste aparelho, desde que arrancou (só em
+    /// memória): serve para avisar de uma família que nenhum membro conhece.
+    reconhecimento: Mutex<Reconhecimento>,
+}
+
+#[derive(Default)]
+struct Reconhecimento {
+    /// Um membro já trocou com este aparelho (200).
+    aceite: bool,
+    /// Membros que responderam que não o conhecem (204).
+    recusas: BTreeSet<Impressao>,
 }
 
 impl Familia {
@@ -345,6 +363,7 @@ impl Familia {
         Self {
             caminho: Some(caminho),
             estado: Mutex::new(estado),
+            reconhecimento: Default::default(),
         }
     }
 
@@ -357,7 +376,7 @@ impl Familia {
             let _trava = trancar(c);
             let disco = ler_do_disco(c);
             let no_disco = disco.lista.as_ref().map(Lista::ids);
-            let mut f = fundir(&g, disco);
+            let mut f = fundir(&g, disco, c);
             // Quem gravou não tinha atos que esta memória tem (gravou um
             // retrato antigo): voltam ao disco já, senão perdiam-se ao fechar.
             if f.problema.is_none() && f.lista.as_ref().map(Lista::ids) != no_disco && escrever(c, &f).is_ok() {
@@ -410,7 +429,7 @@ impl Familia {
 
     /// Sem família e sem disco: o que usam os testes e quem ainda não entrou.
     pub fn nenhuma() -> Self {
-        Self { caminho: None, estado: Mutex::new(Estado::vazio()) }
+        Self { caminho: None, estado: Mutex::new(Estado::vazio()), reconhecimento: Default::default() }
     }
 
     /// O `familia.json` existe mas não se leu: para mostrar a quem usa.
@@ -429,10 +448,15 @@ impl Familia {
         if let Some(caminho) = &self.caminho {
             let _trava = trancar(caminho);
             if marca(caminho) != estado.marca {
-                novo = fundir(&novo, ler_do_disco(caminho));
+                novo = fundir(&novo, ler_do_disco(caminho), caminho);
                 if let Some(problema) = novo.problema.clone() {
                     *estado = novo;
                     bail!("{problema}; não se escreve por cima");
+                }
+                // Saiu-se da família noutro processo (sem ficheiro nem pino).
+                if novo.lista.is_none() {
+                    *estado = novo;
+                    bail!("este aparelho saiu da família");
                 }
                 let agora = novo.maior_visto;
                 novo.ver_pedidos(agora);
@@ -441,6 +465,55 @@ impl Familia {
             novo.marca = marca(caminho);
         }
         *estado = Estado { visto_gravado: novo.maior_visto, ..novo };
+        Ok(())
+    }
+
+    /// Um membro trocou com este aparelho.
+    pub fn reconhecido(&self) {
+        self.reconhecimento.lock().unwrap().aceite = true;
+    }
+
+    /// Um membro (`quem`) respondeu que não conhece este aparelho.
+    pub fn nao_me_reconhece(&self, quem: &PublicIdentity) {
+        self.reconhecimento.lock().unwrap().recusas.insert(quem.fingerprint());
+    }
+
+    /// Nenhum membro reconhece este aparelho: dois já o disseram (um, se só
+    /// houver um outro), e nenhum trocou. Pode ser a cópia velha de um
+    /// administrador retirado (ver «Revisão de `arrumacoes`» no PLANO).
+    pub fn desconhecida(&self, eu: &PublicIdentity) -> bool {
+        let Some(lista) = self.lista() else { return false };
+        let outros = lista.membros(&self.cumpridos()).keys().filter(|i| **i != eu.fingerprint()).count();
+        let r = self.reconhecimento.lock().unwrap();
+        !r.aceite && outros > 0 && r.recusas.len() >= outros.min(2)
+    }
+
+    /// Sai da família: guarda o `familia.json` e o pino ao lado
+    /// (`.saida-<instante>`), sem apagar, e fica sem família. Só num aparelho
+    /// sem chave de administração desta família (esse retira-se pela raiz).
+    pub fn sair(&self, caminho_admin: &Path) -> Result<()> {
+        if self.minha_chave(caminho_admin).is_some() {
+            bail!("este aparelho administra a família: retira-se com a raiz, não sai");
+        }
+        let mut estado = self.estado();
+        if estado.lista.is_none() && estado.problema.is_none() {
+            bail!("este aparelho não está em nenhuma família");
+        }
+        if let Some(caminho) = &self.caminho {
+            let _trava = trancar(caminho);
+            let sufixo = format!(".saida-{}", relogio());
+            // O pino primeiro: sem ele, outro processo aberto já não regrava a
+            // lista que tem em memória (ver `fundir`).
+            for c in [caminho.with_file_name(PINO), caminho.clone()] {
+                if std::fs::symlink_metadata(&c).is_ok() {
+                    let mut destino = c.clone().into_os_string();
+                    destino.push(&sufixo);
+                    std::fs::rename(&c, &destino).with_context(|| format!("não consegui pôr de lado {}", c.display()))?;
+                }
+            }
+        }
+        *estado = Estado { marca: self.caminho.as_deref().and_then(marca), ..Estado::vazio() };
+        *self.reconhecimento.lock().unwrap() = Reconhecimento::default();
         Ok(())
     }
 
@@ -474,6 +547,7 @@ impl Familia {
     }
 
     fn seguir_em(&self, lista: Lista, sistema: u64) -> Result<()> {
+        *self.reconhecimento.lock().unwrap() = Reconhecimento::default();
         let mut estado = self.estado();
         if estado.lista.is_some() {
             bail!("este aparelho já está numa família");
@@ -866,6 +940,50 @@ mod tests {
         let lida = Familia::carregar(caminho.clone()).lista().unwrap();
         assert_eq!(lida.dias_de_validade(&Cumpridos::new()), Some(365), "a validade da app perdeu-se");
         assert_eq!(lida.ultima_presenca(&m.admin.publica()), Some(T0 + 6));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Desconhecida: dois membros dizem que não conhecem este aparelho e
+    /// nenhum trocou. Um que troque desfaz o aviso; entrar noutra recomeça.
+    #[test]
+    fn desconhecida_so_sem_nenhum_membro_que_troque() {
+        let m = montagem();
+        let eu = Identity::generate("Eu").public();
+        let outro = Identity::generate("Outro").public();
+        let mut lista = m.lista.clone();
+        for quem in [&eu, &outro] {
+            lista.assinar(&m.admin, Acao::Inscrever { impressao: quem.fingerprint(), nome: "x".into() }, 0).unwrap();
+        }
+        let f = Familia::nenhuma();
+        f.seguir_em(lista, T0).unwrap();
+        f.nao_me_reconhece(&m.tablet);
+        assert!(!f.desconhecida(&eu), "um só, havendo dois outros membros");
+        f.nao_me_reconhece(&outro);
+        assert!(f.desconhecida(&eu));
+        f.reconhecido();
+        assert!(!f.desconhecida(&eu), "um membro trocou");
+    }
+
+    /// O `familia.json` desaparece com a app aberta (o pino fica): a lista em
+    /// memória não se perde, e a ação seguinte volta a gravá-la. Sair tira o
+    /// pino primeiro, e aí outro processo não a regrava.
+    #[test]
+    fn um_ficheiro_que_desaparece_nao_leva_a_lista_mas_sair_leva() {
+        let d = pasta("desaparece");
+        let m = montagem();
+        let caminho = d.join("familia.json");
+        let app = Familia::carregar(caminho.clone());
+        app.seguir_em(m.lista.clone(), T0).unwrap();
+        std::fs::remove_file(&caminho).unwrap();
+        app.assinar_em(&m.admin, Acao::Validade { dias: Some(30) }, T0 + 1).unwrap();
+        let lida = Familia::carregar(caminho.clone()).lista().expect("a lista perdeu-se");
+        assert!(matches!(lida.pertenca(&m.tablet.fingerprint(), &Cumpridos::new()), Pertenca::Membro { .. }));
+        // Sair noutro processo: a app, ao agir, não ressuscita a família.
+        let outro = Familia::carregar(caminho.clone());
+        outro.sair(&d.join("administracao")).unwrap();
+        assert!(app.assinar_em(&m.admin, Acao::Validade { dias: Some(90) }, T0 + 2).is_err());
+        assert!(!caminho.exists(), "a família voltou depois de sair");
+        assert!(app.lista().is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -96,10 +96,11 @@ destination has not accepted this device yet.
 ./target/release/pombo familia retirar NAME                 # request removing an administrator (48 h wait)
 ./target/release/pombo familia retirar NAME --raiz          # remove an administrator now, with the root
 ./target/release/pombo familia cancelar                     # cancel requests to remove this device
-./target/release/pombo familia revogar NAME                 # revoke a member, for good
+./target/release/pombo familia revogar NAME                 # revoke a member, for good (name or start of fingerprint)
 ./target/release/pombo familia validade 365                 # how long the list stays valid: 30, 90, 365 or nunca
 ./target/release/pombo familia registo                      # the family's log of actions
 ./target/release/pombo familia reparar                      # keep a copy of a damaged familia.json and rewrite the valid part
+./target/release/pombo familia sair                         # leave the family (familia.json is kept beside, as familia.json.saida-…)
 ./target/release/pombo familia inscrever NAME --confirmar "NUMBER"  # enrol a device and send it an invitation
 ./target/release/pombo receber --entrar "NUMBER"            # accept the invitation from the administrator with this number
 ```
@@ -112,15 +113,25 @@ and changes nothing. The new device is added to the list only once it says
 yes to the invitation; if it is already in a family, or does not answer,
 nothing changes. The invitation is accepted only if it comes from the device
 with that number, and it must also be signed by an administrator key that is
-in office in the family; the card (and the terminal) shows that
-administrator's name and the start of the family's root. The app does the
+in office in the family, delivered by a member (by that key's own device,
+when the list names it); the card (and the terminal) shows that
+administrator's name, the start of the family's root and the date of the
+list's latest action. An administrator that was removed but kept an old copy
+of the list cannot be caught offline: an old date is the hint, and once in,
+if no member recognises the device, the Family tab (and `pombo familia
+estado`) says so and offers to leave (`pombo familia sair`). An administrator
+device cannot leave; it is removed with the root. The app does the
 same from the Family tab («Inscrever um aparelho» on one side, the invitation
 card on the other).
 
 After every successful send, the two devices swap their family lists, so
-changes (revocations, new members, validity) spread with use. The app and
+changes (revocations, new members, validity) spread with use. The list travels
+encrypted to the receiving device's key, like a transfer; an invitation too.
+If the administrator never got the new device's "yes", the new device's next
+swap completes the enrolment. The app and
 `pombo receber` also swap with the members they see on the local network, 30 s
-after starting and then every 10 minutes. Only members swap; a revoked device
+after starting and then every 10 minutes (only announcements that carry a
+member's fingerprint, at most 16 per round, 30 s per round). Only members swap; a revoked device
 gets nothing, and is told so. The list's validity restarts only when a
 new action from the root or an administrator arrives; administrator devices
 sign a small "presence" action once a week (when started, and before a swap),

@@ -53,6 +53,9 @@ pub(crate) struct ConviteVisto {
     administrador: String,
     /// O início da raiz da família, como o painel o mostra.
     familia: String,
+    /// O `quando` do ato mais recente da lista que traz: uma data velha pode
+    /// ser uma cópia de antes.
+    atualizada: u64,
 }
 
 /// Quem está num destino, para comparar o número antes de o inscrever.
@@ -101,6 +104,7 @@ impl EstadoDaFamilia {
                 numero_seguranca: c.de.safety_number(),
                 administrador: c.administrador.clone(),
                 familia: c.familia(),
+                atualizada: c.atualizada(),
             })
             .collect();
         Vista {
@@ -446,6 +450,19 @@ pub(crate) async fn familia_revogar(app: AppHandle, impressao: String) -> Result
     agir(app, move |e| e.familia.revogar(&chave(&impressao)?, &e.admin())).await
 }
 
+/// Revoga pelo nome ou pelo início da impressão, na lista inteira: serve
+/// quando o painel mostra só parte dos membros.
+#[tauri::command]
+pub(crate) async fn familia_revogar_nome(app: AppHandle, nome: String) -> Result<Vista, String> {
+    agir(app, move |e| e.familia.revogar_por_nome(&nome, &e.admin())).await
+}
+
+/// Sai da família; o `familia.json` fica guardado ao lado.
+#[tauri::command]
+pub(crate) async fn familia_sair(app: AppHandle) -> Result<Vista, String> {
+    agir(app, move |e| e.familia.sair(&e.admin())).await
+}
+
 /// Aceita o convite de quem tem esta impressão: a pessoa comparou o número.
 #[tauri::command]
 pub(crate) async fn familia_aceitar_convite(app: AppHandle, impressao: String) -> Result<Vista, String> {
@@ -495,7 +512,10 @@ pub(crate) async fn familia_inscrever(app: AppHandle, destino: Vizinho, numero: 
     let estado = app.state::<EstadoDaFamilia>();
     let desfecho = troca::convidar(&eu, &estado.familia, &estado.admin(), endereco, &quem).await.map_err(texto)?;
     if desfecho == Convidado::JaEmFamilia {
-        return Err(format!("\"{}\" ficou inscrito, mas já está numa família (esta ou outra)", mostravel(&quem.label)));
+        return Err(format!(
+            "\"{}\" já está numa família (esta ou outra): não entrou, e nada mudou aqui",
+            mostravel(&quem.label)
+        ));
     }
     Ok(estado.vista(&eu.public()))
 }
