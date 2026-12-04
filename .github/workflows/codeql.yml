@@ -1,10 +1,10 @@
-# Análise de segurança do código (CodeQL). Como os testes, corre só a pedido, uma
-# vez no fim de cada sprint:
+# Code security analysis (CodeQL). Like the tests, it runs only on request, once
+# at the end of each sprint:
 #   gh workflow run codeql.yml --ref main
 #
-# Substitui a configuração automática do GitHub, que corre a cada envio e não
-# consegue compilar o Kotlin da app. A automática tem de estar desligada, senão o
-# GitHub recusa estes resultados.
+# Replaces GitHub's default setup, which runs on every push and cannot build the
+# app's Kotlin. The default setup must be off, or GitHub refuses these
+# results.
 name: codeql
 
 on:
@@ -51,8 +51,8 @@ jobs:
         with:
           languages: java-kotlin
           build-mode: manual
-      # Sem o processo do Gradle em segundo plano nem resultados guardados: a
-      # análise só vê o Kotlin que for mesmo compilado à frente dela.
+      # No Gradle daemon and no cached results: the analysis only sees the
+      # Kotlin actually compiled in front of it.
       - run: NDK_HOME="$ANDROID_NDK_LATEST_HOME" npx tauri android build --debug --apk --target aarch64
         working-directory: ui
         env:

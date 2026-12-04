@@ -1,5 +1,5 @@
-# Fuzz do que chega da rede. Fica fora do workspace porque precisa do Rust
-# nightly: `scripts/test.sh --fuzz`.
+# Fuzzing what arrives from the network. Kept outside the workspace because it
+# needs nightly Rust: `scripts/test.sh --fuzz`.
 [package]
 name = "pombo-correio-fuzz"
 version = "0.0.0"

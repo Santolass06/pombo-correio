@@ -6,14 +6,14 @@ dist/
 .env.local
 *.log
 
-# Chaves de identidade e estado local — nunca versionar
+# Identity keys and local state: never commit
 *.key
-# Assinatura da app Android: vive em ~/.config/pombo-correio/
+# Android app signing: lives in ~/.config/pombo-correio/
 *.jks
 *.keystore
 assinatura.properties
 /state/
 
-# Ficheiros grandes para testes manuais
+# Large files for manual tests
 /test_docs/
 __pycache__/

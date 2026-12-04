@@ -1,8 +1,8 @@
-# Só ações oficiais do GitHub; o resto é o que as máquinas já trazem.
+# Only official GitHub actions; the rest is what the runners already have.
 #
-# «Passa aqui» não é «validado nessa plataforma»: ver a regra 11 do PLANO.md.
+# "Passes here" is not "validated on that platform": see rule 11 in PLANO.md.
 #
-# Corre só a pedido, uma vez no fim de cada sprint, antes da tag:
+# Runs only on request, once at the end of each sprint, before the tag:
 #   gh workflow run tests --ref main
 name: tests
 
@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      # Compilar a árvore do Tauri leva vinte minutos nas máquinas mais lentas.
+      # Building the Tauri tree takes twenty minutes on the slowest runners.
       - uses: actions/cache@v4
         with:
           path: |
@@ -37,7 +37,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev patchelf
       - run: rustup update --no-self-update stable && rustup default stable && rustup component add clippy
       - run: scripts/test.sh --quick
-      # Sem descoberta: as máquinas da integração não garantem multicast.
+      # No discovery: the CI runners do not guarantee multicast.
       - run: cargo build --release -p pombo-correio && NO_DISCOVERY=1 MIB=100 scripts/processes.sh
 
   windows-e-macos:
@@ -49,7 +49,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      # Compilar a árvore do Tauri leva vinte minutos nas máquinas mais lentas.
+      # Building the Tauri tree takes twenty minutes on the slowest runners.
       - uses: actions/cache@v4
         with:
           path: |
@@ -64,10 +64,10 @@ jobs:
       - run: npm ci && npm test && npm run build
         working-directory: ui
       - run: rustup update --no-self-update stable && rustup default stable && rustup component add clippy
-      # Até ao fim, para uma falha não esconder as seguintes.
+      # To the end, so one failure does not hide the next ones.
       - run: cargo test --workspace --no-fail-fast
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      # Os binários, para experimentar em máquinas reais sem lá instalar o Rust.
+      # The binaries, to try on real machines without installing Rust there.
       - if: runner.os == 'Windows'
         shell: bash
         run: cargo build --release -p pombo-correio && (cd ui && npx tauri build --no-bundle)
@@ -85,7 +85,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      # Compilar a árvore do Tauri leva vinte minutos nas máquinas mais lentas.
+      # Building the Tauri tree takes twenty minutes on the slowest runners.
       - uses: actions/cache@v4
         with:
           path: |
@@ -104,8 +104,8 @@ jobs:
       - run: rustup update --no-self-update stable && rustup default stable && rustup target add aarch64-linux-android
       - run: npm ci
         working-directory: ui
-      # Compila; não corre nada num aparelho.
+      # Builds; runs nothing on a device.
       - run: NDK_HOME="$ANDROID_NDK_LATEST_HOME" npx tauri android build --debug --apk --target aarch64
         working-directory: ui
 
-  # wasm32 entra com o S9: hoje o core não compila para lá.
+  # wasm32 comes with S9: today the core does not build for it.
