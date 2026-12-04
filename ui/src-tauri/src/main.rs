@@ -2,16 +2,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    // O renderizador DMABUF do WebKitGTK não funciona com o GPU da placa ARM
-    // (VideoCore VII) e a janela sai coberta de manchas brancas e pretas. Desligá-lo
-    // volta a compor por software, o que numa placa ARM é perfeitamente aceitável — a
-    // interface é estática. Só se toca no ARM Linux, para não penalizar o x86-64,
-    // que rende bem pelo caminho acelerado. Respeita-se um valor já definido, para
-    // quem queira forçar o contrário.
+    // WebKitGTK's DMABUF renderer does not work with the ARM board's GPU
+    // (VideoCore VII) and the window comes out covered in white and black
+    // blotches. Turning it off goes back to software compositing, which on an
+    // ARM board is perfectly acceptable: the interface is static. Only ARM Linux
+    // is touched, so as not to penalize x86-64, which does well on the
+    // accelerated path. An already set value is respected, for whoever wants to
+    // force the opposite.
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-        // SAFETY: início do main, antes de haver outras threads — nenhum outro
-        // código pode estar a ler o ambiente ao mesmo tempo.
+        // SAFETY: start of main, before there are other threads; no other code can
+        // be reading the environment at the same time.
         unsafe {
             std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
         }

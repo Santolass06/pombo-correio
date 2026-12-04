@@ -1,7 +1,7 @@
-//! A aba Família: a ponte entre a janela e `rede::painel`.
+//! The Family tab: the bridge between the window and `net::panel`.
 //!
-//! O código da raiz e as palavras-passe passam pela ponte (texto pequeno); os
-//! ficheiros não: os seletores abrem-se daqui, e é o Rust que lê e grava.
+//! The root code and passwords go through the bridge (small text); files do
+//! not: the pickers open from here, and Rust reads and writes.
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
 
@@ -25,14 +25,14 @@ use zeroize::Zeroizing;
 
 use crate::{State, Neighbor, address_of};
 
-/// Os convites que chegaram e esperam pela pessoa, por quem convida (um de
-/// cada: o mais recente). Partilhado com o ouvinte do servidor.
+/// The invitations that arrived and wait for the person, by inviter (one
+/// each: the most recent). Shared with the server's listener.
 pub(crate) type Invitations = Arc<Mutex<BTreeMap<String, Invitation>>>;
 
-/// Mais do que isto, de aparelhos diferentes, é abuso: os novos ignoram-se.
+/// More than this, from different devices, is abuse: new ones are ignored.
 const MAX_INVITATIONS: usize = 8;
 
-/// Guarda um convite que chegou. Devolve se ficou.
+/// Stores an invitation that arrived. Returns whether it was kept.
 pub(crate) fn keep_invitation(invitations: &Invitations, invitation: Invitation) -> bool {
     let mut c = invitations.lock().unwrap();
     let key = hex::encode(invitation.from.fingerprint());
@@ -43,7 +43,7 @@ pub(crate) fn keep_invitation(invitations: &Invitations, invitation: Invitation)
     true
 }
 
-/// Um convite por decidir, como a aba o mostra.
+/// A pending invitation, as the tab shows it.
 #[derive(Serialize)]
 pub(crate) struct InvitationView {
     #[serde(rename = "impressao")]
@@ -52,19 +52,19 @@ pub(crate) struct InvitationView {
     name: String,
     #[serde(rename = "numero_seguranca")]
     safety_number: String,
-    /// O administrador (na lista) cuja chave assinou o convite.
+    /// The admin (in the list) whose key signed the invitation.
     #[serde(rename = "administrador")]
     admin: String,
-    /// O início da raiz da família, como o painel o mostra.
+    /// The start of the family root, as the panel shows it.
     #[serde(rename = "familia")]
     family: String,
-    /// O `quando` do ato mais recente da lista que traz: uma data velha pode
-    /// ser uma cópia de antes.
+    /// The `when` of the most recent entry of the list it carries: an old date
+    /// may be an earlier copy.
     #[serde(rename = "atualizada")]
     updated: u64,
 }
 
-/// Quem está num destino, para comparar o número antes de o inscrever.
+/// Who is at a destination, to compare the number before enrolling it.
 #[derive(Serialize)]
 pub(crate) struct Who {
     #[serde(rename = "nome")]
@@ -73,16 +73,16 @@ pub(crate) struct Who {
     safety_number: String,
 }
 
-/// O nome que o seletor sugere para o ficheiro da raiz.
+/// The name the picker suggests for the root file.
 const FILE_NAME: &str = "raiz.pombo";
 
 pub(crate) struct FamilyState {
     pub(crate) family: Arc<Family>,
     data_dir: PathBuf,
-    /// A família a nascer, entre mostrar o código e criar, com os grupos a
-    /// confirmar. Só em memória: fechar a app larga-a.
+    /// The family being born, between showing the code and creating it, with
+    /// the groups to confirm. Memory only: closing the app drops it.
     founding: Mutex<Option<(Founding, [usize; 2])>>,
-    /// O ficheiro da raiz escolhido, à espera da palavra-passe.
+    /// The chosen root file, waiting for the password.
     file: Mutex<Option<Vec<u8>>>,
     invitations: Invitations,
 }
@@ -97,7 +97,7 @@ impl FamilyState {
     }
 
     fn view(&self, me: &PublicIdentity) -> View {
-        // Já numa família, os convites não servem: largam-se.
+        // Already in a family, invitations are useless: they are dropped.
         if self.family.list().is_some() {
             self.invitations.lock().unwrap().clear();
         }
@@ -134,33 +134,34 @@ impl FamilyState {
     }
 }
 
-/// O que a aba mostra.
+/// What the tab shows.
 #[derive(Serialize)]
 pub(crate) struct View {
-    /// O `familia.json` não se lê ou não se segue: aviso para o topo da app.
+    /// The `familia.json` cannot be read or followed: a warning for the top of
+    /// the app.
     #[serde(rename = "problema")]
     problem: Option<String>,
-    /// `None` sem família.
+    /// `None` without a family.
     #[serde(rename = "painel")]
     panel: Option<Panel>,
-    /// Convites por decidir (só sem família).
+    /// Pending invitations (only without a family).
     #[serde(rename = "convites")]
     invitations: Vec<InvitationView>,
 }
 
-/// De onde vem a raiz, para os atos que a pedem.
+/// Where the root comes from, for the entries that need it.
 #[derive(Deserialize)]
 #[serde(tag = "tipo", rename_all = "snake_case")]
 pub(crate) enum Root {
-    /// Os 14 grupos do papel.
+    /// The 14 paper groups.
     #[serde(rename = "papel")]
     Paper { #[serde(rename = "codigo")] code: String },
-    /// O ficheiro escolhido antes com `familia_abrir_ficheiro`.
+    /// The file chosen earlier with `family_open_file`.
     #[serde(rename = "ficheiro")]
     File { #[serde(rename = "palavra_passe")] password: String },
 }
 
-/// O código para passar a papel, e os dois grupos a pedir de volta.
+/// The code to put on paper, and the two groups to ask back.
 #[derive(Serialize)]
 pub(crate) struct Code {
     #[serde(rename = "grupos")]
@@ -169,12 +170,12 @@ pub(crate) struct Code {
     ask: [usize; 2],
 }
 
-/// O que resultou de criar.
+/// What came out of creating.
 #[derive(Serialize)]
 pub(crate) struct Created {
     #[serde(rename = "vista")]
     view: View,
-    /// A família existe, mas o ficheiro não ficou.
+    /// The family exists, but the file was not saved.
     #[serde(rename = "aviso")]
     notice: Option<String>,
 }
@@ -187,8 +188,8 @@ fn key(hex: &str) -> Result<[u8; 32]> {
     hex::decode(hex).ok().and_then(|v| v.try_into().ok()).context("chave inválida")
 }
 
-/// Corre `f` fora da thread da interface (o Argon2 da raiz demora, de
-/// propósito) e devolve a vista nova.
+/// Runs `f` off the interface thread (the root's Argon2 is slow, on purpose)
+/// and returns the new view.
 async fn act(
     app: AppHandle,
     f: impl FnOnce(&FamilyState) -> Result<()> + Send + 'static,
@@ -196,7 +197,7 @@ async fn act(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<FamilyState>();
         f(&state).map_err(text)?;
-        // A raiz do ficheiro já serviu: não fica à espera de outra vez.
+        // The file's root has been used: it does not wait around for another time.
         *state.file.lock().unwrap() = None;
         Ok(state.view(&app.state::<State>().me.public()))
     })
@@ -206,14 +207,14 @@ async fn act(
 
 #[tauri::command]
 pub(crate) async fn family_view(app: AppHandle) -> Result<View, String> {
-    // Fora da thread da janela: a vista lê o disco e percorre a lista toda.
+    // Off the window thread: the view reads the disk and walks the whole list.
     tauri::async_runtime::spawn_blocking(move || app.state::<FamilyState>().view(&app.state::<State>().me.public()))
         .await
         .map_err(|e| e.to_string())
 }
 
-/// Repara o `familia.json` com atos que não valem (ver
-/// [`Family::repair`]) e devolve a vista nova e onde ficou a cópia.
+/// Repairs the `familia.json` with invalid entries (see [`Family::repair`])
+/// and returns the new view and where the copy went.
 #[tauri::command]
 pub(crate) async fn family_repair(app: AppHandle) -> Result<(View, String), String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -225,7 +226,7 @@ pub(crate) async fn family_repair(app: AppHandle) -> Result<(View, String), Stri
     .map_err(|e| e.to_string())?
 }
 
-/// Gera a família a nascer e devolve o código. Ainda não grava nada.
+/// Generates the family being born and returns the code. Saves nothing yet.
 #[tauri::command]
 pub(crate) fn family_begin(app: AppHandle) -> Result<Code, String> {
     let state = app.state::<FamilyState>();
@@ -242,7 +243,7 @@ pub(crate) fn family_begin(app: AppHandle) -> Result<Code, String> {
     Ok(Code { groups, ask })
 }
 
-/// Confere os dois grupos que se pediram, pela ordem de `pedir`.
+/// Checks the two groups that were asked for, in the order of `ask`.
 #[tauri::command]
 pub(crate) fn family_confirm(app: AppHandle, typed: [String; 2]) -> Result<(), String> {
     let state = app.state::<FamilyState>();
@@ -262,13 +263,13 @@ pub(crate) fn family_suggest() -> String {
     root::suggest().to_string()
 }
 
-/// Porque é que a palavra-passe não serve, ou `None` se serve.
+/// Why the password will not do, or `None` if it will.
 #[tauri::command]
 pub(crate) fn family_rate_password(password: String) -> Option<String> {
     root::acceptable(&Zeroizing::new(password)).err()
 }
 
-/// Larga a família a nascer e o ficheiro escolhido.
+/// Drops the family being born and the chosen file.
 #[tauri::command]
 pub(crate) fn family_give_up(app: AppHandle) {
     let state = app.state::<FamilyState>();
@@ -276,7 +277,7 @@ pub(crate) fn family_give_up(app: AppHandle) {
     *state.file.lock().unwrap() = None;
 }
 
-/// Onde gravar o ficheiro da raiz, escolhido antes de criar.
+/// Where to save the root file, chosen before creating.
 enum Destination {
     #[cfg(not(target_os = "android"))]
     Path(PathBuf),
@@ -284,7 +285,7 @@ enum Destination {
     Document(tauri_plugin_android_fs::FsUri),
 }
 
-/// Abre o seletor de gravar. `None` se a pessoa desistiu.
+/// Opens the save picker. `None` if the person gave up.
 fn choose_destination(app: &AppHandle) -> Result<Option<Destination>> {
     #[cfg(not(target_os = "android"))]
     {
@@ -293,8 +294,8 @@ fn choose_destination(app: &AppHandle) -> Result<Option<Destination>> {
             return Ok(None);
         };
         let path = chosen.into_path().context("o seletor não deu um caminho")?;
-        // O diálogo pode ter perguntado se substitui; a raiz nunca se grava
-        // por cima (podia ser a única cópia de outra).
+        // The dialog may have asked whether to replace; the root is never saved
+        // over anything (it could be the only copy of another).
         if std::fs::symlink_metadata(&path).is_ok() {
             bail!("{} já existe; escolhe outro nome", path.display());
         }
@@ -313,9 +314,9 @@ fn save(app: &AppHandle, destination: &Destination, root: &FamilyKey, password: 
     match destination {
         #[cfg(not(target_os = "android"))]
         Destination::Path(path) => pombo_correio_net::family::save_encrypted_root(path, root, password),
-        // O SAF não troca nomes de forma atómica: escreve-se no documento
-        // final e relê-se para conferir. Se não conferir, quem chama apaga-o
-        // (não fica um backup vazio ou parcial com ar de bom).
+        // SAF does not rename atomically: it writes to the final document and reads
+        // it back to check. If it does not check out, the caller deletes it (no
+        // empty or partial backup is left looking good).
         #[cfg(target_os = "android")]
         Destination::Document(uri) => {
             use tauri_plugin_android_fs::AndroidFsExt;
@@ -331,8 +332,8 @@ fn save(app: &AppHandle, destination: &Destination, root: &FamilyKey, password: 
     }
 }
 
-/// Larga o destino que não chegou a servir. No Android o seletor já criou um
-/// documento vazio; no desktop não há nada.
+/// Drops the destination that ended up unused. On Android the picker already
+/// created an empty document; on desktop there is nothing.
 fn release(app: &AppHandle, destination: Destination) {
     let _ = app;
     match destination {
@@ -346,9 +347,10 @@ fn release(app: &AppHandle, destination: Destination) {
     }
 }
 
-/// Cria a família a nascer. Com `palavra_passe`, escolhe primeiro onde gravar
-/// o ficheiro cifrado e só o grava depois de a família existir. `None` se a
-/// pessoa desistiu do seletor: nada mudou, e a família a nascer continua.
+/// Creates the family being born. With `password`, first picks where to save
+/// the encrypted file and only saves it after the family exists. `None` if
+/// the person gave up on the picker: nothing changed, and the family being
+/// born carries on.
 #[tauri::command]
 pub(crate) async fn family_create(app: AppHandle, password: Option<String>) -> Result<Option<Created>, String> {
     let password = password.map(Zeroizing::new);
@@ -392,9 +394,9 @@ pub(crate) async fn family_create(app: AppHandle, password: Option<String>) -> R
     .map_err(|e| e.to_string())?
 }
 
-/// Abre o seletor, lê o ficheiro da raiz e confere que é desta família, sem
-/// palavra-passe. Fica guardado até ao ato que a pedir. `false` se a pessoa
-/// desistiu do seletor.
+/// Opens the picker, reads the root file and checks it belongs to this
+/// family, without a password. It is kept until the entry that needs it.
+/// `false` if the person gave up on the picker.
 #[tauri::command]
 pub(crate) async fn family_open_file(app: AppHandle) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -424,7 +426,7 @@ pub(crate) async fn family_open_file(app: AppHandle) -> Result<bool, String> {
     .map_err(text)
 }
 
-/// Com a raiz, este aparelho passa a administrador.
+/// With the root, this device becomes an admin.
 #[tauri::command]
 pub(crate) async fn family_appoint_this(app: AppHandle, root: Root) -> Result<View, String> {
     let me = app.state::<State>().me.public();
@@ -434,7 +436,7 @@ pub(crate) async fn family_appoint_this(app: AppHandle, root: Root) -> Result<Vi
     .await
 }
 
-/// Retira um administrador: com a raiz na hora, sem ela um pedido.
+/// Removes an admin: with the root immediately, without it a request.
 #[tauri::command]
 pub(crate) async fn family_remove(app: AppHandle, admin: String, root: Option<Root>) -> Result<View, String> {
     act(app, move |e| {
@@ -444,7 +446,8 @@ pub(crate) async fn family_remove(app: AppHandle, admin: String, root: Option<Ro
     .await
 }
 
-/// Cancela os pedidos contra `visado` (com a raiz) ou contra este aparelho.
+/// Cancels the requests against `target_admin` (with the root) or against
+/// this device.
 #[tauri::command]
 pub(crate) async fn family_cancel(app: AppHandle, target_admin: Option<String>, root: Option<Root>) -> Result<View, String> {
     act(app, move |e| {
@@ -467,25 +470,26 @@ pub(crate) async fn family_revoke(app: AppHandle, fingerprint: String) -> Result
     act(app, move |e| e.family.revoke(&key(&fingerprint)?, &e.admin())).await
 }
 
-/// Revoga pelo nome ou pelo início da impressão, na lista inteira: serve
-/// quando o painel mostra só parte dos membros.
+/// Revokes by name or by the start of the fingerprint, in the whole list:
+/// useful when the panel shows only part of the members.
 #[tauri::command]
 pub(crate) async fn family_revoke_by_name(app: AppHandle, name: String) -> Result<View, String> {
     act(app, move |e| e.family.revoke_by_name(&name, &e.admin())).await
 }
 
-/// Sai da família; o `familia.json` fica guardado ao lado.
+/// Leaves the family; the `familia.json` is kept alongside.
 #[tauri::command]
 pub(crate) async fn family_leave(app: AppHandle) -> Result<View, String> {
     act(app, move |e| e.family.leave(&e.admin())).await
 }
 
-/// Aceita o convite de quem tem esta impressão: a pessoa comparou o número.
+/// Accepts the invitation from whoever has this fingerprint: the person
+/// compared the number.
 #[tauri::command]
 pub(crate) async fn family_accept_invitation(app: AppHandle, fingerprint: String) -> Result<View, String> {
     act(app, move |e| {
-        // O cartão só sai se entrar: se falhar (o disco, por exemplo), fica
-        // para tentar outra vez.
+        // The card only goes away if it joins: if that fails (the disk, for
+        // instance), it stays to try again.
         let invitation = e
             .invitations
             .lock()
@@ -507,7 +511,8 @@ pub(crate) fn family_reject_invitation(app: AppHandle, fingerprint: String) -> V
     state.view(&app.state::<State>().me.public())
 }
 
-/// Quem está em `destino`, para a pessoa comparar o número antes de inscrever.
+/// Who is at `destination`, for the person to compare the number before
+/// enrolling.
 #[tauri::command]
 pub(crate) async fn family_who_is(app: AppHandle, destination: Neighbor) -> Result<Who, String> {
     let address = address_of(&app, &destination).await?;
@@ -515,9 +520,9 @@ pub(crate) async fn family_who_is(app: AppHandle, destination: Neighbor) -> Resu
     Ok(Who { name: displayable(&who.label), safety_number: who.safety_number() })
 }
 
-/// Inscreve quem está em `destino` e manda-lhe o convite. `numero` é o que a
-/// pessoa disse ser igual; confere-se com a identidade que o destino
-/// apresentar agora.
+/// Enrolls whoever is at `destination` and sends them the invitation.
+/// `number` is what the person said matches; it is checked against the
+/// identity the destination presents now.
 #[tauri::command]
 pub(crate) async fn family_enroll(app: AppHandle, destination: Neighbor, number: String) -> Result<View, String> {
     let address = address_of(&app, &destination).await?;
