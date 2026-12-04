@@ -36,9 +36,9 @@ jobs:
           node-version: 24
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev patchelf
       - run: rustup update --no-self-update stable && rustup default stable && rustup component add clippy
-      - run: scripts/test.sh --rapido
+      - run: scripts/test.sh --quick
       # Sem descoberta: as máquinas da integração não garantem multicast.
-      - run: cargo build --release -p pombo-correio && SEM_DESCOBERTA=1 MIB=100 scripts/processes.sh
+      - run: cargo build --release -p pombo-correio && NO_DISCOVERY=1 MIB=100 scripts/processes.sh
 
   windows-e-macos:
     strategy:

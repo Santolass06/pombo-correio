@@ -1,75 +1,75 @@
 #!/usr/bin/env bash
-# Todas as verificações desta máquina, com um comando.
+# Every check on this machine, in one command.
 #
-#   scripts/test.sh              # testes, clippy, interface, processos reais e
-#                                  # rede simulada (esta onde o sistema deixar)
-#   scripts/test.sh --rapido     # sem os processos reais nem a rede
-#   scripts/test.sh --mutacao    # só a mutação (demora; precisa de cargo-mutants)
-#   scripts/test.sh --fuzz [s]   # só o fuzz, s segundos por alvo (precisa de
-#                                  # cargo-fuzz e do Rust nightly)
+#   scripts/test.sh              # tests, clippy, interface, real processes and
+#                                  # simulated network (the latter where the system allows)
+#   scripts/test.sh --quick      # without the real processes or the network
+#   scripts/test.sh --mutation   # mutation only (slow; needs cargo-mutants)
+#   scripts/test.sh --fuzz [s]   # fuzz only, s seconds per target (needs
+#                                  # cargo-fuzz and nightly Rust)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-passo() { printf '\n== %s\n' "$*"; }
+step() { printf '\n== %s\n' "$*"; }
 
-if [ "${1:-}" = --mutacao ]; then
-  # `/tmp` costuma ser memória, e cada cópia compila a árvore inteira.
+if [ "${1:-}" = --mutation ]; then
+  # `/tmp` is usually memory, and each copy builds the whole tree.
   TMPDIR=${TMPDIR:-/var/tmp} exec cargo mutants \
     -p pombo-correio-core -p pombo-correio-net \
     --test-package pombo-correio-core,pombo-correio-net,pombo-correio \
-    --jobs "${TAREFAS:-4}" --timeout 120 -o target/mutacao
+    --jobs "${JOBS:-4}" --timeout 120 -o target/mutation
 fi
 if [ "${1:-}" = --fuzz ]; then
   cd net
-  # Sementes: sem exemplos válidos o fuzz mal passa do primeiro `{`.
+  # Seeds: without valid examples the fuzzer barely gets past the first `{`.
   mkdir -p fuzz/corpus/offer fuzz/corpus/manifest
   cp tests/vectors/v*/offer.json fuzz/corpus/offer/
   printf '{"name":"f","size":0,"chunk_size":1048576,"root":[%s0],"chunks":[]}' \
-    "$(printf '0,%.0s' $(seq 31))" >fuzz/corpus/manifest/vazio.json
-  for alvo in $(cargo +nightly fuzz list); do
-    passo "fuzz: $alvo"
-    cargo +nightly fuzz run "$alvo" -- -max_total_time="${2:-60}" -rss_limit_mb=2048
+    "$(printf '0,%.0s' $(seq 31))" >fuzz/corpus/manifest/empty.json
+  for target in $(cargo +nightly fuzz list); do
+    step "fuzz: $target"
+    cargo +nightly fuzz run "$target" -- -max_total_time="${2:-60}" -rss_limit_mb=2048
   done
   exit 0
 fi
 
-# A app embebe a interface compilada, por isso esta vem primeiro.
-passo "interface: dependências, testes, tipos e construção"
+# The app embeds the built interface, so that comes first.
+step "interface: dependencies, tests, types and build"
 (cd ui && { [ -d node_modules ] || npm ci; } && npm test && npm run check && npm run build)
 
-passo "testes"
+step "tests"
 cargo test --workspace
 
-passo "clippy, sem um único aviso"
+step "clippy, without a single warning"
 cargo clippy --workspace --all-targets -- -D warnings
 
-if [ "${1:-}" != --rapido ]; then
-  passo "processos reais"
+if [ "${1:-}" != --quick ]; then
+  step "real processes"
   cargo build --release -p pombo-correio
   scripts/processes.sh
 
-  passo "família: criar, papel, ficheiro cifrado"
+  step "family: create, paper, encrypted file"
   scripts/family.sh
   if command -v python3 >/dev/null; then
     python3 -I scripts/terminal.py
   else
-    echo "  SALTADO: sem python3 para o teste no terminal (eco e Ctrl+C)"
+    echo "  SKIPPED: no python3 for the terminal test (echo and Ctrl+C)"
   fi
 
-  passo "app: a interface a sério, conduzida por WebDriver"
+  step "app: the real interface, driven through WebDriver"
   if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && { command -v tauri-driver || [ -x ~/.cargo/bin/tauri-driver ]; } >/dev/null \
      && command -v WebKitWebDriver >/dev/null && command -v python3 >/dev/null; then
-    python3 -I scripts/drive.py   # compila a app com a interface embutida
+    python3 -I scripts/drive.py   # builds the app with the interface embedded
   else
-    echo "  SALTADO: precisa de ecrã, tauri-driver, WebKitWebDriver e python3"
+    echo "  SKIPPED: needs a display, tauri-driver, WebKitWebDriver and python3"
   fi
 
-  passo "rede simulada: atraso, perdas e cortes"
+  step "simulated network: delay, loss and cuts"
   if unshare -rn true 2>/dev/null; then
     scripts/simulated-network.sh
   else
-    echo "  SALTADO: este sistema não deixa criar espaços de rede sem privilégios"
+    echo "  SKIPPED: this system does not allow unprivileged network namespaces"
   fi
 fi
 
-passo "tudo certo"
+step "all good"

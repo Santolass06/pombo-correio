@@ -1,156 +1,156 @@
 #!/usr/bin/env bash
-# Entre este computador (Linux) e um Windows na mesma rede, nos dois sentidos.
-# O SSH só comanda o Windows; os ficheiros vão pela rede local.
+# Between this computer (Linux) and a Windows machine on the same network, in
+# both directions. SSH only drives Windows; the files go over the local network.
 #
-#   scripts/windows.sh UTILIZADOR@HOST IP_DO_WINDOWS CAMINHO/pombo.exe
-#   scripts/windows.sh UTILIZADOR@HOST IP_DO_WINDOWS 'la:C:\caminho\pombo.exe'
+#   scripts/windows.sh USER@HOST WINDOWS_IP PATH/pombo.exe
+#   scripts/windows.sh USER@HOST WINDOWS_IP 'remote:C:\path\pombo.exe'
 #
-# O `pombo.exe` vem do artefacto `pombo-windows` da integração contínua; com
-# `la:` usa-se um que já está no Windows (por exemplo numa pasta excluída no
-# antivírus), e não se copia nem apaga. Os dados vão para uma subpasta ao lado
-# do programa (ou de %TEMP%, quando é copiado), apagada no fim. Variáveis: BINARIO,
-# PORTA, MIB. As duas firewalls têm de deixar entrar a PORTA.
+# `pombo.exe` comes from the CI's `pombo-windows` artifact; with `remote:` one
+# already on Windows is used (for example in a folder excluded from the
+# antivirus), and it is neither copied nor deleted. The data goes into a
+# subfolder next to the program (or in %TEMP%, when it is copied), deleted at
+# the end. Variables: BINARY, PORT, MIB. Both firewalls must let PORT in.
 set -u
 
-WIN=${1:?falta UTILIZADOR@HOST}
-IP=${2:?falta o IP do Windows}
-EXE=${3:?falta o caminho do pombo.exe}
-RAIZ=$(cd "$(dirname "$0")/.." && pwd)
-BINARIO=${BINARIO:-$RAIZ/target/release/pombo}
-PORTA=${PORTA:-53911}
+WIN=${1:?USER@HOST missing}
+IP=${2:?Windows IP missing}
+EXE=${3:?path to pombo.exe missing}
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+BINARY=${BINARY:-$ROOT/target/release/pombo}
+PORT=${PORT:-53911}
 MIB=${MIB:-600}
-MEU_IP=$(ip -4 route get "$IP" | grep -oE 'src [0-9.]+' | awk '{print $2}')
-[ -x "$BINARIO" ] || { echo "falta $BINARIO"; exit 2; }
+MY_IP=$(ip -4 route get "$IP" | grep -oE 'src [0-9.]+' | awk '{print $2}')
+[ -x "$BINARY" ] || { echo "$BINARY missing"; exit 2; }
 
 D=$(mktemp -d /var/tmp/pombo-windows.XXXXXX)
-falhas=0 RPID='' LPID=''
-certo() { echo "  ok: $1"; }
-errado() { echo "  FALHOU: $1"; falhas=$((falhas + 1)); }
+failures=0 RPID='' LPID=''
+pass() { echo "  ok: $1"; }
+fail() { echo "  FAILED: $1"; failures=$((failures + 1)); }
 
 SSH=(-o BatchMode=yes -o ConnectTimeout=20 -o LogLevel=ERROR -o ControlMaster=auto
      -o "ControlPath=$D/ssh" -o ControlPersist=120)
-PASTA='pombo-teste-automatico' # dentro de %TEMP%
-# Onde estão o programa e os dados, como expressões PowerShell.
-if [[ $EXE == la:* ]]; then
-  PROGRAMA="'${EXE#la:}'"
-  BASE="(Split-Path '${EXE#la:}')"
+FOLDER='pombo-teste-automatico' # inside %TEMP%
+# Where the program and the data are, as PowerShell expressions.
+if [[ $EXE == remote:* ]]; then
+  PROGRAM="'${EXE#remote:}'"
+  BASE="(Split-Path '${EXE#remote:}')"
 else
-  PROGRAMA="(Join-Path \$env:TEMP '$PASTA\\pombo.exe')"
+  PROGRAM="(Join-Path \$env:TEMP '$FOLDER\\pombo.exe')"
   BASE='$env:TEMP'
 fi
-# Um comando PowerShell de uma linha, entregue pela entrada.
+# A one-line PowerShell command, handed over through the input.
 ps_() {
   ssh "${SSH[@]}" "$WIN" 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command -' \
-    <<<"\$ProgressPreference='SilentlyContinue'; \$p=Join-Path $BASE '$PASTA'; $1" | tr -d '\r'
+    <<<"\$ProgressPreference='SilentlyContinue'; \$p=Join-Path $BASE '$FOLDER'; $1" | tr -d '\r'
 }
-# Só os processos deste teste: reconhecem-se pela pasta de dados.
-parar="Get-CimInstance Win32_Process -Filter \"Name='pombo.exe'\" | Where-Object { \$_.CommandLine -like '*$PASTA*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force }"
+# Only this test's processes: they are recognized by the data folder.
+stop="Get-CimInstance Win32_Process -Filter \"Name='pombo.exe'\" | Where-Object { \$_.CommandLine -like '*$FOLDER*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force }"
 
-limpar() {
-  ps_ "$parar; Start-Sleep -m 500; Remove-Item -Recurse -Force \$p -ErrorAction SilentlyContinue" >/dev/null
+cleanup() {
+  ps_ "$stop; Start-Sleep -m 500; Remove-Item -Recurse -Force \$p -ErrorAction SilentlyContinue" >/dev/null
   [ -n "$RPID" ] && kill $RPID 2>/dev/null
   [ -n "$LPID" ] && kill $LPID 2>/dev/null
   ssh "${SSH[@]}" -O exit "$WIN" 2>/dev/null
   rm -rf "$D"
 }
-trap limpar EXIT
+trap cleanup EXIT
 
-ps_ "New-Item -ItemType Directory -Force \$p | Out-Null" || { echo "sem SSH para $WIN"; exit 2; }
-if [[ $EXE == la:* ]]; then
-  ps_ "Test-Path -LiteralPath $PROGRAMA" | grep -q True || { echo "não existe no Windows: ${EXE#la:}"; exit 2; }
+ps_ "New-Item -ItemType Directory -Force \$p | Out-Null" || { echo "no SSH to $WIN"; exit 2; }
+if [[ $EXE == remote:* ]]; then
+  ps_ "Test-Path -LiteralPath $PROGRAM" | grep -q True || { echo "does not exist on Windows: ${EXE#remote:}"; exit 2; }
 else
-  scp -q "${SSH[@]}" "$EXE" "$WIN:AppData/Local/Temp/$PASTA/pombo.exe" || { echo "não consegui copiar"; exit 2; }
+  scp -q "${SSH[@]}" "$EXE" "$WIN:AppData/Local/Temp/$FOLDER/pombo.exe" || { echo "could not copy"; exit 2; }
 fi
 
-# Cada recetor aceita o emissor pelo número que ele mostra.
-NUM_E=$("$BINARIO" --dados "$D/e" identidade | sed -n 's/^Número de segurança: //p')
-arranca() {
+# Each receiver accepts the sender by the number it shows.
+SENDER_NUM=$("$BINARY" --dados "$D/e" identidade | sed -n 's/^Número de segurança: //p')
+start() {
   ssh "${SSH[@]}" -o ControlPath=none "$WIN" \
-    "powershell -NoProfile -NonInteractive -Command \"& $PROGRAMA --dados (Join-Path $BASE '$PASTA\\r') receber --porta $PORTA --aceitar '$NUM_E'\"" >>"$D/r.log" 2>&1 &
+    "powershell -NoProfile -NonInteractive -Command \"& $PROGRAM --dados (Join-Path $BASE '$FOLDER\\r') receber --porta $PORT --aceitar '$SENDER_NUM'\"" >>"$D/r.log" 2>&1 &
   RPID=$!
-  for _ in $(seq 60); do curl -sf -m 1 -o /dev/null "http://$IP:$PORTA/identidade" && return; sleep 0.5; done
-  errado "não chego a $IP:$PORTA (a app arrancou? há outra firewall, de um antivírus?)"
+  for _ in $(seq 60); do curl -sf -m 1 -o /dev/null "http://$IP:$PORT/identidade" && return; sleep 0.5; done
+  fail "cannot reach $IP:$PORT (did the app start? is there another firewall, from an antivirus?)"
   tail -5 "$D/r.log"
-  mata
+  kill_receiver
   return 1
 }
-mata() { ps_ "$parar" >/dev/null; wait $RPID 2>/dev/null; sleep 1; }
-envia() { "$BINARIO" --dados "$D/e" enviar "$D/$1" "$IP:$PORTA" ${CONFIRMAR:+--confirmar "$CONFIRMAR"} >"$D/envio.log" 2>&1; }
-resumo_la() { ps_ "(Get-FileHash -LiteralPath \"\$p\\r\\recebidos\\$1\" -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash" | tr 'A-F' 'a-f'; }
-compara() {
-  local aqui
-  aqui=$(sha256sum <"$D/$1" | cut -d' ' -f1)
-  [ "$aqui" = "$(resumo_la "${2:-$1}")" ] && certo "idêntico: ${2:-$1}" || errado "diferente ou em falta: ${2:-$1}"
+kill_receiver() { ps_ "$stop" >/dev/null; wait $RPID 2>/dev/null; sleep 1; }
+send() { "$BINARY" --dados "$D/e" enviar "$D/$1" "$IP:$PORT" ${CONFIRM:+--confirmar "$CONFIRM"} >"$D/send.log" 2>&1; }
+remote_hash() { ps_ "(Get-FileHash -LiteralPath \"\$p\\r\\recebidos\\$1\" -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash" | tr 'A-F' 'a-f'; }
+compare() {
+  local here
+  here=$(sha256sum <"$D/$1" | cut -d' ' -f1)
+  [ "$here" = "$(remote_hash "${2:-$1}")" ] && pass "identical: ${2:-$1}" || fail "different or missing: ${2:-$1}"
 }
-# Espera, do lado do Windows, até o parcial passar de $1 bytes. O ficheiro
-# tem de ser aberto: o tamanho dado pela listagem da pasta atrasa-se.
-espera_la() {
-  ps_ "\$fim=(Get-Date).AddSeconds(60); while((Get-Date) -lt \$fim){ \$f=Get-ChildItem \"\$p\\r\\recebidos\\*.parcial\" -ErrorAction SilentlyContinue | Select-Object -First 1; if(\$f){ \$s=[IO.File]::Open(\$f.FullName,'Open','Read','ReadWrite,Delete'); \$n=\$s.Length; \$s.Close(); if(\$n -ge $1){ $2; 'chegou'; break } }; Start-Sleep -m 10 }" | grep -q chegou
+# Waits, on the Windows side, until the partial passes $1 bytes. The file has
+# to be opened: the size given by the folder listing lags behind.
+wait_remote() {
+  ps_ "\$end=(Get-Date).AddSeconds(60); while((Get-Date) -lt \$end){ \$f=Get-ChildItem \"\$p\\r\\recebidos\\*.parcial\" -ErrorAction SilentlyContinue | Select-Object -First 1; if(\$f){ \$s=[IO.File]::Open(\$f.FullName,'Open','Read','ReadWrite,Delete'); \$n=\$s.Length; \$s.Close(); if(\$n -ge $1){ $2; 'reached'; break } }; Start-Sleep -m 10 }" | grep -q reached
 }
-cria() { head -c "$2" /dev/urandom >"$D/$1"; }
-GRANDE=$((MIB * 1048576))
+create() { head -c "$2" /dev/urandom >"$D/$1"; }
+LARGE=$((MIB * 1048576))
 
-# Se este computador não chegar ao Windows, o outro sentido prova-se na mesma.
-linux_para_windows() {
-arranca || return
-# O número que o recetor mostra: é o que uma pessoa compararia.
-CONFIRMAR=$(ps_ "& $PROGRAMA --dados (Join-Path $BASE '$PASTA\\r') identidade" | sed -n 's/^N.*mero de seguran.*: //p')
-"$BINARIO" --dados "$D/e" dispositivos >"$D/lista" 2>&1
-grep -q "$IP:$PORTA" "$D/lista" && certo "descoberto: $(grep "$IP:$PORTA" "$D/lista" | sed 's/^ *//')" || errado "o Windows não apareceu na descoberta"
-cria grande.bin $GRANDE
-t0=$(date +%s.%N); envia grande.bin; rc=$?; t1=$(date +%s.%N)
-[ $rc = 0 ] && certo "$(awk "BEGIN{printf \"%.0f MB/s\", $GRANDE/1e6/($t1-$t0)}") (inclui o manifesto)" || errado "$(tail -n1 "$D/envio.log")"
-compara grande.bin
+# If this computer cannot reach Windows, the other direction is still proven.
+linux_to_windows() {
+start || return
+# The number the receiver shows: the one a person would compare.
+CONFIRM=$(ps_ "& $PROGRAM --dados (Join-Path $BASE '$FOLDER\\r') identidade" | sed -n 's/^N.*mero de seguran.*: //p')
+"$BINARY" --dados "$D/e" dispositivos >"$D/list" 2>&1
+grep -q "$IP:$PORT" "$D/list" && pass "discovered: $(grep "$IP:$PORT" "$D/list" | sed 's/^ *//')" || fail "Windows did not show up in discovery"
+create grande.bin $LARGE
+t0=$(date +%s.%N); send grande.bin; rc=$?; t1=$(date +%s.%N)
+[ $rc = 0 ] && pass "$(awk "BEGIN{printf \"%.0f MB/s\", $LARGE/1e6/($t1-$t0)}") (manifest included)" || fail "$(tail -n1 "$D/send.log")"
+compare grande.bin
 ps_ "Remove-Item \"\$p\\r\\recebidos\\grande.bin\"" >/dev/null
 
-echo "== nomes que o Windows não aceita, ficheiro vazio e nome repetido"
-cria "gravacao 23:04.bin" 50000; envia "gravacao 23:04.bin"; compara "gravacao 23:04.bin" "gravacao 23_04.bin"
-cria CON.txt 100; envia CON.txt; compara CON.txt _CON.txt
-cria vazio.bin 0; envia vazio.bin; compara vazio.bin
-cria nome.bin 1000; envia nome.bin; primeiro=$(resumo_la nome.bin)
-cria nome.bin 2000; envia nome.bin; compara nome.bin "nome (1).bin"
-[ "$(resumo_la nome.bin)" = "$primeiro" ] && certo "o primeiro ficou intacto" || errado "o primeiro mudou"
+echo "== names Windows does not accept, empty file and repeated name"
+create "gravacao 23:04.bin" 50000; send "gravacao 23:04.bin"; compare "gravacao 23:04.bin" "gravacao 23_04.bin"
+create CON.txt 100; send CON.txt; compare CON.txt _CON.txt
+create vazio.bin 0; send vazio.bin; compare vazio.bin
+create nome.bin 1000; send nome.bin; first=$(remote_hash nome.bin)
+create nome.bin 2000; send nome.bin; compare nome.bin "nome (1).bin"
+[ "$(remote_hash nome.bin)" = "$first" ] && pass "the first stayed intact" || fail "the first changed"
 
-echo "== recetor morto a meio, parcial estragado e retoma"
-envia grande.bin & EPID=$!
-espera_la $((GRANDE / 3)) "$parar" || errado "não chegou a meio"
-wait $EPID; rc=$?; wait $RPID 2>/dev/null
-[ $rc = 1 ] && certo "o emissor saiu com 1: $(grep -ao 'Falhou.*' "$D/envio.log")" || errado "o emissor saiu com $rc"
+echo "== receiver killed halfway, corrupted partial and resume"
+send grande.bin & SPID=$!
+wait_remote $((LARGE / 3)) "$stop" || fail "did not get halfway"
+wait $SPID; rc=$?; wait $RPID 2>/dev/null
+[ $rc = 1 ] && pass "the sender exited with 1: $(grep -ao 'Falhou.*' "$D/send.log")" || fail "the sender exited with $rc"
 ps_ "\$f=(Get-ChildItem \"\$p\\r\\recebidos\\*.parcial\").FullName; \$s=[IO.File]::Open(\$f,'Open','ReadWrite'); \$s.Position=3000000; \$s.WriteByte(88); \$s.WriteByte(89); \$s.Position=\$s.Length; \$s.Write((New-Object byte[] 12345),0,12345); \$s.Close()" >/dev/null
-arranca
-envia grande.bin
-grep -q 'A retomar' "$D/envio.log" && certo "$(grep -ao 'A retomar.*' "$D/envio.log" | head -1)" || errado "não retomou"
-compara grande.bin
+start
+send grande.bin
+grep -q 'A retomar' "$D/send.log" && pass "$(grep -ao 'A retomar.*' "$D/send.log" | head -1)" || fail "did not resume"
+compare grande.bin
 ps_ "Remove-Item \"\$p\\r\\recebidos\\grande.bin\"" >/dev/null
 
-echo "== emissor morto a meio"
-"$BINARIO" --dados "$D/e" enviar "$D/grande.bin" "$IP:$PORTA" ${CONFIRMAR:+--confirmar "$CONFIRMAR"} >"$D/envio.log" 2>&1 & EPID=$!
-espera_la $((GRANDE / 4)) "\$null" || errado "não chegou a meio"
-kill -9 $EPID 2>/dev/null; wait $EPID 2>/dev/null; rc=$?
-[ $rc = 137 ] || errado "o emissor já tinha acabado ($rc)"
+echo "== sender killed halfway"
+"$BINARY" --dados "$D/e" enviar "$D/grande.bin" "$IP:$PORT" ${CONFIRM:+--confirmar "$CONFIRM"} >"$D/send.log" 2>&1 & SPID=$!
+wait_remote $((LARGE / 4)) "\$null" || fail "did not get halfway"
+kill -9 $SPID 2>/dev/null; wait $SPID 2>/dev/null; rc=$?
+[ $rc = 137 ] || fail "the sender had already finished ($rc)"
 sleep 5
-grep -aq 'Falhou' <(tail -n3 "$D/r.log") && certo "o Windows deu a receção por falhada" || errado "o Windows não deu pela queda"
-envia grande.bin; compara grande.bin
-mata; RPID=''
+grep -aq 'Falhou' <(tail -n3 "$D/r.log") && pass "Windows reported the reception as failed" || fail "Windows did not notice the drop"
+send grande.bin; compare grande.bin
+kill_receiver; RPID=''
 }
 
 echo "== Linux → Windows"
-linux_para_windows
+linux_to_windows
 
 echo "== Windows → Linux"
-NUM_WIN=$(ps_ "& $PROGRAMA --dados \"\$p\\e\" identidade" | sed -n 's/^N.*mero de seguran.*: //p')
-"$BINARIO" --dados "$D/aqui" receber --porta "$PORTA" --aceitar "$NUM_WIN" >"$D/aqui.log" 2>&1 & LPID=$!
-for _ in $(seq 50); do ss -ltn | grep -q ":$PORTA " && break; sleep 0.1; done
-NUMERO_AQUI=$("$BINARIO" --dados "$D/aqui" identidade | sed -n 's/^Número de segurança: //p')
-soma=$(ps_ "\$b=New-Object byte[] (200MB); (New-Object Random).NextBytes(\$b); [IO.File]::WriteAllBytes(\"\$p\\do-windows.bin\",\$b); (Get-FileHash \"\$p\\do-windows.bin\" -Algorithm SHA256).Hash" | tr 'A-F' 'a-f')
-rc=$(ps_ "\$t=Measure-Command { & $PROGRAMA --dados \"\$p\\e\" enviar \"\$p\\do-windows.bin\" $MEU_IP:$PORTA --confirmar '$NUMERO_AQUI' | Out-Null }; \"\$LASTEXITCODE \$([math]::Round(200MB/1e6/\$t.TotalSeconds))\"")
-[ "${rc%% *}" = 0 ] && certo "envio de 200 MiB a ${rc##* } MB/s" || errado "o Windows saiu com ${rc%% *}"
-[ "$soma" = "$(sha256sum <"$D/aqui/recebidos/do-windows.bin" 2>/dev/null | cut -d' ' -f1)" ] && certo "idêntico: do-windows.bin" || errado "diferente ou em falta: do-windows.bin"
-ps_ "& $PROGRAMA --dados \"\$p\\e\" dispositivos" >"$D/lista-la"
-grep -aq "$MEU_IP:$PORTA" "$D/lista-la" && certo "o Windows descobre este computador" || errado "o Windows não descobre este computador: $(tail -n2 "$D/lista-la" | tr '\n' ' ')"
-rc=$(ps_ "& $PROGRAMA --dados \"\$p\\e\" enviar \"\$p\\do-windows.bin\" ${MEU_IP}:1 *>\$null; \$LASTEXITCODE")
-[ "$rc" = 1 ] && certo "porta fechada: o Windows sai com 1" || errado "porta fechada: $rc"
+WIN_NUM=$(ps_ "& $PROGRAM --dados \"\$p\\e\" identidade" | sed -n 's/^N.*mero de seguran.*: //p')
+"$BINARY" --dados "$D/here" receber --porta "$PORT" --aceitar "$WIN_NUM" >"$D/here.log" 2>&1 & LPID=$!
+for _ in $(seq 50); do ss -ltn | grep -q ":$PORT " && break; sleep 0.1; done
+HERE_NUM=$("$BINARY" --dados "$D/here" identidade | sed -n 's/^Número de segurança: //p')
+sum=$(ps_ "\$b=New-Object byte[] (200MB); (New-Object Random).NextBytes(\$b); [IO.File]::WriteAllBytes(\"\$p\\do-windows.bin\",\$b); (Get-FileHash \"\$p\\do-windows.bin\" -Algorithm SHA256).Hash" | tr 'A-F' 'a-f')
+rc=$(ps_ "\$t=Measure-Command { & $PROGRAM --dados \"\$p\\e\" enviar \"\$p\\do-windows.bin\" $MY_IP:$PORT --confirmar '$HERE_NUM' | Out-Null }; \"\$LASTEXITCODE \$([math]::Round(200MB/1e6/\$t.TotalSeconds))\"")
+[ "${rc%% *}" = 0 ] && pass "200 MiB sent at ${rc##* } MB/s" || fail "Windows exited with ${rc%% *}"
+[ "$sum" = "$(sha256sum <"$D/here/recebidos/do-windows.bin" 2>/dev/null | cut -d' ' -f1)" ] && pass "identical: do-windows.bin" || fail "different or missing: do-windows.bin"
+ps_ "& $PROGRAM --dados \"\$p\\e\" dispositivos" >"$D/remote-list"
+grep -aq "$MY_IP:$PORT" "$D/remote-list" && pass "Windows discovers this computer" || fail "Windows does not discover this computer: $(tail -n2 "$D/remote-list" | tr '\n' ' ')"
+rc=$(ps_ "& $PROGRAM --dados \"\$p\\e\" enviar \"\$p\\do-windows.bin\" ${MY_IP}:1 *>\$null; \$LASTEXITCODE")
+[ "$rc" = 1 ] && pass "closed port: Windows exits with 1" || fail "closed port: $rc"
 
 echo
-[ $falhas = 0 ] && echo "TUDO CERTO" || echo "$falhas verificações falharam"
-[ $falhas = 0 ]
+[ $failures = 0 ] && echo "ALL GOOD" || echo "$failures checks failed"
+[ $failures = 0 ]

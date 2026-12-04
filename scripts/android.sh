@@ -1,91 +1,91 @@
 #!/usr/bin/env bash
-# Deste computador para um aparelho Android, por Wi-Fi. O `adb` (por USB) só
-# comanda o aparelho e confere o que chegou; os ficheiros vão pela rede.
+# From this computer to an Android device, over Wi-Fi. `adb` (over USB) only
+# drives the device and checks what arrived; the files go over the network.
 #
-# Usa a variante de teste (`scripts/apk.sh --teste`), que convive com a app
-# instalada. **Desliga o Wi-Fi do aparelho** durante um dos cenários e volta a
-# ligá-lo. Só apaga os ficheiros que ele próprio enviou.
+# Uses the test variant (`scripts/apk.sh --test`), which lives alongside the
+# installed app. **Turns the device's Wi-Fi off** during one of the scenarios
+# and back on. Only deletes the files it sent itself.
 #
-#   scripts/android.sh            # variáveis: BINARIO, PACOTE, MIB,
-#                                 # SEM_CORTE_WIFI=1 (quando o `adb` é por Wi-Fi:
-#                                 # desligá-lo cortava também o comando)
+#   scripts/android.sh            # variables: BINARY, PACKAGE, MIB,
+#                                 # NO_WIFI_CUT=1 (when `adb` is over Wi-Fi:
+#                                 # turning it off would also cut the control)
 set -u
 
-RAIZ=$(cd "$(dirname "$0")/.." && pwd)
-BINARIO=${BINARIO:-$RAIZ/target/release/pombo}
-PACOTE=${PACOTE:-pt.pombo.correio.teste}
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+BINARY=${BINARY:-$ROOT/target/release/pombo}
+PACKAGE=${PACKAGE:-pt.pombo.correio.teste}
 MIB=${MIB:-200}
 ADB=${ADB:-${ANDROID_HOME:-$HOME/Android/Sdk}/platform-tools/adb}
-[ -x "$BINARIO" ] || { echo "falta $BINARIO — cargo build --release -p pombo-correio"; exit 2; }
-"$ADB" get-state >/dev/null 2>&1 || { echo "sem aparelho no adb"; exit 2; }
-"$ADB" shell pm list packages | tr -d '\r' | grep -qx "package:$PACOTE" || { echo "falta instalar $PACOTE"; exit 2; }
+[ -x "$BINARY" ] || { echo "$BINARY missing: cargo build --release -p pombo-correio"; exit 2; }
+"$ADB" get-state >/dev/null 2>&1 || { echo "no device on adb"; exit 2; }
+"$ADB" shell pm list packages | tr -d '\r' | grep -qx "package:$PACKAGE" || { echo "$PACKAGE needs installing"; exit 2; }
 
-ip_do_aparelho() { "$ADB" shell ip -4 -o addr show wlan0 2>/dev/null | grep -oE 'inet [0-9.]+' | awk '{print $2}'; }
-IP=$(ip_do_aparelho)
-[ -n "$IP" ] || { echo "o aparelho não tem Wi-Fi ligado"; exit 2; }
+device_ip() { "$ADB" shell ip -4 -o addr show wlan0 2>/dev/null | grep -oE 'inet [0-9.]+' | awk '{print $2}'; }
+IP=$(device_ip)
+[ -n "$IP" ] || { echo "the device has no Wi-Fi on"; exit 2; }
 
 D=$(mktemp -d /var/tmp/pombo-android.XXXXXX)
-falhas=0 enviados=()
-certo() { echo "  ok: $1"; }
-errado() { echo "  FALHOU: $1"; falhas=$((falhas + 1)); }
-# Corre um comando dentro da pasta de dados da app.
-na_app() { "$ADB" shell "run-as $PACOTE sh -c \"$1\"" | tr -d '\r'; }
+failures=0 sent=()
+pass() { echo "  ok: $1"; }
+fail() { echo "  FAILED: $1"; failures=$((failures + 1)); }
+# Runs a command inside the app's data folder.
+in_app() { "$ADB" shell "run-as $PACKAGE sh -c \"$1\"" | tr -d '\r'; }
 
-limpar() {
+cleanup() {
   "$ADB" shell svc wifi enable >/dev/null 2>&1
   "$ADB" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1
-  for f in "${enviados[@]}"; do na_app "rm -f 'recebidos/$f'"; done
-  na_app 'rm -f recebidos/*.parcial'
+  for f in "${sent[@]}"; do in_app "rm -f 'recebidos/$f'"; done
+  in_app 'rm -f recebidos/*.parcial'
   rm -rf "$D"
 }
-trap limpar EXIT
+trap cleanup EXIT
 
-# As outras variantes ouvem na mesma porta: param-se (não se desinstalam).
-para_as_outras() {
+# The other variants listen on the same port: they are stopped (not uninstalled).
+stop_others() {
   for p in $("$ADB" shell pm list packages | tr -d '\r' | sed -n 's/^package:\(pt\.pombo\.correio.*\)/\1/p'); do
-    [ "$p" = "$PACOTE" ] || "$ADB" shell am force-stop "$p"
+    [ "$p" = "$PACKAGE" ] || "$ADB" shell am force-stop "$p"
   done
 }
-a_escutar() { curl -sf -m 2 -o /dev/null "http://$IP:53318/identidade"; }
-arranca() {
-  "$ADB" shell am start -n "$PACOTE/pt.pombo.correio.MainActivity" >/dev/null
-  for _ in $(seq 60); do a_escutar && return; sleep 0.5; done
-  echo "a app não ficou à escuta em $IP:53318"; exit 2
+listening() { curl -sf -m 2 -o /dev/null "http://$IP:53318/identidade"; }
+start() {
+  "$ADB" shell am start -n "$PACKAGE/pt.pombo.correio.MainActivity" >/dev/null
+  for _ in $(seq 60); do listening && return; sleep 0.5; done
+  echo "the app did not start listening on $IP:53318"; exit 2
 }
 
-cria() { head -c "$2" /dev/urandom >"$D/$1"; enviados+=("$1"); }
-envia() { "$BINARIO" --dados "$D/e" enviar "$D/$1" "$IP:53318" ${CONFIRMAR:+--confirmar "$CONFIRMAR"} >"$D/envio.log" 2>&1; }
-compara() {
-  local aqui la
-  aqui=$(sha256sum <"$D/$1" | cut -d' ' -f1)
-  la=$(na_app "sha256sum 'recebidos/${2:-$1}' 2>/dev/null" | cut -d' ' -f1)
-  [ "$aqui" = "$la" ] && certo "idêntico: ${2:-$1}" || errado "diferente ou em falta: ${2:-$1}"
+create() { head -c "$2" /dev/urandom >"$D/$1"; sent+=("$1"); }
+send() { "$BINARY" --dados "$D/e" enviar "$D/$1" "$IP:53318" ${CONFIRM:+--confirmar "$CONFIRM"} >"$D/send.log" 2>&1; }
+compare() {
+  local here there
+  here=$(sha256sum <"$D/$1" | cut -d' ' -f1)
+  there=$(in_app "sha256sum 'recebidos/${2:-$1}' 2>/dev/null" | cut -d' ' -f1)
+  [ "$here" = "$there" ] && pass "identical: ${2:-$1}" || fail "different or missing: ${2:-$1}"
 }
-parcial() { local n; n=$(na_app 'stat -c %s recebidos/*.parcial 2>/dev/null'); echo "${n:-0}"; }
-envia_ate() {
-  "$BINARIO" --dados "$D/e" enviar "$D/$1" "$IP:53318" ${CONFIRMAR:+--confirmar "$CONFIRMAR"} >"$D/envio.log" 2>&1 &
-  EPID=$!
-  while kill -0 $EPID 2>/dev/null && [ "$(parcial)" -lt "$2" ]; do sleep 0.05; done
-  kill -0 $EPID 2>/dev/null || errado "o envio acabou antes do corte: nada se testou"
+partial() { local n; n=$(in_app 'stat -c %s recebidos/*.parcial 2>/dev/null'); echo "${n:-0}"; }
+send_until() {
+  "$BINARY" --dados "$D/e" enviar "$D/$1" "$IP:53318" ${CONFIRM:+--confirmar "$CONFIRM"} >"$D/send.log" 2>&1 &
+  SPID=$!
+  while kill -0 $SPID 2>/dev/null && [ "$(partial)" -lt "$2" ]; do sleep 0.05; done
+  kill -0 $SPID 2>/dev/null || fail "the send finished before the cut: nothing was tested"
 }
-metrica() { na_app 'cat metricas/eventos.jsonl 2>/dev/null' | grep -c "\"$1\""; }
+metric() { in_app 'cat metricas/eventos.jsonl 2>/dev/null' | grep -c "\"$1\""; }
 
-para_as_outras
+stop_others
 "$ADB" shell input keyevent KEYCODE_WAKEUP
-arranca
-# A app mostra o número nas Definições, fora do alcance do guião. Um envio
-# sem ele não manda nada e diz qual é; o guião aceita-o, porque o que aqui
-# se ensaia é a transferência, não a comparação.
-CONFIRMAR=$("$BINARIO" --dados "$D/e" enviar "$0" "$IP:53318" | sed -n 's/.*--confirmar "\(.*\)"/\1/p')
-[ -n "$CONFIRMAR" ] || { echo "a app não deu o número de segurança"; exit 2; }
-# Avalia JavaScript na WebView da app (só a variante de teste o permite).
+start
+# The app shows the number in Settings, out of the script's reach. A send
+# without it sends nothing and says which it is; the script accepts it,
+# because what is tested here is the transfer, not the comparison.
+CONFIRM=$("$BINARY" --dados "$D/e" enviar "$0" "$IP:53318" | sed -n 's/.*--confirmar "\(.*\)"/\1/p')
+[ -n "$CONFIRM" ] || { echo "the app did not give the safety number"; exit 2; }
+# Evaluates JavaScript in the app's WebView (only the test variant allows it).
 dom() {
   local pid
-  pid=$("$ADB" shell pidof "$PACOTE" | tr -d '\r')
+  pid=$("$ADB" shell pidof "$PACKAGE" | tr -d '\r')
   "$ADB" forward tcp:9333 "localabstract:webview_devtools_remote_$pid" >/dev/null
   node --input-type=module -e '
-    const paginas = await (await fetch("http://127.0.0.1:9333/json")).json();
-    const ws = new WebSocket(paginas.find((p) => p.type === "page").webSocketDebuggerUrl);
+    const pages = await (await fetch("http://127.0.0.1:9333/json")).json();
+    const ws = new WebSocket(pages.find((p) => p.type === "page").webSocketDebuggerUrl);
     await new Promise((r) => (ws.onopen = r));
     ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate",
       params: { expression: process.argv[1], returnByValue: true, awaitPromise: true } }));
@@ -93,81 +93,81 @@ dom() {
       console.log(d.result.result.value ?? ""); ws.close(); };
   ' "$1"
 }
-echo "== aceitação na app"
-# O primeiro envio é recusado e a app pergunta; aceita-se só se o cartão mostrar
-# o número que este computador mostra.
-NUM_E=$("$BINARIO" --dados "$D/e" identidade | sed -n 's/^Número de segurança: //p')
-"$BINARIO" --dados "$D/e" enviar "$0" "$IP:53318" --confirmar "$CONFIRMAR" >"$D/envio.log" 2>&1; rc=$?
-[ $rc = 4 ] && certo "recusado enquanto não foi aceite (4)" || errado "o envio de um desconhecido saiu com $rc"
-r=$(dom "(async()=>{ for(let i=0;i<20;i++){ const c=[...document.querySelectorAll('[role=alert]')].find(c=>c.innerText.includes('Aceitar este aparelho')); if(c){ if(!c.innerText.includes('$NUM_E')) return 'outro número'; [...c.querySelectorAll('button')].find(b=>b.textContent.trim()==='Aceitar').click(); return 'aceite' } await new Promise(r=>setTimeout(r,500)) } return 'sem pedido' })()")
-[ "$r" = aceite ] && certo "a app mostrou o pedido com o número deste computador, e aceitou-se" || { errado "aceitação na app: $r"; exit 1; }
+echo "== acceptance in the app"
+# The first send is refused and the app asks; it is accepted only if the card
+# shows the number this computer shows.
+SENDER_NUM=$("$BINARY" --dados "$D/e" identidade | sed -n 's/^Número de segurança: //p')
+"$BINARY" --dados "$D/e" enviar "$0" "$IP:53318" --confirmar "$CONFIRM" >"$D/send.log" 2>&1; rc=$?
+[ $rc = 4 ] && pass "refused until accepted (4)" || fail "a stranger's send exited with $rc"
+r=$(dom "(async()=>{ for(let i=0;i<20;i++){ const c=[...document.querySelectorAll('[role=alert]')].find(c=>c.innerText.includes('Aceitar este aparelho')); if(c){ if(!c.innerText.includes('$SENDER_NUM')) return 'another number'; [...c.querySelectorAll('button')].find(b=>b.textContent.trim()==='Aceitar').click(); return 'accepted' } await new Promise(r=>setTimeout(r,500)) } return 'no request' })()")
+[ "$r" = accepted ] && pass "the app showed the request with this computer's number, and it was accepted" || { fail "acceptance in the app: $r"; exit 1; }
 sleep 1
-GRANDE=$((MIB * 1048576))
+LARGE=$((MIB * 1048576))
 
-echo "== descoberta"
-"$BINARIO" --dados "$D/e" dispositivos >"$D/lista" 2>&1
-grep -q "$IP:53318" "$D/lista" && certo "$(grep "$IP:53318" "$D/lista" | sed 's/^ *//')" || errado "o aparelho não apareceu na rede"
+echo "== discovery"
+"$BINARY" --dados "$D/e" dispositivos >"$D/list" 2>&1
+grep -q "$IP:53318" "$D/list" && pass "$(grep "$IP:53318" "$D/list" | sed 's/^ *//')" || fail "the device did not show up on the network"
 
-echo "== envio simples ($MIB MiB)"
-cria pombo-teste-grande.bin $GRANDE
-t0=$(date +%s.%N); envia pombo-teste-grande.bin; rc=$?; t1=$(date +%s.%N)
-[ $rc = 0 ] && certo "$(awk "BEGIN{printf \"%.0f MB/s\", $GRANDE/1e6/($t1-$t0)}") (inclui o manifesto)" || errado "$(tail -n1 "$D/envio.log")"
-compara pombo-teste-grande.bin
+echo "== simple send ($MIB MiB)"
+create pombo-teste-grande.bin $LARGE
+t0=$(date +%s.%N); send pombo-teste-grande.bin; rc=$?; t1=$(date +%s.%N)
+[ $rc = 0 ] && pass "$(awk "BEGIN{printf \"%.0f MB/s\", $LARGE/1e6/($t1-$t0)}") (manifest included)" || fail "$(tail -n1 "$D/send.log")"
+compare pombo-teste-grande.bin
 
-echo "== ficheiro vazio, e o mesmo nome duas vezes"
-cria pombo-teste-vazio.bin 0
-envia pombo-teste-vazio.bin; compara pombo-teste-vazio.bin
-cria pombo-teste-nome.bin 100000; envia pombo-teste-nome.bin
-primeiro=$(na_app "sha256sum recebidos/pombo-teste-nome.bin" | cut -d' ' -f1)
-head -c 200000 /dev/urandom >"$D/pombo-teste-nome.bin"; envia pombo-teste-nome.bin
-enviados+=("pombo-teste-nome (1).bin")
-compara pombo-teste-nome.bin "pombo-teste-nome (1).bin"
-[ "$(na_app "sha256sum recebidos/pombo-teste-nome.bin" | cut -d' ' -f1)" = "$primeiro" ] && certo "o primeiro ficou intacto" || errado "o primeiro mudou"
+echo "== empty file, and the same name twice"
+create pombo-teste-vazio.bin 0
+send pombo-teste-vazio.bin; compare pombo-teste-vazio.bin
+create pombo-teste-nome.bin 100000; send pombo-teste-nome.bin
+first=$(in_app "sha256sum recebidos/pombo-teste-nome.bin" | cut -d' ' -f1)
+head -c 200000 /dev/urandom >"$D/pombo-teste-nome.bin"; send pombo-teste-nome.bin
+sent+=("pombo-teste-nome (1).bin")
+compare pombo-teste-nome.bin "pombo-teste-nome (1).bin"
+[ "$(in_app "sha256sum recebidos/pombo-teste-nome.bin" | cut -d' ' -f1)" = "$first" ] && pass "the first stayed intact" || fail "the first changed"
 
-echo "== app em segundo plano e ecrã apagado"
+echo "== app in the background and screen off"
 "$ADB" shell input keyevent KEYCODE_HOME
 "$ADB" shell input keyevent KEYCODE_SLEEP
 sleep 20
-cria pombo-teste-fundo.bin $((GRANDE / 2))
-envia pombo-teste-fundo.bin && certo "recebeu com o ecrã apagado" || errado "$(tail -n1 "$D/envio.log")"
-compara pombo-teste-fundo.bin
+create pombo-teste-fundo.bin $((LARGE / 2))
+send pombo-teste-fundo.bin && pass "received with the screen off" || fail "$(tail -n1 "$D/send.log")"
+compare pombo-teste-fundo.bin
 "$ADB" shell input keyevent KEYCODE_WAKEUP
 
-echo "== app morta a meio, e retoma"
-cria pombo-teste-morta.bin $GRANDE
-envia_ate pombo-teste-morta.bin $((GRANDE / 3))
-"$ADB" shell am force-stop "$PACOTE"
-wait $EPID; rc=$?
-[ $rc = 1 ] && certo "o emissor saiu com 1: $(grep -o 'Falhou.*' "$D/envio.log")" || errado "o emissor saiu com $rc"
-arranca
-envia pombo-teste-morta.bin
-grep -q 'A retomar' "$D/envio.log" && certo "$(grep -o 'A retomar.*' "$D/envio.log" | head -1)" || errado "não retomou"
-compara pombo-teste-morta.bin
+echo "== app killed halfway, and resume"
+create pombo-teste-morta.bin $LARGE
+send_until pombo-teste-morta.bin $((LARGE / 3))
+"$ADB" shell am force-stop "$PACKAGE"
+wait $SPID; rc=$?
+[ $rc = 1 ] && pass "the sender exited with 1: $(grep -o 'Falhou.*' "$D/send.log")" || fail "the sender exited with $rc"
+start
+send pombo-teste-morta.bin
+grep -q 'A retomar' "$D/send.log" && pass "$(grep -o 'A retomar.*' "$D/send.log" | head -1)" || fail "did not resume"
+compare pombo-teste-morta.bin
 
-if [ -z "${SEM_CORTE_WIFI:-}" ]; then
-echo "== Wi-Fi do aparelho desligado a meio, e retoma"
-cria pombo-teste-wifi.bin $GRANDE
-antes=$(metrica rececao_falhou)
-envia_ate pombo-teste-wifi.bin $((GRANDE / 3))
+if [ -z "${NO_WIFI_CUT:-}" ]; then
+echo "== device Wi-Fi turned off halfway, and resume"
+create pombo-teste-wifi.bin $LARGE
+before=$(metric rececao_falhou)
+send_until pombo-teste-wifi.bin $((LARGE / 3))
 "$ADB" shell svc wifi disable
 t0=$SECONDS
-while kill -0 $EPID 2>/dev/null && [ $((SECONDS - t0)) -lt 100 ]; do sleep 1; done
-if kill -0 $EPID 2>/dev/null; then errado "o emissor ficou preso"; kill -9 $EPID
-else wait $EPID; rc=$?
-  [ $rc = 1 ] && certo "o emissor desistiu ao fim de $((SECONDS - t0)) s: $(grep -o 'Falhou.*' "$D/envio.log")" || errado "o emissor saiu com $rc"
+while kill -0 $SPID 2>/dev/null && [ $((SECONDS - t0)) -lt 100 ]; do sleep 1; done
+if kill -0 $SPID 2>/dev/null; then fail "the sender got stuck"; kill -9 $SPID
+else wait $SPID; rc=$?
+  [ $rc = 1 ] && pass "the sender gave up after $((SECONDS - t0)) s: $(grep -o 'Falhou.*' "$D/send.log")" || fail "the sender exited with $rc"
 fi
 sleep 3
-[ "$(metrica rececao_falhou)" -gt "$antes" ] && certo "a app deu a receção por falhada" || errado "a app não deu pela falha"
+[ "$(metric rececao_falhou)" -gt "$before" ] && pass "the app reported the reception as failed" || fail "the app did not notice the failure"
 "$ADB" shell svc wifi enable
-for _ in $(seq 60); do IP=$(ip_do_aparelho); [ -n "$IP" ] && a_escutar && break; sleep 1; done
-a_escutar && certo "a app voltou a responder com o Wi-Fi ligado" || errado "a app não voltou a responder"
-envia pombo-teste-wifi.bin
-grep -q 'A retomar' "$D/envio.log" && certo "$(grep -o 'A retomar.*' "$D/envio.log" | head -1)" || errado "não retomou: $(tail -n1 "$D/envio.log")"
-compara pombo-teste-wifi.bin
+for _ in $(seq 60); do IP=$(device_ip); [ -n "$IP" ] && listening && break; sleep 1; done
+listening && pass "the app answers again with Wi-Fi on" || fail "the app did not answer again"
+send pombo-teste-wifi.bin
+grep -q 'A retomar' "$D/send.log" && pass "$(grep -o 'A retomar.*' "$D/send.log" | head -1)" || fail "did not resume: $(tail -n1 "$D/send.log")"
+compare pombo-teste-wifi.bin
 else
-  echo "== Wi-Fi do aparelho desligado a meio: saltado"
+  echo "== device Wi-Fi turned off halfway: skipped"
 fi
 
 echo
-[ $falhas = 0 ] && echo "TUDO CERTO" || echo "$falhas verificações falharam"
-[ $falhas = 0 ]
+[ $failures = 0 ] && echo "ALL GOOD" || echo "$failures checks failed"
+[ $failures = 0 ]

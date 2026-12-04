@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""`pombo familia` num terminal a sério (um pseudo-terminal), o que os tubos do
-`family.sh` não provam: a palavra-passe não aparece no ecrã, o eco volta no
-fim, e um Ctrl+C a meio sai com 130, devolve o eco e não grava nada.
+"""`pombo familia` in a real terminal (a pseudo-terminal), which the pipes in
+`family.sh` do not prove: the password does not show on screen, echo comes
+back at the end, and a Ctrl+C halfway exits with 130, restores echo and saves
+nothing.
 
-    python3 -I scripts/terminal.py [BINARIO]
+    python3 -I scripts/terminal.py [BINARY]
 
-Só Linux/macOS (o `pty` não existe no Windows). Sai com 1 se algo falhar.
+Linux/macOS only (`pty` does not exist on Windows). Exits with 1 if anything
+fails.
 """
 import os
 import pty
@@ -14,94 +16,94 @@ import subprocess
 import sys
 import tempfile
 
-RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BINARIO = sys.argv[1] if len(sys.argv) > 1 else os.path.join(RAIZ, "target/release/pombo")
-falhas = 0
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BINARY = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "target/release/pombo")
+failures = 0
 
 
-def verifica(ok, texto):
-    global falhas
-    print(f"  {'ok' if ok else 'FALHOU'}: {texto}")
-    falhas += 0 if ok else 1
+def check(ok, text):
+    global failures
+    print(f"  {'ok' if ok else 'FAILED'}: {text}")
+    failures += 0 if ok else 1
 
 
 class Terminal:
-    """Um processo num pseudo-terminal, com o estado do eco no fim."""
+    """A process in a pseudo-terminal, with the echo state at the end."""
 
-    def __init__(self, comando):
+    def __init__(self, command):
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
-            # Depois do programa, o estado do terminal: `echo` ou `-echo`.
-            os.execv("/bin/sh", ["sh", "-c", f'{comando}; echo "rc=$?"; stty -a'])
-        self.saida = b""
+            # After the program, the terminal state: `echo` or `-echo`.
+            os.execv("/bin/sh", ["sh", "-c", f'{command}; echo "rc=$?"; stty -a'])
+        self.output = b""
 
-    def espera(self, padrao):
-        while not re.search(padrao, self.saida):
+    def expect(self, pattern):
+        while not re.search(pattern, self.output):
             try:
-                bocado = os.read(self.fd, 4096)
+                chunk = os.read(self.fd, 4096)
             except OSError:
-                bocado = b""
-            if not bocado:
-                raise AssertionError(f"não apareceu {padrao!r}; veio: {self.saida[-300:]!r}")
-            self.saida += bocado
-        return re.search(padrao, self.saida)
+                chunk = b""
+            if not chunk:
+                raise AssertionError(f"{pattern!r} never showed up; got: {self.output[-300:]!r}")
+            self.output += chunk
+        return re.search(pattern, self.output)
 
-    def escreve(self, texto):
-        os.write(self.fd, texto)
+    def write(self, text):
+        os.write(self.fd, text)
 
-    def fim(self):
-        m = self.espera(rb"rc=(\d+)")
-        self.espera(rb"(^|\s)-?echo(\s|$)")
-        depois = self.saida[m.end():]
-        eco = re.search(rb"(^|\s)(-?echo)(\s|$)", depois).group(2)
+    def finish(self):
+        m = self.expect(rb"rc=(\d+)")
+        self.expect(rb"(^|\s)-?echo(\s|$)")
+        after = self.output[m.end():]
+        echo = re.search(rb"(^|\s)(-?echo)(\s|$)", after).group(2)
         os.waitpid(self.pid, 0)
-        return int(m.group(1)), eco == b"echo"
+        return int(m.group(1)), echo == b"echo"
 
 
-def confirmar_grupos(t):
-    """Responde aos dois grupos que o `criar` pede, com o código que mostrou."""
-    t.espera(rb"desiste\): $")
-    grupos = re.findall(rb"\b\d+ ([0-9A-Z]{5})\b", t.saida)[:14]
-    for vez in range(2):
-        n = int(re.findall(rb"grupo (\d+) \(vazio", t.saida)[-1])
-        t.saida = b""
-        t.escreve(grupos[n - 1] + b"\n")
-        if vez == 0:
-            t.espera(rb"desiste\): $")
+def confirm_groups(t):
+    """Answers the two groups `criar` asks for, with the code it showed."""
+    t.expect(rb"desiste\): $")
+    groups = re.findall(rb"\b\d+ ([0-9A-Z]{5})\b", t.output)[:14]
+    for turn in range(2):
+        n = int(re.findall(rb"grupo (\d+) \(vazio", t.output)[-1])
+        t.output = b""
+        t.write(groups[n - 1] + b"\n")
+        if turn == 0:
+            t.expect(rb"desiste\): $")
 
 
 def main():
     d = tempfile.mkdtemp(prefix="pombo-terminal.", dir="/var/tmp")
-    pombo = lambda dados: f"{BINARIO} --dados {d}/{dados}"
+    pombo = lambda data: f"{BINARY} --dados {d}/{data}"
 
-    print("== criar com ficheiro: a palavra-passe não aparece e o eco volta")
+    print("== create with a file: the password does not show and echo comes back")
     t = Terminal(f"{pombo('a')} familia criar --ficheiro {d}/raiz.pombo")
-    confirmar_grupos(t)
-    sugerida = t.espera(rb"ficheiro\):\r?\n +([a-z-]+)\r?\n").group(1)
-    t.espera(rb"sugerida\): $")
-    t.saida = b""
-    t.escreve(b"\n")
-    t.espera(rb"vez: $")
-    t.escreve(sugerida + b"\n")
-    rc, eco = t.fim()
-    verifica(rc == 0 and b"Fam\xc3\xadlia criada" in t.saida, f"família criada (rc={rc})")
-    verifica(sugerida not in t.saida, "a palavra-passe escrita não aparece no ecrã")
-    verifica(eco, "o eco voltou no fim")
+    confirm_groups(t)
+    suggested = t.expect(rb"ficheiro\):\r?\n +([a-z-]+)\r?\n").group(1)
+    t.expect(rb"sugerida\): $")
+    t.output = b""
+    t.write(b"\n")
+    t.expect(rb"vez: $")
+    t.write(suggested + b"\n")
+    rc, echo = t.finish()
+    check(rc == 0 and b"Fam\xc3\xadlia criada" in t.output, f"family created (rc={rc})")
+    check(suggested not in t.output, "the typed password does not show on screen")
+    check(echo, "echo came back at the end")
 
-    print("== Ctrl+C a meio da palavra-passe")
+    print("== Ctrl+C halfway through the password")
     t = Terminal(f"{pombo('b')} familia criar --ficheiro {d}/b.pombo")
-    confirmar_grupos(t)
-    t.espera(rb"sugerida\): $")
-    t.escreve(b"\x03")
-    rc, eco = t.fim()
-    verifica(rc == 130, f"sai com 130 (rc={rc})")
-    verifica(eco, "o eco voltou")
-    nada = not any(os.path.exists(os.path.join(d, f)) for f in ("b/familia.json", "b/administracao", "b.pombo"))
-    verifica(nada, "não ficou nada gravado")
+    confirm_groups(t)
+    t.expect(rb"sugerida\): $")
+    t.write(b"\x03")
+    rc, echo = t.finish()
+    check(rc == 130, f"exits with 130 (rc={rc})")
+    check(echo, "echo came back")
+    nothing = not any(os.path.exists(os.path.join(d, f)) for f in ("b/familia.json", "b/administracao", "b.pombo"))
+    check(nothing, "nothing was saved")
 
     subprocess.run(["rm", "-rf", d], check=False)
-    print("\nTUDO CERTO" if falhas == 0 else f"\n{falhas} verificações falharam")
-    sys.exit(1 if falhas else 0)
+    print("\nALL GOOD" if failures == 0 else f"\n{failures} checks failed")
+    sys.exit(1 if failures else 0)
 
 
 if __name__ == "__main__":

@@ -189,10 +189,10 @@ New-NetFirewallRule -DisplayName "Pombo-Correio (descoberta)" -Direction Inbound
 ## Tests
 
 ```sh
-scripts/test.sh            # everything that can be proven on this machine
-scripts/test.sh --rapido   # without real processes or the simulated network
-scripts/test.sh --mutacao  # slow; needs cargo-mutants
-scripts/test.sh --fuzz 120 # needs cargo-fuzz and Rust nightly
+scripts/test.sh             # everything that can be proven on this machine
+scripts/test.sh --quick     # without real processes or the simulated network
+scripts/test.sh --mutation  # slow; needs cargo-mutants
+scripts/test.sh --fuzz 120  # needs cargo-fuzz and Rust nightly
 ```
 
 | What | Where |
@@ -201,7 +201,7 @@ scripts/test.sh --fuzz 120 # needs cargo-fuzz and Rust nightly
 | compatibility with what has already been written and sent | `net/tests/compatibilidade.rs` |
 | properties that hold for any input | `core/tests/propriedades.rs` |
 | interface logic | `cd ui && npm test` |
-| real processes, `kill -9`, resuming | `scripts/processes.sh` (or `--remoto HOST IP`) |
+| real processes, `kill -9`, resuming | `scripts/processes.sh` (or `--remote HOST IP`) |
 | `pombo familia`: paper code, confirmation, encrypted file, invitation and list swap between two local processes | `scripts/family.sh` |
 | hidden password, echo restored, Ctrl+C (in a pseudo-terminal) | `python3 -I scripts/terminal.py` |
 | the app's Family tab, including accepting an invitation from `pombo`, driven through WebDriver (Linux desktop; needs `tauri-driver` and `WebKitWebDriver`) | `python3 -I scripts/drive.py` |
@@ -224,7 +224,7 @@ Built on Linux, with [mise](https://mise.jdx.dev) (for Java 17) and Python 3.
 ```sh
 scripts/prepare-android.sh  # once, in a terminal: you accept Google's licences
 scripts/apk.sh               # signed release APK for ARM64
-scripts/apk.sh --teste       # test variant, installable alongside the real one
+scripts/apk.sh --test        # test variant, installable alongside the real one
 ~/Android/Sdk/platform-tools/adb install -r PATH.apk   # apk.sh prints the path
 ```
 
@@ -238,7 +238,7 @@ keytool -genkeypair -keystore ~/.config/pombo-correio/assinatura.jks \
 ```
 
 and describe it in `~/.config/pombo-correio/assinatura.properties` (to keep it
-elsewhere, set `POMBO_ASSINATURA`). The property names are fixed: `ficheiro` is
+elsewhere, set `POMBO_SIGNING`). The property names are fixed: `ficheiro` is
 the keystore path, `senha` its password and `alcunha` the key alias.
 
 ```properties

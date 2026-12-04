@@ -16,3 +16,4 @@ assinatura.properties
 
 # Ficheiros grandes para testes manuais
 /test_docs/
+__pycache__/

@@ -1,144 +1,145 @@
 #!/usr/bin/env bash
-# De um aparelho Android para este computador: uma foto e um vídeo **com
-# localização**, escolhidos no seletor da app e partilhados a partir da app
-# «Ficheiros». Cada um tem de chegar byte a byte.
+# From an Android device to this computer: a photo and a video **with
+# location**, chosen in the app's picker and shared from the «Ficheiros»
+# (Files) app. Each must arrive byte for byte.
 #
-# Precisa de: a variante de teste instalada (`scripts/apk.sh --teste`), com a
-# permissão de «fotos e vídeos» concedida; o aparelho desbloqueado, por USB; a
-# porta aberta na firewall deste computador; `magick`, `ffmpeg` e Node 22+.
-# Os ficheiros de teste têm coordenadas inventadas e apagam-se no fim. O seletor
-# mostra ficheiros pessoais: o guião só lê e imprime os nós do teste.
+# Needs: the test variant installed (`scripts/apk.sh --test`), with the
+# «photos and videos» permission granted; the device unlocked, over USB; the
+# port open in this computer's firewall; `magick`, `ffmpeg` and Node 22+.
+# The test files have made-up coordinates and are deleted at the end. The
+# picker shows personal files: the script only reads and prints the test's
+# nodes.
 #
-#   scripts/android-send.sh      # variáveis: BINARIO, PACOTE, PORTA
-#   REMOTO=host ENDERECO=ip scripts/android-send.sh   # recebe noutra máquina
-#                                 # Linux (SSH), em vez deste computador
-#   SEM_PERMISSAO=1 scripts/android-send.sh   # com a permissão recusada: cada
-#                                 # envio tem de mostrar o alerta (e chega
-#                                 # alterado, que é o defeito que o alerta avisa)
+#   scripts/android-send.sh      # variables: BINARY, PACKAGE, PORT
+#   REMOTE=host ADDRESS=ip scripts/android-send.sh   # receives on another
+#                                 # Linux machine (SSH), instead of this computer
+#   NO_PERMISSION=1 scripts/android-send.sh   # with the permission refused: each
+#                                 # send must show the alert (and arrives
+#                                 # altered, which is the defect the alert warns about)
 set -u
 
-RAIZ=$(cd "$(dirname "$0")/.." && pwd)
-BINARIO=${BINARIO:-$RAIZ/target/release/pombo}
-PACOTE=${PACOTE:-pt.pombo.correio.teste}
-ROTULO=${ROTULO:-Pombo (teste)}
-PORTA=${PORTA:-53911}
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+BINARY=${BINARY:-$ROOT/target/release/pombo}
+PACKAGE=${PACKAGE:-pt.pombo.correio.teste}
+LABEL=${LABEL:-Pombo (teste)}
+PORT=${PORT:-53911}
 ADB=${ADB:-${ANDROID_HOME:-$HOME/Android/Sdk}/platform-tools/adb}
-[ -x "$BINARIO" ] || { echo "falta $BINARIO — cargo build --release -p pombo-correio"; exit 2; }
-"$ADB" get-state >/dev/null 2>&1 || { echo "sem aparelho no adb"; exit 2; }
-SEM_PERMISSAO=${SEM_PERMISSAO:-}
-QUERO=$([ -n "$SEM_PERMISSAO" ] && echo false || echo true)
-"$ADB" shell dumpsys package "$PACOTE" | grep -q "ACCESS_MEDIA_LOCATION: granted=$QUERO" ||
-  { echo "esperava a permissão de localização de multimédia com granted=$QUERO"; exit 2; }
-"$ADB" shell dumpsys window | grep -q 'isKeyguardShowing=false' || { echo "desbloqueia o aparelho"; exit 2; }
-IP_APARELHO=$("$ADB" shell ip -4 -o addr show wlan0 | grep -oE 'inet [0-9.]+' | awk '{print $2}')
-REMOTO=${REMOTO:-}
-if [ -n "$REMOTO" ]; then
-  AQUI=${ENDERECO:?com REMOTO é preciso ENDERECO}
+[ -x "$BINARY" ] || { echo "$BINARY missing: cargo build --release -p pombo-correio"; exit 2; }
+"$ADB" get-state >/dev/null 2>&1 || { echo "no device on adb"; exit 2; }
+NO_PERMISSION=${NO_PERMISSION:-}
+WANT=$([ -n "$NO_PERMISSION" ] && echo false || echo true)
+"$ADB" shell dumpsys package "$PACKAGE" | grep -q "ACCESS_MEDIA_LOCATION: granted=$WANT" ||
+  { echo "expected the media location permission with granted=$WANT"; exit 2; }
+"$ADB" shell dumpsys window | grep -q 'isKeyguardShowing=false' || { echo "unlock the device"; exit 2; }
+DEVICE_IP=$("$ADB" shell ip -4 -o addr show wlan0 | grep -oE 'inet [0-9.]+' | awk '{print $2}')
+REMOTE=${REMOTE:-}
+if [ -n "$REMOTE" ]; then
+  HERE=${ADDRESS:?REMOTE needs ADDRESS}
 else
-  AQUI=$(ip -4 route get "$IP_APARELHO" | grep -oE 'src [0-9.]+' | awk '{print $2}')
+  HERE=$(ip -4 route get "$DEVICE_IP" | grep -oE 'src [0-9.]+' | awk '{print $2}')
 fi
 
 D=$(mktemp -d /var/tmp/pombo-envia.XXXXXX)
-NO_APARELHO=/sdcard/DCIM/pombo-teste-auto
-ANTES=$("$ADB" shell settings get global stay_on_while_plugged_in | tr -d '\r')
-falhas=0 RPID='' R=''
+ON_DEVICE=/sdcard/DCIM/pombo-teste-auto
+BEFORE=$("$ADB" shell settings get global stay_on_while_plugged_in | tr -d '\r')
+failures=0 RPID='' R=''
 SSH=(-o BatchMode=yes -o ConnectTimeout=20 -o ControlMaster=auto
      -o "ControlPath=$D/ssh" -o ControlPersist=120)
-# Guião bash do lado de quem recebe, quando é outra máquina.
-la() { ssh "${SSH[@]}" "$REMOTO" bash -s <<<"$1"; }
-certo() { echo "  ok: $1"; }
-errado() { echo "  FALHOU: $1"; falhas=$((falhas + 1)); }
-limpar() {
+# A bash script on the receiving side, when it is another machine.
+there() { ssh "${SSH[@]}" "$REMOTE" bash -s <<<"$1"; }
+pass() { echo "  ok: $1"; }
+fail() { echo "  FAILED: $1"; failures=$((failures + 1)); }
+cleanup() {
   [ -n "$RPID" ] && kill $RPID 2>/dev/null
   if [ -n "$R" ]; then
-    la "kill \$(cat '$R/pid') 2>/dev/null; rm -rf '$R'"
-    ssh "${SSH[@]}" -O exit "$REMOTO" 2>/dev/null
+    there "kill \$(cat '$R/pid') 2>/dev/null; rm -rf '$R'"
+    ssh "${SSH[@]}" -O exit "$REMOTE" 2>/dev/null
   fi
-  "$ADB" shell rm -rf "$NO_APARELHO"
+  "$ADB" shell rm -rf "$ON_DEVICE"
   "$ADB" shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null 2>&1
-  "$ADB" shell am force-stop "$PACOTE"
-  "$ADB" shell settings put global stay_on_while_plugged_in "$ANTES"
+  "$ADB" shell am force-stop "$PACKAGE"
+  "$ADB" shell settings put global stay_on_while_plugged_in "$BEFORE"
   "$ADB" forward --remove tcp:9333 >/dev/null 2>&1
   rm -rf "$D"
 }
-trap limpar EXIT
+trap cleanup EXIT
 "$ADB" shell svc power stayon usb
 
-# --- ficheiros de teste -------------------------------------------------------
+# --- test files ---------------------------------------------------------------
 magick -size 640x480 gradient:navy-orange "$D/base.jpg"
 ffmpeg -v error -y -f lavfi -i testsrc=size=320x240:rate=15 -t 2 -pix_fmt yuv420p "$D/base.mp4"
-# Coordenadas inventadas, no formato que as câmaras usam: EXIF GPS na foto e o
-# átomo `©xyz` no vídeo.
+# Made-up coordinates, in the format cameras use: EXIF GPS in the photo and the
+# `©xyz` atom in the video.
 python3 -I - "$D" <<'EOF'
 import struct, sys, time
 d = sys.argv[1]
-marca = str(int(time.time()))
-def ifd(entradas, offset):
-    cab = struct.pack("<H", len(entradas)); dados = b""; corpo = b""
-    fim = offset + 2 + 12 * len(entradas) + 4
-    for tag, tipo, n, val in entradas:
-        if len(val) <= 4: campo = val.ljust(4, b"\0")
-        else: campo = struct.pack("<I", fim + len(dados)); dados += val
-        corpo += struct.pack("<HHI", tag, tipo, n) + campo
-    return cab + corpo + struct.pack("<I", 0) + dados
-rac = lambda *v: b"".join(struct.pack("<II", x, 1) for x in v)
+stamp = str(int(time.time()))
+def ifd(entries, offset):
+    head = struct.pack("<H", len(entries)); data = b""; body = b""
+    end = offset + 2 + 12 * len(entries) + 4
+    for tag, kind, n, val in entries:
+        if len(val) <= 4: field = val.ljust(4, b"\0")
+        else: field = struct.pack("<I", end + len(data)); data += val
+        body += struct.pack("<HHI", tag, kind, n) + field
+    return head + body + struct.pack("<I", 0) + data
+rat = lambda *v: b"".join(struct.pack("<II", x, 1) for x in v)
 tiff = (b"II*\0" + struct.pack("<I", 8) + ifd([(0x8825, 4, 1, struct.pack("<I", 26))], 8)
-        + ifd([(1, 2, 2, b"N\0"), (2, 5, 3, rac(12, 34, 56)), (3, 2, 2, b"W\0"), (4, 5, 3, rac(98, 7, 6))], 26))
+        + ifd([(1, 2, 2, b"N\0"), (2, 5, 3, rat(12, 34, 56)), (3, 2, 2, b"W\0"), (4, 5, 3, rat(98, 7, 6))], 26))
 app1 = b"Exif\0\0" + tiff
 base = open(d + "/base.jpg", "rb").read()
-com = b"\xff\xfe" + struct.pack(">H", len(marca) + 2) + marca.encode()  # conteúdo único em cada corrida
+com = b"\xff\xfe" + struct.pack(">H", len(stamp) + 2) + stamp.encode()  # unique content on each run
 open(d + "/pombo-auto-foto.jpg", "wb").write(
     base[:2] + b"\xff\xe1" + struct.pack(">H", len(app1) + 2) + app1 + com + base[2:])
 
 v = bytearray(open(d + "/base.mp4", "rb").read())
-def caixas(i, fim):
-    while i + 8 <= fim:
+def boxes(i, end):
+    while i + 8 <= end:
         n, t = struct.unpack(">I4s", v[i:i+8]); yield i, n, t; i += n
-mi, mn = next((i, n) for i, n, t in caixas(0, len(v)) if t == b"moov")
-assert mi + mn == len(v), "moov tem de ser a última caixa"
+mi, mn = next((i, n) for i, n, t in boxes(0, len(v)) if t == b"moov")
+assert mi + mn == len(v), "moov must be the last box"
 s = b"+12.5824-098.1183/"
 xyz = struct.pack(">I4sHH", 12 + len(s), b"\xa9xyz", len(s), 0x15c7) + s
-nova = struct.pack(">I4s", 8 + len(xyz), b"udta") + xyz
-resto = b"".join(bytes(v[i:i+n]) for i, n, t in caixas(mi + 8, mi + mn) if t != b"udta") + nova
-v[mi:] = struct.pack(">I4s", 8 + len(resto), b"moov") + resto
-v += struct.pack(">I4s", 8 + len(marca), b"free") + marca.encode()
+new = struct.pack(">I4s", 8 + len(xyz), b"udta") + xyz
+rest = b"".join(bytes(v[i:i+n]) for i, n, t in boxes(mi + 8, mi + mn) if t != b"udta") + new
+v[mi:] = struct.pack(">I4s", 8 + len(rest), b"moov") + rest
+v += struct.pack(">I4s", 8 + len(stamp), b"free") + stamp.encode()
 open(d + "/pombo-auto-video.mp4", "wb").write(v)
 EOF
-"$ADB" shell mkdir -p "$NO_APARELHO"
+"$ADB" shell mkdir -p "$ON_DEVICE"
 for f in pombo-auto-foto.jpg pombo-auto-video.mp4; do
-  "$ADB" push -q "$D/$f" "$NO_APARELHO/"
-  "$ADB" shell content call --uri content://media --method scan_file --arg "$NO_APARELHO/$f" >/dev/null
+  "$ADB" push -q "$D/$f" "$ON_DEVICE/"
+  "$ADB" shell content call --uri content://media --method scan_file --arg "$ON_DEVICE/$f" >/dev/null
 done
 
-# --- conduzir o aparelho ------------------------------------------------------
-# centro ATRIBUTO VALOR [n]: coordenadas do n-ésimo nó cujo atributo é VALOR.
-centro() {
+# --- driving the device -------------------------------------------------------
+# center ATTRIBUTE VALUE [n]: coordinates of the n-th node whose attribute is VALUE.
+center() {
   "$ADB" shell uiautomator dump /sdcard/pombo-ui.xml >/dev/null 2>&1
   "$ADB" pull -q /sdcard/pombo-ui.xml "$D/ui.xml" 2>/dev/null
   "$ADB" shell rm -f /sdcard/pombo-ui.xml
   python3 -I - "$D/ui.xml" "$1" "$2" "${3:-1}" <<'EOF'
 import re, sys, xml.etree.ElementTree as ET
-ficheiro, atributo, valor, n = sys.argv[1:]
-achados = [x for x in ET.parse(ficheiro).iter("node")
-           if (x.get(atributo) or "").endswith(valor) and x.get("class") != "android.widget.AutoCompleteTextView"]
-if len(achados) >= int(n):
-    a, b, c, d = map(int, re.findall(r"\d+", achados[int(n) - 1].get("bounds")))
+path, attribute, value, n = sys.argv[1:]
+found = [x for x in ET.parse(path).iter("node")
+         if (x.get(attribute) or "").endswith(value) and x.get("class") != "android.widget.AutoCompleteTextView"]
+if len(found) >= int(n):
+    a, b, c, d = map(int, re.findall(r"\d+", found[int(n) - 1].get("bounds")))
     print((a + c) // 2, (b + d) // 2)
 EOF
   rm -f "$D/ui.xml"
 }
-toca() { # toca ATRIBUTO VALOR [n] — com algumas tentativas
+tap() { # tap ATTRIBUTE VALUE [n], with a few attempts
   local p
   for _ in 1 2 3 4 5 6; do
-    p=$(centro "$@")
+    p=$(center "$@")
     [ -n "$p" ] && { "$ADB" shell input tap $p; return 0; }
     sleep 1
   done
   return 1
 }
-# O botão de enviar **deste** computador: pode haver outros destinos na lista, e
-# o seletor só abre com um toque a sério.
-toca_enviar() {
+# The send button for **this** computer: there may be other destinations in
+# the list, and the picker only opens with a real tap.
+tap_send() {
   local p
   for _ in 1 2 3 4 5 6; do
     "$ADB" shell uiautomator dump /sdcard/pombo-ui.xml >/dev/null 2>&1
@@ -146,30 +147,30 @@ toca_enviar() {
     "$ADB" shell rm -f /sdcard/pombo-ui.xml
     p=$(python3 -I -c '
 import re, sys, xml.etree.ElementTree as ET
-nos = list(ET.parse(sys.argv[1]).iter("node"))
-caixa = lambda n: tuple(map(int, re.findall(r"\d+", n.get("bounds"))))
-morada = [caixa(n) for n in nos if n.get("text") == sys.argv[2]]
-if morada:
-    abaixo = [caixa(n) for n in nos
-              if n.get("text") == "Enviar ficheiro" and caixa(n)[3] >= morada[0][1]]
-    if abaixo:
-        a, b, c, d = min(abaixo, key=lambda x: abs(x[1] - morada[0][1]))
+nodes = list(ET.parse(sys.argv[1]).iter("node"))
+box = lambda n: tuple(map(int, re.findall(r"\d+", n.get("bounds"))))
+address = [box(n) for n in nodes if n.get("text") == sys.argv[2]]
+if address:
+    below = [box(n) for n in nodes
+             if n.get("text") == "Enviar ficheiro" and box(n)[3] >= address[0][1]]
+    if below:
+        a, b, c, d = min(below, key=lambda x: abs(x[1] - address[0][1]))
         print((a + c) // 2, (b + d) // 2)
-' "$D/ui.xml" "$AQUI:$PORTA" 2>/dev/null)
+' "$D/ui.xml" "$HERE:$PORT" 2>/dev/null)
     rm -f "$D/ui.xml"
     [ -n "$p" ] && { "$ADB" shell input tap $p; return 0; }
     sleep 1
   done
   return 1
 }
-# Avalia JavaScript na WebView da app (só a variante de teste o permite).
+# Evaluates JavaScript in the app's WebView (only the test variant allows it).
 dom() {
   local pid
-  pid=$("$ADB" shell pidof "$PACOTE" | tr -d '\r')
+  pid=$("$ADB" shell pidof "$PACKAGE" | tr -d '\r')
   "$ADB" forward tcp:9333 "localabstract:webview_devtools_remote_$pid" >/dev/null
   node --input-type=module -e '
-    const paginas = await (await fetch("http://127.0.0.1:9333/json")).json();
-    const ws = new WebSocket(paginas.find((p) => p.type === "page").webSocketDebuggerUrl);
+    const pages = await (await fetch("http://127.0.0.1:9333/json")).json();
+    const ws = new WebSocket(pages.find((p) => p.type === "page").webSocketDebuggerUrl);
     await new Promise((r) => (ws.onopen = r));
     ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate",
       params: { expression: process.argv[1], returnByValue: true, awaitPromise: true } }));
@@ -177,131 +178,131 @@ dom() {
       console.log(d.result.result.value ?? ""); ws.close(); };
   ' "$1"
 }
-BOTAO="[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==="
-# Sem a permissão, a app volta a pedi-la a cada arranque: fecha-se o diálogo sem
-# escolher nada, que a decisão é da pessoa.
-fecha_pedido() {
+BUTTON="[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==="
+# Without the permission, the app asks for it again on each start: the dialog
+# is closed without choosing anything, as the decision is the person's.
+close_request() {
   "$ADB" shell dumpsys activity activities 2>/dev/null | grep -q 'topResumedActivity.*ermission' &&
     { "$ADB" shell input keyevent KEYCODE_BACK; sleep 1; }
   return 0
 }
-abre_app() {
+open_app() {
   "$ADB" shell input keyevent KEYCODE_WAKEUP
-  "$ADB" shell am start -n "$PACOTE/pt.pombo.correio.MainActivity" >/dev/null 2>&1
+  "$ADB" shell am start -n "$PACKAGE/pt.pombo.correio.MainActivity" >/dev/null 2>&1
   sleep 3
-  fecha_pedido
+  close_request
 }
-espera_destino() {
-  [ "$(dom "(async()=>{ ${BOTAO}'Dispositivos').click(); for(let i=0;i<15;i++){ if(document.body.innerText.includes('$AQUI:$PORTA')) return 'sim'; ${BOTAO}'Procurar')?.click(); await new Promise(r=>setTimeout(r,2000)) } return 'não' })()")" = sim ]
+wait_destination() {
+  [ "$(dom "(async()=>{ ${BUTTON}'Dispositivos').click(); for(let i=0;i<15;i++){ if(document.body.innerText.includes('$HERE:$PORT')) return 'yes'; ${BUTTON}'Procurar')?.click(); await new Promise(r=>setTimeout(r,2000)) } return 'no' })()")" = yes ]
 }
-# O número que a app mostra nas Definições.
-numero_da_app() {
-  dom "(async()=>{ ${BOTAO}'Definições').click(); for(let i=0;i<20;i++){ const n=document.querySelector('.numero-seguranca')?.innerText.trim(); if(n) return n; await new Promise(r=>setTimeout(r,250)) } return '' })()"
+# The number the app shows in Settings.
+app_number() {
+  dom "(async()=>{ ${BUTTON}'Definições').click(); for(let i=0;i<20;i++){ const n=document.querySelector('.safety-number')?.innerText.trim(); if(n) return n; await new Promise(r=>setTimeout(r,250)) } return '' })()"
 }
-# No primeiro envio a app pede para comparar o número do destino: só se carrega
-# em «São iguais» se o cartão mostrar o número que o recetor mostra.
-# Diz «confirmado», «outro» (número diferente) ou «nenhum» (não pediu).
-confirma_destino() {
-  dom "(async()=>{ for(let i=0;i<16;i++){ const c=[...document.querySelectorAll('[role=alert]')].find(c=>c.querySelector('.numero-seguranca')); if(c){ if(!c.innerText.includes('$NUM_R')) return 'outro'; [...c.querySelectorAll('button')].find(b=>b.textContent.includes('São iguais')).click(); return 'confirmado' } await new Promise(r=>setTimeout(r,500)) } return 'nenhum' })()"
+# On the first send the app asks to compare the destination's number: «São
+# iguais» is pressed only if the card shows the number the receiver shows.
+# Says «confirmed», «other» (different number) or «none» (did not ask).
+confirm_destination() {
+  dom "(async()=>{ for(let i=0;i<16;i++){ const c=[...document.querySelectorAll('[role=alert]')].find(c=>c.querySelector('.safety-number')); if(c){ if(!c.innerText.includes('$RECEIVER_NUM')) return 'other'; [...c.querySelectorAll('button')].find(b=>b.textContent.includes('São iguais')).click(); return 'confirmed' } await new Promise(r=>setTimeout(r,500)) } return 'none' })()"
 }
-resumo_recebido() { # SHA-256 do que chegou, vazio se não chegou
-  if [ -n "$REMOTO" ]; then
-    la "sha256sum '$R/dados/recebidos/$1' 2>/dev/null" | cut -d' ' -f1
+received_hash() { # SHA-256 of what arrived, empty if it did not
+  if [ -n "$REMOTE" ]; then
+    there "sha256sum '$R/dados/recebidos/$1' 2>/dev/null" | cut -d' ' -f1
   else
     sha256sum "$D/r/recebidos/$1" 2>/dev/null | cut -d' ' -f1
   fi
 }
-registo() {
-  if [ -n "$REMOTO" ]; then la "tail -n2 '$R/log'"; else tail -n2 "$D/r.log"; fi
+receiver_log() {
+  if [ -n "$REMOTE" ]; then there "tail -n2 '$R/log'"; else tail -n2 "$D/r.log"; fi
 }
-confere() { # confere ficheiro rótulo
-  local chegou=''
-  for _ in $(seq 40); do chegou=$(resumo_recebido "$1"); [ -n "$chegou" ] && break; sleep 0.5; done
-  if [ -z "$chegou" ]; then errado "$2: não chegou"
-    # O que cada lado viu (a app arranca de novo em cada caso: só há o do teste).
+verify() { # verify FILE LABEL
+  local arrived=''
+  for _ in $(seq 40); do arrived=$(received_hash "$1"); [ -n "$arrived" ] && break; sleep 0.5; done
+  if [ -z "$arrived" ]; then fail "$2: did not arrive"
+    # What each side saw (the app starts afresh in each case: only the test's is there).
     echo "    app: $(dom "document.body.innerText.replace(/\\n+/g,' / ').slice(0,400)")"
-    echo "    foco: $("$ADB" shell dumpsys activity activities | grep -m1 -oE 'topResumedActivity=.*' | awk '{print $3}')"
-    echo "    recetor: $(registo | tr '\n' ' ')"
+    echo "    focus: $("$ADB" shell dumpsys activity activities | grep -m1 -oE 'topResumedActivity=.*' | awk '{print $3}')"
+    echo "    receiver: $(receiver_log | tr '\n' ' ')"
   else
-    local igual=não alerta
-    [ "$chegou" = "$(sha256sum "$D/$1" | cut -d' ' -f1)" ] && igual=sim
-    alerta=$(dom "document.querySelector('[role=alert]')?.innerText.includes('retirar a localização') ? 'sim' : 'não'")
-    if [ -z "$SEM_PERMISSAO" ]; then
-      [ $igual = sim ] && [ "$alerta" = não ] && certo "$2: idêntico, com a localização, sem alerta" \
-        || errado "$2: idêntico=$igual, alerta=$alerta"
+    local same=no alert
+    [ "$arrived" = "$(sha256sum "$D/$1" | cut -d' ' -f1)" ] && same=yes
+    alert=$(dom "document.querySelector('[role=alert]')?.innerText.includes('retirar a localização') ? 'yes' : 'no'")
+    if [ -z "$NO_PERMISSION" ]; then
+      [ $same = yes ] && [ "$alert" = no ] && pass "$2: identical, with the location, no alert" \
+        || fail "$2: identical=$same, alert=$alert"
     else
-      [ $igual = não ] && [ "$alerta" = sim ] && certo "$2: o Android alterou-o, e a app avisou" \
-        || errado "$2: idêntico=$igual, alerta=$alerta"
+      [ $same = no ] && [ "$alert" = yes ] && pass "$2: Android altered it, and the app warned" \
+        || fail "$2: identical=$same, alert=$alert"
     fi
   fi
-  if [ -n "$REMOTO" ]; then la "rm -f '$R/dados/recebidos/$1'"; else rm -f "$D/r/recebidos/$1"; fi
+  if [ -n "$REMOTE" ]; then there "rm -f '$R/dados/recebidos/$1'"; else rm -f "$D/r/recebidos/$1"; fi
 }
 
-# O recetor aceita a app pelo número que ela mostra, como uma pessoa faria.
-"$ADB" shell am force-stop "$PACOTE"
-abre_app
-NUM_APP=$(numero_da_app)
-[ -n "$NUM_APP" ] || { echo "não consegui ler o número da app"; exit 2; }
-if [ -n "$REMOTO" ]; then
-  R=$(la 'mktemp -d /var/tmp/pombo-envia.XXXXXX') || { echo "sem SSH para $REMOTO"; exit 2; }
-  scp -q "${SSH[@]}" "$BINARIO" "$REMOTO:$R/pombo" || { echo "não consegui copiar o binário"; exit 2; }
-  NUM_R=$(la "'$R/pombo' --dados '$R/dados' identidade" | sed -n 's/^Número de segurança: //p')
-  la "nohup '$R/pombo' --dados '$R/dados' receber --porta $PORTA --aceitar '$NUM_APP' >'$R/log' 2>&1 </dev/null &
+# The receiver accepts the app by the number it shows, as a person would.
+"$ADB" shell am force-stop "$PACKAGE"
+open_app
+APP_NUM=$(app_number)
+[ -n "$APP_NUM" ] || { echo "could not read the app's number"; exit 2; }
+if [ -n "$REMOTE" ]; then
+  R=$(there 'mktemp -d /var/tmp/pombo-envia.XXXXXX') || { echo "no SSH to $REMOTE"; exit 2; }
+  scp -q "${SSH[@]}" "$BINARY" "$REMOTE:$R/pombo" || { echo "could not copy the binary"; exit 2; }
+  RECEIVER_NUM=$(there "'$R/pombo' --dados '$R/dados' identidade" | sed -n 's/^Número de segurança: //p')
+  there "nohup '$R/pombo' --dados '$R/dados' receber --porta $PORT --aceitar '$APP_NUM' >'$R/log' 2>&1 </dev/null &
       echo \$! >'$R/pid'"
 else
-  NUM_R=$("$BINARIO" --dados "$D/r" identidade | sed -n 's/^Número de segurança: //p')
-  "$BINARIO" --dados "$D/r" receber --porta "$PORTA" --aceitar "$NUM_APP" >"$D/r.log" 2>&1 &
+  RECEIVER_NUM=$("$BINARY" --dados "$D/r" identidade | sed -n 's/^Número de segurança: //p')
+  "$BINARY" --dados "$D/r" receber --porta "$PORT" --aceitar "$APP_NUM" >"$D/r.log" 2>&1 &
   RPID=$!
 fi
-PRIMEIRO=1
-"$ADB" shell am force-stop "$PACOTE"
+FIRST=1
+"$ADB" shell am force-stop "$PACKAGE"
 
-echo "== seletor de ficheiros da app"
+echo "== the app's file picker"
 for f in pombo-auto-foto.jpg pombo-auto-video.mp4; do
-  # Cada caso começa com a app fechada: depois de um envio há uma faixa por cima
-  # da lista, os cartões descem, e o toque usaria posições antigas.
-  "$ADB" shell am force-stop "$PACOTE"
-  abre_app
-  espera_destino || { errado "a app não vê este computador"; break; }
-  toca_enviar || { errado "sem o botão de enviar para este computador"; continue; }
+  # Each case starts with the app closed: after a send there is a banner over
+  # the list, the cards move down, and the tap would use old positions.
+  "$ADB" shell am force-stop "$PACKAGE"
+  open_app
+  wait_destination || { fail "the app does not see this computer"; break; }
+  tap_send || { fail "no send button for this computer"; continue; }
   sleep 2
-  toca resource-id option_menu_search || { errado "sem pesquisa no seletor"; continue; }
+  tap resource-id option_menu_search || { fail "no search in the picker"; continue; }
   sleep 1
   "$ADB" shell input text "$f"; "$ADB" shell input keyevent KEYCODE_ENTER; sleep 1
-  toca text "$f" || { errado "$f não aparece no seletor"; "$ADB" shell am force-stop "$PACOTE"; continue; }
-  if [ -n "$PRIMEIRO" ]; then
-    PRIMEIRO=''
-    c=$(confirma_destino)
-    [ "$c" = confirmado ] && certo "a app pediu para comparar o número do destino, e era o dele" \
-      || errado "confirmação do destino: $c"
+  tap text "$f" || { fail "$f does not show in the picker"; "$ADB" shell am force-stop "$PACKAGE"; continue; }
+  if [ -n "$FIRST" ]; then
+    FIRST=''
+    c=$(confirm_destination)
+    [ "$c" = confirmed ] && pass "the app asked to compare the destination's number, and it was its own" \
+      || fail "destination confirmation: $c"
   fi
-  confere "$f" "$f"
+  verify "$f" "$f"
 done
 
-echo "== partilhar a partir da app «Ficheiros»"
+echo "== share from the «Ficheiros» app"
 for f in pombo-auto-foto.jpg pombo-auto-video.mp4; do
-  "$ADB" shell am force-stop "$PACOTE"
+  "$ADB" shell am force-stop "$PACKAGE"
   "$ADB" shell am force-stop com.google.android.documentsui
-  # Abre-se só a pasta de teste: a pesquisa da app mostraria ficheiros pessoais.
+  # Only the test folder is opened: the app's search would show personal files.
   "$ADB" shell am start -a android.intent.action.VIEW -t vnd.android.document/directory \
-    -d "content://com.android.externalstorage.documents/document/primary%3ADCIM%2F${NO_APARELHO##*/}" >/dev/null 2>&1
+    -d "content://com.android.externalstorage.documents/document/primary%3ADCIM%2F${ON_DEVICE##*/}" >/dev/null 2>&1
   sleep 3
-  p=$(centro text "$f"); [ -n "$p" ] || { errado "$f não aparece em «Ficheiros»"; continue; }
-  "$ADB" shell input swipe $p $p 900 # toque longo: seleciona
+  p=$(center text "$f"); [ -n "$p" ] || { fail "$f does not show in «Ficheiros»"; continue; }
+  "$ADB" shell input swipe $p $p 900 # long press: selects
   sleep 1
-  toca resource-id action_menu_share || { errado "sem o botão de partilhar"; continue; }
+  tap resource-id action_menu_share || { fail "no share button"; continue; }
   sleep 2
-  toca text "$ROTULO" || { errado "«$ROTULO» não está na folha de partilha"; continue; }
+  tap text "$LABEL" || { fail "«$LABEL» is not in the share sheet"; continue; }
   sleep 3
-  fecha_pedido
-  espera_destino || { errado "a app não vê este computador"; continue; }
-  # Com ficheiros partilhados, o botão envia-os sem abrir seletor.
-  # Só se carrega depois de o botão já dizer «Enviar aqui»: antes disso a
-  # interface ainda não sabe o que foi partilhado, e abriria o seletor.
-  [ "$(dom "(async()=>{ for(let i=0;i<40;i++){ const c=[...document.querySelectorAll('.lista .card')].find(c=>c.innerText.includes('$AQUI:$PORTA')); const b=c?.querySelector('button'); if(b?.textContent.trim()==='Enviar aqui'){ ${BOTAO}'Dispositivos').click(); b.click(); return 'sim' } await new Promise(r=>setTimeout(r,500)) } return 'não' })()")" = sim ] || { errado "a app não recebeu o ficheiro partilhado"; continue; }
-  confere "$f" "$f pela folha de partilha"
+  close_request
+  wait_destination || { fail "the app does not see this computer"; continue; }
+  # With shared files, the button sends them without opening a picker.
+  # It is pressed only once the button already says «Enviar aqui»: before that
+  # the interface does not yet know what was shared, and would open the picker.
+  [ "$(dom "(async()=>{ for(let i=0;i<40;i++){ const c=[...document.querySelectorAll('.list .card')].find(c=>c.innerText.includes('$HERE:$PORT')); const b=c?.querySelector('button'); if(b?.textContent.trim()==='Enviar aqui'){ ${BUTTON}'Dispositivos').click(); b.click(); return 'yes' } await new Promise(r=>setTimeout(r,500)) } return 'no' })()")" = yes ] || { fail "the app did not receive the shared file"; continue; }
+  verify "$f" "$f through the share sheet"
 done
 
 echo
-[ $falhas = 0 ] && echo "TUDO CERTO" || echo "$falhas verificações falharam"
-[ $falhas = 0 ]
+[ $failures = 0 ] && echo "ALL GOOD" || echo "$failures checks failed"
+[ $failures = 0 ]

@@ -15,7 +15,7 @@ val tauriProperties = Properties().apply {
 
 // The signing key lives outside the repository, which is public.
 val signing = Properties().apply {
-    val path = System.getenv("POMBO_ASSINATURA")
+    val path = System.getenv("POMBO_SIGNING")
         ?: "${System.getProperty("user.home")}/.config/pombo-correio/assinatura.properties"
     val signingFile = file(path)
     if (signingFile.exists()) {
@@ -65,10 +65,10 @@ android {
         getByName("release") {
             // Without the key, the APK comes out unsigned (the CI case).
             signingConfig = signingConfigs.findByName("release")
-            // Test variant (`scripts/apk.sh --teste`): another package, to live
+            // Test variant (`scripts/apk.sh --test`): another package, to live
             // alongside the installed app, and inspectable with `adb run-as`.
             // The Rust code is the same, optimized.
-            System.getenv("POMBO_SUFIXO")?.let {
+            System.getenv("POMBO_SUFFIX")?.let {
                 applicationIdSuffix = it
                 isDebuggable = true
                 // To tell it apart from the installed one in the share sheet.
