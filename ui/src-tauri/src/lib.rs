@@ -1070,13 +1070,13 @@ mod ipc_contract {
         check_ts_fixture(
             "ipc_transfer.fixture.ts",
             &[
-                ("me", "Eu", json(Me { name: s("n"), safety_number: s("1") }).unwrap()),
-                ("neighbor", "Vizinho", json(Neighbor { name: s("n"), address: s("e"), fingerprint: Some(s("p")) }).unwrap()),
-                ("shared", "Partilhado", json(SharedItem { uri: s("content://x"), name: s("n") }).unwrap()),
-                ("starting", "Rececao", json(Reception::Starting).unwrap()),
-                ("listening", "Rececao", json(Reception::Listening { port: 1, announced: false }).unwrap()),
-                ("failed", "Rececao", json(Reception::Failed { error: s("e") }).unwrap()),
-                ("events", "Evento[]", json(events).unwrap()),
+                ("me", "Me", json(Me { name: s("n"), safety_number: s("1") }).unwrap()),
+                ("neighbor", "Neighbor", json(Neighbor { name: s("n"), address: s("e"), fingerprint: Some(s("p")) }).unwrap()),
+                ("shared", "SharedItem", json(SharedItem { uri: s("content://x"), name: s("n") }).unwrap()),
+                ("starting", "Reception", json(Reception::Starting).unwrap()),
+                ("listening", "Reception", json(Reception::Listening { port: 1, announced: false }).unwrap()),
+                ("failed", "Reception", json(Reception::Failed { error: s("e") }).unwrap()),
+                ("events", "Event[]", json(events).unwrap()),
             ],
         );
     }
@@ -1167,7 +1167,7 @@ mod ipc_contract {
             from_ts.insert(name.to_string(), names);
         }
         assert_eq!(from_ts, from_rust);
-        assert!(ts.contains(&format!("listen<Evento>(\"{CHANNEL}\"")), "event channel");
+        assert!(ts.contains(&format!("listen<Event>(\"{CHANNEL}\"")), "event channel");
     }
 }
 

@@ -239,10 +239,10 @@ def ensaio_familia():
         app.espera_texto("Ainda não há família")
         app.carregar("Criar família")
         app.espera_texto("Escreve este código em papel")
-        grupos = app.js("return [...document.querySelectorAll('.grupos code')].map(c => c.textContent)")
+        grupos = app.js("return [...document.querySelectorAll('.groups code')].map(c => c.textContent)")
         verifica(len(grupos) == 14 and all(len(g) == 5 for g in grupos), "o código tem 14 grupos de 5")
         app.carregar("Já o escrevi")
-        pedidos = app.js("return [...document.querySelectorAll('label[for^=grupo-]')]"
+        pedidos = app.js("return [...document.querySelectorAll('label[for^=group-]')]"
                          ".map(l => +l.textContent.replace(/\\D/g, ''))")
         app.escrever(f"Grupo {pedidos[0]}", grupos[pedidos[0] - 1], exato=True)
         app.escrever(f"Grupo {pedidos[1]}", "00000", exato=True)

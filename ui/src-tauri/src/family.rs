@@ -592,10 +592,10 @@ mod ipc_contract {
         crate::check_ts_fixture(
             "ipc_family.fixture.ts",
             &[
-                ("view", "VistaDaFamilia", view.clone()),
-                ("code", "Codigo", json(Code { groups: vec![s("ABCDE")], ask: [1, 2] }).unwrap()),
-                ("who", "Quem", json(Who { name: s("n"), safety_number: s("1") }).unwrap()),
-                ("created", "Criada", json(Created { view: View { problem: None, panel: None, invitations: vec![] }, notice: None }).unwrap()),
+                ("view", "FamilyView", view.clone()),
+                ("code", "Code", json(Code { groups: vec![s("ABCDE")], ask: [1, 2] }).unwrap()),
+                ("who", "Who", json(Who { name: s("n"), safety_number: s("1") }).unwrap()),
+                ("created", "Created", json(Created { view: View { problem: None, panel: None, invitations: vec![] }, notice: None }).unwrap()),
             ],
         );
         let _ = std::fs::remove_dir_all(&dir);

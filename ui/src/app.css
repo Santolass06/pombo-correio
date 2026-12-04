@@ -1,7 +1,7 @@
-/* Tokens do desenho.
-   O desenho original só trazia tema escuro; o claro é acrescentado aqui, pelos
-   mesmos nomes, para que nenhum componente precise de saber em que tema está.
-   As rampas tonais (100–900) servem os dois: só mudam os papéis. */
+/* Design tokens.
+   The original design only had a dark theme; the light one is added here,
+   under the same names, so no component needs to know which theme it is in.
+   The tonal ramps (100–900) serve both: only the roles change. */
 :root {
   color-scheme: light dark;
 
@@ -29,9 +29,9 @@
   --font-heading-weight: 600;
   --font-body: "Inter", system-ui, sans-serif;
 
-  /* Escala de espaço arredondada a inteiros: a original vinha de uma grelha de
-     apresentação e dava valores como 2.8px, que o browser arredonda de forma
-     inconsistente entre elementos. */
+  /* Spacing scale rounded to integers: the original came from a presentation
+     grid and gave values like 2.8px, which the browser rounds inconsistently
+     across elements. */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -43,14 +43,14 @@
   --radius-md: 10px;
   --radius-lg: 16px;
 
-  /* Áreas seguras: no iPhone a aplicação corre instalada no ecrã principal, sem
-     barra de browser a proteger o conteúdo. Sem isto, o cabeçalho fica sob o
-     entalhe e os botões de baixo sob a barra de gestos. */
+  /* Safe areas: on the iPhone the app runs installed on the home screen, with
+     no browser bar protecting the content. Without this, the header sits
+     under the notch and the bottom buttons under the gesture bar. */
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* Claro — o padrão. */
+/* Light: the default. */
 :root, :root[data-theme="light"] {
   --color-bg: #f7f8fd;
   --color-surface: #ffffff;
@@ -63,7 +63,7 @@
   --shadow-lg: 0 2px 6px rgba(35, 37, 46, 0.12), 0 16px 40px rgba(35, 37, 46, 0.14);
 }
 
-/* Escuro — o do desenho original. */
+/* Dark: the original design's. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --color-bg: #161826;
@@ -78,8 +78,8 @@
   }
 }
 
-/* O botão de tema tem de ganhar nos dois sentidos, e não só quando coincide
-   com a preferência do sistema. */
+/* The theme button must win in both directions, not only when it matches
+   the system preference. */
 :root[data-theme="dark"] {
   --color-bg: #161826;
   --color-surface: #232532;
@@ -567,7 +567,7 @@ textarea.input { min-height: 90px; resize: vertical; }
     ::-webkit-scrollbar { width: 8px; height: 8px; }
     ::-webkit-scrollbar-thumb { background: var(--color-neutral-800); border-radius: 8px; }
     @keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
-/* ---- Aplicação ---- */
+/* ---- Application ---- */
 
 * { box-sizing: border-box; }
 
@@ -576,7 +576,7 @@ html, body {
   background: var(--color-bg);
   color: var(--color-text);
   font-family: var(--font-body);
-  /* Nenhuma página pode provocar deslocamento horizontal. */
+  /* No page may cause horizontal scrolling. */
   overflow-x: hidden;
 }
 
@@ -589,32 +589,32 @@ html, body {
 
 .nav { position: sticky; top: 0; z-index: 5; background: var(--color-bg); }
 
-.abas { display: flex; gap: var(--space-1); margin-bottom: var(--space-6); flex-wrap: wrap; }
+.tabs { display: flex; gap: var(--space-1); margin-bottom: var(--space-6); flex-wrap: wrap; }
 
-.lista { display: flex; flex-direction: column; gap: var(--space-3); }
+.list { display: flex; flex-direction: column; gap: var(--space-3); }
 
-.linha { display: flex; align-items: center; gap: var(--space-3); justify-content: space-between; }
-.linha > .cresce { flex: 1; min-width: 0; }
+.row { display: flex; align-items: center; gap: var(--space-3); justify-content: space-between; }
+.row > .grow { flex: 1; min-width: 0; }
 
-/* Nomes de ficheiro são longos e não têm espaços onde partir. */
-.trunca { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* File names are long and have no spaces to break at. */
+.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.barra { height: 6px; border-radius: 999px; background: var(--color-divider); overflow: hidden; }
-.barra > div { height: 100%; background: var(--color-accent); transition: width .2s ease; }
+.bar { height: 6px; border-radius: 999px; background: var(--color-divider); overflow: hidden; }
+.bar > div { height: 100%; background: var(--color-accent); transition: width .2s ease; }
 
-.vazio { text-align: center; padding: var(--space-8) var(--space-4); }
+.empty { text-align: center; padding: var(--space-8) var(--space-4); }
 
-.numero-seguranca {
+.safety-number {
   font-family: ui-monospace, monospace;
   font-size: 1.05rem;
   letter-spacing: .04em;
-  /* Serve para ser lido em voz alta ao telefone: tem de partir em grupos, não
-     a meio de um número. */
+  /* Meant to be read out loud over the phone: it must break between groups,
+     not in the middle of a number. */
   word-spacing: .5em;
 }
 
-/* Alvos de toque generosos: a aplicação é para ser usada por quem tem menos
-   destreza e pior visão. */
+/* Generous touch targets: the app is meant for people with less dexterity
+   and poorer eyesight. */
 .btn { min-height: 44px; }
 
 @media (max-width: 480px) {

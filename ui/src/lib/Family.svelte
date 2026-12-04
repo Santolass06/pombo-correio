@@ -1,440 +1,441 @@
 <script lang="ts">
-  // A aba Família: criar, ver e administrar. A lógica está no Rust
-  // (`rede::painel`); aqui só se mostra e se pergunta.
+  // The Family tab: create, view and administer. The logic is in Rust
+  // (`net::panel`); here it is only shown and asked.
   import { onMount } from "svelte";
   import {
-    familiaAbrirFicheiro,
-    familiaAceitarConvite,
-    familiaAvaliar,
-    familiaCancelar,
-    familiaComecar,
-    familiaConfirmar,
-    familiaCriar,
-    familiaDesistir,
-    familiaInscrever,
-    familiaNomearEste,
-    familiaQuemE,
-    familiaRecusarConvite,
-    familiaReparar,
-    familiaRetirar,
-    familiaRevogar,
-    familiaRevogarNome,
-    familiaSair,
-    familiaSugerir,
-    familiaValidade,
-    familiaVista,
-    type Raiz,
-    type VistaDaFamilia,
-    type Vizinho,
+    familyOpenFile,
+    familyAcceptInvitation,
+    familyRatePassword,
+    familyCancel,
+    familyBegin,
+    familyConfirm,
+    familyCreate,
+    familyGiveUp,
+    familyEnroll,
+    familyAppointThis,
+    familyWhoIs,
+    familyRejectInvitation,
+    familyRepair,
+    familyRemove,
+    familyRevoke,
+    familyRevokeByName,
+    familyLeave,
+    familySuggest,
+    familyValidity,
+    familyView,
+    type Root,
+    type FamilyView,
+    type Neighbor,
   } from "./api";
-  import { data, frase } from "./family";
-  import { textos } from "./texts";
+  import { dateOf, sentence } from "./family";
+  import { texts } from "./texts";
 
   let {
-    aoMudar,
-    vizinhos = [],
-    recarregar = 0,
-  }: { aoMudar: (v: VistaDaFamilia) => void; vizinhos?: Vizinho[]; recarregar?: number } = $props();
+    onChange,
+    neighbors = [],
+    reload = 0,
+  }: { onChange: (v: FamilyView) => void; neighbors?: Neighbor[]; reload?: number } = $props();
 
-  const t = textos.familia;
-  const VALIDADES = [30, 90, 365, null] as const;
+  const t = texts.family;
+  const VALIDITIES = [30, 90, 365, null] as const;
 
-  let vista = $state<VistaDaFamilia | null>(null);
-  let erro = $state("");
-  let aviso = $state("");
-  let ocupado = $state(false);
+  let view = $state<FamilyView | null>(null);
+  let error = $state("");
+  let notice = $state("");
+  let busy = $state(false);
 
-  // Criar: inicio → codigo → confirmar → ficheiro.
-  let passo = $state<"inicio" | "codigo" | "confirmar" | "ficheiro">("inicio");
-  let grupos = $state<string[]>([]);
-  let pedir = $state<[number, number]>([1, 2]);
-  let escritos = $state<[string, string]>(["", ""]);
-  let comFicheiro = $state(false);
-  let sugerida = $state("");
-  let palavraPasse = $state("");
-  let repetida = $state("");
-  let fraca = $state<string | null>(null);
+  // Creating: start → code → confirm → file.
+  let step = $state<"start" | "code" | "confirm" | "file">("start");
+  let groups = $state<string[]>([]);
+  let ask = $state<[number, number]>([1, 2]);
+  let typed = $state<[string, string]>(["", ""]);
+  let withFile = $state(false);
+  let suggested = $state("");
+  let password = $state("");
+  let repeated = $state("");
+  let weak = $state<string | null>(null);
 
-  // Um ato que pede a raiz fica à espera dela aqui.
-  let pedeRaiz = $state<{ titulo: string; fazer: (r: Raiz) => Promise<VistaDaFamilia> } | null>(null);
-  let origem = $state<"papel" | "ficheiro">("papel");
-  let codigoDaRaiz = $state("");
-  let ficheiroPronto = $state(false);
-  let palavraDoFicheiro = $state("");
+  // An entry that needs the root waits for it here.
+  let needsRoot = $state<{ title: string; doIt: (r: Root) => Promise<FamilyView> } | null>(null);
+  let source = $state<"paper" | "file">("paper");
+  let rootCode = $state("");
+  let fileReady = $state(false);
+  let filePassword = $state("");
 
-  /** A impressão digital do membro a revogar, depois do primeiro toque. */
-  let aRevogar = $state<string | null>(null);
-  /** Revogar pelo nome, quando o painel mostra só parte dos membros. */
-  let nomeARevogar = $state("");
-  /** O primeiro toque em «Sair» arma; o segundo, logo a seguir, sai. */
-  let aSair = $state(false);
+  /** The fingerprint of the member to revoke, after the first tap. */
+  let revoking = $state<string | null>(null);
+  /** Revoke by name, when the panel shows only part of the members. */
+  let nameToRevoke = $state("");
+  /** The first tap on «Sair» arms; the second, right after, leaves. */
+  let leaving = $state(false);
 
-  /** Inscrever: o aparelho escolhido e o número que mostrou. */
-  let aInscrever = $state<{ destino: Vizinho; nome: string; numero: string } | null>(null);
+  /** Enrolling: the chosen device and the number it showed. */
+  let enrolling = $state<{ destination: Neighbor; name: string; number: string } | null>(null);
 
-  // Chegou um convite com a aba aberta.
+  // An invitation arrived with the tab open.
   $effect(() => {
-    if (recarregar > 0) atualizar();
+    if (reload > 0) refresh();
   });
 
-  const verQuemE = (destino: Vizinho) =>
-    correr(async () => {
-      const q = await familiaQuemE(destino);
-      aInscrever = { destino, nome: q.nome, numero: q.numero_seguranca };
+  const checkWhoIs = (destination: Neighbor) =>
+    run(async () => {
+      const q = await familyWhoIs(destination);
+      enrolling = { destination, name: q.nome, number: q.numero_seguranca };
     });
 
-  const inscrever = () =>
-    correr(async () => {
-      if (!aInscrever) return;
-      const { destino, nome, numero } = aInscrever;
-      mostrar(await familiaInscrever(destino, numero));
-      aInscrever = null;
-      aviso = t.inscrever.convidado(nome);
+  const enroll = () =>
+    run(async () => {
+      if (!enrolling) return;
+      const { destination, name, number } = enrolling;
+      show(await familyEnroll(destination, number));
+      enrolling = null;
+      notice = t.enroll.invited(name);
     });
 
   onMount(() => {
-    atualizar();
-    // Sair da aba larga o que estava a meio: a raiz não fica em memória à toa.
-    return () => void familiaDesistir();
+    refresh();
+    // Leaving the tab drops whatever was half-done: the root does not stay in
+    // memory for nothing.
+    return () => void familyGiveUp();
   });
 
-  function mostrar(v: VistaDaFamilia) {
-    vista = v;
-    aoMudar(v);
+  function show(v: FamilyView) {
+    view = v;
+    onChange(v);
   }
 
-  async function atualizar() {
+  async function refresh() {
     try {
-      mostrar(await familiaVista());
+      show(await familyView());
     } catch (e) {
-      erro = String(e);
+      error = String(e);
     }
   }
 
-  /** Corre uma ação, com o botão desligado e o erro à vista. Qualquer ação
-   * desarma o «Revogar» que estivesse à espera do segundo toque. */
-  async function correr(f: () => Promise<void>) {
-    erro = "";
-    aRevogar = null;
-    ocupado = true;
+  /** Runs an action, with the button disabled and the error visible. Any action
+   * disarms a «Revogar» that was waiting for the second tap. */
+  async function run(f: () => Promise<void>) {
+    error = "";
+    revoking = null;
+    busy = true;
     try {
       await f();
     } catch (e) {
-      erro = String(e);
+      error = String(e);
     } finally {
-      ocupado = false;
+      busy = false;
     }
   }
 
-  const comecar = () =>
-    correr(async () => {
-      const c = await familiaComecar();
-      grupos = c.grupos;
-      pedir = c.pedir;
-      escritos = ["", ""];
-      passo = "codigo";
+  const begin = () =>
+    run(async () => {
+      const c = await familyBegin();
+      groups = c.grupos;
+      ask = c.pedir;
+      typed = ["", ""];
+      step = "code";
     });
 
-  const confirmar = () =>
-    correr(async () => {
-      await familiaConfirmar(escritos);
-      // O código já não precisa de estar no ecrã.
-      grupos = [];
-      sugerida = await familiaSugerir();
-      passo = "ficheiro";
+  const confirm = () =>
+    run(async () => {
+      await familyConfirm(typed);
+      // The code no longer needs to be on screen.
+      groups = [];
+      suggested = await familySuggest();
+      step = "file";
     });
 
-  async function avaliar() {
-    fraca = palavraPasse ? await familiaAvaliar(palavraPasse) : null;
+  async function rate() {
+    weak = password ? await familyRatePassword(password) : null;
   }
 
-  const criar = () =>
-    correr(async () => {
-      const r = await familiaCriar(comFicheiro ? palavraPasse || sugerida : null);
-      if (!r) return; // desistiu do seletor: tudo igual, pode tentar de novo
-      limparCriacao();
-      if (r.aviso) aviso = r.aviso;
-      mostrar(r.vista);
+  const create = () =>
+    run(async () => {
+      const r = await familyCreate(withFile ? password || suggested : null);
+      if (!r) return; // gave up on the picker: nothing changed, it can try again
+      clearCreation();
+      if (r.aviso) notice = r.aviso;
+      show(r.vista);
     });
 
-  function limparCriacao() {
-    passo = "inicio";
-    grupos = [];
-    escritos = ["", ""];
-    comFicheiro = false;
-    sugerida = palavraPasse = repetida = "";
-    fraca = null;
+  function clearCreation() {
+    step = "start";
+    groups = [];
+    typed = ["", ""];
+    withFile = false;
+    suggested = password = repeated = "";
+    weak = null;
   }
 
-  async function desistir() {
-    limparCriacao();
-    await familiaDesistir();
+  async function giveUp() {
+    clearCreation();
+    await familyGiveUp();
   }
 
-  const palavraEscolhida = $derived(palavraPasse || sugerida);
-  const podeCriar = $derived(
-    !comFicheiro || (palavraPasse === "" ? repetida === sugerida : repetida === palavraPasse && !fraca),
+  const chosenPassword = $derived(password || suggested);
+  const canCreate = $derived(
+    !withFile || (password === "" ? repeated === suggested : repeated === password && !weak),
   );
 
-  // --- A raiz ---
+  // --- The root ---
 
-  function comRaiz(titulo: string, fazer: (r: Raiz) => Promise<VistaDaFamilia>) {
-    pedeRaiz = { titulo, fazer };
-    origem = "papel";
-    codigoDaRaiz = palavraDoFicheiro = "";
-    ficheiroPronto = false;
+  function withRoot(title: string, doIt: (r: Root) => Promise<FamilyView>) {
+    needsRoot = { title, doIt };
+    source = "paper";
+    rootCode = filePassword = "";
+    fileReady = false;
   }
 
-  const escolherFicheiro = () =>
-    correr(async () => {
-      ficheiroPronto = await familiaAbrirFicheiro();
+  const pickFile = () =>
+    run(async () => {
+      fileReady = await familyOpenFile();
     });
 
-  const usarRaiz = () =>
-    correr(async () => {
-      if (!pedeRaiz) return;
-      const raiz: Raiz =
-        origem === "papel"
-          ? { tipo: "papel", codigo: codigoDaRaiz }
-          : { tipo: "ficheiro", palavra_passe: palavraDoFicheiro };
-      mostrar(await pedeRaiz.fazer(raiz));
-      fecharRaiz();
+  const useRoot = () =>
+    run(async () => {
+      if (!needsRoot) return;
+      const root: Root =
+        source === "paper"
+          ? { tipo: "papel", codigo: rootCode }
+          : { tipo: "ficheiro", palavra_passe: filePassword };
+      show(await needsRoot.doIt(root));
+      closeRoot();
     });
 
-  function fecharRaiz() {
-    pedeRaiz = null;
-    codigoDaRaiz = palavraDoFicheiro = "";
-    ficheiroPronto = false;
-    void familiaDesistir();
+  function closeRoot() {
+    needsRoot = null;
+    rootCode = filePassword = "";
+    fileReady = false;
+    void familyGiveUp();
   }
 
-  const agir = (f: () => Promise<VistaDaFamilia>) =>
-    correr(async () => {
-      mostrar(await f());
+  const act = (f: () => Promise<FamilyView>) =>
+    run(async () => {
+      show(await f());
     });
 
-  let desarmar: ReturnType<typeof setTimeout> | undefined;
+  let disarm: ReturnType<typeof setTimeout> | undefined;
 
-  function revogar(impressao: string) {
-    if (aRevogar !== impressao) {
-      aRevogar = impressao;
-      // O segundo toque tem de vir logo: armado para sempre, um clique
-      // distraído mais tarde revogava sem aviso.
-      clearTimeout(desarmar);
-      desarmar = setTimeout(() => (aRevogar = null), 8000);
+  function revoke(fingerprint: string) {
+    if (revoking !== fingerprint) {
+      revoking = fingerprint;
+      // The second tap must come right away: armed forever, a distracted click
+      // later would revoke without warning.
+      clearTimeout(disarm);
+      disarm = setTimeout(() => (revoking = null), 8000);
       return;
     }
-    agir(() => familiaRevogar(impressao));
+    act(() => familyRevoke(fingerprint));
   }
 
-  function revogarPorNome() {
-    const nome = nomeARevogar.trim();
-    if (aRevogar !== `nome:${nome}`) {
-      aRevogar = `nome:${nome}`;
-      clearTimeout(desarmar);
-      desarmar = setTimeout(() => (aRevogar = null), 8000);
+  function revokeByName() {
+    const name = nameToRevoke.trim();
+    if (revoking !== `nome:${name}`) {
+      revoking = `nome:${name}`;
+      clearTimeout(disarm);
+      disarm = setTimeout(() => (revoking = null), 8000);
       return;
     }
-    nomeARevogar = "";
-    agir(() => familiaRevogarNome(nome));
+    nameToRevoke = "";
+    act(() => familyRevokeByName(name));
   }
 
-  function sair() {
-    if (!aSair) {
-      aSair = true;
-      clearTimeout(desarmar);
-      desarmar = setTimeout(() => (aSair = false), 8000);
+  function leave() {
+    if (!leaving) {
+      leaving = true;
+      clearTimeout(disarm);
+      disarm = setTimeout(() => (leaving = false), 8000);
       return;
     }
-    aSair = false;
-    agir(familiaSair);
+    leaving = false;
+    act(familyLeave);
   }
 
-  const reparar = () =>
-    correr(async () => {
-      const [v, copia] = await familiaReparar();
-      mostrar(v);
-      aviso = t.reparado(copia);
+  const repair = () =>
+    run(async () => {
+      const [v, copy] = await familyRepair();
+      show(v);
+      notice = t.repaired(copy);
     });
 </script>
 
-{#if vista?.problema}
+{#if view?.problema}
   <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
-    <strong>{t.problema}</strong>
-    <div class="card-meta text-muted">{vista.problema}</div>
-    {#if vista.painel}
-      <button class="btn btn-secondary" style="margin-top: var(--space-3)" disabled={ocupado} onclick={reparar}>
-        {t.reparar}
+    <strong>{t.problem}</strong>
+    <div class="card-meta text-muted">{view.problema}</div>
+    {#if view.painel}
+      <button class="btn btn-secondary" style="margin-top: var(--space-3)" disabled={busy} onclick={repair}>
+        {t.repair}
       </button>
     {/if}
   </div>
 {/if}
 
-{#if erro}
-  <div class="card elev-sm linha" role="alert" style="margin-bottom: var(--space-4)">
-    <span class="cresce">{erro}</span>
-    <button class="btn btn-ghost" onclick={() => (erro = "")}>Fechar</button>
+{#if error}
+  <div class="card elev-sm row" role="alert" style="margin-bottom: var(--space-4)">
+    <span class="grow">{error}</span>
+    <button class="btn btn-ghost" onclick={() => (error = "")}>Fechar</button>
   </div>
 {/if}
 
-{#if aviso}
-  <div class="card elev-sm linha" role="alert" style="margin-bottom: var(--space-4)">
-    <span class="cresce">{aviso}</span>
-    <button class="btn btn-ghost" onclick={() => (aviso = "")}>Fechar</button>
+{#if notice}
+  <div class="card elev-sm row" role="alert" style="margin-bottom: var(--space-4)">
+    <span class="grow">{notice}</span>
+    <button class="btn btn-ghost" onclick={() => (notice = "")}>Fechar</button>
   </div>
 {/if}
 
-{#if pedeRaiz}
+{#if needsRoot}
   <div class="card elev-sm" style="margin-bottom: var(--space-4)">
-    <div class="card-title">{t.raiz.titulo}: {pedeRaiz.titulo}</div>
-    <div class="linha" style="margin: var(--space-3) 0">
-      <button class="btn {origem === 'papel' ? 'btn-secondary' : 'btn-ghost'}" onclick={() => (origem = "papel")}>
-        {t.raiz.papel}
+    <div class="card-title">{t.root.title}: {needsRoot.title}</div>
+    <div class="row" style="margin: var(--space-3) 0">
+      <button class="btn {source === 'paper' ? 'btn-secondary' : 'btn-ghost'}" onclick={() => (source = "paper")}>
+        {t.root.paper}
       </button>
-      <button class="btn {origem === 'ficheiro' ? 'btn-secondary' : 'btn-ghost'}" onclick={() => (origem = "ficheiro")}>
-        {t.raiz.ficheiro}
+      <button class="btn {source === 'file' ? 'btn-secondary' : 'btn-ghost'}" onclick={() => (source = "file")}>
+        {t.root.file}
       </button>
     </div>
-    {#if origem === "papel"}
-      <label class="card-meta text-muted" for="codigo-raiz">{t.raiz.codigo}</label>
+    {#if source === "paper"}
+      <label class="card-meta text-muted" for="root-code">{t.root.code}</label>
       <textarea
-        id="codigo-raiz" class="input" autocomplete="off" spellcheck="false" autocapitalize="characters"
-        bind:value={codigoDaRaiz}></textarea>
+        id="root-code" class="input" autocomplete="off" spellcheck="false" autocapitalize="characters"
+        bind:value={rootCode}></textarea>
     {:else}
-      <button class="btn btn-secondary" onclick={escolherFicheiro} disabled={ocupado}>{t.raiz.escolher}</button>
-      {#if ficheiroPronto}
-        <p class="card-meta text-muted">{t.raiz.escolhido}</p>
-        <label class="card-meta text-muted" for="palavra-ficheiro">{t.raiz.palavraPasse}</label>
-        <input id="palavra-ficheiro" class="input" type="password" autocomplete="off" bind:value={palavraDoFicheiro} />
+      <button class="btn btn-secondary" onclick={pickFile} disabled={busy}>{t.root.choose}</button>
+      {#if fileReady}
+        <p class="card-meta text-muted">{t.root.chosen}</p>
+        <label class="card-meta text-muted" for="file-password">{t.root.password}</label>
+        <input id="file-password" class="input" type="password" autocomplete="off" bind:value={filePassword} />
       {/if}
     {/if}
-    <div class="linha" style="margin-top: var(--space-3)">
-      <span class="cresce card-meta text-muted">{ocupado && origem === "ficheiro" ? t.raiz.aAbrir : ""}</span>
-      <button class="btn btn-ghost" onclick={fecharRaiz}>{t.desistir}</button>
+    <div class="row" style="margin-top: var(--space-3)">
+      <span class="grow card-meta text-muted">{busy && source === "file" ? t.root.opening : ""}</span>
+      <button class="btn btn-ghost" onclick={closeRoot}>{t.giveUp}</button>
       <button
-        class="btn btn-primary" onclick={usarRaiz}
-        disabled={ocupado || (origem === "papel" ? !codigoDaRaiz.trim() : !ficheiroPronto || !palavraDoFicheiro)}>
-        {t.raiz.continuar}
+        class="btn btn-primary" onclick={useRoot}
+        disabled={busy || (source === "paper" ? !rootCode.trim() : !fileReady || !filePassword)}>
+        {t.root.continue}
       </button>
     </div>
   </div>
 {/if}
 
-{#if vista && !vista.painel}
-  {#each vista.convites as c (c.impressao)}
+{#if view && !view.painel}
+  {#each view.convites as c (c.impressao)}
     <div class="card elev-sm" style="margin-bottom: var(--space-4)">
-      <div class="card-title">{t.convite.titulo(c.nome)}</div>
-      <p class="text-muted">{t.convite.de(c.administrador, c.familia, data(c.atualizada))}</p>
-      <p class="text-muted">{t.convite.corpo}</p>
-      <div class="numero-seguranca">{c.numero_seguranca}</div>
-      <div class="linha" style="margin-top: var(--space-3)">
-        <span class="cresce"></span>
-        <button class="btn btn-ghost" disabled={ocupado}
-          onclick={() => agir(() => familiaRecusarConvite(c.impressao))}>{t.convite.recusar}</button>
-        <button class="btn btn-primary" disabled={ocupado}
-          onclick={() => agir(() => familiaAceitarConvite(c.impressao))}>{t.convite.aceitar}</button>
+      <div class="card-title">{t.invitation.title(c.nome)}</div>
+      <p class="text-muted">{t.invitation.from(c.administrador, c.familia, dateOf(c.atualizada))}</p>
+      <p class="text-muted">{t.invitation.body}</p>
+      <div class="safety-number">{c.numero_seguranca}</div>
+      <div class="row" style="margin-top: var(--space-3)">
+        <span class="grow"></span>
+        <button class="btn btn-ghost" disabled={busy}
+          onclick={() => act(() => familyRejectInvitation(c.impressao))}>{t.invitation.reject}</button>
+        <button class="btn btn-primary" disabled={busy}
+          onclick={() => act(() => familyAcceptInvitation(c.impressao))}>{t.invitation.accept}</button>
       </div>
     </div>
   {/each}
-  {#if passo === "inicio"}
-    <div class="card elev-sm vazio">
-      <h3>{t.semFamilia.titulo}</h3>
-      <p class="text-muted">{t.semFamilia.corpo}</p>
-      <button class="btn btn-primary" onclick={comecar} disabled={ocupado || !!vista.problema}>
-        {t.semFamilia.criar}
+  {#if step === "start"}
+    <div class="card elev-sm empty">
+      <h3>{t.noFamily.title}</h3>
+      <p class="text-muted">{t.noFamily.body}</p>
+      <button class="btn btn-primary" onclick={begin} disabled={busy || !!view.problema}>
+        {t.noFamily.create}
       </button>
     </div>
-  {:else if passo === "codigo"}
+  {:else if step === "code"}
     <div class="card elev-sm">
-      <div class="card-title">{t.codigo.titulo}</div>
-      <p class="text-muted">{t.codigo.corpo}</p>
-      <ol class="grupos">
-        {#each grupos as g, i (i)}
+      <div class="card-title">{t.code.title}</div>
+      <p class="text-muted">{t.code.body}</p>
+      <ol class="groups">
+        {#each groups as g, i (i)}
           <li><span class="text-muted">{i + 1}</span> <code>{g}</code></li>
         {/each}
       </ol>
-      <div class="linha" style="margin-top: var(--space-3)">
-        <span class="cresce"></span>
-        <button class="btn btn-ghost" onclick={desistir}>{t.desistir}</button>
-        <button class="btn btn-primary" onclick={() => (passo = "confirmar")}>{t.codigo.escrito}</button>
+      <div class="row" style="margin-top: var(--space-3)">
+        <span class="grow"></span>
+        <button class="btn btn-ghost" onclick={giveUp}>{t.giveUp}</button>
+        <button class="btn btn-primary" onclick={() => (step = "confirm")}>{t.code.written}</button>
       </div>
     </div>
-  {:else if passo === "confirmar"}
+  {:else if step === "confirm"}
     <div class="card elev-sm">
-      <div class="card-title">{t.confirmar.titulo}</div>
-      {#each pedir as n, i (n)}
-        <label class="card-meta text-muted" for="grupo-{i}">{t.confirmar.grupo(n)}</label>
+      <div class="card-title">{t.confirm.title}</div>
+      {#each ask as n, i (n)}
+        <label class="card-meta text-muted" for="group-{i}">{t.confirm.group(n)}</label>
         <input
-          id="grupo-{i}" class="input" autocomplete="off" spellcheck="false" autocapitalize="characters"
-          maxlength="7" bind:value={escritos[i]} />
+          id="group-{i}" class="input" autocomplete="off" spellcheck="false" autocapitalize="characters"
+          maxlength="7" bind:value={typed[i]} />
       {/each}
-      <div class="linha" style="margin-top: var(--space-3)">
-        <span class="cresce"></span>
-        <button class="btn btn-ghost" onclick={desistir}>{t.desistir}</button>
-        <button class="btn btn-primary" onclick={confirmar} disabled={ocupado || !escritos[0] || !escritos[1]}>
-          {t.confirmar.botao}
+      <div class="row" style="margin-top: var(--space-3)">
+        <span class="grow"></span>
+        <button class="btn btn-ghost" onclick={giveUp}>{t.giveUp}</button>
+        <button class="btn btn-primary" onclick={confirm} disabled={busy || !typed[0] || !typed[1]}>
+          {t.confirm.button}
         </button>
       </div>
     </div>
   {:else}
     <div class="card elev-sm">
-      <div class="card-title">{t.ficheiro.titulo}</div>
-      <p class="text-muted">{t.ficheiro.corpo}</p>
-      <label class="linha"><input type="checkbox" bind:checked={comFicheiro} /> {t.ficheiro.quero}</label>
-      {#if comFicheiro}
-        <p class="card-meta text-muted">{t.ficheiro.sugerida}</p>
-        <div class="numero-seguranca">{sugerida}</div>
-        <label class="card-meta text-muted" for="palavra">{t.ficheiro.palavraPasse}</label>
+      <div class="card-title">{t.file.title}</div>
+      <p class="text-muted">{t.file.body}</p>
+      <label class="row"><input type="checkbox" bind:checked={withFile} /> {t.file.want}</label>
+      {#if withFile}
+        <p class="card-meta text-muted">{t.file.suggested}</p>
+        <div class="safety-number">{suggested}</div>
+        <label class="card-meta text-muted" for="new-password">{t.file.password}</label>
         <input
-          id="palavra" class="input" type="password" autocomplete="new-password" placeholder={sugerida}
-          bind:value={palavraPasse} oninput={avaliar} />
-        {#if fraca}<p class="card-meta text-muted">{fraca}</p>{/if}
-        <label class="card-meta text-muted" for="repetida">{t.ficheiro.repetir}</label>
-        <input id="repetida" class="input" type="password" autocomplete="new-password" bind:value={repetida} />
-        {#if repetida && repetida !== palavraEscolhida}<p class="card-meta text-muted">{t.ficheiro.diferentes}</p>{/if}
+          id="new-password" class="input" type="password" autocomplete="new-password" placeholder={suggested}
+          bind:value={password} oninput={rate} />
+        {#if weak}<p class="card-meta text-muted">{weak}</p>{/if}
+        <label class="card-meta text-muted" for="password-again">{t.file.repeat}</label>
+        <input id="password-again" class="input" type="password" autocomplete="new-password" bind:value={repeated} />
+        {#if repeated && repeated !== chosenPassword}<p class="card-meta text-muted">{t.file.different}</p>{/if}
       {/if}
-      <div class="linha" style="margin-top: var(--space-3)">
-        <span class="cresce"></span>
-        <button class="btn btn-ghost" onclick={desistir}>{t.desistir}</button>
-        <button class="btn btn-primary" onclick={criar} disabled={ocupado || !podeCriar}>
-          {ocupado ? t.ficheiro.aCriar : t.ficheiro.criar}
+      <div class="row" style="margin-top: var(--space-3)">
+        <span class="grow"></span>
+        <button class="btn btn-ghost" onclick={giveUp}>{t.giveUp}</button>
+        <button class="btn btn-primary" onclick={create} disabled={busy || !canCreate}>
+          {busy ? t.file.creating : t.file.create}
         </button>
       </div>
     </div>
   {/if}
-{:else if vista?.painel}
-  {@const p = vista.painel}
-  <div class="lista">
+{:else if view?.painel}
+  {@const p = view.painel}
+  <div class="list">
     <div class="card elev-sm">
-      <div class="card-title">{t.aba} {p.familia}</div>
+      <div class="card-title">{t.tab} {p.familia}</div>
       {#if p.expirada}
-        <div class="card-meta" role="alert"><strong>{t.validade.expirada}</strong></div>
+        <div class="card-meta" role="alert"><strong>{t.validity.expired}</strong></div>
       {:else}
         <div class="card-meta text-muted">
-          {p.resta_dias === null ? t.validade.nuncaExpira : t.validade.resta(p.resta_dias)}
+          {p.resta_dias === null ? t.validity.neverExpires : t.validity.remaining(p.resta_dias)}
         </div>
       {/if}
-      {#if p.validade === null}<div class="card-meta text-muted">{t.validade.nuncaAviso}</div>{/if}
+      {#if p.validade === null}<div class="card-meta text-muted">{t.validity.neverWarning}</div>{/if}
       {#if p.desconhecida}
-        <div class="card-meta" role="alert"><strong>{t.desconhecida}</strong></div>
+        <div class="card-meta" role="alert"><strong>{t.unknown}</strong></div>
         {#if !p.administro}
-          <div class="linha" style="margin-top: var(--space-2)">
-            <span class="cresce"></span>
-            <button class="btn {aSair ? 'btn-primary' : 'btn-ghost'}" disabled={ocupado} onclick={sair}>
-              {aSair ? t.sairConfirma : t.sair}
+          <div class="row" style="margin-top: var(--space-2)">
+            <span class="grow"></span>
+            <button class="btn {leaving ? 'btn-primary' : 'btn-ghost'}" disabled={busy} onclick={leave}>
+              {leaving ? t.leaveConfirm : t.leave}
             </button>
           </div>
         {/if}
       {/if}
-      <div class="card-meta text-muted">{t.outros}</div>
+      <div class="card-meta text-muted">{t.others}</div>
       {#if p.administro}
-        <div class="linha" style="margin-top: var(--space-3); flex-wrap: wrap">
-          <span class="card-meta text-muted cresce">{t.validade.titulo}</span>
-          {#each VALIDADES as d (d)}
+        <div class="row" style="margin-top: var(--space-3); flex-wrap: wrap">
+          <span class="card-meta text-muted grow">{t.validity.title}</span>
+          {#each VALIDITIES as d (d)}
             <button
               class="btn {p.validade === d ? 'btn-secondary' : 'btn-ghost'}"
-              disabled={ocupado || p.validade === d} onclick={() => agir(() => familiaValidade(d))}>
-              {t.validade.opcao(d)}
+              disabled={busy || p.validade === d} onclick={() => act(() => familyValidity(d))}>
+              {t.validity.option(d)}
             </button>
           {/each}
         </div>
@@ -442,55 +443,55 @@
     </div>
 
     <div class="card elev-sm">
-      <div class="card-title">{t.administradores}</div>
+      <div class="card-title">{t.admins}</div>
       {#each p.administradores as a (a.chave)}
-        <div class="linha" style="margin-top: var(--space-2); flex-wrap: wrap">
-          <span class="cresce trunca">{a.nome} <code class="text-muted">{a.chave.slice(0, 8)}</code>
-            {#if a.este}<span class="tag tag-outline">{t.esteAparelho}</span>{/if}</span>
+        <div class="row" style="margin-top: var(--space-2); flex-wrap: wrap">
+          <span class="grow truncate">{a.nome} <code class="text-muted">{a.chave.slice(0, 8)}</code>
+            {#if a.este}<span class="tag tag-outline">{t.thisDevice}</span>{/if}</span>
           {#if !a.este && p.administradores.length > 1}
             {#if p.administro}
-              <button class="btn btn-ghost" disabled={ocupado} onclick={() => agir(() => familiaRetirar(a.chave, null))}>
-                {t.acoes.pedirRetirada}
+              <button class="btn btn-ghost" disabled={busy} onclick={() => act(() => familyRemove(a.chave, null))}>
+                {t.actions.requestRemoval}
               </button>
             {/if}
-            <button class="btn btn-ghost" disabled={ocupado}
-              onclick={() => comRaiz(a.nome, (r) => familiaRetirar(a.chave, r))}>{t.acoes.retirarJa}</button>
+            <button class="btn btn-ghost" disabled={busy}
+              onclick={() => withRoot(a.nome, (r) => familyRemove(a.chave, r))}>{t.actions.removeNow}</button>
           {/if}
         </div>
       {/each}
       {#if p.reserva.length > 0}
-        <div class="card-meta text-muted" style="margin-top: var(--space-3)">{t.reserva}</div>
+        <div class="card-meta text-muted" style="margin-top: var(--space-3)">{t.standby}</div>
         {#each p.reserva as a (a.chave)}
-          <div class="linha" style="margin-top: var(--space-2)">
-            <span class="cresce trunca">{a.nome} <code class="text-muted">{a.chave.slice(0, 8)}</code></span>
-            <button class="btn btn-ghost" disabled={ocupado}
-              onclick={() => comRaiz(a.nome, (r) => familiaRetirar(a.chave, r))}>{t.acoes.retirarJa}</button>
+          <div class="row" style="margin-top: var(--space-2)">
+            <span class="grow truncate">{a.nome} <code class="text-muted">{a.chave.slice(0, 8)}</code></span>
+            <button class="btn btn-ghost" disabled={busy}
+              onclick={() => withRoot(a.nome, (r) => familyRemove(a.chave, r))}>{t.actions.removeNow}</button>
           </div>
         {/each}
       {/if}
       {#if !p.administro}
-        <button class="btn btn-secondary" style="margin-top: var(--space-3)" disabled={ocupado}
-          onclick={() => comRaiz(t.acoes.nomearEste, (r) => familiaNomearEste(r))}>{t.acoes.nomearEste}</button>
+        <button class="btn btn-secondary" style="margin-top: var(--space-3)" disabled={busy}
+          onclick={() => withRoot(t.actions.appointThis, (r) => familyAppointThis(r))}>{t.actions.appointThis}</button>
       {/if}
     </div>
 
     {#if p.pedidos.length > 0}
       <div class="card elev-sm">
-        <div class="card-title">{t.pedidos}</div>
-        <div class="card-meta text-muted">{t.soARaizTira}</div>
+        <div class="card-title">{t.requests}</div>
+        <div class="card-meta text-muted">{t.onlyRootRemoves}</div>
         {#each p.pedidos as x (x.id)}
-          <div class="linha" style="margin-top: var(--space-2); flex-wrap: wrap">
-            <span class="cresce">
-              {t.pedido(x.autor, x.nome)}:
-              <span class="text-muted">{x.cancelado ? t.cancelado : x.nao_se_aplica ? t.naoSeAplica : x.falta_horas !== null ? t.faltam(x.falta_horas) : t.jaVale}</span>
+          <div class="row" style="margin-top: var(--space-2); flex-wrap: wrap">
+            <span class="grow">
+              {t.request(x.autor, x.nome)}:
+              <span class="text-muted">{x.cancelado ? t.cancelled : x.nao_se_aplica ? t.noLongerApplies : x.falta_horas !== null ? t.hoursLeft(x.falta_horas) : t.alreadyValid}</span>
             </span>
             {#if x.contra_mim}
-              <button class="btn btn-primary" disabled={ocupado} onclick={() => agir(() => familiaCancelar(null, null))}>
-                {t.acoes.cancelar}
+              <button class="btn btn-primary" disabled={busy} onclick={() => act(() => familyCancel(null, null))}>
+                {t.actions.cancel}
               </button>
             {:else if !x.cancelado && !x.nao_se_aplica}
-              <button class="btn btn-ghost" disabled={ocupado}
-                onclick={() => comRaiz(x.nome, (r) => familiaCancelar(x.visado, r))}>{t.acoes.cancelarComRaiz}</button>
+              <button class="btn btn-ghost" disabled={busy}
+                onclick={() => withRoot(x.nome, (r) => familyCancel(x.visado, r))}>{t.actions.cancelWithRoot}</button>
             {/if}
           </div>
         {/each}
@@ -498,83 +499,83 @@
     {/if}
 
     <div class="card elev-sm">
-      <div class="card-title">{t.membros}</div>
+      <div class="card-title">{t.members}</div>
       {#each p.membros as m (m.impressao)}
-        <div class="linha" style="margin-top: var(--space-2)">
-          <span class="cresce trunca">{m.nome}
-            {#if m.este}<span class="tag tag-outline">{t.esteAparelho}</span>{/if}
-            {#if m.administra}<span class="tag tag-outline">{t.administra(m.administra)}</span>{/if}</span>
+        <div class="row" style="margin-top: var(--space-2)">
+          <span class="grow truncate">{m.nome}
+            {#if m.este}<span class="tag tag-outline">{t.thisDevice}</span>{/if}
+            {#if m.administra}<span class="tag tag-outline">{t.administers(m.administra)}</span>{/if}</span>
           {#if p.administro && !m.este}
-            <button class="btn {aRevogar === m.impressao ? 'btn-primary' : 'btn-ghost'}" disabled={ocupado}
-              onclick={() => revogar(m.impressao)}>
-              {aRevogar === m.impressao ? t.acoes.revogarConfirma(m.nome) : t.acoes.revogar}
+            <button class="btn {revoking === m.impressao ? 'btn-primary' : 'btn-ghost'}" disabled={busy}
+              onclick={() => revoke(m.impressao)}>
+              {revoking === m.impressao ? t.actions.revokeConfirm(m.nome) : t.actions.revoke}
             </button>
           {/if}
         </div>
-        {#if aRevogar === m.impressao}
+        {#if revoking === m.impressao}
           <div class="card-meta text-muted">
-            {m.administra ? t.acoes.revogarAdmin(m.administra) : t.acoes.revogarNota}
+            {m.administra ? t.actions.revokeAdmin(m.administra) : t.actions.revokeNote}
           </div>
         {/if}
       {/each}
       {#if p.membros_total > p.membros.length}
-        <div class="card-meta text-muted">{t.membrosCortados(p.membros.length, p.membros_total)}</div>
+        <div class="card-meta text-muted">{t.membersCut(p.membros.length, p.membros_total)}</div>
         {#if p.administro}
-          <label class="card-meta text-muted" for="revogar-nome">{t.revogarPorNome}</label>
-          <div class="linha">
-            <input id="revogar-nome" class="input cresce" autocomplete="off" spellcheck="false"
-              bind:value={nomeARevogar} />
-            <button class="btn {aRevogar === `nome:${nomeARevogar.trim()}` ? 'btn-primary' : 'btn-ghost'}"
-              disabled={ocupado || !nomeARevogar.trim()} onclick={revogarPorNome}>
-              {aRevogar === `nome:${nomeARevogar.trim()}` ? t.acoes.revogarConfirma(nomeARevogar.trim()) : t.acoes.revogar}
+          <label class="card-meta text-muted" for="revoke-name">{t.revokeByName}</label>
+          <div class="row">
+            <input id="revoke-name" class="input grow" autocomplete="off" spellcheck="false"
+              bind:value={nameToRevoke} />
+            <button class="btn {revoking === `nome:${nameToRevoke.trim()}` ? 'btn-primary' : 'btn-ghost'}"
+              disabled={busy || !nameToRevoke.trim()} onclick={revokeByName}>
+              {revoking === `nome:${nameToRevoke.trim()}` ? t.actions.revokeConfirm(nameToRevoke.trim()) : t.actions.revoke}
             </button>
           </div>
         {/if}
       {/if}
       {#each p.revogados.filter((r) => r.administra) as r (r.impressao)}
-        <div class="card-meta text-muted">{t.revogadoAdministra(r.nome, r.administra ?? "")}</div>
+        <div class="card-meta text-muted">{t.revokedAdministers(r.nome, r.administra ?? "")}</div>
       {/each}
       {#if p.revogados.length > 0}
         <div class="card-meta text-muted" style="margin-top: var(--space-3)">
-          {t.revogados}: {p.revogados.map((r) => r.nome).join(", ")}
-          {#if p.revogados_total > p.revogados.length}{t.revogadosCortados(p.revogados_total - p.revogados.length)}{/if}
+          {t.revoked}: {p.revogados.map((r) => r.nome).join(", ")}
+          {#if p.revogados_total > p.revogados.length}{t.revokedCut(p.revogados_total - p.revogados.length)}{/if}
         </div>
       {/if}
     </div>
 
     {#if p.administro}
       <div class="card elev-sm">
-        <div class="card-title">{t.inscrever.titulo}</div>
-        {#if aInscrever}
-          <p class="text-muted">{t.inscrever.comparar(aInscrever.nome)}</p>
-          <div class="numero-seguranca">{aInscrever.numero}</div>
-          <div class="linha" style="margin-top: var(--space-3)">
-            <span class="cresce"></span>
-            <button class="btn btn-ghost" onclick={() => (aInscrever = null)}>{t.desistir}</button>
-            <button class="btn btn-primary" disabled={ocupado} onclick={inscrever}>{t.inscrever.igual}</button>
+        <div class="card-title">{t.enroll.title}</div>
+        {#if enrolling}
+          <p class="text-muted">{t.enroll.compare(enrolling.name)}</p>
+          <div class="safety-number">{enrolling.number}</div>
+          <div class="row" style="margin-top: var(--space-3)">
+            <span class="grow"></span>
+            <button class="btn btn-ghost" onclick={() => (enrolling = null)}>{t.giveUp}</button>
+            <button class="btn btn-primary" disabled={busy} onclick={enroll}>{t.enroll.equal}</button>
           </div>
         {:else}
-          <p class="card-meta text-muted">{t.inscrever.corpo}</p>
-          {#each vizinhos as v (v.endereco)}
-            <div class="linha" style="margin-top: var(--space-2)">
-              <span class="cresce trunca">{v.nome}</span>
-              <button class="btn btn-ghost" disabled={ocupado} onclick={() => verQuemE(v)}>{t.inscrever.titulo}</button>
+          <p class="card-meta text-muted">{t.enroll.body}</p>
+          {#each neighbors as v (v.endereco)}
+            <div class="row" style="margin-top: var(--space-2)">
+              <span class="grow truncate">{v.nome}</span>
+              <button class="btn btn-ghost" disabled={busy} onclick={() => checkWhoIs(v)}>{t.enroll.title}</button>
             </div>
           {:else}
-            <p class="card-meta text-muted">{t.inscrever.nenhum}</p>
+            <p class="card-meta text-muted">{t.enroll.none}</p>
           {/each}
         {/if}
       </div>
     {/if}
 
     <div class="card elev-sm">
-      <div class="card-title">{t.registoTitulo}</div>
+      <div class="card-title">{t.logTitle}</div>
       {#if p.registo_total > p.registo.length}
-        <div class="card-meta text-muted">{t.registoCortado(p.registo.length, p.registo_total)}</div>
+        <div class="card-meta text-muted">{t.logCut(p.registo.length, p.registo_total)}</div>
       {/if}
       {#each p.registo as l, i (i)}
         <div class="card-meta" style="margin-top: var(--space-1)">
-          <span class="text-muted">{data(l.quando)}</span> {frase(l, t.registo)}
+          <span class="text-muted">{dateOf(l.quando)}</span> {sentence(l, t.log)}
         </div>
       {/each}
     </div>
@@ -582,7 +583,7 @@
 {/if}
 
 <style>
-  .grupos {
+  .groups {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(7.5em, 1fr));
     gap: var(--space-2);
@@ -590,7 +591,7 @@
     padding: 0;
     margin: var(--space-3) 0 0;
   }
-  .grupos code {
+  .groups code {
     font-size: 1.1em;
     letter-spacing: 0.05em;
   }

@@ -1,34 +1,34 @@
-// O registo da família em frases. Fora do componente para ter teste.
+// The family log as sentences. Outside the component so it has a test.
 
-import type { Linha } from "./api";
-import type { textos } from "./texts";
+import type { LogLine } from "./api";
+import type { texts } from "./texts";
 
-/** A frase de uma linha do registo, com os textos da língua `t`. */
-export function frase(l: Linha, t: typeof textos.familia.registo): string {
-  const quem = l.autor ?? t.raiz;
+/** The sentence of a log line, with the texts of language `t`. */
+export function sentence(l: LogLine, t: typeof texts.family.log): string {
+  const who = l.autor ?? t.root;
   switch (l.acao) {
     case "nomear":
-      return t.nomear(quem, l.alvo);
+      return t.appoint(who, l.alvo);
     case "inscrever":
-      return t.inscrever(quem, l.alvo);
+      return t.enroll(who, l.alvo);
     case "revogar":
-      return t.revogar(quem, l.alvo);
+      return t.revoke(who, l.alvo);
     case "validade":
-      return l.alvo === "nunca" ? t.nuncaExpira(quem) : t.validade(quem, l.alvo);
+      return l.alvo === "nunca" ? t.neverExpires(who) : t.validity(who, l.alvo);
     case "retirar":
-      return t.retirar(quem, l.alvo);
+      return t.remove(who, l.alvo);
     case "pedir_retirada":
-      return t.pedirRetirada(quem, l.alvo);
+      return t.requestRemoval(who, l.alvo);
     case "cancelar_retirada":
-      return t.cancelarRetirada(quem, l.alvo);
+      return t.cancelRemoval(who, l.alvo);
     default:
-      return t.desconhecida(quem);
+      return t.unknown(who);
   }
 }
 
-/** A data (UTC) de um instante em segundos, AAAA-MM-DD; «?» se não for uma
- * data que se mostre (o instante vem assinado por outro aparelho). */
-export function data(segundos: number): string {
-  const d = new Date(segundos * 1000);
+/** The date (UTC) of an instant in seconds, YYYY-MM-DD; "?" if it is not a
+ * date that can be shown (the instant comes signed by another device). */
+export function dateOf(seconds: number): string {
+  const d = new Date(seconds * 1000);
   return Number.isNaN(d.getTime()) ? "?" : d.toISOString().slice(0, 10);
 }

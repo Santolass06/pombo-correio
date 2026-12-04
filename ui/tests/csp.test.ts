@@ -1,5 +1,5 @@
-// Sem política de conteúdos, um texto injetado na janela podia correr e, pela
-// ponte, ler e enviar ficheiros.
+// Without a content policy, text injected into the window could run and,
+// through the bridge, read and send files.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -14,8 +14,8 @@ test("a app publicada só corre o que traz consigo", () => {
   assert.equal(csp["default-src"], "'self'");
   assert.equal(csp["script-src"], "'self'");
   assert.equal(csp["object-src"], "'none'");
-  for (const [diretiva, fontes] of Object.entries(csp)) {
-    assert.doesNotMatch(fontes, /\*|unsafe-eval|https:/, diretiva);
+  for (const [directive, sources] of Object.entries(csp)) {
+    assert.doesNotMatch(sources, /\*|unsafe-eval|https:/, directive);
   }
 });
 

@@ -1,27 +1,27 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { data, frase as fraseEm } from "../src/lib/family.ts";
-import { textos } from "../src/lib/texts.ts";
+import { dateOf, sentence as sentenceIn } from "../src/lib/family.ts";
+import { texts } from "../src/lib/texts.ts";
 
-const frase = (l: Parameters<typeof fraseEm>[0]) => fraseEm(l, textos.familia.registo);
+const sentence = (l: Parameters<typeof sentenceIn>[0]) => sentenceIn(l, texts.family.log);
 
-const linha = (acao: string, alvo: string, autor: string | null = "Portátil") =>
-  ({ quando: 0, autor, acao, alvo }) as Parameters<typeof fraseEm>[0];
+const line = (action: string, target: string, author: string | null = "Portátil") =>
+  ({ quando: 0, autor: author, acao: action, alvo: target }) as Parameters<typeof sentenceIn>[0];
 
 test("cada ato do registo tem a sua frase", () => {
-  assert.equal(frase(linha("nomear", "Tablet", null)), "a raiz nomeou Tablet administrador");
-  assert.equal(frase(linha("validade", "365")), "Portátil mudou a validade para 365 dias");
-  assert.equal(frase(linha("validade", "nunca")), "Portátil pôs a lista a não expirar");
-  assert.equal(frase(linha("cancelar_retirada", "Tablet")), "Portátil cancelou o pedido contra Tablet");
-  assert.match(frase(linha("algo_novo", "")), /não conhece/);
+  assert.equal(sentence(line("nomear", "Tablet", null)), "a raiz nomeou Tablet administrador");
+  assert.equal(sentence(line("validade", "365")), "Portátil mudou a validade para 365 dias");
+  assert.equal(sentence(line("validade", "nunca")), "Portátil pôs a lista a não expirar");
+  assert.equal(sentence(line("cancelar_retirada", "Tablet")), "Portátil cancelou o pedido contra Tablet");
+  assert.match(sentence(line("algo_novo", "")), /não conhece/);
 });
 
 test("datas em UTC", () => {
-  assert.equal(data(0), "1970-01-01");
-  assert.equal(data(951_782_400), "2000-02-29");
+  assert.equal(dateOf(0), "1970-01-01");
+  assert.equal(dateOf(951_782_400), "2000-02-29");
 });
 
 test("um instante absurdo, assinado por outro, não parte a data", () => {
-  assert.equal(data(18446744073709551615), "?");
-  assert.equal(data(253_402_300_799), "9999-12-31");
+  assert.equal(dateOf(18446744073709551615), "?");
+  assert.equal(dateOf(253_402_300_799), "9999-12-31");
 });

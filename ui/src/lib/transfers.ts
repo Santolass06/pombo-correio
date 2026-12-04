@@ -1,27 +1,27 @@
-// O que cada acontecimento do Rust faz à lista de transferências.
+// What each event from Rust does to the list of transfers.
 //
-// Fica fora do componente para se poder provar sem janela: um cartão que nunca
-// chega a um estado final é um defeito que só se veria à vista.
+// Kept outside the component so it can be proven without a window: a card
+// that never reaches a final state is a defect only visible on screen.
 
-import type { Evento } from "./api";
+import type { Event } from "./api";
 
-export type Transferencia = {
-  chave: string;
+export type Transfer = {
+  key: string;
   id: string;
-  envio: boolean;
-  ficheiro: string;
-  tamanho: number;
-  feitos: number;
+  outgoing: boolean;
+  file: string;
+  size: number;
+  done: number;
   total: number;
-  estado: "a_correr" | "pronto" | "cancelado" | "falhou";
-  detalhe?: string;
-  /** Velocidade em bytes por segundo, medida pelo Rust e só mostrada aqui. */
-  velocidade: number;
+  status: "running" | "done" | "cancelled" | "failed";
+  detail?: string;
+  /** Speed in bytes per second, measured by Rust and only displayed here. */
+  speed: number;
 };
 
-/** Os acontecimentos que dizem respeito a uma transferência. */
-export type EventoDeTransferencia = Exclude<
-  Evento,
+/** The events that concern a transfer. */
+export type TransferEvent = Exclude<
+  Event,
   | { tipo: "rececao" }
   | { tipo: "destino" }
   | { tipo: "alerta" }
@@ -31,55 +31,55 @@ export type EventoDeTransferencia = Exclude<
   | { tipo: "convite" }
 >;
 
-export function aplicar(
-  lista: Transferencia[],
-  e: EventoDeTransferencia,
-): { transferencias: Transferencia[]; aviso?: string } {
+export function apply(
+  list: Transfer[],
+  e: TransferEvent,
+): { transfers: Transfer[]; notice?: string } {
   if (e.tipo === "oferta") {
-    const nova: Transferencia = {
-      chave: e.chave,
+    const fresh: Transfer = {
+      key: e.chave,
       id: e.id,
-      envio: e.envio,
-      ficheiro: e.ficheiro,
-      tamanho: e.tamanho,
-      feitos: e.retoma,
+      outgoing: e.envio,
+      file: e.ficheiro,
+      size: e.tamanho,
+      done: e.retoma,
       total: e.total,
-      estado: "a_correr",
-      velocidade: 0,
-      detalhe:
+      status: "running",
+      speed: 0,
+      detail:
         e.retoma > 0
           ? "Retomada — o progresso anterior foi mantido"
           : e.nome_anterior
             ? `Este aparelho chamava-se «${e.nome_anterior}»`
             : undefined,
     };
-    // Repetir substitui o cartão já acabado do mesmo conteúdo e sentido; um a
-    // decorrer é outra transferência, e fica.
-    const repetido = (t: Transferencia) =>
-      t.chave === e.chave || (t.id === e.id && t.envio === e.envio && t.estado !== "a_correr");
-    return { transferencias: [nova, ...lista.filter((t) => !repetido(t))] };
+    // Repeating replaces the already finished card of the same content and
+    // direction; a running one is another transfer, and stays.
+    const repeatedItem = (t: Transfer) =>
+      t.key === e.chave || (t.id === e.id && t.outgoing === e.envio && t.status !== "running");
+    return { transfers: [fresh, ...list.filter((t) => !repeatedItem(t))] };
   }
 
-  const transferencias = lista.map((t): Transferencia => {
-    if (t.chave !== e.chave) return t;
+  const transfers = list.map((t): Transfer => {
+    if (t.key !== e.chave) return t;
     switch (e.tipo) {
       case "progresso":
-        return { ...t, feitos: e.feitos, velocidade: e.bytes_por_seg };
+        return { ...t, done: e.feitos, speed: e.bytes_por_seg };
       case "recebido":
-        return { ...t, estado: "pronto", feitos: t.total, detalhe: e.caminho };
+        return { ...t, status: "done", done: t.total, detail: e.caminho };
       case "enviado":
-        return { ...t, estado: "pronto", feitos: t.total };
+        return { ...t, status: "done", done: t.total };
       case "cancelado":
-        return { ...t, estado: "cancelado", detalhe: "Cancelado — o que já passou fica guardado" };
+        return { ...t, status: "cancelled", detail: "Cancelado — o que já passou fica guardado" };
       case "falhou":
-        return { ...t, estado: "falhou", detalhe: e.erro };
+        return { ...t, status: "failed", detail: e.erro };
     }
   });
 
-  // Uma falha antes de existir transferência — destino inalcançável, por
-  // exemplo — não tem a que se colar, e mostra-se à parte.
-  if (e.tipo === "falhou" && !lista.some((t) => t.chave === e.chave)) {
-    return { transferencias, aviso: e.erro };
+  // A failure before any transfer exists (an unreachable destination, for
+  // instance) has nothing to attach to, and is shown separately.
+  if (e.tipo === "falhou" && !list.some((t) => t.key === e.chave)) {
+    return { transfers, notice: e.erro };
   }
-  return { transferencias };
+  return { transfers };
 }

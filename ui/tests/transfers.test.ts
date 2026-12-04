@@ -1,120 +1,120 @@
-// `npm test` — o Node corre o TypeScript diretamente, sem dependências.
+// `npm test`: Node runs the TypeScript directly, with no dependencies.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  aplicar,
-  type EventoDeTransferencia,
-  type Transferencia,
+  apply,
+  type TransferEvent,
+  type Transfer,
 } from "../src/lib/transfers.ts";
 
-// Por omissão cada identificador é um cartão: é o caso de uma receção.
-const oferta = (id: string, retoma = 0, chave = id, envio = false): EventoDeTransferencia => ({
-  tipo: "oferta", chave, id, envio, de: "Portátil", numero_seguranca: "1 2 3", ficheiro: `${id}.bin`,
-  tamanho: 10, nome_anterior: null, retoma, total: 4,
+// By default each identifier is a card: the case of a reception.
+const offer = (id: string, resume = 0, key = id, outgoing = false): TransferEvent => ({
+  tipo: "oferta", chave: key, id, envio: outgoing, de: "Portátil", numero_seguranca: "1 2 3", ficheiro: `${id}.bin`,
+  tamanho: 10, nome_anterior: null, retoma: resume, total: 4,
 });
-const progresso = (chave: string): EventoDeTransferencia =>
-  ({ tipo: "progresso", chave, feitos: 2, total: 4, bytes: 5, bytes_por_seg: 100 });
-const finais: ((id: string) => EventoDeTransferencia)[] = [
-  (chave) => ({ tipo: "recebido", chave, caminho: "/x" }),
-  (chave) => ({ tipo: "enviado", chave }),
-  (chave) => ({ tipo: "cancelado", chave }),
-  (chave) => ({ tipo: "falhou", chave, erro: "caiu" }),
+const progress = (key: string): TransferEvent =>
+  ({ tipo: "progresso", chave: key, feitos: 2, total: 4, bytes: 5, bytes_por_seg: 100 });
+const finals: ((id: string) => TransferEvent)[] = [
+  (key) => ({ tipo: "recebido", chave: key, caminho: "/x" }),
+  (key) => ({ tipo: "enviado", chave: key }),
+  (key) => ({ tipo: "cancelado", chave: key }),
+  (key) => ({ tipo: "falhou", chave: key, erro: "caiu" }),
 ];
 
-const correr = (eventos: EventoDeTransferencia[]) => {
-  let lista: Transferencia[] = [];
-  const avisos: string[] = [];
-  for (const e of eventos) {
-    const r = aplicar(lista, e);
-    lista = r.transferencias;
-    if (r.aviso) avisos.push(r.aviso);
+const run = (events: TransferEvent[]) => {
+  let list: Transfer[] = [];
+  const notices: string[] = [];
+  for (const e of events) {
+    const r = apply(list, e);
+    list = r.transfers;
+    if (r.notice) notices.push(r.notice);
   }
-  return { lista, avisos };
+  return { list, notices };
 };
 
 test("cada acontecimento final fecha o cartão, com ou sem progresso antes", () => {
-  for (const fim of finais) {
-    for (const meio of [[], [progresso("a")]]) {
-      const { lista } = correr([oferta("a"), ...meio, fim("a")]);
-      assert.notEqual(lista[0].estado, "a_correr", fim("a").tipo);
+  for (const end of finals) {
+    for (const middle of [[], [progress("a")]]) {
+      const { list } = run([offer("a"), ...middle, end("a")]);
+      assert.notEqual(list[0].status, "running", end("a").tipo);
     }
   }
 });
 
 test("progresso atrasado não reabre um cartão fechado", () => {
-  for (const fim of finais) {
-    const { lista } = correr([oferta("a"), fim("a"), progresso("a")]);
-    assert.notEqual(lista[0].estado, "a_correr", fim("a").tipo);
+  for (const end of finals) {
+    const { list } = run([offer("a"), end("a"), progress("a")]);
+    assert.notEqual(list[0].status, "running", end("a").tipo);
   }
 });
 
 test("repetir a oferta substitui o cartão em vez de o duplicar", () => {
-  const { lista } = correr([oferta("a"), finais[3]("a"), oferta("a", 2)]);
-  assert.equal(lista.length, 1);
-  assert.equal(lista[0].estado, "a_correr");
-  assert.equal(lista[0].feitos, 2);
-  assert.match(lista[0].detalhe ?? "", /Retomada/);
+  const { list } = run([offer("a"), finals[3]("a"), offer("a", 2)]);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].status, "running");
+  assert.equal(list[0].done, 2);
+  assert.match(list[0].detail ?? "", /Retomada/);
 });
 
 test("o mesmo conteúdo a ir para dois destinos são dois cartões", () => {
-  const { lista } = correr([
-    oferta("a", 0, "envio-1", true),
-    oferta("a", 0, "envio-2", true),
-    progresso("envio-1"),
-    finais[2]("envio-2"),
+  const { list } = run([
+    offer("a", 0, "envio-1", true),
+    offer("a", 0, "envio-2", true),
+    progress("envio-1"),
+    finals[2]("envio-2"),
   ]);
   assert.deepEqual(
-    lista.map((t) => [t.chave, t.estado, t.feitos]),
-    [["envio-2", "cancelado", 0], ["envio-1", "a_correr", 2]],
+    list.map((t) => [t.key, t.status, t.done]),
+    [["envio-2", "cancelled", 0], ["envio-1", "running", 2]],
   );
 });
 
 test("enviar e receber o mesmo conteúdo não se substituem", () => {
-  const { lista } = correr([oferta("a", 0, "rececao-a"), finais[0]("rececao-a"), oferta("a", 0, "envio-1", true)]);
-  assert.equal(lista.length, 2);
+  const { list } = run([offer("a", 0, "rececao-a"), finals[0]("rececao-a"), offer("a", 0, "envio-1", true)]);
+  assert.equal(list.length, 2);
 });
 
 test("repetir um envio substitui o cartão acabado, e só esse", () => {
-  const { lista } = correr([
-    oferta("a", 0, "envio-1", true),
-    oferta("a", 0, "envio-2", true),
-    finais[3]("envio-1"),
-    oferta("a", 0, "envio-3", true),
+  const { list } = run([
+    offer("a", 0, "envio-1", true),
+    offer("a", 0, "envio-2", true),
+    finals[3]("envio-1"),
+    offer("a", 0, "envio-3", true),
   ]);
-  assert.deepEqual(lista.map((t) => t.chave), ["envio-3", "envio-2"]);
+  assert.deepEqual(list.map((t) => t.key), ["envio-3", "envio-2"]);
 });
 
 test("uma falha sem transferência vai para o aviso e não mexe em cartões", () => {
-  const { lista, avisos } = correr([oferta("a"), { tipo: "falhou", chave: "envio-9", erro: "sem destino" }]);
-  assert.deepEqual(avisos, ["sem destino"]);
-  assert.equal(lista[0].estado, "a_correr");
+  const { list, notices } = run([offer("a"), { tipo: "falhou", chave: "envio-9", erro: "sem destino" }]);
+  assert.deepEqual(notices, ["sem destino"]);
+  assert.equal(list[0].status, "running");
 });
 
 test("em sequências ao acaso, nenhum cartão fica aberto depois do seu fim", () => {
-  let semente = 7;
-  const acaso = (n: number) => (semente = (semente * 48271) % 2147483647) % n;
-  for (let volta = 0; volta < 2000; volta++) {
-    const eventos: EventoDeTransferencia[] = [];
-    // Para cada identificador: estará aberto no fim desta sequência?
-    const aberto = new Map<string, boolean>();
+  let seed = 7;
+  const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let round = 0; round < 2000; round++) {
+    const events: TransferEvent[] = [];
+    // For each identifier: will it be open at the end of this sequence?
+    const open = new Map<string, boolean>();
     for (let i = 0; i < 12; i++) {
-      const id = "abc"[acaso(3)];
-      const tipo = acaso(3);
-      if (tipo === 0) {
-        eventos.push(oferta(id));
-        aberto.set(id, true);
-      } else if (tipo === 1) {
-        eventos.push(progresso(id));
+      const id = "abc"[random(3)];
+      const kind = random(3);
+      if (kind === 0) {
+        events.push(offer(id));
+        open.set(id, true);
+      } else if (kind === 1) {
+        events.push(progress(id));
       } else {
-        eventos.push(finais[acaso(finais.length)](id));
-        if (aberto.has(id)) aberto.set(id, false);
+        events.push(finals[random(finals.length)](id));
+        if (open.has(id)) open.set(id, false);
       }
     }
-    const { lista } = correr(eventos);
-    assert.equal(lista.length, aberto.size);
-    for (const t of lista) {
-      assert.equal(t.estado === "a_correr", aberto.get(t.id), JSON.stringify(eventos));
+    const { list } = run(events);
+    assert.equal(list.length, open.size);
+    for (const t of list) {
+      assert.equal(t.status === "running", open.get(t.id), JSON.stringify(events));
     }
   }
 });

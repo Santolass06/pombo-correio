@@ -1,12 +1,12 @@
-// O estado da receção chega por dois caminhos: um acontecimento, se a janela já
-// estiver a ouvir, e a resposta à pergunta feita ao arrancar.
+// The reception state arrives by two paths: an event, if the window is
+// already listening, and the answer to the question asked on starting.
 
-export type Rececao =
+export type Reception =
   | { estado: "a_arrancar" }
   | { estado: "a_escuta"; porta: number; anunciado: boolean }
   | { estado: "falhou"; erro: string };
 
-/** O estado só avança: uma resposta atrasada não apaga o que já se soube. */
-export function juntar(atual: Rececao, nova: Rececao): Rececao {
-  return nova.estado === "a_arrancar" ? atual : nova;
+/** The state only moves forward: a late answer does not erase what is already known. */
+export function merge(current: Reception, fresh: Reception): Reception {
+  return fresh.estado === "a_arrancar" ? current : fresh;
 }
