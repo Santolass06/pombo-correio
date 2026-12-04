@@ -1,0 +1,28 @@
+{
+  "admin": {
+    "assinatura": "string",
+    "chave": "string"
+  },
+  "assinatura": "string",
+  "de": {
+    "encrypting": [
+      "number"
+    ],
+    "label": "string",
+    "verifying": [
+      "number"
+    ]
+  },
+  "envelope": {
+    "ephemeral": [
+      "number"
+    ],
+    "nonce": [
+      "number"
+    ],
+    "sealed": [
+      "number"
+    ]
+  },
+  "selada": "string"
+}

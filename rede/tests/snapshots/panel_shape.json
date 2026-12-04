@@ -1,0 +1,37 @@
+{
+  "administradores": [
+    {
+      "chave": "string",
+      "este": "bool",
+      "nome": "string"
+    }
+  ],
+  "administro": "bool",
+  "desconhecida": "bool",
+  "expirada": "bool",
+  "familia": "string",
+  "membros": [
+    {
+      "administra": "string",
+      "este": "bool",
+      "impressao": "string",
+      "nome": "string"
+    }
+  ],
+  "membros_total": "number",
+  "pedidos": [],
+  "registo": [
+    {
+      "acao": "string",
+      "alvo": "string",
+      "autor": "string",
+      "quando": "number"
+    }
+  ],
+  "registo_total": "number",
+  "reserva": [],
+  "resta_dias": "number",
+  "revogados": [],
+  "revogados_total": "number",
+  "validade": "number"
+}

@@ -7,6 +7,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Rececao } from "./rececao";
+export type { Rececao };
 
 export type Eu = { nome: string; numero_seguranca: string };
 
@@ -227,11 +228,16 @@ export type Raiz =
   | { tipo: "papel"; codigo: string }
   | { tipo: "ficheiro"; palavra_passe: string };
 
+/** O código para passar a papel, e os dois grupos a pedir de volta. */
+export type Codigo = { grupos: string[]; pedir: [number, number] };
+export type Criada = { vista: VistaDaFamilia; aviso: string | null };
+export type Quem = { nome: string; numero_seguranca: string };
+
 export const familiaVista = () => invoke<VistaDaFamilia>("familia_vista");
 /** Repara um familia.json com atos que não valem; devolve a vista e onde ficou a cópia. */
 export const familiaReparar = () => invoke<[VistaDaFamilia, string]>("familia_reparar");
 export const familiaComecar = () =>
-  invoke<{ grupos: string[]; pedir: [number, number] }>("familia_comecar");
+  invoke<Codigo>("familia_comecar");
 export const familiaConfirmar = (escritos: [string, string]) =>
   invoke<void>("familia_confirmar", { escritos });
 export const familiaSugerir = () => invoke<string>("familia_sugerir");
@@ -240,7 +246,7 @@ export const familiaAvaliar = (palavraPasse: string) =>
 export const familiaDesistir = () => invoke<void>("familia_desistir");
 /** `null`: a pessoa desistiu do seletor e nada mudou. */
 export const familiaCriar = (palavraPasse: string | null) =>
-  invoke<{ vista: VistaDaFamilia; aviso: string | null } | null>("familia_criar", { palavraPasse });
+  invoke<Criada | null>("familia_criar", { palavraPasse });
 /** `false`: a pessoa desistiu do seletor. */
 export const familiaAbrirFicheiro = () => invoke<boolean>("familia_abrir_ficheiro");
 export const familiaNomearEste = (raiz: Raiz) => invoke<VistaDaFamilia>("familia_nomear_este", { raiz });
@@ -262,6 +268,6 @@ export const familiaRecusarConvite = (impressao: string) =>
   invoke<VistaDaFamilia>("familia_recusar_convite", { impressao });
 /** Quem está num destino, para comparar o número antes de o inscrever. */
 export const familiaQuemE = (destino: Vizinho) =>
-  invoke<{ nome: string; numero_seguranca: string }>("familia_quem_e", { destino });
+  invoke<Quem>("familia_quem_e", { destino });
 export const familiaInscrever = (destino: Vizinho, numero: string) =>
   invoke<VistaDaFamilia>("familia_inscrever", { destino, numero });

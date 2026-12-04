@@ -2755,6 +2755,107 @@ validação do fim do S7.
   `desconhecida`; a lista cifrada só abre quem a recebe; ligação válida no
   nome final. Mutações nas condições novas: todas partem um teste.
 
+#### S7b: o código em inglês (desenho, 2026-12-04, ramo `english-code`)
+
+Para o projeto ser mantível por mais pessoas, o código passa a inglês. Isto
+inclui funções, variáveis, tipos, comentários, nomes de ficheiros e pastas,
+comandos do terminal, o fio, os nomes em disco e os rótulos de cifra. Os
+**textos que uma pessoa lê** ficam em pt-PT até aos catálogos do S16: a
+interface, as mensagens de erro, a saída e a ajuda do terminal. O PLANO, o
+CLAUDE.md e as mensagens de commit também ficam em pt-PT. O identificador da
+app (`pt.pombo.correio`) não muda: mudá-lo fazia dela outra app no Android.
+
+Decidido com o dono (2026-12-04): os rótulos de cifra e os nomes em disco
+mudam, com migração onde ela é possível; a pasta dos recebidos passa a
+`received`; os comandos do terminal passam a inglês (`pombo receive`,
+`pombo family enroll`); faz-se já, por cima do `nucleo`.
+
+*Fases, e como se prova que nada partiu.*
+0. **Fotografias** do que sai para fora, gravadas como testes no código de
+   antes: as rotas, os códigos de recusa, o JSON de cada mensagem do fio e de
+   cada ação da lista, os nomes em disco, o JSON de cada estrutura que vai
+   para a interface e os nomes dos comandos do Tauri.
+1. **Só por dentro:** nomes internos, comentários e ficheiros. As fotografias e
+   os vetores de compatibilidade têm de ficar **iguais, byte a byte**; nos
+   tipos do fio, os campos novos levam `#[serde(rename = "<antigo>")]`. Um
+   commit por crate. As mudanças de nome de ficheiros vão em commits à parte,
+   para o git seguir o histórico.
+2. **Para fora, de propósito:** tiram-se os `rename` e mudam-se as rotas, os
+   códigos, os rótulos, os nomes em disco e os comandos. A diferença nas
+   fotografias é a lista exata do que mudou para fora; os vetores
+   regeneram-se; o `api.ts` acompanha, e o `conduzir.py` prova que a
+   interface ainda mostra tudo. Uma comparação de todas as cadeias de texto,
+   antes e depois, confirma que nenhum texto de interface mudou sem querer.
+
+*Migrações (fase 2), e o que cada aparelho observa.*
+- **Identidade** (`identidade`, formato 2) → `identity`, formato 3, com o
+  rótulo `pombo-identity-v3`. As chaves não mudam, por isso o número de
+  segurança também não: os outros não notam nada. Ao abrir, se só existir a
+  antiga, lê-se (com o rótulo antigo), grava-se a nova por inteiro e em disco,
+  relê-se e compara-se; só então se apaga a antiga.
+  - *Pré-mortem:* se a energia falhar a meio, ou fica só a antiga (repete-se no
+    arranque seguinte), ou ficam as duas (vale a nova, e a antiga apaga-se se
+    tiver as mesmas chaves; se tiver outras, fica e diz-se). Nunca se apaga
+    uma identidade sem a outra estar lida.
+- **Família** (`familia.json`, `familia-raiz`, `administracao`): os atos são
+  assinados sobre bytes com nomes em português (o `tipo` de cada ação, os
+  rótulos). Mudar isso invalida as assinaturas, e só quem tem as chaves pode
+  voltar a assinar. **Não se migra:** os três ficheiros ficam postos de lado
+  (`.pre-s7b`), e o aparelho fica sem família e com um aviso. Não há famílias
+  reais antes da reinstalação única; as de ensaio criam-se outra vez. Pela
+  mesma razão, um código da raiz em papel de uma família de ensaio deixa de
+  servir.
+- **Aceites e destinos** (`aceites.json`, `destinos.json`): o conteúdo já está
+  em inglês (as identidades). Muda só o nome do ficheiro (`trusted.json`,
+  `destinations.json`).
+- **Recebidos** (`recebidos/`) → `received/`: muda-se o nome da pasta se a nova
+  não existir. Se existirem as duas, usa-se a nova e a antiga fica onde está
+  (diz-se no arranque).
+- **O fio:** não há compatibilidade com o formato de antes, como já acontecia
+  com a lista cifrada. Atualizam-se os aparelhos todos juntos.
+
+*Glossário (ortografia americana, a das bibliotecas do Rust).* Uma palavra
+por conceito, sempre a mesma:
+
+| pt | en | pt | en |
+|---|---|---|---|
+| família | family | membro | member |
+| aparelho, dispositivo | device | identidade | identity |
+| impressão digital | fingerprint | número de segurança | safety number |
+| raiz | root | chave de administração | admin key |
+| administrador | admin | nomear | appoint |
+| retirar (administrador) | remove | pedido de retirada | removal request |
+| pedidos que já valem (cumpridos) | matured | reserva (de administradores) | standby |
+| revogar | revoke | inscrever, inscrição | enroll, enrollment |
+| convite, convidar | invitation, invite | aceitar, recusar | accept, reject |
+| recusa (código) | rejection | lista | list |
+| ato | entry | ação | action |
+| pertença | membership | fora | outsider |
+| validade, expirada | validity, expired | presença | presence |
+| registo | log | painel | panel |
+| troca (de listas) | exchange | juntar, fundir | merge |
+| pino | pin | trava | lock |
+| enviar, envio | send | receber, receção | receive |
+| transferência | transfer | oferta | offer |
+| aceite (resposta) | acceptance | aceites (de quem se recebe) | trusted |
+| destino | destination | descoberta, anúncio | discovery, announcement |
+| bloco | chunk | manifesto | manifest |
+| selar, cifrar, decifrar | seal, encrypt, decrypt | assinar, assinatura | sign, signature |
+| conferir | verify | limite, balde, ficha | limit, bucket, token |
+| reservar, devolver | reserve, refund | cheio | full |
+| evento, ouvinte | event, listener | desfecho | outcome |
+| prazo | deadline | parcial | partial |
+| dados (pasta) | data dir | caminho, ficheiro, pasta | path, file, dir |
+| reparar | repair | sair | leave |
+| desconhecida | unknown | fundação | founding |
+| código (da raiz), grupo | code, group | palavra-passe | password |
+| mostrável | displayable | algarismos | digits |
+| porteiro | gatekeeper | propósito | purpose |
+
+*Não muda:* o serviço mDNS (`_pombo._tcp`) e a chave `fp`, o nome do binário
+(`pombo`) e as crates `pombo-correio-*`, exceto `-rede`, que passa a `-net`
+(e a pasta `rede/` a `net/`).
+
 #### Correções do core antes dos vetores (desenho, 2026-12-03, ramo `nucleo`)
 
 Os achados do `core` que mexem no que fica escrito ou na cifra: tratam-se

@@ -1,0 +1,14 @@
+sender:
+destinos.json
+identidade
+identidade.trinco
+metricas
+metricas/eventos.jsonl
+receiver:
+aceites.json
+identidade
+identidade.trinco
+metricas
+metricas/eventos.jsonl
+recebidos
+recebidos/file.bin

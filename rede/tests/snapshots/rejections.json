@@ -1,0 +1,56 @@
+[
+  {
+    "codigo": "versao_diferente"
+  },
+  {
+    "codigo": "assinatura_invalida"
+  },
+  {
+    "codigo": "nao_e_para_mim"
+  },
+  {
+    "codigo": "manifesto_invalido"
+  },
+  {
+    "codigo": "por_aceitar"
+  },
+  {
+    "codigo": "ocupado"
+  },
+  {
+    "codigo": "cheio"
+  },
+  {
+    "codigo": "desconhecida"
+  },
+  {
+    "codigo": "cancelado"
+  },
+  {
+    "codigo": "nao_gravou"
+  },
+  {
+    "codigo": "mudou"
+  },
+  {
+    "codigo": "nao_confere"
+  },
+  {
+    "codigo": "fora_de_ordem"
+  },
+  {
+    "codigo": "caiu"
+  },
+  {
+    "codigo": "calou"
+  },
+  {
+    "codigo": "interno"
+  },
+  {
+    "codigo": "revogado"
+  },
+  {
+    "codigo": "ja_em_familia"
+  }
+]

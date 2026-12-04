@@ -524,3 +524,64 @@ pub(crate) async fn familia_inscrever(app: AppHandle, destino: Vizinho, numero: 
 pub(crate) async fn familia_validade(app: AppHandle, dias: Option<u32>) -> Result<Vista, String> {
     agir(app, move |e| e.familia.mudar_validade(dias, &e.admin())).await
 }
+
+#[cfg(test)]
+mod ipc_contract {
+    use super::*;
+    use serde_json::to_value as json;
+
+    #[test]
+    fn family_structures() {
+        let dir = std::env::temp_dir().join(format!("pombo-ipc-family-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let me = pombo_correio_core::identity::Identity::from_secret_bytes([1; 32], [2; 32], "Me");
+        let family = Familia::carregar(dir.join("familia.json"));
+        family.criar(Fundacao::nova(&me.public()).unwrap(), &dir.join("administracao")).unwrap();
+        let mut panel = family.painel(&dir.join("administracao"), &me.public()).unwrap();
+        // Fill the lists, so their element types are checked too.
+        panel.revogados = panel.membros.clone();
+        panel.reserva = panel.administradores.clone();
+        let s = |t: &str| t.to_string();
+        let invitation = ConviteVisto {
+            impressao: s("p"), nome: s("n"), numero_seguranca: s("1"), administrador: s("a"), familia: s("f"), atualizada: 1,
+        };
+        let view = Vista { problema: Some(s("p")), painel: Some(panel), convites: vec![invitation] };
+        let mut view = json(view).unwrap();
+        check_view_has_requests(&view);
+        // The root is random and the log has today's dates: fixed values,
+        // since only the shape matters here.
+        fn fix(v: &mut serde_json::Value) {
+            match v {
+                serde_json::Value::Object(m) => {
+                    for (k, x) in m.iter_mut() {
+                        match k.as_str() {
+                            "familia" | "chave" | "impressao" => *x = serde_json::json!("0"),
+                            "quando" => *x = serde_json::json!(0),
+                            _ => fix(x),
+                        }
+                    }
+                }
+                serde_json::Value::Array(a) => a.iter_mut().for_each(fix),
+                _ => {}
+            }
+        }
+        fix(&mut view);
+        crate::check_ts_fixture(
+            "ipc_family.fixture.ts",
+            &[
+                ("view", "VistaDaFamilia", view.clone()),
+                ("code", "Codigo", json(Codigo { grupos: vec![s("ABCDE")], pedir: [1, 2] }).unwrap()),
+                ("who", "Quem", json(Quem { nome: s("n"), numero_seguranca: s("1") }).unwrap()),
+                ("created", "Criada", json(Criada { vista: Vista { problema: None, painel: None, convites: vec![] }, aviso: None }).unwrap()),
+            ],
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The panel's request list is empty in a new family: its element type is
+    /// only checked by the core snapshots, not here.
+    fn check_view_has_requests(view: &serde_json::Value) {
+        assert!(view["painel"]["pedidos"].is_array());
+    }
+}

@@ -229,3 +229,76 @@ fn disco_cheio_no_destino_sai_com_codigo_de_erro() {
     assert!(texto.contains("não conseguiu gravar"), "não falhou por falta de espaço: {texto}");
     assert_eq!(saida.status.code(), Some(1), "um script daria o envio por bom");
 }
+
+/// Compares `text` with `snapshots/<name>`, or writes it when
+/// `POMBO_UPDATE_SNAPSHOTS` is set (see `rede/tests/snapshots.rs`, S7b).
+fn check_snapshot(name: &str, text: &str) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots").join(name);
+    if std::env::var_os("POMBO_UPDATE_SNAPSHOTS").is_some() {
+        std::fs::write(&path, text).unwrap();
+        return;
+    }
+    let saved = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("missing snapshot {}", path.display()));
+    assert_eq!(saved, text, "snapshot {name} changed");
+}
+
+/// The help of every command: the command and flag names, and the text a
+/// person reads (which stays in Portuguese until S16).
+#[test]
+fn help_snapshot() {
+    let help = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_pombo")).args(args).arg("--help").output().unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let commands = |text: &str| -> Vec<String> {
+        text.lines()
+            .skip_while(|l| !l.starts_with("Commands:"))
+            .skip(1)
+            .take_while(|l| l.starts_with("  "))
+            .filter_map(|l| l.split_whitespace().next().map(str::to_string))
+            .filter(|c| c != "help")
+            .collect()
+    };
+    let mut all = String::new();
+    let mut queue: Vec<Vec<String>> = vec![vec![]];
+    while let Some(path) = queue.pop() {
+        let args: Vec<&str> = path.iter().map(String::as_str).collect();
+        let text = help(&args);
+        all += &format!("==== pombo {}\n{text}\n", path.join(" "));
+        for c in commands(&text).into_iter().rev() {
+            queue.push([path.clone(), vec![c]].concat());
+        }
+    }
+    check_snapshot("help.txt", &all);
+}
+
+/// The names both data folders end up with after a transfer.
+#[test]
+fn data_dir_snapshot() {
+    let sender = Temp::novo("snap-sender");
+    let receiver = Temp::novo("snap-receiver");
+    let source = sender.join("file.bin");
+    std::fs::write(&source, b"snapshot").unwrap();
+    let (_guard, port) = arrancar_recetor(&receiver.0, &[&sender.0]);
+    let out = enviar(&sender.0, &source, port, &receiver.0);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    fn names(root: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            out.push(p.strip_prefix(root).unwrap().display().to_string());
+            if p.is_dir() {
+                names(root, &p, out);
+            }
+        }
+    }
+    let mut text = String::new();
+    for (label, t) in [("sender", &sender), ("receiver", &receiver)] {
+        let mut v = Vec::new();
+        names(&t.0, &t.0, &mut v);
+        v.retain(|n| n != "file.bin");
+        v.sort();
+        text += &format!("{label}:\n{}\n", v.join("\n"));
+    }
+    check_snapshot("data_dir.txt", &text);
+}

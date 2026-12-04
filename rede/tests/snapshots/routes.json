@@ -1,0 +1,8 @@
+[
+  "GET /identidade",
+  "POST /transferencia",
+  "PUT /transferencia/x/blocos?sessao=s",
+  "POST /cancelar/x?sessao=s",
+  "POST /familia/convite",
+  "POST /familia/troca"
+]
