@@ -1,7 +1,7 @@
 //! O painel da família: o retrato para mostrar e as ações de quem administra.
 //!
 //! A app e o terminal usam os dois isto; só diferem em como o mostram. Os nomes
-//! saem já limpos ([`crate::mostravel`]): vêm de atos que outros assinaram.
+//! saem já limpos ([`crate::displayable`]): vêm de atos que outros assinaram.
 
 use std::path::Path;
 
@@ -117,24 +117,24 @@ pub struct Panel {
     pub standby: Vec<AdminView>,
     #[serde(rename = "pedidos")]
     pub requests: Vec<RequestView>,
-    /// No máximo [`MAIS_MEMBROS`], por nome.
+    /// No máximo [`MAX_MEMBERS`], por nome.
     #[serde(rename = "membros")]
     pub members: Vec<Device>,
     /// Quantos membros há.
     #[serde(rename = "membros_total")]
     pub members_total: usize,
-    /// No máximo [`MAIS_MEMBROS`]; primeiro os que ainda guardam uma chave
+    /// No máximo [`MAX_MEMBERS`]; primeiro os que ainda guardam uma chave
     /// de administração em funções (o painel avisa).
     #[serde(rename = "revogados")]
     pub revoked: Vec<Device>,
     /// Quantos revogados há.
     #[serde(rename = "revogados_total")]
     pub revoked_total: usize,
-    /// Nenhum membro reconhece este aparelho (ver [`Familia::desconhecida`]):
+    /// Nenhum membro reconhece este aparelho (ver [`Family::unknown`]):
     /// pode ser a cópia velha de um administrador retirado. Pode sair-se.
     #[serde(rename = "desconhecida")]
     pub unknown: bool,
-    /// Do mais recente para o mais antigo, no máximo [`LINHAS_DO_REGISTO`].
+    /// Do mais recente para o mais antigo, no máximo [`LOG_LINES`].
     #[serde(rename = "registo")]
     pub log: Vec<LogLine>,
     /// Quantas linhas tem o registo inteiro.
@@ -465,7 +465,7 @@ impl Family {
 
     /// Revoga o membro com este nome, ou cuja impressão começa por `nome`
     /// (pelo menos 4 algarismos). Procura na lista inteira, não no painel,
-    /// que mostra só os primeiros [`MAIS_MEMBROS`].
+    /// que mostra só os primeiros [`MAX_MEMBERS`].
     pub fn revoke_by_name(&self, name: &str, admin_path: &Path) -> Result<()> {
         let list = self.list().context("este aparelho não está em nenhuma família")?;
         let members: Vec<(String, String)> =

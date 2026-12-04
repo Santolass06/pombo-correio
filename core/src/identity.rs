@@ -1,17 +1,17 @@
-//! Identidade de dispositivo.
+//! Device identity.
 //!
-//! Cada dispositivo detém dois pares de chaves:
+//! Each device holds two key pairs:
 //!
-//! - **Ed25519** para *assinar* — prova de quem enviou o quê.
-//! - **X25519** para *cifrar* — envelope das chaves de transferência.
+//! - **Ed25519** to *sign*: proof of who sent what.
+//! - **X25519** to *encrypt*: the envelope of transfer keys.
 //!
-//! São separados de propósito: usar a mesma chave para assinatura e acordo de
-//! chaves é possível mas frágil, e a conversão Ed25519→X25519 abre um flanco
-//! desnecessário quando gerar dois pares custa microssegundos.
+//! They are separate on purpose: using the same key for signing and key
+//! agreement is possible but fragile, and the Ed25519→X25519 conversion opens
+//! an unnecessary flank when generating two pairs costs microseconds.
 //!
-//! A impressão digital pública é apresentada ao utilizador em grupos numéricos
-//! ao estilo do Signal, e não em hexadecimal — o objetivo é que dois familiares
-//! consigam compará-la em voz alta ao telefone.
+//! The public fingerprint is shown to the user in numeric groups, Signal
+//! style, not in hexadecimal: the goal is that two relatives can compare it
+//! out loud over the phone.
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -20,15 +20,17 @@ use zeroize::Zeroizing;
 
 use crate::{Error, Result};
 
-/// O início do ficheiro de identidade no formato com soma (ver «Correções do
-/// core antes dos vetores» no PLANO). Sem ela, é o formato de antes.
+/// The start of the identity file in the format with a checksum (see
+/// «Correções do core antes dos vetores» in PLANO). Without it, it is the old
+/// format.
 const MAGIC: &[u8; 8] = b"POMBO-ID";
 const FILE_VERSION: u8 = 2;
-/// Marca, versão, as duas chaves.
+/// Magic, version, the two keys.
 const HEADER: usize = MAGIC.len() + 1 + 64;
 const CHECKSUM: usize = 32;
 
-/// A soma que apanha um ficheiro estragado (não um atacante: esse recalcula-a).
+/// The checksum that catches a damaged file (not an attacker: they would
+/// recompute it).
 fn checksum(bytes: &[u8]) -> [u8; CHECKSUM] {
     let mut h = blake3::Hasher::new_derive_key("pombo-identidade-v2");
     h.update(bytes);
@@ -39,22 +41,23 @@ fn broken(why: &str) -> Error {
     Error::InvalidKey(format!("identidade estragada ({why}); não se substitui por outra"))
 }
 
-/// A parte pública de uma identidade — o que se troca ao emparelhar.
+/// The public part of an identity: what is exchanged when pairing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PublicIdentity {
-    /// Chave de verificação Ed25519.
+    /// Ed25519 verifying key.
     pub verifying: [u8; 32],
-    /// Chave pública X25519.
+    /// X25519 public key.
     pub encrypting: [u8; 32],
-    /// Nome legível escolhido pelo utilizador ("Telemóvel azul").
+    /// Readable name chosen by the user ("Blue phone").
     pub label: String,
 }
 
 impl PublicIdentity {
-    /// Impressão digital estável, derivada de **ambas** as chaves.
+    /// Stable fingerprint, derived from **both** keys.
     ///
-    /// Incluir as duas é deliberado: se só cobrisse a de assinatura, um atacante
-    /// poderia trocar a chave de cifra mantendo a impressão digital intacta.
+    /// Including both is deliberate: if it only covered the signing key, an
+    /// attacker could swap the encryption key while keeping the fingerprint
+    /// intact.
     pub fn fingerprint(&self) -> [u8; 32] {
         let mut h = blake3::Hasher::new();
         h.update(b"pombo-id-v1");
@@ -63,7 +66,7 @@ impl PublicIdentity {
         *h.finalize().as_bytes()
     }
 
-    /// Impressão digital em seis grupos de cinco dígitos, para leitura em voz alta.
+    /// Fingerprint in six groups of five digits, to read out loud.
     pub fn safety_number(&self) -> String {
         let fp = self.fingerprint();
         fp.chunks(4)
@@ -85,9 +88,9 @@ impl PublicIdentity {
         XPublicKey::from(self.encrypting)
     }
 
-    /// Verifica uma assinatura produzida por este dispositivo. Estrita, como a
-    /// da lista da família: a branda aceita, de uma chave de ordem baixa,
-    /// assinaturas que «conferem» com qualquer mensagem.
+    /// Verifies a signature produced by this device. Strict, like the family
+    /// list's: the lenient check accepts, from a low-order key, signatures that
+    /// "verify" against any message.
     pub fn verify(&self, msg: &[u8], sig: &[u8; 64]) -> Result<()> {
         let vk = self.verifying_key()?;
         vk.verify_strict(msg, &Signature::from_bytes(sig))
@@ -101,8 +104,8 @@ fn beside(path: &std::path::Path, suffix: &str) -> std::path::PathBuf {
     name.into()
 }
 
-/// Uma ligação simbólica no lugar da identidade levaria o segredo para outro
-/// sítio, ou traria de lá outra identidade.
+/// A symbolic link in place of the identity would take the secret somewhere
+/// else, or bring back another identity from there.
 fn reject_link(path: &std::path::Path) -> Result<()> {
     if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink()) {
         return Err(Error::Io(std::io::Error::other(
@@ -112,8 +115,8 @@ fn reject_link(path: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-/// Tranca até o ficheiro devolvido ser largado. Onde o sistema não saiba
-/// trancar, segue-se sem trinco.
+/// Locks until the returned file is dropped. Where the system cannot lock,
+/// it carries on without a latch.
 fn lock_file(path: &std::path::Path) -> Result<std::fs::File> {
     let file = std::fs::OpenOptions::new()
         .write(true)
@@ -126,8 +129,8 @@ fn lock_file(path: &std::path::Path) -> Result<std::fs::File> {
     }
 }
 
-/// Identidade completa, com as partes secretas. Nunca sai do dispositivo.
-/// Copiá-la não espalha segredos soltos: cada chave apaga-se ao largar.
+/// Full identity, with the secret parts. Never leaves the device. Copying it
+/// does not scatter loose secrets: each key is wiped on drop.
 #[derive(Clone)]
 pub struct Identity {
     signing: SigningKey,
@@ -136,7 +139,7 @@ pub struct Identity {
 }
 
 impl Identity {
-    /// Gera uma identidade nova a partir do CSPRNG do sistema.
+    /// Generates a new identity from the system CSPRNG.
     pub fn generate(label: impl Into<String>) -> Self {
         let mut rng = rand::rng();
         Self {
@@ -146,7 +149,7 @@ impl Identity {
         }
     }
 
-    /// Reconstrói a partir do material guardado em disco.
+    /// Rebuilds from the material stored on disk.
     pub fn from_secret_bytes(signing: [u8; 32], secret: [u8; 32], label: impl Into<String>) -> Self {
         Self {
             signing: SigningKey::from_bytes(&signing),
@@ -155,8 +158,8 @@ impl Identity {
         }
     }
 
-    /// Material secreto, só para gravar: apaga-se ao largar. Para outra
-    /// cópia da identidade, `clone`.
+    /// Secret material, only for saving: wiped on drop. For another copy of the
+    /// identity, `clone`.
     fn secret_bytes(&self) -> (Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>) {
         (Zeroizing::new(self.signing.to_bytes()), Zeroizing::new(self.secret.to_bytes()))
     }
@@ -173,15 +176,15 @@ impl Identity {
         self.signing.sign(msg).to_bytes()
     }
 
-    /// Grava a identidade em disco.
+    /// Saves the identity to disk.
     ///
-    /// Formato: `"POMBO-ID"`, a versão (`2`), 32 bytes de assinatura, 32 de
-    /// cifra, o nome, e uma soma de 32 bytes de tudo o que vem antes. Sem
-    /// serializador: são campos de tamanho fixo e um resto.
+    /// Format: `"POMBO-ID"`, the version (`2`), 32 bytes of signing key, 32 of
+    /// encryption key, the name, and a 32-byte checksum of everything before it.
+    /// No serializer: they are fixed-size fields and a remainder.
     ///
-    /// Escreve-se ao lado e troca-se no fim: uma escrita que falhe a meio deixa
-    /// a identidade antiga intacta. Em Unix o ficheiro nasce `0600`, antes de
-    /// levar o segredo.
+    /// It is written alongside and swapped in at the end: a write that fails
+    /// midway leaves the old identity intact. On Unix the file is born `0600`,
+    /// before it holds the secret.
     pub fn save(&self, path: &std::path::Path) -> Result<()> {
         reject_link(path)?;
         let (s, e) = self.secret_bytes();
@@ -195,7 +198,7 @@ impl Identity {
         bytes.extend_from_slice(&check);
 
         let new = beside(path, ".novo");
-        // Sobra de uma gravação interrompida.
+        // Leftover from an interrupted save.
         match std::fs::remove_file(&new) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
@@ -220,13 +223,13 @@ impl Identity {
         Ok(())
     }
 
-    /// Lê a identidade gravada por [`Identity::save`] (ou no formato de antes,
-    /// sem marca nem soma).
+    /// Reads the identity saved by [`Identity::save`] (or in the old format,
+    /// without magic or checksum).
     pub fn load(path: &std::path::Path) -> Result<Self> {
         Ok(Self::read(path)?.0)
     }
 
-    /// A identidade, e se veio no formato de antes (para a regravar).
+    /// The identity, and whether it came in the old format (to save it again).
     fn read(path: &std::path::Path) -> Result<(Self, bool)> {
         let bytes = Zeroizing::new(std::fs::read(path)?);
         let (keys, name, old) = if let Some(rest) = bytes.strip_prefix(MAGIC.as_slice()) {
@@ -251,27 +254,27 @@ impl Identity {
             (&bytes[..64], &bytes[64..], true)
         };
 
-        let signing: [u8; 32] = keys[..32].try_into().expect("fatia de 32");
-        let secret: [u8; 32] = keys[32..].try_into().expect("fatia de 32");
+        let signing: [u8; 32] = keys[..32].try_into().expect("32-byte slice");
+        let secret: [u8; 32] = keys[32..].try_into().expect("32-byte slice");
         let label = String::from_utf8(name.to_vec())
             .map_err(|_| Error::InvalidKey("o nome não é UTF-8 válido".into()))?;
 
         Ok((Self::from_secret_bytes(signing, secret, label), old))
     }
 
-    /// Lê a identidade se existir; gera-a e grava-a se não existir.
+    /// Reads the identity if it exists; generates and saves it if it does not.
     ///
-    /// Se já existir mas o nome tiver mudado — por exemplo, o utilizador
-    /// renomeou o dispositivo nas definições —, atualiza-o e regrava. As chaves
-    /// não mudam, por isso a impressão digital mantém-se e o dispositivo
-    /// continua conhecido dos outros; só passa a mostrar o nome novo.
+    /// If it exists but the name changed (for instance, the user renamed the
+    /// device in the settings), it updates it and saves again. The keys do not
+    /// change, so the fingerprint stays and the device remains known to the
+    /// others; it just shows the new name.
     pub fn load_or_create(path: &std::path::Path, label: impl Into<String>) -> Result<Self> {
         let label = label.into();
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        // Um de cada vez: dois arranques ao mesmo tempo geravam duas
-        // identidades, e a segunda apagava a primeira.
+        // One at a time: two starts at once would generate two identities, and the
+        // second would erase the first.
         let _latch = lock_file(&beside(path, ".trinco"))?;
         reject_link(path)?;
         match Self::read(path) {
@@ -281,13 +284,13 @@ impl Identity {
                 Ok(id)
             }
             Ok((mut id, old)) => {
-                // Uma cópia ou uma versão antiga podem tê-lo deixado legível.
+                // A copy or an old version may have left it readable.
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
                     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
                 }
-                // O formato de antes passa ao de agora (com soma).
+                // The old format moves to the current one (with a checksum).
                 if id.label != label || old {
                     id.label = label;
                     id.save(path)?;
@@ -298,13 +301,13 @@ impl Identity {
         }
     }
 
-    /// Segredo partilhado Diffie-Hellman com outro dispositivo.
+    /// Diffie-Hellman shared secret with another device.
     ///
-    /// O resultado bruto nunca deve ser usado como chave — passa sempre por
-    /// [`Identity::shared_key`], que aplica derivação.
+    /// The raw result must never be used as a key: it always goes through
+    /// [`Identity::shared_key`], which applies derivation.
     ///
-    /// Recusa uma chave de ordem baixa: o segredo seria público (zero), e quem
-    /// visse a troca derivava a chave.
+    /// Rejects a low-order key: the secret would be public (zero), and whoever
+    /// saw the exchange would derive the key.
     fn dh(&self, peer: &XPublicKey) -> Result<Zeroizing<[u8; 32]>> {
         let shared_item = self.secret.diffie_hellman(peer);
         if !shared_item.was_contributory() {
@@ -313,23 +316,23 @@ impl Identity {
         Ok(Zeroizing::new(shared_item.to_bytes()))
     }
 
-    /// Diffie-Hellman com uma chave pública avulsa.
+    /// Diffie-Hellman with a standalone public key.
     ///
-    /// Usado pelo envelope, onde o outro lado é uma chave efémera que não
-    /// pertence a nenhuma identidade conhecida.
+    /// Used by the envelope, where the other side is an ephemeral key that
+    /// belongs to no known identity.
     pub(crate) fn dh_with(&self, peer: &XPublicKey) -> Result<Zeroizing<[u8; 32]>> {
         self.dh(peer)
     }
 
-    /// Chave simétrica derivada, ligada a um contexto específico.
+    /// Derived symmetric key, bound to a specific context.
     ///
-    /// O `context` separa domínios: a chave que embrulha uma transferência não
-    /// pode ser reutilizável noutro ponto do protocolo.
+    /// The `context` separates domains: the key that wraps a transfer must not
+    /// be reusable elsewhere in the protocol.
     pub fn shared_key(&self, peer: &PublicIdentity, context: &str) -> Result<[u8; 32]> {
         let shared = self.dh(&peer.encrypting_key())?;
 
-        // Ordenar as duas chaves públicas torna a derivação simétrica: ambos os
-        // lados chegam ao mesmo valor sem negociar quem é "o primeiro".
+        // Sorting the two public keys makes the derivation symmetric: both sides
+        // reach the same value without negotiating who is "first".
         let (mine, theirs) = (self.public().encrypting, peer.encrypting);
         let (a, b) = if mine <= theirs { (mine, theirs) } else { (theirs, mine) };
 
@@ -355,12 +358,12 @@ mod tests {
         assert!(pubk.verify("olá".as_bytes(), &sig).is_ok());
         assert!(
             pubk.verify("ola".as_bytes(), &sig).is_err(),
-            "aceitou mensagem alterada"
+            "accepted an altered message"
         );
     }
 
-    /// O ponto neutro como chave, R neutro e s = 0: a verificação branda
-    /// aceita isto para qualquer mensagem.
+    /// The identity point as key, identity R and s = 0: the lenient check
+    /// accepts this for any message.
     #[test]
     fn only_strict_verification_counts() {
         let mut neutral = [0u8; 32];
@@ -368,7 +371,7 @@ mod tests {
         let fake = PublicIdentity { verifying: neutral, encrypting: [0; 32], label: "neutro".into() };
         let mut signature = [0u8; 64];
         signature[0] = 1;
-        assert!(fake.verify(b"qualquer coisa", &signature).is_err());
+        assert!(fake.verify(b"anything", &signature).is_err());
     }
 
     #[test]
@@ -386,20 +389,20 @@ mod tests {
         assert_eq!(
             a.shared_key(&b.public(), "transfer").unwrap(),
             b.shared_key(&a.public(), "transfer").unwrap(),
-            "os dois lados têm de derivar a mesma chave"
+            "both sides must derive the same key"
         );
     }
 
     #[test]
     fn broken_identity_is_not_replaced_by_another() {
-        // Criar uma nova por cima apagaria as chaves: o aparelho passava a ser
-        // outro, sem ninguém perceber porquê.
+        // Creating a new one on top would erase the keys: the device would become
+        // another one, with nobody understanding why.
         let dir = std::env::temp_dir().join(format!("pombo-estragada-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("identidade");
-        std::fs::write(&file, b"curto demais").unwrap();
+        std::fs::write(&file, b"too short").unwrap();
         assert!(Identity::load_or_create(&file, "x").is_err());
-        assert_eq!(std::fs::read(&file).unwrap(), b"curto demais");
+        assert_eq!(std::fs::read(&file).unwrap(), b"too short");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -436,7 +439,7 @@ mod tests {
         assert!(groups.iter().all(|g| g.len() == 5 && g.chars().all(|c| c.is_ascii_digit())));
     }
 
-    /// Diretório temporário que se apaga sozinho no fim do teste.
+    /// Temporary directory that deletes itself at the end of the test.
     struct Temp(std::path::PathBuf);
 
     impl Temp {
@@ -472,13 +475,13 @@ mod tests {
 
     #[test]
     fn name_with_accents_survives() {
-        // O nome vai em bruto no fim do ficheiro; se o corte fosse por bytes
-        // mal contados, um acento partia a leitura.
+        // The name goes raw at the end of the file; if the cut were by miscounted
+        // bytes, an accent would break the read.
         let dir = Temp::new("acentos");
         let path = dir.join("id");
 
-        Identity::generate("Telemóvel azul").save(&path).unwrap();
-        assert_eq!(Identity::load(&path).unwrap().label, "Telemóvel azul");
+        Identity::generate("Blue phone").save(&path).unwrap();
+        assert_eq!(Identity::load(&path).unwrap().label, "Blue phone");
     }
 
     #[cfg(unix)]
@@ -491,7 +494,7 @@ mod tests {
         Identity::generate("x").save(&path).unwrap();
 
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600, "material secreto legível por terceiros");
+        assert_eq!(mode, 0o600, "secret material readable by others");
     }
 
     #[test]
@@ -500,28 +503,28 @@ mod tests {
         let path = dir.join("sub/dir/id");
 
         let first = Identity::load_or_create(&path, "antigo").unwrap();
-        // Segunda chamada com nome diferente — como quem renomeou o dispositivo.
-        let second = Identity::load_or_create(&path, "novo nome").unwrap();
+        // Second call with a different name, as if the device had been renamed.
+        let second = Identity::load_or_create(&path, "new name").unwrap();
 
-        // As chaves não mudam: o dispositivo continua o mesmo para os outros.
+        // The keys do not change: the device stays the same for the others.
         assert_eq!(first.public().fingerprint(), second.public().fingerprint());
-        // Mas o nome atualiza, e fica gravado.
-        assert_eq!(second.label, "novo nome");
-        assert_eq!(Identity::load(&path).unwrap().label, "novo nome");
+        // But the name updates, and is saved.
+        assert_eq!(second.label, "new name");
+        assert_eq!(Identity::load(&path).unwrap().label, "new name");
     }
 
     #[test]
     fn truncated_file_is_rejected() {
         let dir = Temp::new("truncado");
         let path = dir.join("id");
-        std::fs::write(&path, b"demasiado curto").unwrap();
+        std::fs::write(&path, b"far too short").unwrap();
 
         assert!(matches!(Identity::load(&path), Err(Error::InvalidKey(_))));
     }
 
     #[test]
     fn missing_file_gives_io_error() {
-        // load_or_create depende de distinguir este caso dos outros erros.
+        // load_or_create depends on telling this case apart from other errors.
         let dir = Temp::new("ausente");
         assert!(matches!(
             Identity::load(&dir.join("nao-existe")),
@@ -529,8 +532,8 @@ mod tests {
         ));
     }
 
-    /// Um bit trocado nas chaves, ou 64 bytes quaisquer, já não se leem como
-    /// outra identidade; e quem lê não grava outra por cima (CORE-5).
+    /// A flipped bit in the keys, or any 64 bytes, no longer read as another
+    /// identity; and the reader does not save another on top (CORE-5).
     #[test]
     fn a_broken_identity_does_not_read_as_another() {
         let dir = Temp::new("soma");
@@ -542,19 +545,19 @@ mod tests {
             let mut bad = good.clone();
             bad[position] ^= 0x40;
             std::fs::write(&path, &bad).unwrap();
-            assert!(Identity::load(&path).is_err(), "o byte {position} trocado leu-se");
+            assert!(Identity::load(&path).is_err(), "byte {position} flipped still read");
             assert!(Identity::load_or_create(&path, "x").is_err());
-            assert_eq!(std::fs::read(&path).unwrap(), bad, "gravou por cima");
+            assert_eq!(std::fs::read(&path).unwrap(), bad, "saved over it");
         }
-        // A marca com lixo a seguir, ou uma versão que não se conhece.
+        // The magic followed by garbage, or an unknown version.
         let mut garbage = MAGIC.to_vec();
         garbage.extend_from_slice(&[0xAA; 100]);
         std::fs::write(&path, &garbage).unwrap();
         assert!(Identity::load(&path).is_err());
     }
 
-    /// O formato de antes (64 bytes e o nome) lê-se, e o `load_or_create`
-    /// passa-o ao de agora sem mudar a identidade.
+    /// The old format (64 bytes and the name) is read, and `load_or_create`
+    /// moves it to the current one without changing the identity.
     #[test]
     fn the_old_format_is_read_and_moves_to_the_new_one() {
         let dir = Temp::new("antigo");
@@ -568,11 +571,11 @@ mod tests {
         assert_eq!(Identity::load(&path).unwrap().public(), id.public());
         let opened = Identity::load_or_create(&path, "Telemóvel").unwrap();
         assert_eq!(opened.public(), id.public());
-        assert!(std::fs::read(&path).unwrap().starts_with(MAGIC), "não passou ao formato novo");
+        assert!(std::fs::read(&path).unwrap().starts_with(MAGIC), "did not move to the new format");
         assert_eq!(Identity::load(&path).unwrap().public(), id.public());
     }
 
-    /// Uma chave X25519 de ordem baixa não dá segredo (CORE-7).
+    /// A low-order X25519 key gives no secret (CORE-7).
     #[test]
     fn a_low_order_key_gives_no_secret() {
         let a = Identity::generate("a");
@@ -587,8 +590,8 @@ mod tests {
 
     #[test]
     fn fingerprint_covers_the_encryption_key() {
-        // Trocar só a chave de cifra tem de mudar a impressão digital, senão o
-        // emparelhamento verificado em voz alta não protege contra substituição.
+        // Swapping only the encryption key must change the fingerprint, or pairing
+        // verified out loud does not protect against substitution.
         let mut p = Identity::generate("x").public();
         let before = p.fingerprint();
         p.encrypting = Identity::generate("y").public().encrypting;

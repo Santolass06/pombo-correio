@@ -64,7 +64,7 @@ pub struct Acceptance {
 }
 
 /// Porque é que quem recebe recusou. Viaja como código, e não como texto, para
-/// cada lado o mostrar na sua língua (ver [`crate::textos`]).
+/// cada lado o mostrar na sua língua (ver [`crate::texts`]).
 ///
 /// Os nomes no fio são para sempre: um código novo acrescenta-se; um antigo
 /// nunca muda de nome nem de sentido.
@@ -182,7 +182,7 @@ pub enum Purpose {
 }
 
 /// Uma lista da família entregue por um aparelho, assinado pela identidade
-/// dele, já decifrada (no fio vai como [`ListaCifrada`]): o corpo de
+/// dele, já decifrada (no fio vai como [`EncryptedList`]): o corpo de
 /// `POST /familia/convite` e de `/familia/troca`, e a resposta da troca. A lista vale por si (cada ato é assinado); a assinatura
 /// diz **quem** a entrega, para quem recebe saber se é de um membro.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -197,12 +197,12 @@ pub struct DeliveredList {
     pub signature: [u8; 64],
     /// Num convite, a chave de administração de quem convida e a assinatura
     /// dela: prova que quem entrega administra a família (ver
-    /// [`ListaEntregue::inviter_key`]).
+    /// [`DeliveredList::inviter_key`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admin: Option<AdminSignature>,
 }
 
-/// O que viaja: a [`ListaEntregue`] com a lista cifrada para quem a recebe
+/// O que viaja: a [`DeliveredList`] com a lista cifrada para quem a recebe
 /// (o envelope das transferências, domínio `pombo-lista-v1`). As assinaturas
 /// são sobre a lista em claro: quem recebe decifra e depois confere. Um
 /// impostor com a identidade pública de um membro recebe bytes que não abre.

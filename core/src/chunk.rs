@@ -1,41 +1,42 @@
-//! Endereçamento por conteúdo com árvore de Merkle.
+//! Content addressing with a Merkle tree.
 //!
-//! Um ficheiro é partido em blocos de tamanho fixo, cada bloco é resumido com
-//! BLAKE3, e sobre esses resumos constrói-se uma árvore binária cuja raiz
-//! identifica o ficheiro inteiro.
+//! A file is split into fixed-size chunks, each chunk is hashed with BLAKE3,
+//! and a binary tree is built over those hashes whose root identifies the
+//! whole file.
 //!
-//! É isto que substitui o BitTorrent no desenho. Dá as três propriedades que
-//! interessavam:
+//! This is what replaces BitTorrent in the design. It gives the three
+//! properties that mattered:
 //!
-//! - **Retoma** — sabendo que blocos já chegaram, continua-se de onde ia.
-//! - **Verificação por bloco** — cada bloco confirma-se à chegada, sem esperar
-//!   pelo ficheiro todo, por isso corrupção detecta-se cedo e não no fim.
-//! - **Multi-fonte** — como a identidade de um bloco é o seu conteúdo, blocos
-//!   iguais vindos de origens diferentes são intermutáveis. É o que permitirá
-//!   mais tarde puxar de vários dispositivos ao mesmo tempo.
+//! - **Resume**: knowing which chunks already arrived, it carries on from
+//!   where it was.
+//! - **Per-chunk verification**: each chunk is checked on arrival, without
+//!   waiting for the whole file, so corruption is caught early, not at the end.
+//! - **Multi-source**: since a chunk's identity is its content, equal chunks
+//!   from different sources are interchangeable. This is what will later allow
+//!   pulling from several devices at once.
 
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
 
-/// 1 MiB. Compromisso entre o peso do manifesto e a granularidade da retoma:
-/// um vídeo de 4 GB dá ~4096 blocos, ou seja ~128 KB de hashes.
+/// 1 MiB. A trade-off between the manifest's weight and resume granularity:
+/// a 4 GB video gives ~4096 chunks, that is ~128 KB of hashes.
 pub const CHUNK_SIZE: usize = 1 << 20;
 
-/// Quantos blocos um manifesto pode ter: 128 GiB. É o que cabe na oferta
-/// (`LIMITE_DA_OFERTA`, no `rede`, que tem um teste a prová-lo), e o que
-/// limita a árvore que quem recebe calcula. Vale para todos os transportes.
+/// How many chunks a manifest may have: 128 GiB. It is what fits in the offer
+/// (`OFFER_LIMIT`, in `net`, which has a test proving it), and what bounds the
+/// tree the receiver computes. Applies to every transport.
 pub const MAX_CHUNKS: u32 = 1 << 17;
 
-/// Resumo de um bloco.
+/// Hash of a chunk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChunkHash(pub [u8; 32]);
 
-/// Resume um bloco, ligando-o à sua posição.
+/// Hashes a chunk, binding it to its position.
 ///
-/// O índice entra no resumo de propósito: sem ele, blocos com o mesmo conteúdo
-/// seriam indistinguíveis e alguém poderia reordenar um ficheiro mantendo todos
-/// os hashes válidos.
+/// The index goes into the hash on purpose: without it, chunks with the same
+/// content would be indistinguishable and someone could reorder a file while
+/// keeping every hash valid.
 pub fn hash_chunk(index: u32, data: &[u8]) -> ChunkHash {
     let mut h = blake3::Hasher::new_derive_key("pombo-chunk-v1");
     h.update(&index.to_le_bytes());
@@ -43,11 +44,11 @@ pub fn hash_chunk(index: u32, data: &[u8]) -> ChunkHash {
     ChunkHash(*h.finalize().as_bytes())
 }
 
-/// Combina dois nós internos da árvore.
+/// Combines two inner nodes of the tree.
 ///
-/// A chave de derivação difere da das folhas para que um nó interno nunca possa
-/// ser confundido com uma folha — sem isso, a árvore fica exposta ao ataque
-/// clássico de segunda pré-imagem.
+/// The derivation key differs from the leaves' so that an inner node can never
+/// be mistaken for a leaf; without that, the tree is open to the classic
+/// second-preimage attack.
 fn hash_pair(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
     let mut h = blake3::Hasher::new_derive_key("pombo-node-v1");
     h.update(left);
@@ -55,15 +56,14 @@ fn hash_pair(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
     *h.finalize().as_bytes()
 }
 
-/// Raiz de Merkle sobre os resumos dos blocos.
+/// Merkle root over the chunk hashes.
 ///
-/// Quando um nível tem um número ímpar de nós, o último sobe inalterado em vez
-/// de ser duplicado. Duplicar seria a escolha do Bitcoin e traz consigo a
-/// ambiguidade CVE-2012-2459, em que duas listas diferentes produzem a mesma
-/// raiz.
+/// When a level has an odd number of nodes, the last one goes up unchanged
+/// instead of being duplicated. Duplicating is Bitcoin's choice and brings the
+/// CVE-2012-2459 ambiguity, where two different lists produce the same root.
 pub fn merkle_root(chunks: &[ChunkHash]) -> [u8; 32] {
     if chunks.is_empty() {
-        // Um ficheiro vazio ainda precisa de identidade estável.
+        // An empty file still needs a stable identity.
         return *blake3::Hasher::new_derive_key("pombo-empty-v1")
             .finalize()
             .as_bytes();
@@ -81,10 +81,10 @@ pub fn merkle_root(chunks: &[ChunkHash]) -> [u8; 32] {
     level[0]
 }
 
-/// Descrição completa de um ficheiro, suficiente para o pedir e verificar.
+/// Full description of a file, enough to request and verify it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Manifest {
-    /// Nome original. Nunca usado como caminho sem ser saneado primeiro.
+    /// Original name. Never used as a path without being sanitized first.
     pub name: String,
     pub size: u64,
     pub chunk_size: u32,
@@ -97,7 +97,7 @@ fn too_big() -> Error {
 }
 
 impl Manifest {
-    /// Constrói o manifesto de um buffer em memória.
+    /// Builds the manifest from an in-memory buffer.
     pub fn from_bytes(name: impl Into<String>, data: &[u8]) -> Self {
         let chunks: Vec<ChunkHash> = data
             .chunks(CHUNK_SIZE)
@@ -114,12 +114,12 @@ impl Manifest {
         }
     }
 
-    /// Constrói o manifesto lendo em streaming, sem carregar o ficheiro todo.
+    /// Builds the manifest by streaming, without loading the whole file.
     ///
-    /// É este o caminho usado na prática: um vídeo de 4 GB não cabe
-    /// confortavelmente em memória numa placa ARM.
+    /// This is the path used in practice: a 4 GB video does not fit comfortably in
+    /// memory on an ARM board.
     ///
-    /// Pára com erro ao passar [`MAIS_BLOCOS`], sem ler o resto.
+    /// Stops with an error past [`MAX_CHUNKS`], without reading the rest.
     pub fn from_reader<R: std::io::Read>(name: impl Into<String>, r: R) -> Result<Self> {
         Self::from_reader_up_to(name, r, MAX_CHUNKS)
     }
@@ -131,10 +131,10 @@ impl Manifest {
         let mut index: u32 = 0;
 
         loop {
-            // `read` pode devolver menos do que foi pedido sem estar no fim do
-            // ficheiro, por isso enche-se o buffer até ao limite antes de cortar
-            // o bloco. Sem isto, os blocos sairiam com tamanhos irregulares e o
-            // manifesto não reproduziria.
+            // `read` may return less than requested without being at the end of the
+            // file, so the buffer is filled up to the limit before cutting the chunk.
+            // Without this, chunks would come out with irregular sizes and the manifest
+            // would not reproduce.
             let mut filled = 0;
             while filled < CHUNK_SIZE {
                 match r.read(&mut buf[filled..])? {
@@ -168,22 +168,22 @@ impl Manifest {
         })
     }
 
-    /// Um ficheiro deste tamanho cabe num manifesto. Quem envia pergunta antes
-    /// de ler o ficheiro todo.
+    /// A file of this size fits in a manifest. The sender asks before reading the
+    /// whole file.
     pub fn fits(size: u64) -> bool {
         size <= MAX_CHUNKS as u64 * CHUNK_SIZE as u64
     }
 
-    /// Número de blocos esperado a partir do tamanho declarado.
+    /// Number of chunks expected from the declared size.
     pub fn expected_chunks(&self) -> u32 {
         self.size.div_ceil(self.chunk_size as u64) as u32
     }
 
-    /// Tamanho em claro do bloco `index`.
+    /// Plaintext size of chunk `index`.
     ///
-    /// Todos os blocos têm `chunk_size` menos o último, que leva o resto. Quem
-    /// recebe precisa disto para enquadrar o fluxo: sem saber onde acaba cada
-    /// bloco selado, não consegue separá-los para os abrir.
+    /// Every chunk is `chunk_size` except the last, which takes the rest. The
+    /// receiver needs this to frame the stream: without knowing where each sealed
+    /// chunk ends, it cannot split them to open them.
     pub fn plain_len(&self, index: u32) -> Option<usize> {
         let n = self.expected_chunks();
         if index >= n {
@@ -192,8 +192,8 @@ impl Manifest {
         Some(if index + 1 < n {
             self.chunk_size as usize
         } else {
-            // O último bloco leva o que sobra; se o tamanho for múltiplo exato
-            // do bloco, sobra um bloco inteiro e não zero.
+            // The last chunk takes what is left; if the size is an exact multiple of the
+            // chunk, a whole chunk is left over, not zero.
             match self.size % self.chunk_size as u64 {
                 0 => self.chunk_size as usize,
                 rest => rest as usize,
@@ -201,21 +201,21 @@ impl Manifest {
         })
     }
 
-    /// Confirma que o manifesto é internamente coerente.
+    /// Checks that the manifest is internally consistent.
     ///
-    /// Deve correr-se em **todo** o manifesto recebido pela rede antes de se
-    /// alocar seja o que for com base nele.
+    /// Must run on **every** manifest received from the network before anything
+    /// is allocated based on it.
     pub fn validate(&self) -> Result<()> {
-        // O tamanho do bloco é fixo pelo protocolo. Aceitar o que o remetente
-        // declare deixá-lo-ia ditar a memória que quem recebe gasta.
+        // The chunk size is fixed by the protocol. Accepting whatever the sender
+        // declares would let it dictate how much memory the receiver spends.
         if self.chunk_size != CHUNK_SIZE as u32 {
             return Err(Error::BadManifest(format!(
                 "blocos de {} bytes; têm de ser de {CHUNK_SIZE}",
                 self.chunk_size
             )));
         }
-        // Também impede o contador de 32 bits de dar a volta (um tamanho
-        // enorme passaria por ficheiro de um bloco), e a árvore de crescer.
+        // Also stops the 32-bit counter from wrapping (a huge size would pass as a
+        // one-chunk file), and the tree from growing.
         if !Self::fits(self.size) || self.chunks.len() > MAX_CHUNKS as usize {
             return Err(too_big());
         }
@@ -233,7 +233,7 @@ impl Manifest {
         Ok(())
     }
 
-    /// Verifica um bloco recebido contra o manifesto.
+    /// Verifies a received chunk against the manifest.
     pub fn verify_chunk(&self, index: u32, data: &[u8]) -> Result<()> {
         let expected = self
             .chunks
@@ -257,8 +257,8 @@ mod tests {
 
     #[test]
     fn manifest_matches_between_memory_and_streaming() {
-        // O caminho de streaming é o usado em produção; se divergir do simples,
-        // ficheiros grandes deixam de validar.
+        // The streaming path is the one used in production; if it diverges from the
+        // simple one, large files stop validating.
         let d = data_dir(CHUNK_SIZE * 2 + 12_345);
         let a = Manifest::from_bytes("v.mp4", &d);
         let b = Manifest::from_reader("v.mp4", std::io::Cursor::new(&d)).unwrap();
@@ -267,7 +267,7 @@ mod tests {
 
     #[test]
     fn fragmented_reads_do_not_change_the_manifest() {
-        /// Leitor que devolve poucos bytes de cada vez, como um socket lento.
+        /// Reader that returns a few bytes at a time, like a slow socket.
         struct Slow(Vec<u8>, usize);
         impl std::io::Read for Slow {
             fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -317,7 +317,7 @@ mod tests {
         for size in [0, 1, u32::MAX] {
             let mut m = Manifest::from_bytes("f", b"ola");
             m.chunk_size = size;
-            assert!(m.validate().is_err(), "aceitou blocos de {size}");
+            assert!(m.validate().is_err(), "accepted chunks of {size}");
         }
     }
 
@@ -325,11 +325,11 @@ mod tests {
     fn validate_rejects_a_size_that_wraps_the_counter() {
         let mut m = Manifest::from_bytes("f", b"x");
         m.size = (1 << 52) + 1;
-        assert!(m.validate().is_err(), "aceitou 4 PiB com um só bloco");
+        assert!(m.validate().is_err(), "accepted 4 PiB with a single chunk");
     }
 
-    /// Acima de [`MAIS_BLOCOS`]: o manifesto não vale, e quem lê o ficheiro
-    /// pára logo a seguir ao limite, sem ler o resto (CORE-9).
+    /// Above [`MAX_CHUNKS`]: the manifest is invalid, and whoever reads the file
+    /// stops right after the limit, without reading the rest (CORE-9).
     #[test]
     fn more_chunks_than_the_limit_is_invalid_and_not_read() {
         let mut m = Manifest::from_bytes("f", b"x");
@@ -342,7 +342,7 @@ mod tests {
 
         struct AlmostEndless(u64);
         impl std::io::Read for AlmostEndless {
-            // Acaba aos 10 blocos, para um erro aqui falhar em vez de prender.
+            // Ends at 10 chunks, so an error here fails instead of hanging.
             fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
                 let n = buf.len().min((10 * CHUNK_SIZE as u64 - self.0) as usize);
                 self.0 += n as u64;
@@ -379,7 +379,7 @@ mod tests {
 
     #[test]
     fn right_chunk_at_wrong_index_is_rejected() {
-        // A ligação bloco↔posição é o que impede a reordenação do ficheiro.
+        // The chunk↔position binding is what prevents reordering the file.
         let d = data_dir(CHUNK_SIZE * 2);
         let m = Manifest::from_bytes("x", &d);
         assert!(m.verify_chunk(1, &d[..CHUNK_SIZE]).is_err());
@@ -399,14 +399,14 @@ mod tests {
         for size in [1, 5000, CHUNK_SIZE, CHUNK_SIZE + 1, CHUNK_SIZE * 3 + 77] {
             let m = Manifest::from_bytes("x", &data_dir(size));
             let checksum: usize = (0..m.expected_chunks()).map(|i| m.plain_len(i).unwrap()).sum();
-            assert_eq!(checksum as u64, m.size, "falhou com {size} bytes");
+            assert_eq!(checksum as u64, m.size, "failed with {size} bytes");
         }
     }
 
     #[test]
     fn exact_multiple_of_the_chunk_has_no_empty_last_chunk() {
-        // O caso que o `%` apanha mal: com tamanho múltiplo exato, o resto é
-        // zero mas o último bloco está cheio, não vazio.
+        // The case `%` gets wrong: with an exact multiple, the remainder is zero but
+        // the last chunk is full, not empty.
         let m = Manifest::from_bytes("x", &data_dir(CHUNK_SIZE * 2));
         assert_eq!(m.expected_chunks(), 2);
         assert_eq!(m.plain_len(1), Some(CHUNK_SIZE));
@@ -415,8 +415,8 @@ mod tests {
 
     #[test]
     fn merkle_distinguishes_odd_length_lists() {
-        // Guarda contra a ambiguidade que surge de duplicar o último nó: estas
-        // duas listas têm de dar raízes distintas.
+        // Guards against the ambiguity that comes from duplicating the last node:
+        // these two lists must give distinct roots.
         let a = [ChunkHash([1; 32]), ChunkHash([2; 32]), ChunkHash([3; 32])];
         let b = [
             ChunkHash([1; 32]),

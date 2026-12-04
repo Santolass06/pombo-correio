@@ -1,6 +1,6 @@
 //! Os textos que a camada de rede entrega para mostrar, num só sítio.
 //!
-//! O que atravessa a rede é o código ([`Recusa`]); cada lado escolhe aqui o
+//! O que atravessa a rede é o código ([`Rejection`]); cada lado escolhe aqui o
 //! texto. Traduzir (no S16) é acrescentar uma língua a este ficheiro, sem mexer
 //! no protocolo nem no resto do código.
 

@@ -213,7 +213,7 @@ pub(crate) async fn family_view(app: AppHandle) -> Result<View, String> {
 }
 
 /// Repara o `familia.json` com atos que não valem (ver
-/// [`Familia::reparar`]) e devolve a vista nova e onde ficou a cópia.
+/// [`Family::repair`]) e devolve a vista nova e onde ficou a cópia.
 #[tauri::command]
 pub(crate) async fn family_repair(app: AppHandle) -> Result<(View, String), String> {
     tauri::async_runtime::spawn_blocking(move || {

@@ -9,7 +9,7 @@
 //! que qualquer um pode copiar para o seu.
 //!
 //! A conferência faz-se dentro do envio, sobre a identidade para a qual se vai
-//! cifrar (ver [`crate::enviar`]). Pedi-la à parte e enviar depois deixaria
+//! cifrar (ver [`crate::send`]). Pedi-la à parte e enviar depois deixaria
 //! trocar a identidade pelo meio.
 
 use std::{
@@ -94,7 +94,7 @@ impl Destinations {
     /// Deixa seguir o envio para `quem` se já foi confirmado, ou se `confirmar`
     /// é o número de segurança **desta** identidade; nesse caso fica guardado.
     ///
-    /// Caso contrário devolve [`PorConfirmar`] (embrulhado no `anyhow`, de onde
+    /// Caso contrário devolve [`ToConfirm`] (embrulhado no `anyhow`, de onde
     /// se tira com `downcast_ref`). Um aparelho conhecido com outra chave nunca
     /// se substitui sozinho: só com o número novo confirmado.
     pub fn verify(&self, who: &PublicIdentity, confirm: Option<&str>) -> Result<()> {

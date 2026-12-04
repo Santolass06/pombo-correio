@@ -1,11 +1,10 @@
-//! Cifra de transferências.
+//! Transfer encryption.
 //!
-//! Cada transferência tem uma chave aleatória própria. Os blocos são selados
-//! um a um com essa chave, e a chave é embrulhada para a chave pública X25519
-//! de cada destinatário.
+//! Each transfer has its own random key. Chunks are sealed one by one with
+//! that key, and the key is wrapped for each recipient's X25519 public key.
 //!
-//! É esta separação que permite ao relay guardar ficheiros sem os poder ler:
-//! ele vê blocos selados e um envelope que não sabe abrir.
+//! This separation is what lets the relay store files without being able to
+//! read them: it sees sealed chunks and an envelope it cannot open.
 
 use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
@@ -17,19 +16,19 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::{Error, Result, identity::{Identity, PublicIdentity}};
 
-/// Bytes do CSPRNG do sistema.
+/// Bytes from the system CSPRNG.
 ///
-/// Falhar aqui significa que o sistema operativo não consegue dar aleatoriedade
-/// — não há nada de sensato a fazer a seguir, e continuar com material fraco
-/// seria pior do que parar.
+/// Failing here means the operating system cannot provide randomness. There
+/// is nothing sensible to do next, and carrying on with weak material would be
+/// worse than stopping.
 fn random_bytes<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
-    getrandom::fill(&mut b).expect("o CSPRNG do sistema falhou");
+    getrandom::fill(&mut b).expect("the system CSPRNG failed");
     b
 }
 
-/// Chave simétrica de uma transferência. Vive só o tempo da transferência, e
-/// apaga-se da memória ao largar; não se copia.
+/// Symmetric key of one transfer. It lives only as long as the transfer, is
+/// wiped from memory on drop, and is not copied.
 pub struct TransferKey([u8; 32]);
 
 impl Drop for TransferKey {
@@ -50,24 +49,24 @@ impl TransferKey {
     }
 }
 
-/// A chave de uma transferência, embrulhada para um destinatário.
+/// A transfer key, wrapped for one recipient.
 ///
-/// Acompanha o manifesto. Um envelope por destinatário; os blocos selados são
-/// partilhados por todos, porque a chave que os abre é a mesma.
+/// Travels with the manifest. One envelope per recipient; the sealed chunks
+/// are shared by all, because the key that opens them is the same.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope {
-    /// Chave pública efémera de quem enviou.
+    /// Ephemeral public key of the sender.
     pub ephemeral: [u8; 32],
     pub nonce: [u8; 24],
-    /// Chave de transferência cifrada (32 bytes + 16 de autenticação).
+    /// Encrypted transfer key (32 bytes + 16 of authentication).
     pub sealed: Vec<u8>,
 }
 
-/// Deriva a chave que embrulha o envelope, a partir do segredo Diffie-Hellman.
+/// Derives the key that wraps the envelope from the Diffie-Hellman secret.
 ///
-/// As duas chaves públicas entram na derivação para ligar a chave resultante a
-/// este par concreto — sem isso, o mesmo segredo poderia ser reaproveitado
-/// noutro contexto.
+/// Both public keys go into the derivation to bind the resulting key to this
+/// exact pair; without that, the same secret could be reused in another
+/// context.
 fn wrap_key(shared: &[u8; 32], ephemeral: &[u8; 32], recipient: &[u8; 32]) -> Zeroizing<[u8; 32]> {
     let mut h = blake3::Hasher::new_derive_key("pombo-envelope-v1");
     h.update(shared);
@@ -77,16 +76,16 @@ fn wrap_key(shared: &[u8; 32], ephemeral: &[u8; 32], recipient: &[u8; 32]) -> Ze
 }
 
 impl Envelope {
-    /// Embrulha uma chave de transferência para um destinatário.
+    /// Wraps a transfer key for one recipient.
     ///
-    /// Usa um par efémero em vez da chave estática de quem envia, à maneira do
-    /// `age`. **Não há sigilo futuro** contra o roubo do destinatário: quem
-    /// venha a ter a chave estática dele reabre os envelopes que tiver
-    /// guardado. O efémero só garante que o roubo da chave de quem envia não os
-    /// abre.
+    /// Uses an ephemeral pair instead of the sender's static key, the way `age`
+    /// does. **There is no forward secrecy** against theft of the recipient's key:
+    /// whoever later gets their static key reopens any envelopes they kept. The
+    /// ephemeral key only ensures that stealing the sender's key does not open
+    /// them.
     ///
-    /// Recusa uma chave de ordem baixa no destinatário: o segredo partilhado
-    /// seria zero, e qualquer um que visse o envelope abria-o.
+    /// Rejects a low-order recipient key: the shared secret would be zero, and
+    /// anyone who saw the envelope could open it.
     pub fn seal(key: &TransferKey, recipient: &PublicIdentity) -> Result<Self> {
         let secret = EphemeralSecret::random_from_rng(&mut rand::rng());
         let ephemeral = XPublicKey::from(&secret).to_bytes();
@@ -102,14 +101,14 @@ impl Envelope {
 
         let sealed = cipher
             .encrypt(&XNonce::from(nonce), key.0.as_slice())
-            .expect("selar 32 bytes não pode falhar");
+            .expect("sealing 32 bytes cannot fail");
 
         Ok(Self { ephemeral, nonce, sealed })
     }
 
-    /// Abre o envelope com a chave privada do destinatário.
+    /// Opens the envelope with the recipient's private key.
     pub fn open(&self, me: &Identity) -> Result<TransferKey> {
-        // Um efémero de ordem baixa deixava quem o mandou escolher a chave.
+        // A low-order ephemeral key would let its sender choose the key.
         let shared = me.dh_with(&XPublicKey::from(self.ephemeral)).map_err(|_| Error::Decrypt)?;
         let wrapping = wrap_key(&shared, &self.ephemeral, &me.public().encrypting);
 
@@ -124,19 +123,19 @@ impl Envelope {
     }
 }
 
-/// Quanto é que selar acrescenta: 24 de nonce + 16 de autenticação.
+/// How much sealing adds: 24 of nonce + 16 of authentication.
 pub const SEAL_OVERHEAD: usize = 24 + 16;
 
-/// O nonce vai à frente do texto cifrado. Com os 192 bits do XChaCha20, gerá-lo
-/// ao acaso é seguro, o que dispensa gerir contadores e o risco de os repetir —
-/// risco que a retoma tornaria real, porque o contador teria de sobreviver
-/// entre sessões.
+/// The nonce goes before the ciphertext. With XChaCha20's 192 bits, picking
+/// it at random is safe, which avoids managing counters and the risk of
+/// repeating them, a risk that resuming would make real, because the counter
+/// would have to survive between sessions.
 fn seal_with(key: &TransferKey, aad: &[u8], plaintext: &[u8]) -> Vec<u8> {
     let nonce: [u8; 24] = random_bytes();
     let ct = key
         .cipher()
         .encrypt(&XNonce::from(nonce), Payload { msg: plaintext, aad })
-        .expect("selar não pode falhar");
+        .expect("sealing cannot fail");
 
     let mut out = Vec::with_capacity(24 + ct.len());
     out.extend_from_slice(&nonce);
@@ -149,35 +148,36 @@ fn open_with(key: &TransferKey, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>> {
         return Err(Error::Decrypt);
     }
     let (nonce, ct) = sealed.split_at(24);
-    let nonce: [u8; 24] = nonce.try_into().expect("fatia de 24 já verificada");
+    let nonce: [u8; 24] = nonce.try_into().expect("24-byte slice already checked");
 
     key.cipher()
         .decrypt(&XNonce::from(nonce), Payload { msg: ct, aad })
         .map_err(|_| Error::Decrypt)
 }
 
-/// Sela um bloco, ligando-o ao seu índice.
+/// Seals a chunk, binding it to its index.
 ///
-/// O índice entra como dados associados: fica autenticado sem ser cifrado, e é
-/// o que impede trocar de posição blocos já selados sem os conseguir abrir.
+/// The index goes in as associated data: it is authenticated without being
+/// encrypted, and it is what stops already sealed chunks from being swapped
+/// around without failing to open.
 pub fn seal_chunk(key: &TransferKey, index: u32, plaintext: &[u8]) -> Vec<u8> {
     seal_with(key, &index.to_le_bytes(), plaintext)
 }
 
-/// Abre um bloco selado, verificando que corresponde ao índice indicado.
+/// Opens a sealed chunk, checking that it matches the given index.
 pub fn open_chunk(key: &TransferKey, index: u32, sealed: &[u8]) -> Result<Vec<u8>> {
     open_with(key, &index.to_le_bytes(), sealed)
 }
 
-/// Dados associados do manifesto. Distintos de qualquer índice de bloco, para
-/// que um manifesto selado nunca possa ser aceite no lugar de um bloco.
+/// Associated data of the manifest. Distinct from any chunk index, so that a
+/// sealed manifest can never be accepted in place of a chunk.
 const AAD_MANIFEST: &[u8] = b"pombo-manifest-v1";
 
-/// Sela o manifesto.
+/// Seals the manifest.
 ///
-/// O manifesto traz o nome do ficheiro. Sem o selar, o nome viajaria em claro
-/// mesmo com os blocos cifrados — e o nome costuma dizer mais sobre o conteúdo
-/// do que os próprios bytes.
+/// The manifest carries the file name. Without sealing it, the name would
+/// travel in the clear even with the chunks encrypted, and the name often says
+/// more about the content than the bytes themselves.
 pub fn seal_manifest(key: &TransferKey, plaintext: &[u8]) -> Vec<u8> {
     seal_with(key, AAD_MANIFEST, plaintext)
 }
@@ -188,8 +188,8 @@ pub fn open_manifest(key: &TransferKey, sealed: &[u8]) -> Result<Vec<u8>> {
 
 const AAD_LIST: &[u8] = b"pombo-lista-v1";
 
-/// Sela a lista da família para quem a recebe: traz os nomes dos aparelhos,
-/// as impressões e as chaves de administração, que não são de terceiros.
+/// Seals the family list for its recipient: it carries device names,
+/// fingerprints and admin keys, which are nobody else's business.
 pub fn seal_list(key: &TransferKey, plaintext: &[u8]) -> Vec<u8> {
     seal_with(key, AAD_LIST, plaintext)
 }
@@ -205,7 +205,7 @@ mod tests {
     #[test]
     fn sealed_chunk_reopens_identical() {
         let k = TransferKey::generate();
-        let data_dir = b"uma foto qualquer";
+        let data_dir = b"some photo";
         assert_eq!(open_chunk(&k, 7, &seal_chunk(&k, 7, data_dir)).unwrap(), data_dir);
     }
 
@@ -217,7 +217,7 @@ mod tests {
 
     #[test]
     fn wrong_index_does_not_open() {
-        // O que impede trocar blocos de posição já selados.
+        // What stops already sealed chunks from being swapped around.
         let k = TransferKey::generate();
         assert!(open_chunk(&k, 1, &seal_chunk(&k, 0, b"x")).is_err());
     }
@@ -225,7 +225,7 @@ mod tests {
     #[test]
     fn tampered_chunk_does_not_open() {
         let k = TransferKey::generate();
-        let mut sealed = seal_chunk(&k, 0, b"conteudo importante");
+        let mut sealed = seal_chunk(&k, 0, b"important content");
         let last = sealed.len() - 1;
         sealed[last] ^= 1;
         assert!(open_chunk(&k, 0, &sealed).is_err());
@@ -239,8 +239,8 @@ mod tests {
 
     #[test]
     fn sealing_twice_gives_different_results() {
-        // Nonce aleatório por bloco: dois selos do mesmo conteúdo não podem
-        // coincidir, senão dava para inferir repetições dentro do ficheiro.
+        // Random nonce per chunk: two seals of the same content must not coincide,
+        // or repetitions inside the file could be inferred.
         let k = TransferKey::generate();
         assert_ne!(seal_chunk(&k, 0, b"igual"), seal_chunk(&k, 0, b"igual"));
     }
@@ -252,7 +252,8 @@ mod tests {
 
         let recovered = Envelope::seal(&key, &destination.public()).unwrap().open(&destination).unwrap();
 
-        // A prova é funcional: um bloco selado com a original abre com a recuperada.
+        // The proof is functional: a chunk sealed with the original opens with the
+        // recovered key.
         let sealed = seal_chunk(&key, 0, b"prova");
         assert_eq!(open_chunk(&recovered, 0, &sealed).unwrap(), b"prova");
     }
@@ -273,8 +274,8 @@ mod tests {
         assert!(env.open(&destination).is_err());
     }
 
-    /// Para uma chave de ordem baixa não se sela (o segredo seria zero, e
-    /// qualquer um abria); um efémero de ordem baixa não se abre (CORE-7).
+    /// A low-order key is not sealed to (the secret would be zero, and anyone
+    /// could open it); a low-order ephemeral key is not opened (CORE-7).
     #[test]
     fn low_order_keys_are_rejected_on_both_sides() {
         let mut fake = Identity::generate("d").public();
@@ -290,7 +291,7 @@ mod tests {
         assert!(matches!(env.open(&destination), Err(Error::Decrypt)));
     }
 
-    /// A chave da transferência apaga-se ao largar e não se copia (CORE-10).
+    /// The transfer key is wiped on drop and not copied (CORE-10).
     #[test]
     fn the_transfer_key_is_wiped_on_drop() {
         fn wipes<T: ZeroizeOnDrop>() {}
@@ -298,7 +299,7 @@ mod tests {
         assert!(std::mem::needs_drop::<TransferKey>());
     }
 
-    /// Um manifesto selado não se abre como lista, nem o contrário.
+    /// A sealed manifest does not open as a list, nor the other way round.
     #[test]
     fn the_list_and_the_manifest_have_separate_domains() {
         let k = TransferKey::generate();
@@ -309,7 +310,7 @@ mod tests {
 
     #[test]
     fn each_envelope_uses_a_new_ephemeral_key() {
-        // Um efémero repetido ligaria os envelopes uns aos outros.
+        // A repeated ephemeral key would link the envelopes to one another.
         let d = Identity::generate("d").public();
         let a = Envelope::seal(&TransferKey::generate(), &d).unwrap();
         let b = Envelope::seal(&TransferKey::generate(), &d).unwrap();
@@ -325,7 +326,7 @@ mod tests {
 
     #[test]
     fn a_manifest_does_not_pass_as_a_chunk_nor_the_reverse() {
-        // Domínios separados: nenhum dos dois pode ser aceite no lugar do outro.
+        // Separate domains: neither can be accepted in place of the other.
         let k = TransferKey::generate();
         assert!(open_chunk(&k, 0, &seal_manifest(&k, b"x")).is_err());
         assert!(open_manifest(&k, &seal_chunk(&k, 0, b"x")).is_err());

@@ -4,7 +4,7 @@
 //! lógica. O que muda entre as duas é apenas o que se faz com os
 //! acontecimentos — o CLI imprime-os, a interface desenha-os.
 //!
-//! Por isso esta camada **não escreve no terminal**. Comunica por [`Evento`],
+//! Por isso esta camada **não escreve no terminal**. Comunica por [`Event`],
 //! entregue a um fecho que quem chama fornece.
 
 pub mod trusted;
@@ -127,7 +127,7 @@ pub enum Event {
 
     /// Para quem recebe: um administrador convidou este aparelho para a
     /// família, e o convite confere. Aceitar é da pessoa
-    /// ([`troca::aceitar`]), depois de comparar o número de quem convida.
+    /// ([`exchange::accept`]), depois de comparar o número de quem convida.
     Invitation(exchange::Invitation),
 }
 
@@ -167,7 +167,7 @@ pub fn digits(number: &str) -> String {
     number.chars().filter(char::is_ascii_digit).collect()
 }
 
-/// Um nome vindo da rede, pronto a mostrar: [`legivel`] e com limite, para um
+/// Um nome vindo da rede, pronto a mostrar: [`readable`] e com limite, para um
 /// nome enorme não arrastar a janela nem o terminal.
 pub fn displayable(name: &str) -> String {
     let clean = readable(name);

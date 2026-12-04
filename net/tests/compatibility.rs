@@ -8,8 +8,8 @@
 //!   **`vetores/identidade-v2`** (com marca e soma) valem para sempre: perder a
 //!   leitura é perder a identidade de todos os aparelhos.
 //! - **`vetores/v<N>/`** vale para a versão `N` do formato de fio. Mudar o
-//!   formato obriga a subir [`VERSAO`] e a gerar a pasta nova com
-//!   `POMBO_GERAR_VETORES=1 cargo test -p pombo-correio-net --test compatibilidade`.
+//!   formato obriga a subir [`VERSION`] e a gerar a pasta nova com
+//!   `POMBO_GENERATE_VECTORS=1 cargo test -p pombo-correio-net --test compatibility`.
 //!   A `v2` só fica **congelada na primeira instalação real** (depois do S7); até
 //!   lá, uma correção que mexa no formato apaga a pasta e gera-a de novo.
 //!
@@ -100,7 +100,7 @@ fn generate() {
 
 #[test]
 fn what_was_already_written_still_opens() {
-    if std::env::var_os("POMBO_GERAR_VETORES").is_some() {
+    if std::env::var_os("POMBO_GENERATE_VECTORS").is_some() {
         generate();
     }
 

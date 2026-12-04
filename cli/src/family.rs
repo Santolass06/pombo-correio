@@ -266,7 +266,7 @@ fn read_password(question: &str) -> Result<Zeroizing<String>> {
 }
 
 /// A palavra-passe para um ficheiro novo: a sugerida (Enter) ou outra que
-/// passe em [`raiz::aceitavel`]; em qualquer caso escrita duas vezes, o que
+/// passe em [`root::acceptable`]; em qualquer caso escrita duas vezes, o que
 /// prova que ficou anotada.
 fn choose_password() -> Result<Zeroizing<String>> {
     let suggested = root::suggest();
@@ -391,7 +391,7 @@ fn panel(me: &Identity, data_dir: &Path, family: &Family) -> Result<Panel> {
     family.panel(&data_dir.join("administracao"), &me.public()).context("este aparelho não está em nenhuma família")
 }
 
-/// [`pombo_correio_net::panel::escolher`], com a dica do comando que mostra as chaves.
+/// [`pombo_correio_net::panel::choose`], com a dica do comando que mostra as chaves.
 fn choose<'a>(candidates: impl Iterator<Item = (&'a str, &'a str)>, name: &str, what: &str) -> Result<String> {
     pombo_correio_net::panel::choose(candidates, name, what).map_err(|e| anyhow::anyhow!("{e}; vê `pombo familia estado`"))
 }

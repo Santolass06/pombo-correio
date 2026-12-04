@@ -279,7 +279,7 @@ impl State {
     }
 
     /// A validade recomeça se, dos atos que não estavam em `antes`, algum a
-    /// renovar ([`Lista::renova`]). Uma lista já expirada também: um ato novo
+    /// renovar ([`List::renews`]). Uma lista já expirada também: um ato novo
     /// de quem administra é a prova de que a família está viva.
     fn renew_if(&mut self, before: &std::collections::BTreeSet<EntryId>, now: u64) {
         let Some(list) = &self.list else { return };
@@ -289,7 +289,7 @@ impl State {
         }
     }
 
-    /// Os pedidos que este aparelho já viu há [`ESPERA_DA_RETIRADA`].
+    /// Os pedidos que este aparelho já viu há [`REMOVAL_WAIT`].
     fn matured(&self, now: u64) -> Matured {
         let wait = REMOVAL_WAIT.as_secs();
         self.seen_requests.iter().filter(|(_, seen)| now >= seen.saturating_add(wait)).map(|(id, _)| *id).collect()
@@ -349,7 +349,7 @@ struct Recognition {
 impl Family {
     /// Lê a lista. Em falta: sem família. Dos atos, ficam os que valerem — um
     /// ficheiro tocado não leva as revogações todas consigo. Se existir mas não
-    /// se conseguir ler, fica-se sem família **e** com um [`Familia::problema`];
+    /// se conseguir ler, fica-se sem família **e** com um [`Family::problem`];
     /// se algum ato não valer, segue-se o resto, também com um problema (e sem
     /// escrever por cima, que apagava o ato de vez).
     pub fn load(path: PathBuf) -> Self {
@@ -545,7 +545,7 @@ impl Family {
     /// Entra na família desta `lista`: fixa a raiz e a contagem começa agora.
     /// Só sem família ainda, e com pelo menos um administrador nomeado pela raiz
     /// (uma lista vazia fabrica-a qualquer um que conheça a chave pública da
-    /// raiz). Já numa família, usa-se [`Familia::juntar`], que não renova.
+    /// raiz). Já numa família, usa-se [`Family::merge`], que não renova.
     pub fn follow(&self, list: List) -> Result<()> {
         self.follow_at(list, clock())
     }
@@ -573,7 +573,7 @@ impl Family {
 
     /// Junta `lista` à que se segue. Devolve quantos atos eram novos. A
     /// validade recomeça se entrar um ato novo que conta, da raiz ou de um
-    /// administrador em funções ([`Lista::renova`]); o contacto sozinho não
+    /// administrador em funções ([`List::renews`]); o contacto sozinho não
     /// renova (fecha o L1).
     pub fn merge(&self, list: &List) -> Result<usize> {
         self.merge_at(list, clock())
@@ -596,7 +596,7 @@ impl Family {
     }
 
     /// Se este aparelho administra e a última presença dele tem mais de
-    /// [`INTERVALO_DA_PRESENCA`], assina outra. Devolve se assinou.
+    /// [`PRESENCE_INTERVAL`], assina outra. Devolve se assinou.
     pub fn presence(&self, admin_path: &Path) -> Result<bool> {
         self.presence_at(admin_path, clock())
     }
@@ -651,7 +651,7 @@ impl Family {
 
 /// Uma família acabada de fundar, ainda só em memória: a raiz, a chave de
 /// administração deste aparelho e a lista em que a raiz a nomeia e ela inscreve
-/// este aparelho. Nada se grava até [`Familia::criar`]; se se desistir antes, a
+/// este aparelho. Nada se grava até [`Family::create`]; se se desistir antes, a
 /// raiz perde-se e não fica família nenhuma.
 pub struct Founding {
     root: FamilyKey,
@@ -687,7 +687,7 @@ impl Founding {
         Ok(Self { root, admin, list })
     }
 
-    /// A raiz, para a passar a papel ou a ficheiro antes de [`Familia::criar`].
+    /// A raiz, para a passar a papel ou a ficheiro antes de [`Family::create`].
     pub fn root(&self) -> &FamilyKey {
         &self.root
     }

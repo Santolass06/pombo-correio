@@ -6,7 +6,7 @@
 //! só a sua.
 //!
 //! Cada entrada guarda quem é o outro lado: um aviso de cancelamento só vale se
-//! vier assinado por ele (ver [`crate::protocol::Cancelamento`]).
+//! vier assinado por ele (ver [`crate::protocol::Cancellation`]).
 
 use std::sync::{Arc, Mutex, atomic::Ordering::Relaxed};
 
@@ -20,7 +20,7 @@ use crate::{
 struct Registered {
     side: Side,
     id: String,
-    /// Ver [`crate::protocol::Aceite::sessao`].
+    /// Ver [`crate::protocol::Acceptance::session`].
     session: String,
     /// O outro lado: quem pode mandar parar.
     par: PublicIdentity,

@@ -158,7 +158,7 @@ impl<R: std::io::Read> std::io::Read for CancellableReader<R> {
 }
 
 /// Decide se se pode cifrar para a identidade que o destino apresentou. Em
-/// produção é [`crate::destinations::Destinos::conferir`]; um `Err` para o envio
+/// produção é [`crate::destinations::Destinations::verify`]; um `Err` para o envio
 /// antes de sair o que quer que seja.
 pub type Gatekeeper<'a> = &'a (dyn Fn(&PublicIdentity) -> Result<()> + Sync);
 
@@ -238,8 +238,8 @@ async fn read_chunk<R: AsyncReadExt + Unpin>(r: &mut R, buf: &mut [u8]) -> std::
 
 /// Envia um ficheiro identificado por um caminho no disco (desktop, CLI).
 ///
-/// Fino invólucro sobre [`enviar_fonte`]: só embrulha o caminho numa
-/// [`crate::FonteCaminho`]. Existe para os chamadores de sempre não mudarem.
+/// Fino invólucro sobre [`send_source`]: só embrulha o caminho numa
+/// [`crate::PathSource`]. Existe para os chamadores de sempre não mudarem.
 #[allow(clippy::too_many_arguments)]
 pub async fn send(
     me: &Identity,
@@ -255,7 +255,7 @@ pub async fn send(
     send_source(me, &source, destination, listener, cancel, metrics, reply_port, gatekeeper).await
 }
 
-/// Envia o que quer que uma [`crate::Fonte`] descreva — no Android, um URI
+/// Envia o que quer que uma [`crate::Source`] descreva — no Android, um URI
 /// `content://`; no desktop, um caminho.
 #[allow(clippy::too_many_arguments)]
 pub async fn send_source(
@@ -272,7 +272,7 @@ pub async fn send_source(
     send_source_with_deadlines(me, source, destination, listener, cancel, metrics, reply_port, gatekeeper, deadlines).await
 }
 
-/// Como [`enviar_fonte`], com os prazos escolhidos por quem chama.
+/// Como [`send_source`], com os prazos escolhidos por quem chama.
 #[allow(clippy::too_many_arguments)]
 pub async fn send_source_with_deadlines(
     me: &Identity,

@@ -680,7 +680,7 @@ use pombo_correio_net::displayable;
 
 /// Os acontecimentos, na forma que a interface consome.
 ///
-/// Tipo próprio em vez de serializar o [`Evento`] diretamente: a chave `tipo`
+/// Tipo próprio em vez de serializar o [`Event`] diretamente: a chave `tipo`
 /// dá à interface um `switch` simples, e a fronteira fica documentada num sítio
 /// só em vez de espalhada pelo TypeScript.
 #[derive(Serialize, Clone)]

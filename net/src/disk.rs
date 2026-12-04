@@ -115,14 +115,14 @@ pub(crate) fn sync_dir(path: &Path) {
 }
 
 /// Lê um registo. Em falta, ilegível, ligação simbólica ou maior do que
-/// [`LIMITE`]: `None`, que quem chama trata como vazio. Em Unix, um registo de
+/// [`LIMIT`]: `None`, que quem chama trata como vazio. Em Unix, um registo de
 /// uma versão antiga, legível por todos, fica só para o dono (como a
 /// identidade ao carregar).
 pub(crate) fn read(path: &Path) -> Option<Vec<u8>> {
     read_with_limit(path, LIMIT)
 }
 
-/// Como [`ler`], com outro limite.
+/// Como [`read`], com outro limite.
 pub(crate) fn read_with_limit(path: &Path, limit: u64) -> Option<Vec<u8>> {
     // Só um ficheiro normal: nem ligação simbólica, nem um FIFO, que prendia
     // quem o abrisse à espera de alguém a escrever.

@@ -33,7 +33,7 @@ use crate::{
 };
 
 /// Decide se uma oferta de um aparelho passa. Em produção é
-/// [`crate::trusted::Aceites::entrada`].
+/// [`crate::trusted::Trusted::item`].
 pub type Gatekeeper = Arc<dyn Fn(&PublicIdentity) -> Result<Admission> + Send + Sync>;
 
 /// Uma recusa, pronta a responder: o código no corpo e o estado HTTP que lhe
@@ -84,7 +84,7 @@ enum Phase {
 }
 
 struct Proposal {
-    /// Ver [`Aceite::sessao`].
+    /// Ver [`Acceptance::session`].
     session: String,
     /// Blocos verificados em disco quando a oferta foi aceite.
     have: u32,
@@ -473,7 +473,7 @@ struct Partial {
     remember: Option<Verified>,
 }
 
-/// Como [`preparar_parcial`], sem reler o que já foi lido e não mudou desde
+/// Como [`prepare_partial`], sem reler o que já foi lido e não mudou desde
 /// então: cada oferta custa uns quilobytes a quem a faz, e a leitura pode custar
 /// gigabytes.
 ///
@@ -1149,7 +1149,7 @@ pub async fn serve(
         .await
 }
 
-/// Como [`servir`], numa família: atende convites e trocas de listas.
+/// Como [`serve`], numa família: atende convites e trocas de listas.
 #[allow(clippy::too_many_arguments)]
 pub async fn serve_in_family(
     me: Identity,
@@ -1164,7 +1164,7 @@ pub async fn serve_in_family(
     serve_with_deadlines(me, destination, gatekeeper, port, listener, cancellables, metrics, Deadlines::default(), family).await
 }
 
-/// Como [`servir`], com os prazos escolhidos por quem chama.
+/// Como [`serve`], com os prazos escolhidos por quem chama.
 #[allow(clippy::too_many_arguments)]
 pub async fn serve_with_deadlines(
     me: Identity,

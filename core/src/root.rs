@@ -1,13 +1,14 @@
-//! A chave da raiz fora do aparelho: em papel, ou num ficheiro cifrado com uma
-//! palavra-passe.
+//! The root key outside the device: on paper, or in a file encrypted with a
+//! password.
 //!
-//! **Papel.** Os 32 bytes em Crockford base32 (52 letras), em 13 grupos de 4,
-//! cada um com uma quinta letra de controlo, e um 14.º grupo que controla a
-//! chave inteira. Uma letra mal copiada diz-se em que grupo está.
+//! **Paper.** The 32 bytes in Crockford base32 (52 letters), in 13 groups of
+//! 4, each with a fifth check letter, and a 14th group that checks the whole
+//! key. A miscopied letter is reported with the group it is in.
 //!
-//! **Ficheiro.** JSON com a chave pública (para se saber de que família é sem a
-//! palavra-passe), os parâmetros do Argon2id, o sal, o nonce e a chave cifrada
-//! com XChaCha20-Poly1305; o cabeçalho entra como dados associados.
+//! **File.** JSON with the public key (to know which family it belongs to
+//! without the password), the Argon2id parameters, the salt, the nonce and the
+//! key encrypted with XChaCha20-Poly1305; the header goes in as associated
+//! data.
 
 use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
@@ -18,29 +19,29 @@ use zeroize::Zeroizing;
 
 use crate::family::{Key, FamilyKey};
 
-/// Crockford base32: sem I, L, O nem U.
+/// Crockford base32: no I, L, O or U.
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-/// Grupos do código: 13 da chave e 1 de controlo geral.
+/// Groups of the code: 13 for the key and 1 overall check.
 pub const GROUPS: usize = 14;
 const KEY_LETTERS: usize = 52;
 
-/// O que está mal num código escrito à mão.
+/// What is wrong with a hand-written code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeError {
-    /// Uma letra que não existe no código.
+    /// A letter that does not exist in the code.
     Letter(char),
-    /// Letras a mais ou a menos (contam-se sem espaços nem hífenes).
+    /// Too many or too few letters (counted without spaces or hyphens).
     Size { letters: usize },
-    /// Este grupo (de 1 a 14) não confere: uma letra trocada nele.
+    /// This group (1 to 14) does not check: one letter swapped in it.
     Group(usize),
-    /// Os grupos conferem um a um, mas a chave não: há mais de um erro.
+    /// The groups check one by one, but the key does not: more than one error.
     Overall,
 }
 
 impl std::fmt::Display for CodeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            // Escapado: um carácter de controlo colado não chega cru ao terminal.
+            // Escaped: a pasted control character does not reach the terminal raw.
             CodeError::Letter(c) => write!(f, "«{}» não faz parte do código", c.escape_default()),
             CodeError::Size { letters } => {
                 write!(f, "o código tem {letters} letras e devia ter {}", GROUPS * 5)
@@ -72,7 +73,7 @@ fn overall_check(key: &[u8; 32]) -> [u8; 5] {
     std::array::from_fn(|i| ALPHABET[((bits >> (20 - 5 * i)) & 31) as usize])
 }
 
-/// O código para escrever ou imprimir: 14 grupos de 5 letras.
+/// The code to write down or print: 14 groups of 5 letters.
 pub fn to_paper(key: &FamilyKey) -> Zeroizing<Vec<String>> {
     let bytes = Zeroizing::new(key.bytes());
     let mut letters = Zeroizing::new(Vec::with_capacity(KEY_LETTERS));
@@ -85,7 +86,8 @@ pub fn to_paper(key: &FamilyKey) -> Zeroizing<Vec<String>> {
             letters.push(ALPHABET[((accumulated >> bits) & 31) as usize]);
         }
     }
-    // 256 bits não são múltiplo de 5: a última letra leva 1 bit e quatro zeros.
+    // 256 bits are not a multiple of 5: the last letter carries 1 bit and four
+    // zeros.
     letters.push(ALPHABET[((accumulated << (5 - bits)) & 31) as usize]);
     let mut groups: Zeroizing<Vec<String>> = Zeroizing::new(Vec::with_capacity(GROUPS));
     for (i, four) in letters.chunks(4).enumerate() {
@@ -97,8 +99,8 @@ pub fn to_paper(key: &FamilyKey) -> Zeroizing<Vec<String>> {
     groups
 }
 
-/// As letras que contam, como se escrevem no código: maiúsculas, `I`/`L` como
-/// 1, `O` como 0, sem espaços nem hífenes.
+/// The letters that count, as written in the code: uppercase, `I`/`L` as 1,
+/// `O` as 0, no spaces or hyphens.
 fn normalize(text: &str) -> Result<Zeroizing<Vec<u8>>, CodeError> {
     let mut letters = Zeroizing::new(Vec::with_capacity(GROUPS * 5));
     for c in text.chars() {
@@ -120,7 +122,7 @@ fn value_of(letter: u8) -> u32 {
     ALPHABET.iter().position(|&a| a == letter).expect("já normalizada") as u32
 }
 
-/// Lê um código escrito à mão.
+/// Reads a hand-written code.
 pub fn from_paper(text: &str) -> Result<FamilyKey, CodeError> {
     let letters = normalize(text)?;
     if letters.len() != GROUPS * 5 {
@@ -144,26 +146,26 @@ pub fn from_paper(text: &str) -> Result<FamilyKey, CodeError> {
             n += 1;
         }
     }
-    // Os quatro bits que sobram têm de ser zero, e o controlo geral bater.
+    // The four leftover bits must be zero, and the overall check must match.
     if accumulated & ((1 << bits) - 1) != 0 || overall_check(&bytes)[..] != letters[13 * 5..] {
         return Err(CodeError::Overall);
     }
     Ok(FamilyKey::from_bytes(*bytes))
 }
 
-/// Se `escrito` é o grupo `indice` (a contar de 1) do código: para confirmar
-/// que ficou bem copiado.
+/// Whether `written` is group `index` (counting from 1) of the code: to
+/// confirm it was copied correctly.
 pub fn group_matches(groups: &[String], index: usize, written: &str) -> bool {
     let Ok(written) = normalize(written) else { return false };
     groups.get(index.wrapping_sub(1)).is_some_and(|g| g.as_bytes() == &written[..])
 }
 
-/// Dois grupos diferentes, ao acaso (a contar de 1), para quem copiou o código
-/// provar que o tem.
+/// Two different groups, at random (counting from 1), for whoever copied the
+/// code to prove they have it.
 pub fn groups_to_confirm() -> [usize; 2] {
     let draw = |n: u8| loop {
         let [b] = at_random::<1>();
-        // 252 é múltiplo de 14: sem viés.
+        // 252 is a multiple of 14: no bias.
         if b < 252 {
             break usize::from(b % n);
         }
@@ -173,20 +175,20 @@ pub fn groups_to_confirm() -> [usize; 2] {
     [first + 1, second + 1]
 }
 
-// --- Ficheiro cifrado ---------------------------------------------------------
+// --- Encrypted file -----------------------------------------------------------
 
 const FORMAT: &str = "pombo-raiz-v1";
-/// O que se usa ao gravar: 64 MiB, 3 passos, 1 via.
+/// What is used when saving: 64 MiB, 3 passes, 1 lane.
 const KDF: Kdf = Kdf { memory_kib: 64 * 1024, steps: 3, lanes: 1 };
-/// O máximo que se aceita ao ler: um ficheiro hostil não prende o aparelho.
-/// No máximo 4 vezes a memória e o trabalho do que se grava: um telemóvel com
-/// pouca memória ainda aguenta, e um ficheiro hostil não o prende.
+/// The most accepted when reading: a hostile file does not hang the device.
+/// At most 4 times the memory and work of what is saved: a phone with little
+/// memory still copes, and a hostile file does not hang it.
 const MAX_MEMORY_KIB: u32 = 4 * KDF.memory_kib;
 const MAX_WORK: u64 = 4 * KDF.memory_kib as u64 * KDF.steps as u64;
 const MAX_LANES: u32 = 4;
-/// Maior ficheiro da raiz que se lê: o verdadeiro tem umas centenas de bytes.
+/// Largest root file that is read: the real one has a few hundred bytes.
 pub const MAX_FILE: usize = 64 * 1024;
-/// A chave cifrada com a etiqueta, em hexadecimal: 32 + 16 bytes.
+/// The encrypted key with the tag, in hexadecimal: 32 + 16 bytes.
 const ENCRYPTED_HEX: usize = 2 * (32 + 16);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,7 +201,7 @@ struct Kdf {
     lanes: u32,
 }
 
-/// O que fica à vista, e que a cifra protege como dados associados.
+/// What stays visible, and the cipher protects as associated data.
 #[derive(Serialize, Deserialize)]
 struct Header {
     #[serde(rename = "formato")]
@@ -220,22 +222,22 @@ struct File {
     header: Header,
     #[serde(with = "crate::family::hexa")]
     nonce: [u8; 24],
-    /// A chave cifrada, com a etiqueta, em hexadecimal.
+    /// The encrypted key, with the tag, in hexadecimal.
     #[serde(rename = "cifrado")]
     encrypted: String,
 }
 
-/// O que correu mal ao abrir um ficheiro da raiz.
+/// What went wrong opening a root file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileError {
-    /// Não é um ficheiro da raiz, ou é de uma versão que esta não conhece.
+    /// Not a root file, or from a version this one does not know.
     Format,
-    /// Pede mais memória ou tempo do que se aceita.
+    /// Asks for more memory or time than is accepted.
     Excessive,
-    /// Este aparelho não tem memória para abrir o ficheiro agora.
+    /// This device does not have the memory to open the file right now.
     OutOfMemory,
-    /// A palavra-passe não é esta, ou o ficheiro foi mexido: a cifra não os
-    /// distingue.
+    /// Not this password, or the file was tampered with: the cipher cannot tell
+    /// them apart.
     Password,
 }
 
@@ -254,7 +256,7 @@ impl std::error::Error for FileError {}
 
 fn at_random<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
-    getrandom::fill(&mut b).expect("o CSPRNG do sistema falhou");
+    getrandom::fill(&mut b).expect("the system CSPRNG failed");
     b
 }
 
@@ -268,23 +270,23 @@ fn derive(password: &str, salt: &[u8; 16], kdf: Kdf) -> Result<Zeroizing<[u8; 32
     Ok(key)
 }
 
-/// O ficheiro cifrado da raiz, pronto a gravar. Quem chama confirma antes que a
-/// palavra-passe é [`aceitavel`].
+/// The encrypted root file, ready to save. The caller first checks that the
+/// password is [`acceptable`].
 pub fn encrypt(root: &FamilyKey, password: &str) -> Vec<u8> {
     let header = Header { format: FORMAT.into(), root: root.public(), kdf: KDF, salt: at_random() };
-    let key = derive(password, &header.salt, KDF).expect("os parâmetros fixos são válidos");
+    let key = derive(password, &header.salt, KDF).expect("the fixed parameters are valid");
     let nonce: [u8; 24] = at_random();
     let secret_value = Zeroizing::new(root.bytes());
-    let aad = serde_json::to_vec(&header).expect("serializa sempre");
+    let aad = serde_json::to_vec(&header).expect("always serializes");
     let encrypted = XChaCha20Poly1305::new((&*key).into())
         .encrypt(&XNonce::from(nonce), Payload { msg: &secret_value[..], aad: &aad })
-        .expect("cifrar não falha");
+        .expect("encrypting does not fail");
     let file = File { header, nonce, encrypted: hex::encode(encrypted) };
-    serde_json::to_vec_pretty(&file).expect("serializa sempre")
+    serde_json::to_vec_pretty(&file).expect("always serializes")
 }
 
-/// Lê e confere tudo o que se confere sem palavra-passe, antes de gastar
-/// memória ou tempo.
+/// Reads and checks everything that can be checked without a password, before
+/// spending memory or time.
 fn read(bytes: &[u8]) -> Result<File, FileError> {
     if bytes.len() > MAX_FILE {
         return Err(FileError::Format);
@@ -303,16 +305,16 @@ fn read(bytes: &[u8]) -> Result<File, FileError> {
     Ok(f)
 }
 
-/// De que família é o ficheiro: a chave pública da raiz, sem palavra-passe.
+/// Which family the file belongs to: the root public key, without a password.
 pub fn root_from_file(bytes: &[u8]) -> Result<Key, FileError> {
     Ok(read(bytes)?.header.root)
 }
 
-/// Abre o ficheiro com a palavra-passe.
+/// Opens the file with the password.
 pub fn decrypt(bytes: &[u8], password: &str) -> Result<FamilyKey, FileError> {
     let f = read(bytes)?;
     let key = derive(password, &f.header.salt, f.header.kdf)?;
-    let aad = serde_json::to_vec(&f.header).expect("serializa sempre");
+    let aad = serde_json::to_vec(&f.header).expect("always serializes");
     let encrypted = hex::decode(&f.encrypted).map_err(|_| FileError::Format)?;
     let secret_value = Zeroizing::new(
         XChaCha20Poly1305::new((&*key).into())
@@ -321,37 +323,37 @@ pub fn decrypt(bytes: &[u8], password: &str) -> Result<FamilyKey, FileError> {
     );
     let bytes: [u8; 32] = secret_value[..].try_into().map_err(|_| FileError::Format)?;
     let root = FamilyKey::from_bytes(bytes);
-    // A chave pública à vista tem de ser a desta chave; senão o ficheiro mente
-    // sobre a família a que pertence.
+    // The visible public key must be this key's; otherwise the file lies about
+    // the family it belongs to.
     if root.public() != f.header.root {
         return Err(FileError::Password);
     }
     Ok(root)
 }
 
-// --- Palavras-passe -----------------------------------------------------------
+// --- Passwords ----------------------------------------------------------------
 
 const WORDS: &str = include_str!("words/eff_large.txt");
-/// Quantas palavras tem a sugestão.
+/// How many words the suggestion has.
 pub const SUGGESTED_WORDS: usize = 6;
-/// Mínimo de caracteres de uma palavra-passe escolhida à mão.
+/// Minimum characters of a hand-picked password.
 pub const MIN_CHARACTERS: usize = 16;
-/// Mínimo da estimativa, em bits.
+/// Minimum of the estimate, in bits.
 pub const MIN_BITS: f64 = 60.0;
 
 fn list() -> impl Iterator<Item = &'static str> {
     WORDS.lines()
 }
 
-/// Palavras-passe de toda a gente: dentro de uma, contam como um carácter.
+/// Everybody's passwords: inside one, they count as one character.
 const COMMON: &[&str] = &[
     "password", "passw0rd", "qwerty", "azerty", "letmein", "welcome", "iloveyou", "admin", "senha",
     "palavrapasse", "segredo", "pombo", "correio", "familia",
 ];
 
-/// Os caracteres que contam numa palavra-passe escolhida à mão: as palavras
-/// comuns valem um, uma repetição inteira vale a parte que se repete, e numa
-/// sequência («1234», «abc», «aaaa») só conta o primeiro.
+/// The characters that count in a hand-picked password: common words count as
+/// one, a whole repetition counts as the repeated part, and in a sequence
+/// ("1234", "abc", "aaaa") only the first counts.
 fn effective(password: &str) -> usize {
     let mut reduced = password.to_lowercase();
     for common in COMMON {
@@ -367,13 +369,14 @@ fn effective(password: &str) -> usize {
     counted.min(2 * distinct.len())
 }
 
-/// Uma palavra-passe de [`PALAVRAS_SUGERIDAS`] palavras ao acaso da lista da
-/// EFF, separadas por hífenes (cerca de 77 bits).
+/// A password of [`SUGGESTED_WORDS`] random words from the EFF list,
+/// separated by hyphens (about 77 bits).
 pub fn suggest() -> Zeroizing<String> {
-    // Sem as quatro com hífen («t-shirt»): partiam a frase em mais palavras.
+    // Without the four with a hyphen ("t-shirt"): they would split the phrase
+    // into more words.
     let words: Vec<&str> = list().filter(|p| !p.contains('-')).collect();
     let n = words.len() as u32;
-    // Sem viés: só se aceitam sorteios abaixo do maior múltiplo de `n`.
+    // No bias: only draws below the largest multiple of `n` are accepted.
     let limit = (u32::from(u16::MAX) + 1) / n * n;
     let mut chosen = Vec::with_capacity(SUGGESTED_WORDS);
     while chosen.len() < SUGGESTED_WORDS {
@@ -385,9 +388,10 @@ pub fn suggest() -> Zeroizing<String> {
     Zeroizing::new(chosen.join("-"))
 }
 
-/// Estimativa grosseira da força, em bits. Uma frase só de palavras da lista
-/// conta 12,9 bits por palavra; o resto conta pelo conjunto de caracteres que
-/// usa, e as repetições, sequências e palavras comuns descontam. Trava as fracas óbvias; não é um medidor.
+/// Rough strength estimate, in bits. A phrase made only of list words counts
+/// 12.9 bits per word; the rest counts by the character set it uses, and
+/// repetitions, sequences and common words are discounted. Stops the obvious
+/// weak ones; it is not a meter.
 pub fn estimated_bits(password: &str) -> f64 {
     let by_word = (list().count() as f64).log2();
     let parts: Vec<&str> = password.split([' ', '-']).filter(|p| !p.is_empty()).collect();
@@ -413,8 +417,7 @@ pub fn estimated_bits(password: &str) -> f64 {
     effective(password) as f64 * f64::from(set.max(1)).log2()
 }
 
-/// Se uma palavra-passe escolhida à mão serve para o ficheiro da raiz; senão,
-/// porquê.
+/// Whether a hand-picked password works for the root file; if not, why.
 pub fn acceptable(password: &str) -> Result<(), String> {
     if password.chars().count() < MIN_CHARACTERS {
         return Err(format!("tem de ter pelo menos {MIN_CHARACTERS} caracteres"));
@@ -438,7 +441,7 @@ mod tests {
             assert!(groups.iter().all(|g| g.len() == 5));
             let written = groups.join(" ");
             assert_eq!(from_paper(&written).unwrap().public(), root.public());
-            // Minúsculas, hífenes, O por 0 e L por 1.
+            // Lowercase, hyphens, O for 0 and L for 1.
             let loose = written.to_lowercase().replace(' ', "-").replace('0', "o").replace('1', "l");
             assert_eq!(from_paper(&loose).unwrap().public(), root.public());
         }
@@ -461,16 +464,16 @@ mod tests {
                         caught_in_group += 1;
                     }
                     Err(CodeError::Overall) => {}
-                    other => panic!("passou um código errado: {other:?}"),
+                    other => panic!("a wrong code passed: {other:?}"),
                 }
             }
         }
-        // Com 31 em 32 por grupo, quase todos dizem o grupo.
+        // With 31 in 32 per group, almost all name the group.
         assert!(caught_in_group >= 55, "só {caught_in_group} de 65 disseram o grupo");
         assert_eq!(from_paper("ABCDE").err(), Some(CodeError::Size { letters: 5 }));
         assert_eq!(CodeError::Size { letters: 5 }.to_string(), "o código tem 5 letras e devia ter 70");
         assert!(!CodeError::Letter('\u{1b}').to_string().contains('\u{1b}'));
-        // Uma letra trocada no grupo de controlo geral apanha-se sempre.
+        // A swapped letter in the overall check group is always caught.
         let mut last: Vec<String> = groups.to_vec();
         let mut letters = last[13].clone().into_bytes();
         letters[2] = if letters[2] == b'A' { b'B' } else { b'A' };
@@ -499,7 +502,7 @@ mod tests {
             assert!((1..=GROUPS).contains(&a) && (1..=GROUPS).contains(&b));
             seen_devices.insert(a);
         }
-        assert_eq!(seen_devices.len(), GROUPS, "há grupos que nunca saem");
+        assert_eq!(seen_devices.len(), GROUPS, "some groups never come out");
     }
 
     #[test]
@@ -509,7 +512,7 @@ mod tests {
         assert_eq!(root_from_file(&file).unwrap(), root.public());
         assert_eq!(decrypt(&file, "uma-frase-qualquer-de-teste").unwrap().public(), root.public());
         assert_eq!(decrypt(&file, "outra").err(), Some(FileError::Password));
-        // A chave segreda não aparece em claro no ficheiro.
+        // The secret key does not appear in the clear in the file.
         assert!(!String::from_utf8_lossy(&file).contains(&hex::encode(root.bytes())));
     }
 
@@ -518,26 +521,26 @@ mod tests {
         let root = FamilyKey::generate();
         let file = encrypt(&root, "uma-frase-qualquer-de-teste");
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
-        // Baixar os passos (para adivinhar mais depressa) estraga a decifragem.
+        // Lowering the passes (to guess faster) breaks decryption.
         f["kdf"]["passos"] = 2.into();
         let touched = serde_json::to_vec(&f).unwrap();
         assert_eq!(decrypt(&touched, "uma-frase-qualquer-de-teste").err(), Some(FileError::Password));
-        // Trocar a família à vista também.
+        // So does swapping the visible family.
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
         f["raiz"] = hex::encode(FamilyKey::generate().public()).into();
         let touched = serde_json::to_vec(&f).unwrap();
         assert_eq!(decrypt(&touched, "uma-frase-qualquer-de-teste").err(), Some(FileError::Password));
-        // Pedir 4 GiB não chega a correr.
+        // Asking for 4 GiB never gets to run.
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
         f["kdf"]["memoria_kib"] = (4u64 * 1024 * 1024).into();
         let excessive = serde_json::to_vec(&f).unwrap();
         assert_eq!(decrypt(&excessive, "x").err(), Some(FileError::Excessive));
-        // Mais passos com a mesma memória também é trabalho a mais.
+        // More passes with the same memory is also too much work.
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
         f["kdf"]["passos"] = (4 * KDF.steps + 1).into();
         assert_eq!(decrypt(&serde_json::to_vec(&f).unwrap(), "x").err(), Some(FileError::Excessive));
-        // Um `cifrado` com o tamanho errado nem chega ao Argon2; um ficheiro
-        // grande demais nem se lê.
+        // An `encrypted` of the wrong size never reaches Argon2; a file that is too
+        // large is not even read.
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
         f["cifrado"] = "00".repeat(100).into();
         assert_eq!(decrypt(&serde_json::to_vec(&f).unwrap(), "x").err(), Some(FileError::Format));
@@ -549,7 +552,7 @@ mod tests {
     fn the_suggestion_has_six_words_from_the_list_and_passes() {
         assert_eq!(list().count(), 7776);
         let words: std::collections::HashSet<&str> = list().collect();
-        // Muitas vezes: uma palavra com hífen saía 1 vez em 324.
+        // Many times: a word with a hyphen came out 1 time in 324.
         for _ in 0..3000 {
             let p = suggest();
             let parts: Vec<&str> = p.split('-').collect();
@@ -558,7 +561,7 @@ mod tests {
         }
         let p = suggest();
         acceptable(&p).unwrap();
-        assert_ne!(*suggest(), *p, "duas sugestões iguais");
+        assert_ne!(*suggest(), *p, "two equal suggestions");
     }
 
     #[test]

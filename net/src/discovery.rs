@@ -295,7 +295,7 @@ async fn who_is_at(address: SocketAddr, fingerprint: Option<&str>) -> bool {
 /// a dica não servir — a máquina mudou de IP, ou o IP passou entretanto para
 /// outro dispositivo — é que se paga a busca.
 ///
-/// A impressão comparada aqui **não autentica** ninguém (ver [`Descoberto`]):
+/// A impressão comparada aqui **não autentica** ninguém (ver [`Discovered`]):
 /// serve para não entregar o ficheiro ao dispositivo errado por o endereço
 /// estar velho. Quem autentica continua a ser o envelope, que só o dono da
 /// chave abre.

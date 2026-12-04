@@ -343,7 +343,7 @@ pub async fn exchange_on_network(me: &Identity, family: &Arc<Family>, admin_path
 }
 
 /// O resto da volta, sem o mDNS. Antes de qualquer pedido, só ficam os
-/// anúncios com a impressão curta de um membro (até [`MAIS_ANUNCIOS`]); depois
+/// anúncios com a impressão curta de um membro (até [`MAX_ANNOUNCEMENTS`]); depois
 /// só se troca com quem apresenta a identidade que o anúncio diz.
 pub async fn exchange_with_seen(
     me: &Identity,
@@ -390,8 +390,8 @@ pub async fn exchange_with_seen(
     new_ones
 }
 
-/// A troca periódica, para sempre: a primeira volta [`PRIMEIRA_TROCA`] depois
-/// de arrancar, e depois a cada [`INTERVALO_DA_TROCA`], contado do início de
+/// A troca periódica, para sempre: a primeira volta [`FIRST_EXCHANGE`] depois
+/// de arrancar, e depois a cada [`EXCHANGE_INTERVAL`], contado do início de
 /// cada volta (uma volta atrasada não empurra a seguinte). Sem família numa
 /// volta não faz nada (pode entrar-se numa a meio).
 pub async fn exchange_periodically(me: Identity, family: Arc<Family>, admin_path: std::path::PathBuf) {

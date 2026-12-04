@@ -1,9 +1,9 @@
-//! Núcleo do Pombo-Correio — protocolo, identidade, cifra e endereçamento por conteúdo.
+//! Pombo-Correio core: protocol, identity, encryption and content addressing.
 //!
-//! Este crate não sabe nada sobre interface gráfica nem sobre o relay. É
-//! partilhado por todos os alvos: cliente desktop, Android, o relay, e — via
-//! `wasm32` — a PWA de iOS. Manter esta camada livre de I/O de rede é o que
-//! permite que o iPhone corra exatamente a mesma lógica que o Linux.
+//! This crate knows nothing about the graphical interface or the relay. It is
+//! shared by every target: desktop client, Android, the relay and, through
+//! `wasm32`, the iOS PWA. Keeping this layer free of network I/O is what lets
+//! the iPhone run exactly the same logic as Linux.
 
 pub mod chunk;
 pub mod crypto;

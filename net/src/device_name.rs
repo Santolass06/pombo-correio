@@ -10,7 +10,7 @@ const NO_NAME: &str = "dispositivo";
 /// descoberto sem ninguém saber).
 pub const MAX_NAME: usize = 63;
 
-/// O nome sem espaços à volta e cortado a [`MAIOR_NOME`] bytes, sem partir
+/// O nome sem espaços à volta e cortado a [`MAX_NAME`] bytes, sem partir
 /// um carácter.
 pub fn limit_to(name: &str) -> String {
     let name = name.trim();

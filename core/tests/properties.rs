@@ -1,5 +1,5 @@
-//! O que tem de ser verdade para **qualquer** entrada, e não só para os casos
-//! que alguém se lembrou de escrever.
+//! What must hold for **any** input, not only for the cases someone thought
+//! of writing.
 
 use pombo_correio_core::{
     chunk::{CHUNK_SIZE, ChunkHash, Manifest, merkle_root},
@@ -9,7 +9,7 @@ use proptest::prelude::*;
 
 const CHUNK: u64 = CHUNK_SIZE as u64;
 
-/// Bytes com o tamanho de um a três blocos, com as fronteiras bem servidas.
+/// Bytes one to three chunks long, with the boundaries well covered.
 fn content() -> impl Strategy<Value = Vec<u8>> {
     let size = prop_oneof![
         0usize..2000,
@@ -18,7 +18,7 @@ fn content() -> impl Strategy<Value = Vec<u8>> {
         0..3 * CHUNK_SIZE,
     ];
     (size, any::<u8>()).prop_map(|(n, s)| {
-        // Misturado, para dois blocos nunca saírem iguais.
+        // Mixed, so two chunks never come out equal.
         (0..n).map(|i| ((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as u8 ^ s).collect()
     })
 }
@@ -47,7 +47,7 @@ proptest! {
 
     #[test]
     fn any_altered_bit_or_misplaced_chunk_is_rejected(
-        data_dir in content().prop_filter("com dados", |d| !d.is_empty()),
+        data_dir in content().prop_filter("with data", |d| !d.is_empty()),
         spot in any::<proptest::sample::Index>(),
         bit in 0u8..8,
     ) {
@@ -70,15 +70,15 @@ proptest! {
         prop_assert!(open_chunk(&key, 0, &sealed[..i]).is_err());
     }
 
-    /// O que passa na validação é coerente: os tamanhos dos blocos somam o
-    /// tamanho declarado. É deste número que saem o cartão e a memória gasta.
+    /// What passes validation is consistent: the chunk sizes add up to the
+    /// declared size. The card and the memory spent come from this number.
     #[test]
     fn accepted_manifest_is_consistent(
         rounds in 0u64..4,
         rest in 0u64..(3 * CHUNK),
         how_many in 0usize..5,
     ) {
-        // Inclui tamanhos que dão a volta a um contador de 32 bits de blocos.
+        // Includes sizes that wrap a 32-bit chunk counter.
         let size = (rounds << 52) + rest;
         let chunks = vec![ChunkHash([1; 32]); how_many];
         let m = Manifest {
@@ -96,7 +96,8 @@ proptest! {
         }
     }
 
-    /// O que chega da rede pode ser qualquer coisa: ler e validar nunca rebenta.
+    /// What comes from the network can be anything: reading and validating never
+    /// crash.
     #[test]
     fn unreadable_manifest_does_not_crash(bytes in proptest::collection::vec(any::<u8>(), 0..600)) {
         if let Ok(m) = serde_json::from_slice::<Manifest>(&bytes) {
