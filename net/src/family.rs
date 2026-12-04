@@ -412,7 +412,7 @@ impl Family {
         // With discarded entries, and only then, there is a list **and** a problem;
         // a file that cannot be read, or cannot be followed, has nothing to salvage.
         if parsed.problem.is_none() || parsed.list.is_none() {
-            let why = parsed.problem.clone().unwrap_or_else(|| "there is nothing to repair".into());
+            let why = parsed.problem.clone().unwrap_or_else(|| "não há nada a reparar".into());
             *g = parsed;
             bail!("{why}");
         }
