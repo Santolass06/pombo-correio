@@ -14,6 +14,6 @@ anyhow = "1.0.104"
 clap = { version = "4.6.4", features = ["derive"] }
 pombo-correio-core = { workspace = true }
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "fs", "io-util", "net", "signal"] }
-pombo-correio-rede = { workspace = true }
+pombo-correio-net = { workspace = true }
 zeroize = "1.9.2"
 hex = "0.4.3"

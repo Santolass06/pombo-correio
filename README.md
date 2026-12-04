@@ -157,21 +157,21 @@ does not exist yet.
 
 The password suggestions use the EFF large wordlist
 (<https://www.eff.org/dice>), licensed CC BY 3.0; see
-[core/src/palavras/ORIGEM.md](core/src/palavras/ORIGEM.md).
+[core/src/words/ORIGIN.md](core/src/words/ORIGIN.md).
 
 Code, comments and the internal development documents are in European Portuguese.
 
 | Folder | What it is |
 |---|---|
 | `core/` | pure Rust: protocol, identity, encryption and blocks |
-| `rede/` | discovery, sending and receiving |
+| `net/` | discovery, sending and receiving |
 | `cli/` | the `pombo` command-line tool |
 | `ui/` | the app: Tauri 2 and Svelte 5; the bridge to the network code is in `ui/src-tauri/` |
 | `scripts/` | tests and trials between devices |
 | `design/` | interface mock-up |
 
 ```sh
-scripts/testar.sh   # everything that can be proven on a single machine
+scripts/test.sh   # everything that can be proven on a single machine
 ```
 
 More in [COMO_CORRER.md](COMO_CORRER.md).

@@ -24,10 +24,10 @@
     type Partilhado,
     type Vizinho,
   } from "./lib/api";
-  import Familia from "./lib/Familia.svelte";
-  import { juntar, type Rececao } from "./lib/rececao";
-  import { textos } from "./lib/textos";
-  import { aplicar, type Transferencia } from "./lib/transferencias";
+  import Familia from "./lib/Family.svelte";
+  import { juntar, type Rececao } from "./lib/reception";
+  import { textos } from "./lib/texts";
+  import { aplicar, type Transferencia } from "./lib/transfers";
 
   let eu = $state<Eu | null>(null);
   let vizinhos = $state<Vizinho[]>([]);

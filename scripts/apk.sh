@@ -15,7 +15,7 @@ JAVA_HOME=$(mise where java@temurin-17)
 export JAVA_HOME
 # O `apksigner` procura o `java` no PATH, não em JAVA_HOME.
 export PATH="$JAVA_HOME/bin:$PATH"
-[ -d "$NDK_HOME" ] || { echo "falta o SDK Android — corre scripts/preparar-android.sh"; exit 1; }
+[ -d "$NDK_HOME" ] || { echo "falta o SDK Android — corre scripts/prepare-android.sh"; exit 1; }
 
 (cd ui && { [ -d node_modules ] || npm ci; } && npx tauri android build --apk --target aarch64)
 

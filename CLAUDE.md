@@ -13,12 +13,12 @@ nenhum segredo entra nele. Ordem de trabalho em «Rumo», no PLANO.md.
 
 ```
 core/          Rust puro. Protocolo, identidade, cifra, blocos Merkle. Compila nativo; wasm32 fica para o S9 (hoje falha).
-rede/          Descoberta (mDNS), envio, receção. NÃO escreve no terminal — comunica por Evento.
+net/          Descoberta (mDNS), envio, receção. NÃO escreve no terminal — comunica por Evento.
 cli/           Binário `pombo`. Um ouvinte que imprime os eventos.
 ui/            Tauri v2 + Svelte 5. A app. src-tauri/ é a ponte para a rede.
 ```
 
-O CLI e a app só diferem no que fazem aos `Evento`s — a lógica é a mesma, em `rede/`.
+O CLI e a app só diferem no que fazem aos `Evento`s — a lógica é a mesma, em `net/`.
 
 ## Comandos
 
@@ -44,9 +44,9 @@ Cada lógica não-trivial deixa **um teste que falha se ela partir**.
 
 **Ramos e testes:** cada funcionalidade no seu ramo, junta à `main` à medida que
 fica pronta. Antes de juntar, **testar localmente o melhor possível**:
-`scripts/testar.sh` e os aparelhos à mão. A integração contínua custa tempo e tem
+`scripts/test.sh` e os aparelhos à mão. A integração contínua custa tempo e tem
 limites: corre **só no fim do sprint**, à mão, e tem de passar antes da tag:
-`gh workflow run testes --ref main` e `gh workflow run codeql.yml --ref main` (com
+`gh workflow run tests --ref main` e `gh workflow run codeql.yml --ref main` (com
 o `.yml`: o nome sozinho colide com a análise do próprio GitHub). Não a disparar
 por pequenas alterações.
 

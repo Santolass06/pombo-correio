@@ -6,7 +6,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Rececao } from "./rececao";
+import type { Rececao } from "./reception";
 export type { Rececao };
 
 export type Eu = { nome: string; numero_seguranca: string };

@@ -189,32 +189,32 @@ New-NetFirewallRule -DisplayName "Pombo-Correio (descoberta)" -Direction Inbound
 ## Tests
 
 ```sh
-scripts/testar.sh            # everything that can be proven on this machine
-scripts/testar.sh --rapido   # without real processes or the simulated network
-scripts/testar.sh --mutacao  # slow; needs cargo-mutants
-scripts/testar.sh --fuzz 120 # needs cargo-fuzz and Rust nightly
+scripts/test.sh            # everything that can be proven on this machine
+scripts/test.sh --rapido   # without real processes or the simulated network
+scripts/test.sh --mutacao  # slow; needs cargo-mutants
+scripts/test.sh --fuzz 120 # needs cargo-fuzz and Rust nightly
 ```
 
 | What | Where |
 |---|---|
 | Rust unit and integration tests, including failures halfway | `cargo test --workspace` |
-| compatibility with what has already been written and sent | `rede/tests/compatibilidade.rs` |
+| compatibility with what has already been written and sent | `net/tests/compatibilidade.rs` |
 | properties that hold for any input | `core/tests/propriedades.rs` |
 | interface logic | `cd ui && npm test` |
-| real processes, `kill -9`, resuming | `scripts/processos.sh` (or `--remoto HOST IP`) |
-| `pombo familia`: paper code, confirmation, encrypted file, invitation and list swap between two local processes | `scripts/familia.sh` |
+| real processes, `kill -9`, resuming | `scripts/processes.sh` (or `--remoto HOST IP`) |
+| `pombo familia`: paper code, confirmation, encrypted file, invitation and list swap between two local processes | `scripts/family.sh` |
 | hidden password, echo restored, Ctrl+C (in a pseudo-terminal) | `python3 -I scripts/terminal.py` |
-| the app's Family tab, including accepting an invitation from `pombo`, driven through WebDriver (Linux desktop; needs `tauri-driver` and `WebKitWebDriver`) | `python3 -I scripts/conduzir.py` |
-| delay, loss and silent cuts (Linux only, simulated) | `scripts/rede-simulada.sh` |
-| fuzzing of what arrives from the network | `rede/fuzz/` |
-| Linux x64 and ARM64, Windows, macOS, Android build | `.github/workflows/testes.yml`, run on demand: `gh workflow run testes` |
+| the app's Family tab, including accepting an invitation from `pombo`, driven through WebDriver (Linux desktop; needs `tauri-driver` and `WebKitWebDriver`) | `python3 -I scripts/drive.py` |
+| delay, loss and silent cuts (Linux only, simulated) | `scripts/simulated-network.sh` |
+| fuzzing of what arrives from the network | `net/fuzz/` |
+| Linux x64 and ARM64, Windows, macOS, Android build | `.github/workflows/tests.yml`, run on demand: `gh workflow run tests` |
 
 Between real devices (each script lists what it needs at the top):
 
 | What | Script |
 |---|---|
 | from this computer to an Android device over Wi-Fi, with cuts and resuming | `scripts/android.sh` |
-| from an Android device to a computer, with geotagged photos and videos | `scripts/android-envia.sh` |
+| from an Android device to a computer, with geotagged photos and videos | `scripts/android-send.sh` |
 | between Linux and Windows, both ways | `scripts/windows.sh` |
 
 ## Android
@@ -222,7 +222,7 @@ Between real devices (each script lists what it needs at the top):
 Built on Linux, with [mise](https://mise.jdx.dev) (for Java 17) and Python 3.
 
 ```sh
-scripts/preparar-android.sh  # once, in a terminal: you accept Google's licences
+scripts/prepare-android.sh  # once, in a terminal: you accept Google's licences
 scripts/apk.sh               # signed release APK for ARM64
 scripts/apk.sh --teste       # test variant, installable alongside the real one
 ~/Android/Sdk/platform-tools/adb install -r PATH.apk   # apk.sh prints the path

@@ -231,7 +231,7 @@ fn disco_cheio_no_destino_sai_com_codigo_de_erro() {
 }
 
 /// Compares `text` with `snapshots/<name>`, or writes it when
-/// `POMBO_UPDATE_SNAPSHOTS` is set (see `rede/tests/snapshots.rs`, S7b).
+/// `POMBO_UPDATE_SNAPSHOTS` is set (see `net/tests/snapshots.rs`, S7b).
 fn check_snapshot(name: &str, text: &str) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots").join(name);
     if std::env::var_os("POMBO_UPDATE_SNAPSHOTS").is_some() {

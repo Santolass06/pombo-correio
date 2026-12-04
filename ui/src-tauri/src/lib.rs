@@ -9,15 +9,15 @@
 
 use std::sync::Arc;
 
-mod familia;
+mod family;
 
 use pombo_correio_core::identity::{Identity, PublicIdentity};
-use pombo_correio_rede::{
-    Cancelar, Cancelaveis, Evento, Metricas, descoberta,
-    aceites::Aceites,
-    destinos::{Destinos, PorConfirmar},
-    enviar::{self, PorAceitar},
-    nome, receber, troca,
+use pombo_correio_net::{
+    Cancelar, Cancelaveis, Evento, Metricas, discovery,
+    trusted::Aceites,
+    destinations::{Destinos, PorConfirmar},
+    send::{self, PorAceitar},
+    device_name, receive, exchange,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
@@ -26,7 +26,7 @@ use tauri::{Emitter, Manager};
 /// receções no mesmo painel.
 const CANAL: &str = "pombo";
 
-use pombo_correio_rede::PORTA_PADRAO as PORTA;
+use pombo_correio_net::PORTA_PADRAO as PORTA;
 
 struct Estado {
     eu: Identity,
@@ -71,7 +71,7 @@ struct Esperas {
 
 struct Espera {
     chave: String,
-    fontes: Vec<Box<dyn pombo_correio_rede::Fonte>>,
+    fontes: Vec<Box<dyn pombo_correio_net::Fonte>>,
     endereco: std::net::SocketAddr,
     aviso: ParaInterface,
 }
@@ -121,10 +121,10 @@ impl Esperas {
         &mut self,
         motivo: &Motivo,
         eu: &PublicIdentity,
-        fontes: Vec<Box<dyn pombo_correio_rede::Fonte>>,
+        fontes: Vec<Box<dyn pombo_correio_net::Fonte>>,
         endereco: std::net::SocketAddr,
     ) -> ParaInterface {
-        let impressao = pombo_correio_rede::aceites::impressao(motivo.destino());
+        let impressao = pombo_correio_net::trusted::impressao(motivo.destino());
         let espera = self.por_destino.entry(impressao.clone()).or_insert_with(|| Espera {
             chave: format!("espera-{impressao}"),
             fontes: Vec::new(),
@@ -206,9 +206,9 @@ fn identidade(estado: tauri::State<'_, Estado>) -> Eu {
 async fn dispositivos(estado: tauri::State<'_, Estado>) -> Result<Vec<Vizinho>, String> {
     // Sem a própria impressão digital não se filtra o próprio dispositivo, que
     // também se anuncia na rede.
-    let fp = descoberta::impressao_curta(&estado.eu.public());
+    let fp = discovery::impressao_curta(&estado.eu.public());
     tokio::task::spawn_blocking(move || {
-        descoberta::procurar(std::time::Duration::from_secs(3), Some(&fp))
+        discovery::procurar(std::time::Duration::from_secs(3), Some(&fp))
     })
         .await
         .map_err(|e| e.to_string())?
@@ -230,8 +230,8 @@ async fn dispositivos(estado: tauri::State<'_, Estado>) -> Result<Vec<Vizinho>, 
 /// se procura. Sem isto pagava-se a janela inteira da descoberta antes de cada
 /// envio — e no Android antes mesmo de o seletor de ficheiros abrir.
 pub(crate) async fn endereco_de(app: &tauri::AppHandle, destino: &Vizinho) -> Result<std::net::SocketAddr, String> {
-    let fp = descoberta::impressao_curta(&app.state::<Estado>().eu.public());
-    descoberta::resolver_com_dica(
+    let fp = discovery::impressao_curta(&app.state::<Estado>().eu.public());
+    discovery::resolver_com_dica(
         destino.endereco.parse().ok(),
         &destino.nome,
         destino.impressao.as_deref(),
@@ -280,7 +280,7 @@ fn alerta_de_localizacao(sem_permissao: bool, nomes: &[String]) -> Option<String
 /// apresentar então.
 fn despachar(
     app: &tauri::AppHandle,
-    fontes: Vec<Box<dyn pombo_correio_rede::Fonte>>,
+    fontes: Vec<Box<dyn pombo_correio_net::Fonte>>,
     endereco: std::net::SocketAddr,
     confirmar: Option<String>,
 ) {
@@ -319,7 +319,7 @@ fn despachar(
                 .acompanhar_envio(cancelar.clone(), ouvinte_de_envio(app.clone(), chave.clone()));
             // A app corre servidor na PORTA, por isso quem recebe pode avisá-la
             // de um cancelamento por esse endereço.
-            let envio = enviar::enviar_fonte(
+            let envio = send::enviar_fonte(
                 &eu,
                 fonte.as_ref(),
                 endereco,
@@ -344,14 +344,14 @@ fn despachar(
                 // ligar ou abrir a origem. A partir do aceite, o próprio
                 // `enviar` fecha a transferência por evento.
                 Err(e) => ouvinte(Evento::Falhou { id: String::new(), erro: e.to_string() }),
-                Ok(d) => enviou |= *d == enviar::Desfecho::Enviado,
+                Ok(d) => enviou |= *d == send::Desfecho::Enviado,
             }
         }
         // Depois dos envios, troca-se a lista da família (uma vez por lote).
         let quem = visto.lock().unwrap().clone();
         if enviou && let Some(quem) = quem {
-            let estado = app.state::<familia::EstadoDaFamilia>();
-            if let Err(e) = troca::trocar(&eu, &estado.familia, &estado.admin(), endereco, &quem).await {
+            let estado = app.state::<family::EstadoDaFamilia>();
+            if let Err(e) = exchange::trocar(&eu, &estado.familia, &estado.admin(), endereco, &quem).await {
                 eprintln!("A troca da lista da família falhou: {e:#}");
             }
         }
@@ -366,7 +366,7 @@ async fn enviar_ficheiro(
     destino: Vizinho,
 ) -> Result<(), String> {
     let endereco = endereco_de(&app, &destino).await?;
-    despachar(&app, vec![Box::new(pombo_correio_rede::FonteCaminho(ficheiro))], endereco, None);
+    despachar(&app, vec![Box::new(pombo_correio_net::FonteCaminho(ficheiro))], endereco, None);
     Ok(())
 }
 
@@ -439,7 +439,7 @@ fn chave_de_envio() -> String {
 const PREFIXO_RECECAO: &str = "rececao-";
 
 /// Ouvinte de um envio: reencaminha para a WebView, com a chave dele.
-fn ouvinte_de_envio(app: tauri::AppHandle, chave: String) -> pombo_correio_rede::Ouvinte {
+fn ouvinte_de_envio(app: tauri::AppHandle, chave: String) -> pombo_correio_net::Ouvinte {
     Arc::new(move |e: Evento| {
         let _ = app.emit(CANAL, para_interface(e, Some(&chave)));
     })
@@ -456,7 +456,7 @@ struct FonteAndroid {
 }
 
 #[cfg(target_os = "android")]
-impl pombo_correio_rede::Fonte for FonteAndroid {
+impl pombo_correio_net::Fonte for FonteAndroid {
     fn nome(&self) -> String {
         self.nome.clone()
     }
@@ -617,7 +617,7 @@ async fn enviar_partilhados(
                     app: app.clone(),
                     uri: tauri_plugin_android_fs::FsUri::from_uri(f.uri),
                     nome: f.nome,
-                }) as Box<dyn pombo_correio_rede::Fonte>
+                }) as Box<dyn pombo_correio_net::Fonte>
             })
             .collect();
         despachar(&app, fontes, endereco, None);
@@ -642,18 +642,18 @@ fn cancelar(estado: tauri::State<'_, Estado>, chave: String) {
 fn do_recetor(
     guardado: &EstadoDaRececao,
     pedidos: &Pedidos,
-    convites: &familia::Convites,
+    convites: &family::Convites,
     e: Evento,
 ) -> Option<ParaInterface> {
     match e {
         Evento::Convite(ref c) => {
-            familia::guardar_convite(convites, c.clone()).then(|| para_interface(e, None))
+            family::guardar_convite(convites, c.clone()).then(|| para_interface(e, None))
         }
         Evento::AEscutar { porta, anunciado } => {
             Some(anotar(guardado, Rececao::AEscuta { porta, anunciado }))
         }
         Evento::PorAceitar { ref de, .. } => {
-            let impressao = pombo_correio_rede::aceites::impressao(de);
+            let impressao = pombo_correio_net::trusted::impressao(de);
             let mut pedidos = pedidos.lock().unwrap();
             if pedidos.len() >= MAXIMO_DE_PEDIDOS && !pedidos.contains_key(&impressao) {
                 return None;
@@ -667,7 +667,7 @@ fn do_recetor(
     }
 }
 
-use pombo_correio_rede::mostravel;
+use pombo_correio_net::mostravel;
 
 /// Os acontecimentos, na forma que a interface consome.
 ///
@@ -793,7 +793,7 @@ fn para_interface(e: Evento, envio: Option<&str>) -> ParaInterface {
             total,
         },
         Evento::PorAceitar { de, ficheiro, tamanho } => ParaInterface::Pedido {
-            impressao: pombo_correio_rede::aceites::impressao(&de),
+            impressao: pombo_correio_net::trusted::impressao(&de),
             numero_seguranca: de.safety_number(),
             nome: mostravel(&de.label),
             ficheiro: mostravel(&ficheiro),
@@ -831,14 +831,14 @@ fn nome_do_dispositivo(dados: &std::path::Path) -> String {
     if let Ok(nome) = std::fs::read_to_string(dados.join("nome-dispositivo"))
         && !nome.trim().is_empty()
     {
-        return pombo_correio_rede::nome::limitar(&nome);
+        return pombo_correio_net::device_name::limitar(&nome);
     }
 
     // Só o Android lê o nome da pasta de dados.
     #[cfg(not(target_os = "android"))]
     let _ = dados;
 
-    nome::do_sistema()
+    device_name::do_sistema()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -863,12 +863,12 @@ pub fn run() {
             // só é registado a seguir.
             let rececao: EstadoDaRececao = Default::default();
             let pedidos: Pedidos = Default::default();
-            let convites: familia::Convites = Default::default();
+            let convites: family::Convites = Default::default();
             let (guardado, janela, anotados, chegados) =
                 (rececao.clone(), app.handle().clone(), pedidos.clone(), convites.clone());
             // Perder um acontecimento não pode derrubar uma transferência: se a
             // janela já fechou, não há para onde o enviar, e isso é normal.
-            let ouvinte: pombo_correio_rede::Ouvinte = Arc::new(move |e| {
+            let ouvinte: pombo_correio_net::Ouvinte = Arc::new(move |e| {
                 if let Some(aviso) = do_recetor(&guardado, &anotados, &chegados, e) {
                     let _ = janela.emit(CANAL, aviso);
                 }
@@ -876,7 +876,7 @@ pub fn run() {
             let (guardado, janela) = (rececao.clone(), app.handle().clone());
             let recetor = eu.clone();
             let destino = dados.join("recebidos");
-            let familia = Arc::new(pombo_correio_rede::familia::Familia::carregar(dados.join("familia.json")));
+            let familia = Arc::new(pombo_correio_net::family::Familia::carregar(dados.join("familia.json")));
             // A janela mostra-o no topo (`familia_vista`); aqui fica para quem
             // corre a app pelo terminal.
             if let Some(problema) = familia.problema() {
@@ -884,11 +884,11 @@ pub fn run() {
             }
             // Um aparelho de administração diz que está cá ao arrancar.
             let _ = familia.presenca(&dados.join("administracao"));
-            app.manage(familia::EstadoDaFamilia::novo(familia.clone(), dados.clone(), convites));
+            app.manage(family::EstadoDaFamilia::novo(familia.clone(), dados.clone(), convites));
             let familia_recetor = familia.clone();
             // As revogações chegam a quem está ligado sem esperar por uma
             // transferência.
-            tauri::async_runtime::spawn(pombo_correio_rede::troca::trocar_periodicamente(
+            tauri::async_runtime::spawn(pombo_correio_net::exchange::trocar_periodicamente(
                 eu.clone(),
                 familia.clone(),
                 dados.join("administracao"),
@@ -905,7 +905,7 @@ pub fn run() {
             let metricas_recetor = metricas.clone();
 
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = receber::servir_em_familia(
+                if let Err(e) = receive::servir_em_familia(
                     recetor,
                     destino,
                     Arc::new(move |quem| decide.entrada(quem)),
@@ -949,26 +949,26 @@ pub fn run() {
             desistir_do_envio,
             aceitar_aparelho,
             recusar_aparelho,
-            familia::familia_vista,
-            familia::familia_reparar,
-            familia::familia_comecar,
-            familia::familia_confirmar,
-            familia::familia_sugerir,
-            familia::familia_avaliar,
-            familia::familia_desistir,
-            familia::familia_criar,
-            familia::familia_abrir_ficheiro,
-            familia::familia_nomear_este,
-            familia::familia_retirar,
-            familia::familia_cancelar,
-            familia::familia_revogar,
-            familia::familia_revogar_nome,
-            familia::familia_sair,
-            familia::familia_validade,
-            familia::familia_aceitar_convite,
-            familia::familia_recusar_convite,
-            familia::familia_quem_e,
-            familia::familia_inscrever
+            family::familia_vista,
+            family::familia_reparar,
+            family::familia_comecar,
+            family::familia_confirmar,
+            family::familia_sugerir,
+            family::familia_avaliar,
+            family::familia_desistir,
+            family::familia_criar,
+            family::familia_abrir_ficheiro,
+            family::familia_nomear_este,
+            family::familia_retirar,
+            family::familia_cancelar,
+            family::familia_revogar,
+            family::familia_revogar_nome,
+            family::familia_sair,
+            family::familia_validade,
+            family::familia_aceitar_convite,
+            family::familia_recusar_convite,
+            family::familia_quem_e,
+            family::familia_inscrever
         ])
         .run(tauri::generate_context!())
         .expect("a aplicação não arrancou");
@@ -1048,7 +1048,7 @@ mod ipc_contract {
     fn commands_match_api_ts() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let rust = std::fs::read_to_string(dir.join("src/lib.rs")).unwrap()
-            + &std::fs::read_to_string(dir.join("src/familia.rs")).unwrap();
+            + &std::fs::read_to_string(dir.join("src/family.rs")).unwrap();
         let ts = std::fs::read_to_string(dir.join("../src/lib/api.ts")).unwrap();
         let camel = |s: &str| {
             let mut out = String::new();
@@ -1197,8 +1197,8 @@ mod testes {
         );
     }
 
-    fn ficheiros(nomes: &[&str]) -> Vec<Box<dyn pombo_correio_rede::Fonte>> {
-        nomes.iter().map(|n| Box::new(pombo_correio_rede::FonteCaminho(n.into())) as Box<dyn pombo_correio_rede::Fonte>).collect()
+    fn ficheiros(nomes: &[&str]) -> Vec<Box<dyn pombo_correio_net::Fonte>> {
+        nomes.iter().map(|n| Box::new(pombo_correio_net::FonteCaminho(n.into())) as Box<dyn pombo_correio_net::Fonte>).collect()
     }
 
     fn endereco() -> std::net::SocketAddr {
@@ -1279,7 +1279,7 @@ mod testes {
         let aviso = do_recetor(&Default::default(), &pedidos, &Default::default(), pedido()).unwrap();
         drop(do_recetor(&Default::default(), &pedidos, &Default::default(), pedido()));
         assert_eq!(pedidos.lock().unwrap().len(), 1);
-        let impressao = pombo_correio_rede::aceites::impressao(&quem);
+        let impressao = pombo_correio_net::trusted::impressao(&quem);
         let (guardado, repetir) = pedidos.lock().unwrap().get(&impressao).cloned().unwrap();
         assert_eq!(guardado, quem);
         // O aviso guardado é o que se deu, para o repetir se a janela recarregar.
@@ -1317,7 +1317,7 @@ mod testes {
         let pedidos: Pedidos = Default::default();
         let quem = Identity::generate("Telemóvel").public();
         drop(do_recetor(&Default::default(), &pedidos, &Default::default(), pedido_de(&quem)));
-        let impressao = pombo_correio_rede::aceites::impressao(&quem);
+        let impressao = pombo_correio_net::trusted::impressao(&quem);
 
         assert!(aceitar_pedido(&pedidos, &Aceites::carregar(caminho), &impressao).is_err());
         assert!(pedidos.lock().unwrap().contains_key(&impressao));
@@ -1325,7 +1325,7 @@ mod testes {
         let aceites = Aceites::em_memoria();
         aceitar_pedido(&pedidos, &aceites, &impressao).unwrap();
         assert!(pedidos.lock().unwrap().is_empty());
-        assert!(matches!(aceites.entrada(&quem).unwrap(), pombo_correio_rede::aceites::Entrada::Aceite { .. }));
+        assert!(matches!(aceites.entrada(&quem).unwrap(), pombo_correio_net::trusted::Entrada::Aceite { .. }));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1351,7 +1351,7 @@ mod testes {
         assert_eq!(mostravel("foto\u{202e}gnp.exe"), "foto?gnp.exe");
         assert_eq!(mostravel("a\nb"), "a?b");
         let longo = mostravel(&"x".repeat(10_000));
-        assert_eq!(longo.chars().count(), pombo_correio_rede::MAIOR_NOME);
+        assert_eq!(longo.chars().count(), pombo_correio_net::MAIOR_NOME);
         assert!(longo.ends_with('…'));
         // O que chega ao cartão de aceitação já vem limpo.
         let mut quem = Identity::generate("x").public();

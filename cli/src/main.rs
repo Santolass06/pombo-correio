@@ -1,23 +1,23 @@
-mod familia;
-mod progresso;
+mod family;
+mod progress;
 
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use pombo_correio_core::identity::{Identity, PublicIdentity};
-use pombo_correio_rede::{
-    Evento, Metricas, Ouvinte, algarismos, descoberta, enviar, legivel, mostravel, nome, troca,
-    aceites::Aceites,
-    familia::Familia,
-    destinos::{Destinos, PorConfirmar},
-    enviar::{Desfecho, PorAceitar},
-    receber, sem_cancelamento,
+use pombo_correio_net::{
+    Evento, Metricas, Ouvinte, algarismos, discovery, send, legivel, mostravel, device_name, exchange,
+    trusted::Aceites,
+    family::Familia,
+    destinations::{Destinos, PorConfirmar},
+    send::{Desfecho, PorAceitar},
+    receive, sem_cancelamento,
 };
 
-use progresso::Barras;
+use progress::Barras;
 
-use pombo_correio_rede::PORTA_PADRAO as PORTA;
+use pombo_correio_net::PORTA_PADRAO as PORTA;
 
 #[derive(Parser)]
 #[command(name = "pombo", about = "Envia ficheiros entre os dispositivos de casa")]
@@ -63,7 +63,7 @@ enum Comando {
     /// A família: criar, usar a raiz, ver o estado.
     Familia {
         #[command(subcommand)]
-        acao: familia::AcaoFamilia,
+        acao: family::AcaoFamilia,
     },
 }
 
@@ -183,7 +183,7 @@ fn ouvinte_terminal() -> Ouvinte {
                 mostravel(&c.de.label),
                 c.familia(),
                 c.administrador,
-                familia::data(c.atualizada())
+                family::data(c.atualizada())
             );
             println!("  Compara este número com o que esse aparelho mostra:");
             println!("    {numero}");
@@ -198,7 +198,7 @@ fn entrar_por_convite(base: Ouvinte, entrar: Option<String>, familia: Arc<Famili
     let Some(numero) = entrar.map(|n| algarismos(&n)) else { return base };
     Arc::new(move |e| match &e {
         Evento::Convite(c) if algarismos(&c.de.safety_number()) == numero => {
-            match troca::aceitar(&familia, c.clone()) {
+            match exchange::aceitar(&familia, c.clone()) {
                 Ok(()) => println!(
                     "\n  Entrou na família {} (convite de \"{}\", administrador \"{}\").",
                     c.familia(),
@@ -235,11 +235,11 @@ fn explicar_confirmacao(p: &PorConfirmar, tentou: bool) {
 /// Resolve o destino e diz o que faz: a `rede` não escreve no terminal.
 /// Devolve também a impressão curta anunciada (nenhuma num endereço literal).
 fn resolver_dizendo(destino: &str, eu: &str) -> Result<(std::net::SocketAddr, Option<String>)> {
-    if let Some(a) = descoberta::literal(destino, PORTA) {
+    if let Some(a) = discovery::literal(destino, PORTA) {
         return Ok((a, None));
     }
     println!("À procura de \"{}\" na rede local...", mostravel(destino));
-    let (endereco, impressao) = descoberta::encontrar(destino, PORTA, Some(eu))?;
+    let (endereco, impressao) = discovery::encontrar(destino, PORTA, Some(eu))?;
     println!("Encontrado: {} em {endereco}", mostravel(destino));
     Ok((endereco, impressao))
 }
@@ -258,7 +258,7 @@ fn carregar_familia(dados: &std::path::Path) -> Familia {
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     let dados = pasta_dados(cli.dados)?;
-    let eu = Identity::load_or_create(&dados.join("identidade"), nome::do_sistema())?;
+    let eu = Identity::load_or_create(&dados.join("identidade"), device_name::do_sistema())?;
     let ouvinte = ouvinte_terminal();
 
     match cli.comando {
@@ -278,12 +278,12 @@ async fn main() -> Result<()> {
             let ouvinte = entrar_por_convite(ouvinte, entrar, familia.clone());
             // As revogações chegam a quem está ligado sem esperar por uma
             // transferência.
-            tokio::spawn(troca::trocar_periodicamente(
+            tokio::spawn(exchange::trocar_periodicamente(
                 eu.clone(),
                 familia.clone(),
                 dados.join("administracao"),
             ));
-            receber::servir_em_familia(
+            receive::servir_em_familia(
                 eu,
                 dados.join("recebidos"),
                 Arc::new(move |quem| aceites.entrada(quem)),
@@ -297,7 +297,7 @@ async fn main() -> Result<()> {
         }
 
         Comando::Enviar { ficheiro, destino, confirmar } => {
-            let fp = descoberta::impressao_curta(&eu.public());
+            let fp = discovery::impressao_curta(&eu.public());
             let (endereco, _) = resolver_dizendo(&destino, &fp)?;
             println!("A preparar {}...", ficheiro.display());
             let metricas = Metricas::no_diretorio(&dados);
@@ -311,7 +311,7 @@ async fn main() -> Result<()> {
                 destinos.conferir(quem, confirmar.as_deref())
             };
             let envio =
-                enviar::enviar(&eu, &ficheiro, endereco, ouvinte, sem_cancelamento(), &metricas, 0, &porteiro)
+                send::enviar(&eu, &ficheiro, endereco, ouvinte, sem_cancelamento(), &metricas, 0, &porteiro)
                     .await;
             if let Err(e) = &envio
                 && let Some(p) = e.downcast_ref::<PorConfirmar>()
@@ -335,7 +335,7 @@ async fn main() -> Result<()> {
                     // Depois de cada envio, troca-se a lista da família.
                     let quem = visto.lock().unwrap().clone();
                     if let Some(quem) = quem {
-                        match troca::trocar(&eu, &familia, &dados.join("administracao"), endereco, &quem).await {
+                        match exchange::trocar(&eu, &familia, &dados.join("administracao"), endereco, &quem).await {
                             Ok(0) => {}
                             Ok(n) => println!("Lista da família: {n} atos novos."),
                             Err(e) => eprintln!("A troca da lista da família falhou: {}", legivel(&format!("{e:#}"))),
@@ -350,8 +350,8 @@ async fn main() -> Result<()> {
 
         Comando::Dispositivos => {
             println!("À procura na rede local...");
-            let fp = descoberta::impressao_curta(&eu.public());
-            let achados = descoberta::procurar(std::time::Duration::from_secs(3), Some(&fp))?;
+            let fp = discovery::impressao_curta(&eu.public());
+            let achados = discovery::procurar(std::time::Duration::from_secs(3), Some(&fp))?;
 
             if achados.is_empty() {
                 println!(
@@ -368,9 +368,9 @@ async fn main() -> Result<()> {
         }
 
         Comando::Familia { acao } => {
-            let fp = descoberta::impressao_curta(&eu.public());
+            let fp = discovery::impressao_curta(&eu.public());
             let resolver = |destino: &str| resolver_dizendo(destino, &fp);
-            familia::correr(acao, &eu, &dados, &Arc::new(carregar_familia(&dados)), resolver).await
+            family::correr(acao, &eu, &dados, &Arc::new(carregar_familia(&dados)), resolver).await
         }
 
         Comando::Identidade => {

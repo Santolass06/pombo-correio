@@ -2802,7 +2802,7 @@ dependencies = [
  "clap",
  "hex",
  "pombo-correio-core",
- "pombo-correio-rede",
+ "pombo-correio-net",
  "tokio",
  "zeroize",
 ]
@@ -2814,7 +2814,7 @@ dependencies = [
  "anyhow",
  "hex",
  "pombo-correio-core",
- "pombo-correio-rede",
+ "pombo-correio-net",
  "serde",
  "serde_json",
  "tauri",
@@ -2845,7 +2845,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "pombo-correio-rede"
+name = "pombo-correio-net"
 version = "0.1.0"
 dependencies = [
  "anyhow",

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """`pombo familia` num terminal a sério (um pseudo-terminal), o que os tubos do
-`familia.sh` não provam: a palavra-passe não aparece no ecrã, o eco volta no
+`family.sh` não provam: a palavra-passe não aparece no ecrã, o eco volta no
 fim, e um Ctrl+C a meio sai com 130, devolve o eco e não grava nada.
 
     python3 -I scripts/terminal.py [BINARIO]
