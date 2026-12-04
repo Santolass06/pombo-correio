@@ -33,7 +33,7 @@ pub type Matured = BTreeSet<EntryId>;
 pub const MAX_ADMINS: usize = 3;
 
 /// Domain separation: an entry's signature is good for nothing else.
-const DOMAIN: &[u8] = b"pombo-familia-v1\0";
+const DOMAIN: &[u8] = b"pombo-family-v1\0";
 
 /// Validity periods admins can choose, in days.
 pub const VALIDITIES: [u32; 3] = [30, 90, 365];
@@ -166,101 +166,77 @@ pub fn verify_message(key: &Key, message: &[u8], signature: &[u8; 64]) -> bool {
 
 /// What an entry does.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "tipo", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Action {
     /// The root appoints an admin. `device`: the fingerprint of the device that
     /// holds the key (older entries lack it): revoking it takes from the key the
     /// power to renew the list, and the panel warns that it still has to be
     /// removed.
-    #[serde(rename = "nomear")]
     Appoint {
         #[serde(with = "hexa")]
         admin: Key,
-        #[serde(rename = "nome")]
         name: String,
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
             with = "hexa_optional"
         )]
-        #[serde(rename = "aparelho")]
         device: Option<Fingerprint>,
     },
     /// An admin enrolls a device.
-    #[serde(rename = "inscrever")]
     Enroll {
         #[serde(with = "hexa")]
-        #[serde(rename = "impressao")]
         fingerprint: Fingerprint,
-        #[serde(rename = "nome")]
         name: String,
     },
     /// An admin revokes a device. Forever.
-    #[serde(rename = "revogar")]
     Revoke {
         #[serde(with = "hexa")]
-        #[serde(rename = "impressao")]
         fingerprint: Fingerprint,
-        #[serde(rename = "nome")]
         name: String,
     },
     /// An admin chooses the validity: one of [`VALIDITIES`] or, with `None`,
     /// never expires.
-    #[serde(rename = "validade")]
-    Validity { #[serde(rename = "dias")] days: Option<u32> },
+    Validity { days: Option<u32> },
     /// The root removes an admin: immediately and forever. Of their entries only
     /// those in `keep` still count; revocations all count (D3).
-    #[serde(rename = "retirar")]
     Remove {
         #[serde(with = "hexa")]
         admin: Key,
-        #[serde(rename = "nome")]
         name: String,
         #[serde(with = "hexas")]
-        #[serde(rename = "mantem")]
         keep: Vec<EntryId>,
     },
     /// An admin requests another's removal: it takes effect when the device has
     /// seen it for 48 h and nobody cancelled it. `keep` as in `Remove`.
-    #[serde(rename = "pedir_retirada")]
     RequestRemoval {
         #[serde(with = "hexa")]
         admin: Key,
-        #[serde(rename = "nome")]
         name: String,
         #[serde(with = "hexas")]
-        #[serde(rename = "mantem")]
         keep: Vec<EntryId>,
     },
     /// The target (or the root) cancels a removal request, at any time.
-    #[serde(rename = "cancelar_retirada")]
     CancelRemoval {
         #[serde(with = "hexa")]
-        #[serde(rename = "pedido")]
         request: EntryId,
     },
     /// An admin says they are here. Changes nothing in the state; it makes the
     /// validity restart on the devices it reaches (see [`List::renews`]). Admin
     /// devices sign one a week.
-    #[serde(rename = "presenca")]
     Presence,
     /// An action from a newer version. Stored and passed along, but changes
     /// nothing here.
     #[serde(other)]
-    #[serde(rename = "desconhecida")]
     Unknown,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Body {
     #[serde(with = "hexa")]
-    #[serde(rename = "familia")]
     family: Key,
-    #[serde(rename = "ordem")]
     order: u64,
-    #[serde(rename = "quando")]
     when: u64,
-    #[serde(rename = "acao")]
     action: Action,
 }
 
@@ -268,20 +244,17 @@ struct Body {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     /// The body JSON; the signature covers these bytes.
-    #[serde(rename = "corpo")]
     pub body: String,
     #[serde(with = "hexa")]
-    #[serde(rename = "autor")]
     pub author: Key,
     #[serde(with = "hexa")]
-    #[serde(rename = "assinatura")]
     pub signature: [u8; 64],
 }
 
 impl Entry {
     pub fn id(&self) -> EntryId {
         let mut h = blake3::Hasher::new();
-        h.update(b"pombo-ato-v1");
+        h.update(b"pombo-entry-v1");
         h.update(&self.author);
         h.update(self.body.as_bytes());
         *h.finalize().as_bytes()
@@ -303,9 +276,7 @@ pub struct Admission {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Transport {
     #[serde(with = "hexa")]
-    #[serde(rename = "raiz")]
     pub root: Key,
-    #[serde(rename = "atos")]
     pub entries: Vec<Entry>,
 }
 
@@ -1025,7 +996,7 @@ mod tests {
             action,
         })
         .unwrap();
-        body["acao"]["alcance"] = serde_json::json!([]);
+        body["action"]["scope"] = serde_json::json!([]);
         let body = body.to_string();
         let mut message = DOMAIN.to_vec();
         message.extend_from_slice(body.as_bytes());
@@ -1077,7 +1048,7 @@ mod tests {
         );
         // An older entry, without the field, reads; and the field is not written
         // empty.
-        let old = r#"{"tipo":"nomear","admin":"0101010101010101010101010101010101010101010101010101010101010101","nome":"X"}"#;
+        let old = r#"{"kind":"appoint","admin":"0101010101010101010101010101010101010101010101010101010101010101","name":"X"}"#;
         assert!(matches!(
             serde_json::from_str::<Action>(old).unwrap(),
             Action::Appoint { device: None, .. }
@@ -1100,7 +1071,7 @@ mod tests {
         assert_eq!(l.members(&NOTHING)[&[1; 32]].chars().count(), MAX_NAME);
         // Cut in what is signed, not only in what is read.
         let body: serde_json::Value = serde_json::from_str(&entry.body).unwrap();
-        assert_eq!(body["acao"]["nome"].as_str().unwrap().chars().count(), MAX_NAME);
+        assert_eq!(body["action"]["name"].as_str().unwrap().chars().count(), MAX_NAME);
         l.sign(&f.ana, Action::Revoke { fingerprint: [1; 32], name: long.clone() }, 2).unwrap();
         assert_eq!(l.membership(&[1; 32], &NOTHING), Membership::Revoked);
 
@@ -1736,7 +1707,7 @@ mod tests {
     fn an_action_from_a_newer_version_passes_along_without_changing_anything() {
         let f = family();
         let body = format!(
-            r#"{{"familia":"{}","ordem":9,"quando":0,"acao":{{"tipo":"de_amanha","x":1}}}}"#,
+            r#"{{"family":"{}","order":9,"when":0,"action":{{"kind":"from_tomorrow","x":1}}}}"#,
             hex::encode(f.root.public())
         );
         let mut message = DOMAIN.to_vec();

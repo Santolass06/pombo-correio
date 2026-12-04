@@ -58,7 +58,7 @@ impl std::error::Error for CodeError {}
 
 fn check_letter(index: usize, letters: &[u8]) -> u8 {
     let mut h = blake3::Hasher::new();
-    h.update(b"pombo-raiz-grupo-v1");
+    h.update(b"pombo-root-group-v1");
     h.update(&[index as u8]);
     h.update(letters);
     ALPHABET[(h.finalize().as_bytes()[0] % 32) as usize]
@@ -66,7 +66,7 @@ fn check_letter(index: usize, letters: &[u8]) -> u8 {
 
 fn overall_check(key: &[u8; 32]) -> [u8; 5] {
     let mut h = blake3::Hasher::new();
-    h.update(b"pombo-raiz-v1");
+    h.update(b"pombo-root-v1");
     h.update(key);
     let b = h.finalize();
     let bits = u32::from_be_bytes([b.as_bytes()[0], b.as_bytes()[1], b.as_bytes()[2], b.as_bytes()[3]]) >> 7;
@@ -177,7 +177,7 @@ pub fn groups_to_confirm() -> [usize; 2] {
 
 // --- Encrypted file -----------------------------------------------------------
 
-const FORMAT: &str = "pombo-raiz-v1";
+const FORMAT: &str = "pombo-root-v1";
 /// What is used when saving: 64 MiB, 3 passes, 1 lane.
 const KDF: Kdf = Kdf { memory_kib: 64 * 1024, steps: 3, lanes: 1 };
 /// The most accepted when reading: a hostile file does not hang the device.
@@ -193,37 +193,29 @@ const ENCRYPTED_HEX: usize = 2 * (32 + 16);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct Kdf {
-    #[serde(rename = "memoria_kib")]
     memory_kib: u32,
-    #[serde(rename = "passos")]
     steps: u32,
-    #[serde(rename = "vias")]
     lanes: u32,
 }
 
 /// What stays visible, and the cipher protects as associated data.
 #[derive(Serialize, Deserialize)]
 struct Header {
-    #[serde(rename = "formato")]
     format: String,
     #[serde(with = "crate::family::hexa")]
-    #[serde(rename = "raiz")]
     root: Key,
     kdf: Kdf,
     #[serde(with = "crate::family::hexa")]
-    #[serde(rename = "sal")]
     salt: [u8; 16],
 }
 
 #[derive(Serialize, Deserialize)]
 struct File {
     #[serde(flatten)]
-    #[serde(rename = "cabecalho")]
     header: Header,
     #[serde(with = "crate::family::hexa")]
     nonce: [u8; 24],
     /// The encrypted key, with the tag, in hexadecimal.
-    #[serde(rename = "cifrado")]
     encrypted: String,
 }
 
@@ -522,27 +514,27 @@ mod tests {
         let file = encrypt(&root, "uma-frase-qualquer-de-teste");
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
         // Lowering the passes (to guess faster) breaks decryption.
-        f["kdf"]["passos"] = 2.into();
+        f["kdf"]["steps"] = 2.into();
         let touched = serde_json::to_vec(&f).unwrap();
         assert_eq!(decrypt(&touched, "uma-frase-qualquer-de-teste").err(), Some(FileError::Password));
         // So does swapping the visible family.
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
-        f["raiz"] = hex::encode(FamilyKey::generate().public()).into();
+        f["root"] = hex::encode(FamilyKey::generate().public()).into();
         let touched = serde_json::to_vec(&f).unwrap();
         assert_eq!(decrypt(&touched, "uma-frase-qualquer-de-teste").err(), Some(FileError::Password));
         // Asking for 4 GiB never gets to run.
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
-        f["kdf"]["memoria_kib"] = (4u64 * 1024 * 1024).into();
+        f["kdf"]["memory_kib"] = (4u64 * 1024 * 1024).into();
         let excessive = serde_json::to_vec(&f).unwrap();
         assert_eq!(decrypt(&excessive, "x").err(), Some(FileError::Excessive));
         // More passes with the same memory is also too much work.
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
-        f["kdf"]["passos"] = (4 * KDF.steps + 1).into();
+        f["kdf"]["steps"] = (4 * KDF.steps + 1).into();
         assert_eq!(decrypt(&serde_json::to_vec(&f).unwrap(), "x").err(), Some(FileError::Excessive));
         // An `encrypted` of the wrong size never reaches Argon2; a file that is too
         // large is not even read.
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
-        f["cifrado"] = "00".repeat(100).into();
+        f["encrypted"] = "00".repeat(100).into();
         assert_eq!(decrypt(&serde_json::to_vec(&f).unwrap(), "x").err(), Some(FileError::Format));
         assert_eq!(root_from_file(&vec![b' '; MAX_FILE + 1]).err(), Some(FileError::Format));
         assert_eq!(decrypt(b"lixo", "x").err(), Some(FileError::Format));

@@ -1,50 +1,50 @@
 {
-  "atos": [
+  "entries": [
     {
-      "assinatura": "4ad33a8dff0e5edaee872aa7c0e34310b5892160127c5e1fa4fc986bcd9a839d78c212ccc2906770abd3f82bc282ce4bce7ec8d2ec472adc76f8963e3f1fe302",
-      "autor": "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca",
-      "corpo": "{\"familia\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"ordem\":8,\"quando\":8,\"acao\":{\"tipo\":\"retirar\",\"admin\":\"43a72e714401762df66b68c26dfbdf2682aaec9f2474eca4613e424a0fbafd3c\",\"nome\":\"B\",\"mantem\":[]}}"
+      "author": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
+      "body": "{\"family\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"order\":4,\"when\":4,\"action\":{\"kind\":\"validity\",\"days\":90}}",
+      "signature": "a9365441f2b91e41c097b9dd4ea736d9a62c9e1d5f7643e080e560f10a7f8f8ae271baacce47d532cbc2d2927d727e5b9bebf7afe6b74a89cb86e842c3cbf808"
     },
     {
-      "assinatura": "986a435fadca059bf5938f17f5cd590a44fd15309bba3a7d8bd9c3c0fdd2684d72c84ae64503bff0c7bd0fe7b14c2f9c6dc6c9701fd1a1a03ffce09c85926702",
-      "autor": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
-      "corpo": "{\"familia\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"ordem\":6,\"quando\":6,\"acao\":{\"tipo\":\"pedir_retirada\",\"admin\":\"43a72e714401762df66b68c26dfbdf2682aaec9f2474eca4613e424a0fbafd3c\",\"nome\":\"B\",\"mantem\":[]}}"
+      "author": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
+      "body": "{\"family\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"order\":3,\"when\":3,\"action\":{\"kind\":\"enroll\",\"fingerprint\":\"957f16dfa4b9c3b48032323d31b2a3bc1f686455dda17a9c1a01a99e0a75ff4a\",\"name\":\"Receiver\"}}",
+      "signature": "fa93fbbf948ce055bfdb1e8b4deb15159db16833bb4a451c4352963389db9783c298364689de8e8ef1300496a2193935a5ef168714b5c939e4f80846b2f8e900"
     },
     {
-      "assinatura": "80e51f9d1f352baeae52f98bf26c0adc140bc8ac261db2b0529cddd620923e4c7f1f5a41c8176aa1feeb0bcff70d8322df093eb184c03a82e8789a54e00fc80d",
-      "autor": "43a72e714401762df66b68c26dfbdf2682aaec9f2474eca4613e424a0fbafd3c",
-      "corpo": "{\"familia\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"ordem\":7,\"quando\":7,\"acao\":{\"tipo\":\"cancelar_retirada\",\"pedido\":\"03d3287ce1e1ca1636b079cd1b261febf650e97aa43a01f243f5d3def5b938d2\"}}"
+      "author": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
+      "body": "{\"family\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"order\":5,\"when\":5,\"action\":{\"kind\":\"presence\"}}",
+      "signature": "7931229d216f56a6d7cf782eb1ccbf290dcdf31e9e6fd3a539c30a750f871c2afa21e0555563d44ee4c60212254ae49db9c08fe29ec4795123eacae4f0fcc301"
     },
     {
-      "assinatura": "c80033754e93d13de0eb3b5056fd61c479811243f94fe0678e167145356241a694642e3e726de0a986a907433da06e98d3df9817b3548a232c8f3300335af602",
-      "autor": "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca",
-      "corpo": "{\"familia\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"ordem\":1,\"quando\":1,\"acao\":{\"tipo\":\"nomear\",\"admin\":\"fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618\",\"nome\":\"A\",\"aparelho\":\"72f3fe80764ba2ee2a6196d0d1f067baee1afcf65ba750ab10b3ab95606b8822\"}}"
+      "author": "43a72e714401762df66b68c26dfbdf2682aaec9f2474eca4613e424a0fbafd3c",
+      "body": "{\"family\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"order\":7,\"when\":7,\"action\":{\"kind\":\"cancel_removal\",\"request\":\"d35652acbb7c59196e82275061a96110f29ea384d09116d7ff03433990bb45ce\"}}",
+      "signature": "6e16a5f01722b114b9f11a8b617e3801880160842110627ced2c052b0952e1aedf6e306e4caee4ae0949e07946945cdcc96254bbb251dd491d94a47e924dc80e"
     },
     {
-      "assinatura": "33d8b252cd3cf96a45091f5c508d89f20ad9985ef60dfb254b1173101922932e608845664f492b1eb7512918bf4a1513936fd371faeb46bb81124c933593e00d",
-      "autor": "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca",
-      "corpo": "{\"familia\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"ordem\":2,\"quando\":2,\"acao\":{\"tipo\":\"nomear\",\"admin\":\"43a72e714401762df66b68c26dfbdf2682aaec9f2474eca4613e424a0fbafd3c\",\"nome\":\"B\"}}"
+      "author": "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca",
+      "body": "{\"family\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"order\":2,\"when\":2,\"action\":{\"kind\":\"appoint\",\"admin\":\"43a72e714401762df66b68c26dfbdf2682aaec9f2474eca4613e424a0fbafd3c\",\"name\":\"B\"}}",
+      "signature": "04c0d44c0da16616f714300c701e85119440b57f8af96a2c98deb6316f7f4cdf4aa3434e01b2d8dcaeb1d1076f3b63643969a6b6133a90a98a35b42c91d87901"
     },
     {
-      "assinatura": "72339f0aa5a92e461fd858e40c870013c9cb88e044dc8133e8994f0d95c3e1d6477f5667145614d7aa7dc4ce98b288a094cb1a1cacb79a7ec6fed0d9237ce80d",
-      "autor": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
-      "corpo": "{\"familia\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"ordem\":4,\"quando\":4,\"acao\":{\"tipo\":\"validade\",\"dias\":90}}"
+      "author": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
+      "body": "{\"family\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"order\":6,\"when\":6,\"action\":{\"kind\":\"request_removal\",\"admin\":\"43a72e714401762df66b68c26dfbdf2682aaec9f2474eca4613e424a0fbafd3c\",\"name\":\"B\",\"keep\":[]}}",
+      "signature": "00ad9c7e01d7f4f80856b7e86af241e6f7893023a451a7a6498e352413212254a957eb20b83d0825086bee546a29ee0ec1d6b83c62749783727198f97fbc6b09"
     },
     {
-      "assinatura": "a081af2232a1c26f060b07d6eb0f83d380245bd7f07459560f3b85e2a00ddff1f1ec7f9bf0b023e305cc80093347840bc51561e198d6e5301230079428d5da06",
-      "autor": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
-      "corpo": "{\"familia\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"ordem\":3,\"quando\":3,\"acao\":{\"tipo\":\"inscrever\",\"impressao\":\"957f16dfa4b9c3b48032323d31b2a3bc1f686455dda17a9c1a01a99e0a75ff4a\",\"nome\":\"Receiver\"}}"
+      "author": "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca",
+      "body": "{\"family\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"order\":1,\"when\":1,\"action\":{\"kind\":\"appoint\",\"admin\":\"fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618\",\"name\":\"A\",\"device\":\"72f3fe80764ba2ee2a6196d0d1f067baee1afcf65ba750ab10b3ab95606b8822\"}}",
+      "signature": "3eec2078e42c1ddc9cade99696f23a838a6732b28284829ea6f1ffcf933cdd64698c06ab1cba35c7a0b9a9fd57fb0b182b1af5a3e993eb9beaf0c726885d9403"
     },
     {
-      "assinatura": "3416a5593142e97d80dbc5c2e07ac1f650f6282ed409abd3be1d7f5850cfac29c4cc492a4cca3dc53bf53120a575b65d7cab16a42ba0676d82106b3c7132f60c",
-      "autor": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
-      "corpo": "{\"familia\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"ordem\":5,\"quando\":5,\"acao\":{\"tipo\":\"presenca\"}}"
+      "author": "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca",
+      "body": "{\"family\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"order\":8,\"when\":8,\"action\":{\"kind\":\"remove\",\"admin\":\"43a72e714401762df66b68c26dfbdf2682aaec9f2474eca4613e424a0fbafd3c\",\"name\":\"B\",\"keep\":[]}}",
+      "signature": "9ef253eff37da0871844fa13d6ca2ecf3678b1a2923b71626aeea0594adc5fc376a9013a8032433549c5c57da93914e28ed96e6186ff740330bd8eefedd52303"
     },
     {
-      "assinatura": "50733e7d34a91f3c255cd0f0f2aefb209f9f10607af8fd452bd6437f2eb10474e610bfb052883592b7835e739dcff05721a814545cdaf96d91f36000aeb4ca02",
-      "autor": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
-      "corpo": "{\"familia\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"ordem\":9,\"quando\":9,\"acao\":{\"tipo\":\"revogar\",\"impressao\":\"957f16dfa4b9c3b48032323d31b2a3bc1f686455dda17a9c1a01a99e0a75ff4a\",\"nome\":\"Receiver\"}}"
+      "author": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
+      "body": "{\"family\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"order\":9,\"when\":9,\"action\":{\"kind\":\"revoke\",\"fingerprint\":\"957f16dfa4b9c3b48032323d31b2a3bc1f686455dda17a9c1a01a99e0a75ff4a\",\"name\":\"Receiver\"}}",
+      "signature": "b51cfb2f07eba4b32a04ec12eb52ce56f9e543cd8b8f00d66edef60d7f4c275e09c4d5ce53ab4ca89ece99b5182b6ad6cc8b898664e9ad700e2bd9235bf5a101"
     }
   ],
-  "raiz": "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca"
+  "root": "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca"
 }

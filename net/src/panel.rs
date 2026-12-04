@@ -773,15 +773,15 @@ mod tests {
         let mut g: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         // The enrollment (breaking the appointment would leave no family, and the
         // error would be a different one).
-        let i = g["lista"]["atos"]
+        let i = g["list"]["entries"]
             .as_array()
             .unwrap()
             .iter()
-            .position(|a| a["corpo"].as_str().unwrap().contains("\"inscrever\""))
+            .position(|a| a["body"].as_str().unwrap().contains("\"enroll\""))
             .unwrap();
-        let signature = g["lista"]["atos"][i]["assinatura"].as_str().unwrap().to_string();
+        let signature = g["list"]["entries"][i]["signature"].as_str().unwrap().to_string();
         let swapped = format!("{}{}", if signature.starts_with('0') { '1' } else { '0' }, &signature[1..]);
-        g["lista"]["atos"][i]["assinatura"] = swapped.into();
+        g["list"]["entries"][i]["signature"] = swapped.into();
         std::fs::write(&path, serde_json::to_vec(&g).unwrap()).unwrap();
         let family = Family::load(path);
         assert!(family.problem().is_some_and(|p| p.contains("não valem")));

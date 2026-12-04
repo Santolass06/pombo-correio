@@ -174,8 +174,8 @@ python3 -I - "$D/r/familia.json" <<'PY'
 import json, sys
 p = sys.argv[1]
 g = json.load(open(p))
-a = next(a for a in g["lista"]["atos"] if '"validade"' in a["corpo"])
-a["assinatura"] = ("1" if a["assinatura"][0] == "0" else "0") + a["assinatura"][1:]
+a = next(a for a in g["list"]["entries"] if '"validity"' in a["body"])
+a["signature"] = ("1" if a["signature"][0] == "0" else "0") + a["signature"][1:]
 json.dump(g, open(p, "w"))
 PY
 pombo r familia estado 2>&1 | grep -q 'pombo familia reparar' && pass "the warning says how to repair" || fail "the warning does not say the way out"

@@ -81,19 +81,15 @@ fn read_pin(path: &Path) -> Option<Key> {
 /// How it is stored on disk.
 #[derive(Default, Clone, Serialize, Deserialize)]
 struct Saved {
-    #[serde(rename = "lista")]
     list: Option<Transport>,
     /// Seconds since 1970, by this device's clock, when the list was received or
     /// renewed.
-    #[serde(rename = "renovada")]
     renewed: u64,
     /// The latest instant this device has seen.
-    #[serde(rename = "maior_visto")]
     max_seen: u64,
     /// For each removal request (identity in hexadecimal), when this device first
     /// saw it. An earlier version did not have it: the requests count from now.
     #[serde(default)]
-    #[serde(rename = "pedidos_vistos")]
     seen_requests: BTreeMap<String, u64>,
 }
 
@@ -700,16 +696,13 @@ impl Founding {
     }
 }
 
-const ADMIN_FORMAT: &str = "pombo-administracao-v1";
+const ADMIN_FORMAT: &str = "pombo-admin-key-v1";
 
 /// The admin key on disk, with the root of the family it belongs to.
 #[derive(Serialize, Deserialize)]
 struct AdminKeyFile {
-    #[serde(rename = "formato")]
     format: String,
-    #[serde(rename = "raiz")]
     root: String,
-    #[serde(rename = "chave")]
     key: String,
 }
 
@@ -897,15 +890,15 @@ mod tests {
         let path = d.join("familia.json");
         let mut g: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         // The revocation: that is what must not be lost.
-        let i = g["lista"]["atos"]
+        let i = g["list"]["entries"]
             .as_array()
             .unwrap()
             .iter()
-            .position(|a| a["corpo"].as_str().unwrap().contains("\"revogar\""))
+            .position(|a| a["body"].as_str().unwrap().contains("\"revoke\""))
             .unwrap();
-        let signature = g["lista"]["atos"][i]["assinatura"].as_str().unwrap().to_string();
+        let signature = g["list"]["entries"][i]["signature"].as_str().unwrap().to_string();
         let swapped = format!("{}{}", if signature.starts_with('0') { '1' } else { '0' }, &signature[1..]);
-        g["lista"]["atos"][i]["assinatura"] = swapped.into();
+        g["list"]["entries"][i]["signature"] = swapped.into();
         std::fs::write(&path, serde_json::to_vec(&g).unwrap()).unwrap();
         let before = std::fs::read(&path).unwrap();
 
@@ -1061,7 +1054,7 @@ mod tests {
 
         let seen = |path: &Path| -> Option<u64> {
             let g: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-            g["pedidos_vistos"].as_object()?.values().next()?.as_u64()
+            g["seen_requests"].as_object()?.values().next()?.as_u64()
         };
         drop(Family::load(path.clone()));
         let first = seen(&path).expect("opening did not save when the request was seen");
@@ -1171,8 +1164,8 @@ mod tests {
         Family::load(d.join("familia.json")).follow_at(m.list, T0).unwrap();
         let path = d.join("familia.json");
         let mut g: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        let first = g["lista"]["atos"][0].clone();
-        g["lista"]["atos"].as_array_mut().unwrap().push(first);
+        let first = g["list"]["entries"][0].clone();
+        g["list"]["entries"].as_array_mut().unwrap().push(first);
         std::fs::write(&path, serde_json::to_vec(&g).unwrap()).unwrap();
         let f = Family::load(path);
         assert!(f.problem().is_none(), "{:?}", f.problem());
@@ -1184,7 +1177,7 @@ mod tests {
     fn a_forged_empty_list_is_not_a_family() {
         let d = dir("vazia");
         let root = FamilyKey::generate().public();
-        let saved = serde_json::json!({ "lista": { "raiz": hex::encode(root), "atos": [] }, "renovada": 0, "maior_visto": 0 });
+        let saved = serde_json::json!({ "list": { "root": hex::encode(root), "entries": [] }, "renewed": 0, "max_seen": 0 });
         std::fs::write(d.join("familia.json"), serde_json::to_vec(&saved).unwrap()).unwrap();
         let f = Family::load(d.join("familia.json"));
         assert!(f.list().is_none());
@@ -1308,7 +1301,7 @@ mod tests {
         let mut old = f.list().unwrap();
         old = {
             let mut t = old.export();
-            t.entries.retain(|a| !a.body.contains("\"presenca\""));
+            t.entries.retain(|a| !a.body.contains("\"presence\""));
             List::import(t, pombo_correio_core::family::Rigor::All).unwrap()
         };
         member.follow_at(old, T0).unwrap();
