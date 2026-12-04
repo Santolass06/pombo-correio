@@ -13,13 +13,13 @@ val tauriProperties = Properties().apply {
     }
 }
 
-// A chave de assinatura vive fora do repositório, que é público.
-val assinatura = Properties().apply {
-    val caminho = System.getenv("POMBO_ASSINATURA")
+// The signing key lives outside the repository, which is public.
+val signing = Properties().apply {
+    val path = System.getenv("POMBO_ASSINATURA")
         ?: "${System.getProperty("user.home")}/.config/pombo-correio/assinatura.properties"
-    val ficheiro = file(caminho)
-    if (ficheiro.exists()) {
-        ficheiro.inputStream().use { load(it) }
+    val signingFile = file(path)
+    if (signingFile.exists()) {
+        signingFile.inputStream().use { load(it) }
     }
 }
 
@@ -27,25 +27,25 @@ android {
     compileSdk = 36
     namespace = "pt.pombo.correio"
     defaultConfig {
-        // Cleartext (HTTP) permitido: as transferências usam HTTP simples na LAN,
-        // e o conteúdo já vai cifrado ponta-a-ponta na nossa camada. Também no
-        // release — senão as transferências parariam na versão final.
+        // Cleartext (HTTP) allowed: transfers use plain HTTP on the LAN, and the
+        // content is already end-to-end encrypted in our layer. In release too,
+        // or transfers would stop in the final build.
         manifestPlaceholders["usesCleartextTraffic"] = "true"
-        manifestPlaceholders["rotulo"] = "@string/app_name"
+        manifestPlaceholders["label"] = "@string/app_name"
         applicationId = "pt.pombo.correio"
-        // Android 8: o Jackson do Tauri não arranca no 7.
+        // Android 8: Tauri's Jackson does not start on 7.
         minSdk = 26
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
     signingConfigs {
-        if (assinatura.containsKey("ficheiro")) {
+        if (signing.containsKey("ficheiro")) {
             create("release") {
-                storeFile = file(assinatura.getProperty("ficheiro"))
-                storePassword = assinatura.getProperty("senha")
-                keyAlias = assinatura.getProperty("alcunha")
-                keyPassword = assinatura.getProperty("senha")
+                storeFile = file(signing.getProperty("ficheiro"))
+                storePassword = signing.getProperty("senha")
+                keyAlias = signing.getProperty("alcunha")
+                keyPassword = signing.getProperty("senha")
             }
         }
     }
@@ -63,16 +63,16 @@ android {
             }
         }
         getByName("release") {
-            // Sem a chave, o APK sai por assinar (é o caso na integração).
+            // Without the key, the APK comes out unsigned (the CI case).
             signingConfig = signingConfigs.findByName("release")
-            // Variante de teste (`scripts/apk.sh --teste`): outro pacote, para
-            // conviver com a app instalada, e inspecionável por `adb run-as`.
-            // O código Rust é o mesmo, otimizado.
+            // Test variant (`scripts/apk.sh --teste`): another package, to live
+            // alongside the installed app, and inspectable with `adb run-as`.
+            // The Rust code is the same, optimized.
             System.getenv("POMBO_SUFIXO")?.let {
                 applicationIdSuffix = it
                 isDebuggable = true
-                // Para se distinguir da instalada na folha de partilha.
-                manifestPlaceholders["rotulo"] = "Pombo (teste)"
+                // To tell it apart from the installed one in the share sheet.
+                manifestPlaceholders["label"] = "Pombo (teste)"
             }
             isMinifyEnabled = true
             proguardFiles(

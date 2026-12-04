@@ -885,7 +885,7 @@ fn device_name_of(data_dir: &std::path::Path) -> String {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // On Android, the foreground service that keeps the app receiving in the
-    // background is a native Kotlin service (RecetorService), started by the
+    // background is a native Kotlin service (ReceiverService), started by the
     // MainActivity, not a plugin. The attempt with the background plugin is
     // recorded in PLANO.md: its headless architecture requires JNI symbols we do
     // not have, and it crashed the process. The native service is simple and

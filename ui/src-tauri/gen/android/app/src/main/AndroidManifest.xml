@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Sem ela o Android apaga as coordenadas das fotos e vídeos que se leem,
-         e o ficheiro deixa de chegar byte a byte. -->
+    <!-- Without it Android strips the coordinates from the photos and videos
+         that are read, and the file no longer arrives byte for byte. -->
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Necessária para o mDNS: sem MulticastLock, o Android filtra os pacotes
-         multicast e a descoberta não vê nem é vista na rede local. -->
+    <!-- Needed for mDNS: without a MulticastLock, Android filters multicast
+         packets and discovery neither sees nor is seen on the local network. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
-    <!-- Foreground service: manter a app a receber em segundo plano. -->
+    <!-- Foreground service: keep the app receiving in the background. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -16,20 +16,20 @@
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
-    <!-- Sem cópias de segurança: a identidade é uma chave privada e não sai do
-         aparelho. A partir do Android 12 o `allowBackup` não trava a
-         transferência entre aparelhos; as regras de extração sim. -->
+    <!-- No backups: the identity is a private key and does not leave the
+         device. From Android 12 on, `allowBackup` does not stop
+         device-to-device transfer; the extraction rules do. -->
     <application
         android:allowBackup="false"
-        android:dataExtractionRules="@xml/regras_extracao"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
-        android:label="${rotulo}"
+        android:label="${label}"
         android:theme="@style/Theme.pombo_correio_app"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:launchMode="singleTask"
-            android:label="${rotulo}"
+            android:label="${label}"
             android:name=".MainActivity"
             android:exported="true">
             <intent-filter>
@@ -39,10 +39,10 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
 
-            <!-- Partilhar de outra app para cá (Galeria, Ficheiros, ...). O
-                 `*/*` é de propósito: o objetivo é transferir o que quer que
-                 seja sem tocar nos bytes, por isso restringir tipos só tiraria
-                 opções ao utilizador. -->
+            <!-- Sharing from another app to this one (Gallery, Files, ...). The
+                 `*/*` is on purpose: the goal is to transfer whatever it is
+                 without touching the bytes, so restricting types would only
+                 take options away from the user. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -56,7 +56,7 @@
         </activity>
 
         <service
-            android:name=".RecetorService"
+            android:name=".ReceiverService"
             android:exported="false"
             android:foregroundServiceType="specialUse"
             android:stopWithTask="true">
