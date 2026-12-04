@@ -16,7 +16,7 @@ use pombo_correio_core::{
 
 use crate::{
     family::Family,
-    protocol::{EncryptedList, DeliveredList, Purpose, Rejection, RejectionBody},
+    protocol::{EncryptedList, DeliveredList, Purpose, ROUTE_EXCHANGE, ROUTE_IDENTITY, ROUTE_INVITATION, Rejection, RejectionBody},
 };
 
 /// Largest body accepted in an invitation or an exchange: the list (up to
@@ -167,7 +167,7 @@ async fn rejection_of(reply: reqwest::Response) -> Option<Rejection> {
 /// inviting it.
 pub async fn identity_at(address: SocketAddr) -> Result<PublicIdentity> {
     client_with(Duration::from_secs(10))?
-        .get(format!("http://{address}/identidade"))
+        .get(format!("http://{address}{ROUTE_IDENTITY}"))
         .send()
         .await
         .context("não consegui falar com esse aparelho")?
@@ -228,7 +228,7 @@ pub async fn invite(
     })
     .await??;
     let reply = client()?
-        .post(format!("http://{address}/familia/convite"))
+        .post(format!("http://{address}{ROUTE_INVITATION}"))
         .json(&body)
         .send()
         .await
@@ -279,7 +279,7 @@ pub async fn exchange(
     .await??;
     let Some((mine, body)) = prepared else { return Ok(0) };
     let reply = exchange_client()?
-        .post(format!("http://{address}/familia/troca"))
+        .post(format!("http://{address}{ROUTE_EXCHANGE}"))
         .json(&body)
         .send()
         .await?;

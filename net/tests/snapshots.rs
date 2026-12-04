@@ -168,12 +168,12 @@ async fn routes() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let routes = [
-        ("GET", "/identidade"),
-        ("POST", "/transferencia"),
-        ("PUT", "/transferencia/x/blocos?sessao=s"),
-        ("POST", "/cancelar/x?sessao=s"),
-        ("POST", "/familia/convite"),
-        ("POST", "/familia/troca"),
+        ("GET", "/identity"),
+        ("POST", "/transfer"),
+        ("PUT", "/transfer/x/chunks?session=s"),
+        ("POST", "/cancel/x?session=s"),
+        ("POST", "/family/invitation"),
+        ("POST", "/family/exchange"),
     ];
     let client = reqwest::Client::new();
     for (method, path) in routes {

@@ -11,7 +11,7 @@
 //!   the format requires bumping [`VERSION`] and generating the new folder
 //!   with
 //!   `POMBO_GENERATE_VECTORS=1 cargo test -p pombo-correio-net --test compatibility`.
-//!   `v2` is only **frozen at the first real installation** (after S7); until
+//!   `v3` is only **frozen at the first real installation** (after S7c); until
 //!   then, a fix that touches the format deletes the folder and generates it
 //!   again.
 //!

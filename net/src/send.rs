@@ -15,7 +15,7 @@ use std::{
 
 use crate::{
     Cancel, Event, Listener, Deadlines,
-    protocol::{Acceptance, Offer, Rejection, RejectionBody, VERSION},
+    protocol::{Acceptance, Offer, ROUTE_CHUNKS, ROUTE_IDENTITY, ROUTE_TRANSFER, Rejection, RejectionBody, VERSION, route_for},
     texts,
 };
 
@@ -51,12 +51,6 @@ fn read_rejection(body: &str) -> (Option<Rejection>, String) {
     }
 }
 
-/// The proposal was rejected because the destination does not accept this
-/// device yet: by the code, or by the code-less 401 of an app from before the
-/// codes.
-fn is_awaiting_acceptance(state: u16, code: Option<Rejection>) -> bool {
-    code == Some(Rejection::NotYetAccepted) || (code.is_none() && state == 401)
-}
 
 /// An `Acceptance` must match what was offered: the same root, no more chunks
 /// than the file has, and a session that can go in a URL. Otherwise it is a
@@ -77,27 +71,6 @@ fn verify_acceptance(accepted: &Acceptance, manifest: &Manifest) -> Result<()> {
 #[cfg(test)]
 mod rejection_tests {
     use super::*;
-
-    #[test]
-    fn a_401_without_a_code_is_awaiting_acceptance_as_in_old_apps() {
-        // With the new code, with the previous version's text, with no body at all.
-        assert!(is_awaiting_acceptance(401, Some(Rejection::NotYetAccepted)));
-        assert!(is_awaiting_acceptance(401, read_rejection("o destino ainda não aceitou este aparelho").0));
-        assert!(is_awaiting_acceptance(401, read_rejection("").0));
-        // Another code wins, even with 401; and another status without a code does
-        // not count.
-        assert!(!is_awaiting_acceptance(401, Some(Rejection::Revoked)));
-        assert!(!is_awaiting_acceptance(403, None));
-    }
-
-    /// Tripwire: the 401 is compatibility debt (RFC 9110 reserves it for
-    /// credentials and requires `WWW-Authenticate`). It only lives until the
-    /// one-time reinstall, which changes the protocol version. When this test
-    /// fails, the 401 goes (it becomes 403, with the code) and this test with it.
-    #[test]
-    fn the_old_401_goes_at_the_reinstall() {
-        assert_eq!(VERSION, 2, "the version changed: this is the reinstall; remove the \"awaiting acceptance\" 401 (PLANO, Transição)");
-    }
 
     #[test]
     fn an_acceptance_that_does_not_match_the_offer_is_rejected() {
@@ -125,10 +98,10 @@ mod rejection_tests {
 
     #[test]
     fn shows_the_codes_text_and_copes_with_old_and_new_apps() {
-        let (c, t) = read_rejection(r#"{"codigo":"ocupado","detalhe":"x"}"#);
+        let (c, t) = read_rejection(r#"{"code":"busy","detail":"x"}"#);
         assert_eq!((c, t.as_str()), (Some(Rejection::Busy), texts::for_sender(Rejection::Busy)));
         // Newer: a code this one does not know.
-        assert_eq!(read_rejection(r#"{"codigo":"de_amanha"}"#).0, Some(Rejection::UnknownCode));
+        assert_eq!(read_rejection(r#"{"code":"from_tomorrow"}"#).0, Some(Rejection::UnknownCode));
         // Older: text only, shown cleaned.
         assert_eq!(read_rejection("assinatura inválida\u{1b}[2J"), (None, "assinatura inválida?[2J".into()));
         assert_eq!(read_rejection("").1, texts::for_sender(Rejection::UnknownCode));
@@ -304,7 +277,7 @@ pub async fn send_source_with_deadlines(
     // The receiver publishes its public key; that is what the transfer key gets
     // wrapped for.
     let theirs: PublicIdentity = client
-        .get(format!("{base}/identidade"))
+        .get(format!("{base}{ROUTE_IDENTITY}"))
         .timeout(deadlines.reply)
         .send()
         .await
@@ -352,7 +325,7 @@ pub async fn send_source_with_deadlines(
 
     // Before replying, the receiver checks what it already has of this file.
     let reply = client
-        .post(format!("{base}/transferencia"))
+        .post(format!("{base}{ROUTE_TRANSFER}"))
         .timeout(deadlines.reply + deadlines.disk_slack(manifest.size))
         .json(&offer)
         .send()
@@ -360,9 +333,8 @@ pub async fn send_source_with_deadlines(
         .map_err(|e| anyhow::anyhow!(friendly(&e)))?;
 
     if !reply.status().is_success() {
-        let state = reply.status().as_u16();
         let (code, text) = rejection_of(reply).await;
-        if is_awaiting_acceptance(state, code) {
+        if code == Some(Rejection::NotYetAccepted) {
             return Err(NotYetAccepted { destination: theirs }.into());
         }
         bail!("{text}");
@@ -486,8 +458,8 @@ pub async fn send_source_with_deadlines(
 
     let request = client
         .put(format!(
-            "{base}/transferencia/{}/blocos?de={}&sessao={}",
-            accepted.id, accepted.have, accepted.session
+            "{base}{}?from={}&session={}",
+            route_for(ROUTE_CHUNKS, &accepted.id), accepted.have, accepted.session
         ))
         .body(reqwest::Body::wrap_stream(stream))
         .send();

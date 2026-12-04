@@ -2856,6 +2856,70 @@ por conceito, sempre a mesma:
 (`pombo`) e as crates `pombo-correio-*`, exceto `-rede`, que passa a `-net`
 (e a pasta `rede/` a `net/`).
 
+*O que muda para fora, nome a nome (fase 2, 2026-12-04).* Nos tipos que se
+serializam, o nome que sai passa a ser o do campo em Rust (já em inglês, em
+`snake_case`); as listas abaixo são o resto.
+- **Rotas:** `GET /identidade` → `/identity`; `POST /transferencia` →
+  `/transfer`; `PUT /transferencia/{id}/blocos?sessao=&de=` →
+  `/transfer/{id}/chunks?session=&from=`; `POST /cancelar/{id}?sessao=` →
+  `/cancel/{id}?session=`; `POST /familia/convite` → `/family/invitation`;
+  `POST /familia/troca` → `/family/exchange`.
+- **Fio:** `VERSION` passa de 2 a 3. Os códigos de recusa e os `tipo` das ações
+  da lista passam ao nome da variante em `snake_case` (`different_version`,
+  `not_yet_accepted`, `appoint`, `request_removal`…); a etiqueta `tipo` passa a
+  `kind`. Os vetores passam a `v3/`.
+- **Rótulos:** `pombo-lista-v1` → `pombo-list-v1`; `pombo-familia-v1` →
+  `pombo-family-v1`; `pombo-ato-v1` → `pombo-entry-v1`; `pombo-raiz-grupo-v1`
+  → `pombo-root-group-v1`; `pombo-raiz-v1` (derivação e formato do ficheiro)
+  → `pombo-root-v1`; `pombo-administracao-v1` → `pombo-admin-key-v1`;
+  `pombo-convite-admin-v1` → `pombo-invitation-admin-v1`; `pombo-convite-v1`
+  → `pombo-invitation-v1`; `pombo-troca-v1` → `pombo-exchange-v1`;
+  `pombo-cancelar-v1` → `pombo-cancel-v1`; a soma da identidade,
+  `pombo-identidade-v2` → `pombo-identity-v3`. Os que já estão em inglês
+  (`chunk`, `node`, `empty`, `envelope`, `manifest`, `id`, `dh`) ficam: o `id` é
+  o da impressão digital, por isso os números de segurança não mudam.
+- **Disco (pasta de dados):** `identidade` → `identity`; `identidade.trinco` →
+  `identity.lock`; `aceites.json` → `trusted.json`; `destinos.json` →
+  `destinations.json`; `recebidos/` → `received/`; `*.parcial` → `*.partial`;
+  `metricas/eventos.jsonl` → `metrics/events.jsonl` (e os nomes dos eventos);
+  `familia.json` → `family.json`; `familia-raiz` → `family-root`;
+  `administracao` → `admin-key`; `familia.trava` → `family.lock`; a cópia de
+  `reparar`, `familia.json.estragado-*` → `family.json.broken-*`. No Android,
+  os ficheiros que a atividade escreve para o Rust: `nome-dispositivo` →
+  `device-name`, `sem-localizacao` → `no-media-location`, `partilha-pendente`
+  → `pending-share`; o canal de notificação `pombo_rececao` →
+  `pombo_reception` (o antigo apaga-se).
+- **Ponte (IPC):** os campos e as etiquetas dos eventos e das estruturas da
+  janela (`tipo` → `kind`, `estado` → `state` e os valores); o `api.ts` e as
+  fixtures acompanham.
+- **Terminal:** `receber` → `receive`, `enviar` → `send`, `dispositivos` →
+  `devices`, `identidade` → `identity`, `familia` → `family` (`criar` →
+  `create`, `estado` → `status`, `raiz` → `root`, `nomear` → `appoint`,
+  `retirar` → `remove`, `cancelar` → `cancel`, `revogar` → `revoke`,
+  `validade` → `validity`, `registo` → `log`, `reparar` → `repair`,
+  `inscrever` → `enroll`, `sair` → `leave`); opções `--dados` → `--data`,
+  `--porta` → `--port`, `--aceitar` → `--accept`, `--entrar` → `--join`,
+  `--confirmar` → `--confirm`, `--ficheiro` → `--file`, `--exportar` →
+  `--export`, `--raiz` → `--root`. O texto da ajuda e da saída fica em pt-PT.
+- **Android, fora da app:** a variante de teste passa de `.teste` a `.test`
+  (outro pacote: a antiga desinstala-se à mão nos aparelhos de ensaio); o
+  ficheiro de assinatura passa a `signing.properties`, com `file`, `password`
+  e `alias`, e o Gradle ainda aceita o antigo (`assinatura.properties`), para
+  não partir a compilação de quem já o tem.
+
+*Mais migrações, e o que se observa.*
+- **Parciais de antes** (`*.parcial`): não se renomeiam. Uma receção que
+  estava a meio recomeça do zero depois de atualizar, e o parcial antigo
+  fica na pasta (como os outros que se abandonam).
+- **Métricas:** a pasta antiga fica onde está, sem se tocar; as novas vão para
+  `metrics/`. São só diagnóstico local.
+- **Ficheiros do Android:** a atividade escreve os nomes novos a cada
+  arranque e apaga os antigos; o Rust só lê os novos.
+- *Pré-mortem do fio:* um aparelho por atualizar e um atualizado não se falam.
+  Cada um recebe 404, de corpo vazio, à primeira rota, e mostra «o destino
+  recusou por um motivo que esta versão não conhece — atualiza a app». Nada
+  fica a meio de nenhum lado: a recusa vem antes de qualquer parcial.
+
 #### Correções do core antes dos vetores (desenho, 2026-12-03, ramo `nucleo`)
 
 Os achados do `core` que mexem no que fica escrito ou na cifra: tratam-se

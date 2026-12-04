@@ -182,7 +182,7 @@ impl Receiver {
 
     async fn make_offer(&self, offer: &Offer) -> reqwest::Response {
         reqwest::Client::new()
-            .post(format!("http://127.0.0.1:{}/transferencia", self.port))
+            .post(format!("http://127.0.0.1:{}/transfer", self.port))
             .json(offer)
             .send()
             .await
@@ -194,7 +194,7 @@ impl Receiver {
     #[cfg(unix)]
     async fn have(&self, name: &str, data: &[u8]) -> u32 {
         let (target, _) = self.propose(name, data).await;
-        let from = target.split("de=").nth(1).unwrap();
+        let from = target.split("from=").nth(1).unwrap();
         from.split('&').next().unwrap().parse().unwrap()
     }
 
@@ -215,7 +215,7 @@ impl Receiver {
             .enumerate()
             .map(|(i, b)| seal_chunk(&key, i as u32, b))
             .collect();
-        let target = format!("{}/blocos?de={}&sessao={}", accepted.id, accepted.have, accepted.session);
+        let target = format!("{}/chunks?from={}&session={}", accepted.id, accepted.have, accepted.session);
         (target, chunks)
     }
 
@@ -224,7 +224,7 @@ impl Receiver {
         let mut s = TcpStream::connect(("127.0.0.1", self.port)).await.unwrap();
         s.write_all(
             format!(
-                "PUT /transferencia/{target} HTTP/1.1\r\nHost: x\r\n\
+                "PUT /transfer/{target} HTTP/1.1\r\nHost: x\r\n\
                  Content-Length: {size}\r\nConnection: close\r\n\r\n"
             )
             .as_bytes(),
@@ -548,7 +548,7 @@ async fn offer_without_chunks_expires() {
 
 /// Sends a cancellation notice; returns the HTTP status.
 async fn notify(r: &Receiver, id: &str, session: &str, notice: Option<&Cancellation>) -> u16 {
-    let request = reqwest::Client::new().post(format!("http://127.0.0.1:{}/cancelar/{id}?sessao={session}", r.port));
+    let request = reqwest::Client::new().post(format!("http://127.0.0.1:{}/cancel/{id}?session={session}", r.port));
     let request = match notice {
         Some(a) => request.json(a),
         None => request,
@@ -562,7 +562,7 @@ async fn only_the_sender_cancels_the_offer_and_by_signing() {
     let sender = Identity::generate("emissor");
     let (target, _) = r.propose_from(&sender, "f.bin", &data(100, 14)).await;
     let id = target.split('/').next().unwrap();
-    let session = target.split("sessao=").nth(1).unwrap();
+    let session = target.split("session=").nth(1).unwrap();
 
     // Unsigned, or signed by someone who saw the identifier and the session.
     assert_ne!(notify(&r, id, session, None).await, 200);
@@ -652,7 +652,7 @@ async fn wrong_session_does_not_touch_the_offer() {
     let r = Receiver::new("sessao").await;
     let d = data(100, 30);
     let (target, chunks) = r.propose("f.bin", &d).await;
-    let fake = target.replace("sessao=", "sessao=00");
+    let fake = target.replace("session=", "session=00");
     let mut intruder = r.open_put(&fake, chunks[0].len()).await;
     let mut reply = [0u8; 12];
     intruder.read_exact(&mut reply).await.unwrap();
@@ -764,14 +764,14 @@ async fn destination_that_stalls(size: usize) -> std::net::SocketAddr {
     let public = Identity::generate("encravado").public();
     let id = hex::encode(Manifest::from_bytes("f", &vec![1u8; size]).root);
     let app = Router::new()
-        .route("/identidade", get(move || async move { Json(public) }))
+        .route("/identity", get(move || async move { Json(public) }))
         .route(
-            "/transferencia",
+            "/transfer",
             post(move || async move { Json(Acceptance { version: VERSION, id, have: 0, session: "ab".into() }) })
             .layer(DefaultBodyLimit::disable()),
         )
         .route(
-            "/transferencia/{id}/blocos",
+            "/transfer/{id}/chunks",
             put(|body: Body| async move {
                 sleep(Duration::from_secs(600)).await;
                 drop(body);
@@ -822,7 +822,7 @@ async fn partial_touched_after_the_offer(name: &str, breaks: impl Fn(&Path)) {
     let partial = r.partial("f.bin", &d);
     std::fs::write(&partial, &d[..CHUNK]).unwrap();
     let (target, chunks) = r.propose("f.bin", &d).await;
-    assert!(target.contains("de=1&"), "the offer should count the chunk on disk");
+    assert!(target.contains("from=1&"), "the offer should count the chunk on disk");
     // So the modification time can change on any file system.
     sleep(Duration::from_millis(50)).await;
     breaks(&partial);

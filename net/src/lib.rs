@@ -221,7 +221,7 @@ pub const DEFAULT_PORT: u16 = 53318;
 /// the other side does not stop.
 pub(crate) async fn notify_cancellation(base: &str, id: &str, session: &str, notice: &protocol::Cancellation) {
     let client = reqwest::Client::new();
-    let url = format!("{base}/cancelar/{id}?sessao={session}");
+    let url = format!("{base}{}?session={session}", protocol::route_for(protocol::ROUTE_CANCEL, id));
     // Tries more than once: the notice must arrive before the other side gives
     // up on the cut stream, and a single POST can fail or be delayed if the
     // other side's server is busy receiving. Best-effort: if no attempt gets

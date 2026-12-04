@@ -1,8 +1,8 @@
 [
-  "GET /identidade",
-  "POST /transferencia",
-  "PUT /transferencia/x/blocos?sessao=s",
-  "POST /cancelar/x?sessao=s",
-  "POST /familia/convite",
-  "POST /familia/troca"
+  "GET /identity",
+  "POST /transfer",
+  "PUT /transfer/x/chunks?session=s",
+  "POST /cancel/x?session=s",
+  "POST /family/invitation",
+  "POST /family/exchange"
 ]

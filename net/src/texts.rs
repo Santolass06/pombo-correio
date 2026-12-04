@@ -82,24 +82,24 @@ mod tests {
     #[test]
     fn the_codes_on_the_wire_do_not_change() {
         let everyone = [
-            (Rejection::DifferentVersion, "versao_diferente"),
-            (Rejection::InvalidSignature, "assinatura_invalida"),
-            (Rejection::NotForMe, "nao_e_para_mim"),
-            (Rejection::InvalidManifest, "manifesto_invalido"),
-            (Rejection::NotYetAccepted, "por_aceitar"),
-            (Rejection::Busy, "ocupado"),
-            (Rejection::Full, "cheio"),
-            (Rejection::Unknown, "desconhecida"),
-            (Rejection::Cancelled, "cancelado"),
-            (Rejection::NotSaved, "nao_gravou"),
-            (Rejection::Changed, "mudou"),
-            (Rejection::Mismatch, "nao_confere"),
-            (Rejection::OutOfOrder, "fora_de_ordem"),
-            (Rejection::Dropped, "caiu"),
-            (Rejection::WentSilent, "calou"),
-            (Rejection::Internal, "interno"),
-            (Rejection::Revoked, "revogado"),
-            (Rejection::AlreadyInFamily, "ja_em_familia"),
+            (Rejection::DifferentVersion, "different_version"),
+            (Rejection::InvalidSignature, "invalid_signature"),
+            (Rejection::NotForMe, "not_for_me"),
+            (Rejection::InvalidManifest, "invalid_manifest"),
+            (Rejection::NotYetAccepted, "not_yet_accepted"),
+            (Rejection::Busy, "busy"),
+            (Rejection::Full, "full"),
+            (Rejection::Unknown, "unknown"),
+            (Rejection::Cancelled, "cancelled"),
+            (Rejection::NotSaved, "not_saved"),
+            (Rejection::Changed, "changed"),
+            (Rejection::Mismatch, "mismatch"),
+            (Rejection::OutOfOrder, "out_of_order"),
+            (Rejection::Dropped, "dropped"),
+            (Rejection::WentSilent, "went_silent"),
+            (Rejection::Internal, "internal"),
+            (Rejection::Revoked, "revoked"),
+            (Rejection::AlreadyInFamily, "already_in_family"),
         ];
         for (r, name) in everyone {
             assert_eq!(serde_json::to_value(r).unwrap(), name);
@@ -107,6 +107,6 @@ mod tests {
             assert!(!for_receiver(r).is_empty() && !for_sender(r).is_empty());
         }
         // A code from a newer version does not crash: it stays "unknown".
-        assert_eq!(serde_json::from_value::<Rejection>("de_amanha".into()).unwrap(), Rejection::UnknownCode);
+        assert_eq!(serde_json::from_value::<Rejection>("from_tomorrow".into()).unwrap(), Rejection::UnknownCode);
     }
 }

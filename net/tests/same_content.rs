@@ -113,7 +113,7 @@ impl App {
     /// A cancellation notice to this app, signed by `who`, from its `side`.
     async fn notify(&self, who: &Identity, side: Side, id: &str, session: &str) {
         let state = reqwest::Client::new()
-            .post(format!("http://127.0.0.1:{}/cancelar/{id}?sessao={session}", self.port))
+            .post(format!("http://127.0.0.1:{}/cancel/{id}?session={session}", self.port))
             .json(&sign_cancellation(who, side, id, session))
             .send()
             .await
@@ -154,15 +154,15 @@ async fn stuck_destination(session: &'static str) -> (u16, Arc<Notify>, Identity
     let trigger = release.clone();
     let id = hex::encode(Manifest::from_bytes("origem.bin", DATA_DIR).root);
     let routes = Router::new()
-        .route("/identidade", get(move || async move { Json(public) }))
+        .route("/identity", get(move || async move { Json(public) }))
         .route(
-            "/transferencia",
+            "/transfer",
             post(move || async move {
                 Json(Acceptance { version: VERSION, id, have: 0, session: session.into() })
             }),
         )
         .route(
-            "/transferencia/{id}/blocos",
+            "/transfer/{id}/chunks",
             put(move |body: Body| async move {
                 trigger.notified().await;
                 let _ = axum::body::to_bytes(body, usize::MAX).await;
@@ -212,7 +212,7 @@ async fn the_notice_reaches_the_right_send() {
     // Whoever saw the identifier and the session in the traffic does not stop
     // the send.
     let fake = reqwest::Client::new()
-        .post(format!("http://127.0.0.1:{}/cancelar/{id}?sessao=5e55b0", a.port))
+        .post(format!("http://127.0.0.1:{}/cancel/{id}?session=5e55b0", a.port))
         .json(&sign_cancellation(&Identity::generate("intruso"), Side::Reception, &id, "5e55b0"))
         .send()
         .await
@@ -244,7 +244,7 @@ async fn make_offer(app: &App) -> (Acceptance, Vec<u8>, Identity) {
         reply_port: 0,
     };
     let accepted = reqwest::Client::new()
-        .post(format!("http://127.0.0.1:{}/transferencia", app.port))
+        .post(format!("http://127.0.0.1:{}/transfer", app.port))
         .json(&offer)
         .send()
         .await
@@ -258,7 +258,7 @@ async fn make_offer(app: &App) -> (Acceptance, Vec<u8>, Identity) {
 async fn send_it(app: &App, accepted: &Acceptance, chunks: Vec<u8>) -> u16 {
     reqwest::Client::new()
         .put(format!(
-            "http://127.0.0.1:{}/transferencia/{}/blocos?de=0&sessao={}",
+            "http://127.0.0.1:{}/transfer/{}/chunks?from=0&session={}",
             app.port, accepted.id, accepted.session
         ))
         .body(chunks)

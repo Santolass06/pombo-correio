@@ -272,7 +272,7 @@ async fn who_is_at(address: SocketAddr, fingerprint: Option<&str>) -> bool {
         return false;
     };
     let Ok(reply) = client
-        .get(format!("http://{address}/identidade"))
+        .get(format!("http://{address}{}", crate::protocol::ROUTE_IDENTITY))
         .send()
         .await
     else {

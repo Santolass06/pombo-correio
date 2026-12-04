@@ -1,4 +1,4 @@
-//! The body of `POST /transferencia`, from anyone on the network: reading,
+//! The body of `POST /transfer`, from anyone on the network: reading,
 //! verifying the signature and trying to open the envelope never crash.
 #![no_main]
 

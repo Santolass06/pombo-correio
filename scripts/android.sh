@@ -46,7 +46,7 @@ stop_others() {
     [ "$p" = "$PACKAGE" ] || "$ADB" shell am force-stop "$p"
   done
 }
-listening() { curl -sf -m 2 -o /dev/null "http://$IP:53318/identidade"; }
+listening() { curl -sf -m 2 -o /dev/null "http://$IP:53318/identity"; }
 start() {
   "$ADB" shell am start -n "$PACKAGE/pt.pombo.correio.MainActivity" >/dev/null
   for _ in $(seq 60); do listening && return; sleep 0.5; done

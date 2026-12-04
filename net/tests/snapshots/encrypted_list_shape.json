@@ -1,17 +1,7 @@
 {
   "admin": {
-    "assinatura": "string",
-    "chave": "string"
-  },
-  "assinatura": "string",
-  "de": {
-    "encrypting": [
-      "number"
-    ],
-    "label": "string",
-    "verifying": [
-      "number"
-    ]
+    "key": "string",
+    "signature": "string"
   },
   "envelope": {
     "ephemeral": [
@@ -24,5 +14,15 @@
       "number"
     ]
   },
-  "selada": "string"
+  "from": {
+    "encrypting": [
+      "number"
+    ],
+    "label": "string",
+    "verifying": [
+      "number"
+    ]
+  },
+  "sealed": "string",
+  "signature": "string"
 }

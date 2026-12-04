@@ -1,56 +1,56 @@
 [
   {
-    "codigo": "versao_diferente"
+    "code": "different_version"
   },
   {
-    "codigo": "assinatura_invalida"
+    "code": "invalid_signature"
   },
   {
-    "codigo": "nao_e_para_mim"
+    "code": "not_for_me"
   },
   {
-    "codigo": "manifesto_invalido"
+    "code": "invalid_manifest"
   },
   {
-    "codigo": "por_aceitar"
+    "code": "not_yet_accepted"
   },
   {
-    "codigo": "ocupado"
+    "code": "busy"
   },
   {
-    "codigo": "cheio"
+    "code": "full"
   },
   {
-    "codigo": "desconhecida"
+    "code": "unknown"
   },
   {
-    "codigo": "cancelado"
+    "code": "cancelled"
   },
   {
-    "codigo": "nao_gravou"
+    "code": "not_saved"
   },
   {
-    "codigo": "mudou"
+    "code": "changed"
   },
   {
-    "codigo": "nao_confere"
+    "code": "mismatch"
   },
   {
-    "codigo": "fora_de_ordem"
+    "code": "out_of_order"
   },
   {
-    "codigo": "caiu"
+    "code": "dropped"
   },
   {
-    "codigo": "calou"
+    "code": "went_silent"
   },
   {
-    "codigo": "interno"
+    "code": "internal"
   },
   {
-    "codigo": "revogado"
+    "code": "revoked"
   },
   {
-    "codigo": "ja_em_familia"
+    "code": "already_in_family"
   }
 ]

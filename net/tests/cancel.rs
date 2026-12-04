@@ -69,7 +69,7 @@ impl Log {
 // Several threads, and more than the minimum: sender and receiver share one
 // runtime here (in real life they are separate machines, with their own
 // cores), and the transfer saturates it with cryptography. Without slack,
-// the watcher and the /cancelar handler were starved and the notice arrived
+// the watcher and the /cancel handler were starved and the notice arrived
 // late, contention that only exists in the test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancel_stops_and_keeps_what_already_arrived() {
@@ -235,7 +235,7 @@ async fn cancel_reaches_both_sides_through_the_channel() {
     // The scenario the user described: cancelling on one side did not show on
     // the other, because the notice went over the transfer's connection, which
     // was being cut. Now whoever cancels opens a NEW connection to the other's
-    // server (/cancelar). Here both sides run a server, like the app: A sends to
+    // server (/cancel). Here both sides run a server, like the app: A sends to
     // B, B cancels, and A must notice.
     let dir = Temp::new("canal");
 
@@ -259,7 +259,7 @@ async fn cancel_reaches_both_sides_through_the_channel() {
     });
 
     // A's server (the sender, which also runs a server, so it can be notified).
-    // The shared registry links the received /cancelar to the send's token, as
+    // The shared registry links the received /cancel to the send's token, as
     // in the app.
     let a = Identity::generate("A");
     let canc_a: pombo_correio_net::Cancellables = Default::default();

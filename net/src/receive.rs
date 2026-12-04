@@ -29,6 +29,7 @@ use crate::{
     protocol::{Cancellation, Side, sign_cancellation},
     registry::Warned,
     protocol::{Acceptance, OFFER_LIMIT, Offer, Rejection, RejectionBody, VERSION},
+    protocol::{ROUTE_CANCEL, ROUTE_CHUNKS, ROUTE_EXCHANGE, ROUTE_IDENTITY, ROUTE_INVITATION, ROUTE_TRANSFER},
     texts,
 };
 
@@ -47,7 +48,7 @@ fn rejection(code: Rejection) -> Rejected {
     let state = match code {
         Rejection::DifferentVersion => StatusCode::UPGRADE_REQUIRED,
         Rejection::InvalidSignature | Rejection::NotForMe | Rejection::Revoked => StatusCode::FORBIDDEN,
-        Rejection::NotYetAccepted => StatusCode::UNAUTHORIZED,
+        Rejection::NotYetAccepted => StatusCode::FORBIDDEN,
         Rejection::Busy => StatusCode::LOCKED,
         Rejection::Full => StatusCode::SERVICE_UNAVAILABLE,
         Rejection::Cancelled | Rejection::AlreadyInFamily => StatusCode::CONFLICT,
@@ -103,7 +104,7 @@ struct Proposal {
     announced: bool,
     /// Cancellation signal of this transfer. Created when the offer is accepted,
     /// not when the PUT starts. Otherwise there is a window between the two in
-    /// which a /cancelar notice arrives and finds no token, and the cancellation
+    /// which a /cancel notice arrives and finds no token, and the cancellation
     /// is lost (that was the early-sender-cancel bug).
     cancel: crate::Cancel,
 }
@@ -822,16 +823,13 @@ async fn prepare(
 
 #[derive(serde::Deserialize)]
 struct Request {
-    #[serde(rename = "de")]
     from: u32,
     #[serde(default)]
-    #[serde(rename = "sessao")]
     session: String,
 }
 
 #[derive(serde::Deserialize)]
 struct Notice {
-    #[serde(rename = "sessao")]
     session: String,
 }
 
@@ -1042,7 +1040,7 @@ async fn receive_chunks(
     let cancelled = std::sync::atomic::Ordering::Relaxed;
     'blocos: while index < total {
         // Cancelled locally (the interface pressed cancel) or by the sender's notice
-        // (the /cancelar endpoint fired the same signal).
+        // (the /cancel endpoint fired the same signal).
         if cancel.load(cancelled) {
             break 'blocos;
         }
@@ -1214,16 +1212,16 @@ pub async fn serve_with_deadlines(
     // The per-address limit admits on entry, before reading the body.
     let limited = || axum::middleware::from_fn_with_state(state.clone(), per_address);
     let app = Router::new()
-        .route("/identidade", get(identity))
-        .route("/transferencia", post(propose).layer(DefaultBodyLimit::max(OFFER_LIMIT)).layer(limited()))
-        .route("/transferencia/{id}/blocos", put(chunks))
-        .route("/cancelar/{id}", post(cancel_endpoint))
+        .route(ROUTE_IDENTITY, get(identity))
+        .route(ROUTE_TRANSFER, post(propose).layer(DefaultBodyLimit::max(OFFER_LIMIT)).layer(limited()))
+        .route(ROUTE_CHUNKS, put(chunks))
+        .route(ROUTE_CANCEL, post(cancel_endpoint))
         .route(
-            "/familia/convite",
+            ROUTE_INVITATION,
             post(invitation).layer(DefaultBodyLimit::max(crate::exchange::DELIVERY_LIMIT)).layer(limited()),
         )
         .route(
-            "/familia/troca",
+            ROUTE_EXCHANGE,
             post(exchange).layer(DefaultBodyLimit::max(crate::exchange::DELIVERY_LIMIT)).layer(limited()),
         )
         .with_state(state.clone());
@@ -1257,9 +1255,8 @@ pub async fn serve_with_deadlines(
 mod tests {
     use super::*;
 
-    /// The HTTP status is what an app from before the codes reads (the 401 is
-    /// its "awaiting acceptance"): it must not change. And the body carries only
-    /// the code.
+    /// The HTTP status says the kind of failure, for proxies and logs; what
+    /// counts is the code, the only thing the body carries.
     #[test]
     fn each_code_has_its_status_and_the_body_only_carries_the_code() {
         let table = [
@@ -1267,7 +1264,7 @@ mod tests {
             (Rejection::InvalidSignature, 403),
             (Rejection::NotForMe, 403),
             (Rejection::Revoked, 403),
-            (Rejection::NotYetAccepted, 401),
+            (Rejection::NotYetAccepted, 403),
             (Rejection::Busy, 423),
             (Rejection::Full, 503),
             (Rejection::Cancelled, 409),
@@ -1285,7 +1282,7 @@ mod tests {
         for (code, state) in table {
             let (s, Json(body)) = rejection(code);
             assert_eq!(s.as_u16(), state, "{code:?}");
-            assert_eq!(serde_json::to_value(&body).unwrap(), serde_json::json!({ "codigo": code }));
+            assert_eq!(serde_json::to_value(&body).unwrap(), serde_json::json!({ "code": code }));
         }
     }
 

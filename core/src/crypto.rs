@@ -186,7 +186,7 @@ pub fn open_manifest(key: &TransferKey, sealed: &[u8]) -> Result<Vec<u8>> {
     open_with(key, AAD_MANIFEST, sealed)
 }
 
-const AAD_LIST: &[u8] = b"pombo-lista-v1";
+const AAD_LIST: &[u8] = b"pombo-list-v1";
 
 /// Seals the family list for its recipient: it carries device names,
 /// fingerprints and admin keys, which are nobody else's business.

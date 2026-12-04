@@ -189,7 +189,7 @@ async fn deliver(
     let list = serde_json::to_string(&family.list().unwrap().export()).unwrap();
     let body = DeliveredList::invitation(from, key, list, &to.me.public()).encrypt(&to.me.public()).unwrap();
     reqwest::Client::new()
-        .post(format!("http://{}/familia/convite", to.address))
+        .post(format!("http://{}/family/invitation", to.address))
         .json(&body)
         .send()
         .await
@@ -340,7 +340,7 @@ async fn the_periodic_exchange_checks_the_announced_fingerprint() {
 async fn the_limit_rejects_before_reading_the_body() {
     let n = Device::new("n8").await;
     let client = reqwest::Client::new();
-    let url = format!("http://{}/familia/convite", n.address);
+    let url = format!("http://{}/family/invitation", n.address);
     for _ in 0..10 {
         let r = client.post(&url).header("content-type", "application/json").body("{}").send().await.unwrap();
         assert_eq!(r.status(), 422);

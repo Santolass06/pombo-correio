@@ -10,8 +10,23 @@ use serde::{Deserialize, Serialize};
 
 /// Wire format version. Changes whenever the two sides stop understanding
 /// each other; different versions reject each other with a message instead
-/// of failing midway. Starts at 2: 1 was used by work that was discarded.
-pub const VERSION: u32 = 2;
+/// of failing midway. 1 was used by work that was discarded; 2 had Portuguese
+/// names on the wire (until S7b).
+pub const VERSION: u32 = 3;
+
+/// The receiver's routes, shared by the server and its clients. `{id}` is the
+/// transfer.
+pub const ROUTE_IDENTITY: &str = "/identity";
+pub const ROUTE_TRANSFER: &str = "/transfer";
+pub const ROUTE_CHUNKS: &str = "/transfer/{id}/chunks";
+pub const ROUTE_CANCEL: &str = "/cancel/{id}";
+pub const ROUTE_INVITATION: &str = "/family/invitation";
+pub const ROUTE_EXCHANGE: &str = "/family/exchange";
+
+/// A route with the transfer filled in.
+pub fn route_for(route: &str, id: &str) -> String {
+    route.replace("{id}", id)
+}
 
 /// Largest offer request accepted. The manifest carries one hash per MiB and
 /// travels as JSON (about 400 bytes per MiB of file), so 64 MiB is enough for
@@ -26,22 +41,17 @@ pub const OFFER_LIMIT: usize = 64 << 20;
 pub struct Offer {
     /// Absent in an old app, and then it counts as zero.
     #[serde(default)]
-    #[serde(rename = "versao")]
     pub version: u32,
-    #[serde(rename = "de")]
     pub from: PublicIdentity,
     pub envelope: Envelope,
-    #[serde(rename = "manifesto_selado")]
     pub sealed_manifest: Vec<u8>,
     /// Sender's signature over the sealed manifest.
     #[serde(with = "sig")]
-    #[serde(rename = "assinatura")]
     pub signature: [u8; 64],
     /// Port of the sender's server, so the receiver can notify it of a
     /// cancellation. Zero if it has no server (the CLI sending), and then no
     /// notice is sent; no harm, the CLI is interrupted with Ctrl+C.
     #[serde(default)]
-    #[serde(rename = "porta_resposta")]
     pub reply_port: u16,
 }
 
@@ -49,18 +59,15 @@ pub struct Offer {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Acceptance {
     #[serde(default)]
-    #[serde(rename = "versao")]
     pub version: u32,
     /// Identifies the transfer. It is the Merkle root in hexadecimal, so two
     /// attempts of the same file find the same half-done work.
     pub id: String,
     /// Chunks the receiver already has verified. Zero in a new transfer.
-    #[serde(rename = "tenho")]
     pub have: u32,
     /// Tells this offer apart from another of the same file; it goes with the
     /// chunk upload. Empty when there are no chunks left to send.
     #[serde(default)]
-    #[serde(rename = "sessao")]
     pub session: String,
 }
 
@@ -73,60 +80,41 @@ pub struct Acceptance {
 #[serde(rename_all = "snake_case")]
 pub enum Rejection {
     /// The two sides speak different versions of the format.
-    #[serde(rename = "versao_diferente")]
     DifferentVersion,
-    #[serde(rename = "assinatura_invalida")]
     InvalidSignature,
     /// The envelope does not open with the receiver's key.
-    #[serde(rename = "nao_e_para_mim")]
     NotForMe,
-    #[serde(rename = "manifesto_invalido")]
     InvalidManifest,
     /// The receiver has not accepted the sender yet.
-    #[serde(rename = "por_aceitar")]
     NotYetAccepted,
     /// The same file is already being received on another connection.
-    #[serde(rename = "ocupado")]
     Busy,
     /// Too many transfers running.
-    #[serde(rename = "cheio")]
     Full,
     /// Chunks for a transfer that is not waiting for them.
-    #[serde(rename = "desconhecida")]
     Unknown,
     /// The receiver cancelled.
-    #[serde(rename = "cancelado")]
     Cancelled,
     /// The receiver could not save.
-    #[serde(rename = "nao_gravou")]
     NotSaved,
     /// What had already arrived changed on disk in the meantime.
-    #[serde(rename = "mudou")]
     Changed,
     /// A chunk arrived that does not check out.
-    #[serde(rename = "nao_confere")]
     Mismatch,
     /// The chunks did not start where the receiver expected.
-    #[serde(rename = "fora_de_ordem")]
     OutOfOrder,
     /// The connection dropped midway.
-    #[serde(rename = "caiu")]
     Dropped,
     /// The sender stopped sending.
-    #[serde(rename = "calou")]
     WentSilent,
     /// Another failure on the receiver's side.
-    #[serde(rename = "interno")]
     Internal,
     /// The sender was revoked by the receiver's family.
-    #[serde(rename = "revogado")]
     Revoked,
     /// A family invitation to a device that is already in one.
-    #[serde(rename = "ja_em_familia")]
     AlreadyInFamily,
     /// A code this version does not know: it came from a newer one.
     #[serde(other)]
-    #[serde(rename = "desconhecido")]
     UnknownCode,
 }
 
@@ -135,7 +123,6 @@ pub enum Rejection {
 /// from an older or newer version, is ignored.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct RejectionBody {
-    #[serde(rename = "codigo")]
     pub code: Rejection,
 }
 
@@ -184,18 +171,15 @@ pub enum Purpose {
 
 /// A family list delivered by a device, signed by its identity, already
 /// decrypted (on the wire it goes as [`EncryptedList`]): the body of
-/// `POST /familia/convite` and of `/familia/troca`, and the exchange's reply.
+/// `POST /family/invitation` and of `/family/exchange`, and the exchange's reply.
 /// The list stands on its own (each entry is signed); the signature says
 /// **who** delivers it, so the receiver knows whether it comes from a member.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeliveredList {
     /// The list (`Transport` as JSON), exactly as it was signed.
-    #[serde(rename = "lista")]
     pub list: String,
-    #[serde(rename = "de")]
     pub from: PublicIdentity,
     #[serde(with = "sig")]
-    #[serde(rename = "assinatura")]
     pub signature: [u8; 64],
     /// In an invitation, the inviter's admin key and its signature: proves that
     /// whoever delivers it administers the family (see
@@ -205,20 +189,17 @@ pub struct DeliveredList {
 }
 
 /// What travels: the [`DeliveredList`] with the list encrypted for its
-/// recipient (the transfer envelope, domain `pombo-lista-v1`). The
+/// recipient (the transfer envelope, domain `pombo-list-v1`). The
 /// signatures are over the plaintext list: the recipient decrypts and then
 /// verifies. An impostor with a member's public identity receives bytes it
 /// cannot open.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EncryptedList {
-    #[serde(rename = "de")]
     pub from: PublicIdentity,
     pub envelope: Envelope,
     #[serde(with = "hexa")]
-    #[serde(rename = "selada")]
     pub sealed: Vec<u8>,
     #[serde(with = "sig")]
-    #[serde(rename = "assinatura")]
     pub signature: [u8; 64],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admin: Option<AdminSignature>,
@@ -237,15 +218,13 @@ impl EncryptedList {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdminSignature {
     #[serde(with = "sig")]
-    #[serde(rename = "chave")]
     pub key: [u8; 32],
     #[serde(with = "sig")]
-    #[serde(rename = "assinatura")]
     pub signature: [u8; 64],
 }
 
 fn admin_message(list: &str, from: &PublicIdentity, to: &PublicIdentity) -> Vec<u8> {
-    let mut m = b"pombo-convite-admin-v1\0".to_vec();
+    let mut m = b"pombo-invitation-admin-v1\0".to_vec();
     m.extend_from_slice(&to.fingerprint());
     m.extend_from_slice(&from.fingerprint());
     m.extend_from_slice(list.as_bytes());
@@ -254,8 +233,8 @@ fn admin_message(list: &str, from: &PublicIdentity, to: &PublicIdentity) -> Vec<
 
 fn list_message(purpose: Purpose, list: &str, to: &PublicIdentity) -> Vec<u8> {
     let mut m = match purpose {
-        Purpose::Invitation => b"pombo-convite-v1\0".to_vec(),
-        Purpose::Exchange => b"pombo-troca-v1\0".to_vec(),
+        Purpose::Invitation => b"pombo-invitation-v1\0".to_vec(),
+        Purpose::Exchange => b"pombo-exchange-v1\0".to_vec(),
     };
     m.extend_from_slice(&to.fingerprint());
     m.extend_from_slice(list.as_bytes());
@@ -410,9 +389,9 @@ impl Side {
 /// the session. With the side, a notice from one direction does not work in
 /// the other.
 fn cancellation_notice(from: Side, id: &str, session: &str) -> Vec<u8> {
-    let mut m = b"pombo-cancelar-v1\0".to_vec();
+    let mut m = b"pombo-cancel-v1\0".to_vec();
     m.push(match from {
-        Side::Sending => b'e',
+        Side::Sending => b's',
         Side::Reception => b'r',
     });
     m.extend_from_slice(id.as_bytes());
@@ -426,11 +405,10 @@ pub fn sign_cancellation(me: &pombo_correio_core::identity::Identity, from: Side
     Cancellation { signature: hex::encode(me.sign(&cancellation_notice(from, id, session))) }
 }
 
-/// The body of `POST /cancelar/{id}?sessao=…`.
+/// The body of `POST /cancel/{id}?session=…`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Cancellation {
     /// Ed25519, in hexadecimal.
-    #[serde(rename = "assinatura")]
     pub signature: String,
 }
 
