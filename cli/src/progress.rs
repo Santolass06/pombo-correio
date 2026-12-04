@@ -1,4 +1,4 @@
-//! Progresso de uma transferência, numa linha que se reescreve a si própria.
+//! Progress of a transfer, on a line that rewrites itself.
 
 use std::{
     collections::HashMap,
@@ -7,8 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Com que frequência se reescreve a linha. Mais depressa do que isto só serve
-/// para gastar ciclos: o olho não acompanha e o terminal começa a piscar.
+/// How often the line is rewritten. Faster than this only burns cycles: the
+/// eye cannot follow and the terminal starts to flicker.
 const CADENCE: Duration = Duration::from_millis(100);
 
 pub struct Progress {
@@ -16,9 +16,9 @@ pub struct Progress {
     start: Instant,
     last_draw: Instant,
     bytes: u64,
-    /// Fora de um terminal não se desenha nada. O `\r` só faz sentido num ecrã;
-    /// num ficheiro de registo ou num tubo encheria tudo de lixo, e o teste de
-    /// integração lê esta saída linha a linha.
+    /// Outside a terminal nothing is drawn. `\r` only makes sense on a screen;
+    /// in a log file or a pipe it would fill everything with garbage, and the
+    /// integration test reads this output line by line.
     visible: bool,
 }
 
@@ -33,15 +33,15 @@ impl Progress {
         }
     }
 
-    /// Regista o estado atual. Ambos os valores são absolutos: `feitos` conta
-    /// desde o início do ficheiro, para que uma transferência retomada mostre a
-    /// percentagem do todo e não a do que falta, e `bytes` conta os movidos
-    /// nesta sessão, que é o que dá um débito honesto depois de uma retoma.
+    /// Records the current state. Both values are absolute: `done` counts from
+    /// the start of the file, so a resumed transfer shows the percentage of the
+    /// whole and not of what is left, and `bytes` counts those moved in this
+    /// session, which is what gives an honest throughput after a resume.
     pub fn step(&mut self, done: u32, bytes: u64) {
         self.bytes = bytes;
 
-        // O último bloco desenha-se sempre, senão a linha ficaria parada nos
-        // 99% quando a transferência já acabou.
+        // The last chunk is always drawn, or the line would stay stuck at 99% when
+        // the transfer has already ended.
         let last = done >= self.total;
         if !self.visible || (self.last_draw.elapsed() < CADENCE && !last) {
             return;
@@ -62,15 +62,15 @@ impl Progress {
         if s > 0.0 { self.bytes as f64 / s / 1e6 } else { 0.0 }
     }
 
-    /// Fecha a linha do `\r` sem resumo: a transferência não acabou bem, e a
-    /// mensagem seguinte não pode ficar colada à barra.
+    /// Closes the `\r` line without a summary: the transfer did not end well,
+    /// and the next message must not stick to the bar.
     pub fn release(&mut self) {
         if self.visible {
             println!();
         }
     }
 
-    /// Fecha a linha do `\r` e resume.
+    /// Closes the `\r` line and summarizes.
     pub fn end(&mut self) {
         if !self.visible {
             return;
@@ -84,9 +84,9 @@ impl Progress {
     }
 }
 
-/// Uma barra por transferência: várias podem correr ao mesmo tempo. Cada
-/// uma sai do mapa no fim, corra bem ou mal; um recetor de longa duração não
-/// acumula as que falharam.
+/// One bar per transfer: several can run at once. Each one leaves the map at
+/// the end, whether it went well or badly; a long-running receiver does not
+/// pile up the failed ones.
 #[derive(Default)]
 pub struct Bars(Mutex<HashMap<String, Progress>>);
 
@@ -99,14 +99,14 @@ impl Bars {
         self.0.lock().unwrap().entry(id).or_insert_with(|| Progress::new(total)).step(done, bytes);
     }
 
-    /// Acabou bem: fecha com o resumo.
+    /// Ended well: closes with the summary.
     pub fn finish(&self, id: &str) {
         if let Some(mut p) = self.0.lock().unwrap().remove(id) {
             p.end();
         }
     }
 
-    /// Falhou ou foi cancelada: fecha a linha, sem resumo.
+    /// Failed or was cancelled: closes the line, without a summary.
     pub fn release(&self, id: &str) {
         if let Some(mut p) = self.0.lock().unwrap().remove(id) {
             p.release();

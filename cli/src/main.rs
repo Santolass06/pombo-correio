@@ -74,10 +74,10 @@ enum Command {
     },
 }
 
-/// Onde ficam a identidade e os ficheiros recebidos.
+/// Where the identity and the received files live.
 ///
-/// Cada sistema tem a sua convenção e nenhuma delas é adivinhável a partir das
-/// outras: o Windows não define `HOME`, e o Unix não tem `APPDATA`.
+/// Each system has its own convention and none can be guessed from the
+/// others: Windows does not define `HOME`, and Unix has no `APPDATA`.
 fn data_folder(chosen: Option<std::path::PathBuf>) -> Result<std::path::PathBuf> {
     if let Some(d) = chosen {
         return Ok(d);
@@ -99,10 +99,10 @@ fn data_folder(chosen: Option<std::path::PathBuf>) -> Result<std::path::PathBuf>
     Ok(base.join("pombo"))
 }
 
-/// Traduz os acontecimentos da rede em linhas de terminal.
+/// Turns the network events into terminal lines.
 ///
-/// É só isto que distingue o CLI da interface gráfica — a lógica de
-/// transferência é a mesma nos dois.
+/// This is all that separates the CLI from the graphical interface: the
+/// transfer logic is the same in both.
 fn terminal_listener() -> Listener {
     let bars = Arc::new(Bars::default());
 
@@ -156,8 +156,8 @@ fn terminal_listener() -> Listener {
             done,
             total,
             bytes,
-            // O CLI corre síncrono, sem IPC pelo meio, por isso mede a sua
-            // própria velocidade de forma fiável a partir dos bytes.
+            // The CLI runs synchronously, with no IPC in between, so it measures its
+            // own speed reliably from the bytes.
             bytes_per_sec: _,
         } => {
             bars.step(id, done, total, bytes);
@@ -199,8 +199,8 @@ fn terminal_listener() -> Listener {
     })
 }
 
-/// Com `--entrar`, aceita o convite de quem tem esse número; os outros eventos
-/// seguem para `base`.
+/// With `--entrar`, accepts the invitation from whoever has that number; the
+/// other events go on to `base`.
 fn join_by_invitation(base: Listener, join: Option<String>, family: Arc<Family>) -> Listener {
     let Some(number) = join.map(|n| digits(&n)) else { return base };
     Arc::new(move |e| match &e {
@@ -222,7 +222,7 @@ fn join_by_invitation(base: Listener, join: Option<String>, family: Arc<Family>)
     })
 }
 
-/// Nada saiu: diz que número comparar e como repetir.
+/// Nothing went out: says which number to compare and how to retry.
 fn explain_confirmation(p: &ToConfirm, tried: bool) {
     let name = displayable(&p.who.label);
     let number = p.who.safety_number();
@@ -239,8 +239,9 @@ fn explain_confirmation(p: &ToConfirm, tried: bool) {
     println!("  Se for igual, repete com: --confirmar \"{number}\"");
 }
 
-/// Resolve o destino e diz o que faz: a `rede` não escreve no terminal.
-/// Devolve também a impressão curta anunciada (nenhuma num endereço literal).
+/// Resolves the destination and says what it is doing: `net` does not write
+/// to the terminal. Also returns the announced short fingerprint (none for a
+/// literal address).
 fn resolve_reporting(destination: &str, me: &str) -> Result<(std::net::SocketAddr, Option<String>)> {
     if let Some(a) = discovery::literal(destination, PORT) {
         return Ok((a, None));
@@ -251,8 +252,8 @@ fn resolve_reporting(destination: &str, me: &str) -> Result<(std::net::SocketAdd
     Ok((address, fingerprint))
 }
 
-/// Lê a lista da família; se o ficheiro existir e não se ler, diz-se, porque as
-/// revogações que lá estão deixam de valer.
+/// Reads the family list; if the file exists and cannot be read, it says so,
+/// because the revocations in it stop counting.
 fn load_family(data_dir: &std::path::Path) -> Family {
     let family = Family::load(data_dir.join("familia.json"));
     if let Some(problem) = family.problem() {
@@ -276,15 +277,14 @@ async fn main() -> Result<()> {
             println!("  A guardar em {}", data_dir.join("recebidos").display());
 
             let family = Arc::new(load_family(&data_dir));
-            // Um aparelho de administração diz que está cá ao arrancar.
+            // An admin device says it is here on starting.
             let _ = family.presence(&data_dir.join("administracao"));
             let trusted = Arc::new(Trusted::load(data_dir.join("aceites.json")).with_family(family.clone()));
             for number in &accept {
                 trusted.accept_number(number);
             }
             let listener = join_by_invitation(listener, join, family.clone());
-            // As revogações chegam a quem está ligado sem esperar por uma
-            // transferência.
+            // Revocations reach whoever is connected without waiting for a transfer.
             tokio::spawn(exchange::exchange_periodically(
                 me.clone(),
                 family.clone(),
@@ -308,8 +308,8 @@ async fn main() -> Result<()> {
             let (address, _) = resolve_reporting(&destination, &fp)?;
             println!("A preparar {}...", file.display());
             let metrics = Metrics::in_dir(&data_dir);
-            // Porta 0: o CLI a enviar não corre servidor, por isso quem recebe
-            // não o pode avisar de um cancelamento — mas o Ctrl+C basta.
+            // Port 0: the CLI sending runs no server, so the receiver cannot notify it
+            // of a cancellation; but Ctrl+C is enough.
             let family = Arc::new(load_family(&data_dir));
             let destinations = Destinations::load(data_dir.join("destinos.json")).with_family(family.clone());
             let seen: std::sync::Mutex<Option<PublicIdentity>> = Default::default();
@@ -336,10 +336,11 @@ async fn main() -> Result<()> {
                 std::process::exit(4);
             }
             let outcome = outgoing?;
-            // A mensagem já saiu pelo evento; falta o código, para os scripts.
+            // The message already went out through the event; the exit code is still
+            // missing, for scripts.
             match outcome {
                 Outcome::Sent => {
-                    // Depois de cada envio, troca-se a lista da família.
+                    // After each send, the family list is exchanged.
                     let who = seen.lock().unwrap().clone();
                     if let Some(who) = who {
                         match exchange::exchange(&me, &family, &data_dir.join("administracao"), address, &who).await {

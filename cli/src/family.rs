@@ -1,7 +1,7 @@
-//! `pombo familia …`: criar a família, usar a raiz e ver o estado.
+//! `pombo familia …`: create the family, use the root and see the state.
 //!
-//! A raiz e as palavras-passe leem-se da entrada, nunca de argumentos (ficavam
-//! no histórico da shell e na lista de processos).
+//! The root and passwords are read from input, never from arguments (they
+//! would stay in the shell history and in the process list).
 
 use std::{
     io::{BufRead, IsTerminal, Write},
@@ -120,7 +120,7 @@ pub enum FamilyAction {
     Leave,
 }
 
-/// `resolver` encontra o endereço de um destino (só o `inscrever` o usa).
+/// `resolver` finds a destination's address (only `inscrever` uses it).
 pub async fn run(
     action: FamilyAction,
     me: &Identity,
@@ -168,8 +168,8 @@ pub async fn run(
     }
 }
 
-/// Inscreve quem está em `endereco`, se o número confirmado for o dele, e
-/// manda-lhe o convite.
+/// Enrolls whoever is at `address`, if the confirmed number is theirs, and
+/// sends them the invitation.
 async fn enroll(
     me: &Identity,
     data_dir: &Path,
@@ -179,8 +179,8 @@ async fn enroll(
     confirm: Option<&str>,
 ) -> Result<()> {
     let who = exchange::identity_at(address).await?;
-    // Quem responde tem de ser quem se anunciou: senão, o número mostrado
-    // seria o de outro aparelho com o mesmo nome (como na app).
+    // Whoever answers must be who announced itself: otherwise, the number shown
+    // would be another device's with the same name (as in the app).
     if announced.is_some_and(|a| a != pombo_correio_net::discovery::short_fingerprint(&who)) {
         bail!(
             "quem respondeu nesse endereço não é o aparelho que se anunciou; tenta outra vez, ou escreve o endereço"
@@ -215,7 +215,7 @@ async fn enroll(
     }
 }
 
-/// Uma linha da entrada, sem o fim de linha. `None` no fim da entrada.
+/// A line of input, without the line ending. `None` at the end of input.
 fn read_line_from(question: &str) -> Result<Option<Zeroizing<String>>> {
     print!("{question}");
     std::io::stdout().flush()?;
@@ -228,7 +228,7 @@ fn read_line_from(question: &str) -> Result<Option<Zeroizing<String>>> {
     Ok(Some(line))
 }
 
-/// Volta a ligar o eco do terminal ao sair, mesmo por erro.
+/// Turns the terminal echo back on when leaving, even on error.
 struct Echo;
 
 impl Drop for Echo {
@@ -238,12 +238,12 @@ impl Drop for Echo {
     }
 }
 
-/// Uma palavra-passe, sem eco quando se consegue. Onde não se consegue
-/// desligar o eco, diz-se antes de a pedir.
+/// A password, without echo when possible. Where echo cannot be turned off,
+/// it says so before asking.
 fn read_password(question: &str) -> Result<Zeroizing<String>> {
     let terminal = std::io::stdin().is_terminal();
-    // Com `if`, não `then_some(Eco)`: esse constrói o `Eco` sempre, e largá-lo
-    // corria o `stty echo` mesmo sem terminal.
+    // With `if`, not `then_some(Echo)`: that one always builds the `Echo`, and
+    // dropping it ran `stty echo` even without a terminal.
     let hidden = terminal
         && cfg!(unix)
         && std::process::Command::new("stty").arg("-echo").status().is_ok_and(|s| s.success());
@@ -252,7 +252,7 @@ fn read_password(question: &str) -> Result<Zeroizing<String>> {
         println!("(Atenção: este terminal mostra o que escreveres.)");
     }
     if echo.is_some() {
-        // Um Ctrl+C a meio não pode deixar o terminal sem eco.
+        // A Ctrl+C midway must not leave the terminal without echo.
         tokio::spawn(async {
             if tokio::signal::ctrl_c().await.is_ok() {
                 let _ = std::process::Command::new("stty").arg("echo").status();
@@ -265,9 +265,9 @@ fn read_password(question: &str) -> Result<Zeroizing<String>> {
     line.context("a entrada acabou")
 }
 
-/// A palavra-passe para um ficheiro novo: a sugerida (Enter) ou outra que
-/// passe em [`root::acceptable`]; em qualquer caso escrita duas vezes, o que
-/// prova que ficou anotada.
+/// The password for a new file: the suggested one (Enter) or another that
+/// passes [`root::acceptable`]; either way typed twice, which proves it was
+/// written down.
 fn choose_password() -> Result<Zeroizing<String>> {
     let suggested = root::suggest();
     println!("Palavra-passe para o ficheiro. Sugestão (anota-a, longe do ficheiro):");
@@ -298,8 +298,8 @@ fn show_code(groups: &[String]) {
 }
 
 fn create(me: &Identity, data_dir: &Path, family: &Family, file: Option<&Path>) -> Result<()> {
-    // Antes de mostrar o código: uma raiz de uma família que não chega a
-    // existir é pior do que nenhuma.
+    // Before showing the code: a root of a family that never comes to exist is
+    // worse than none.
     if let Some(problem) = family.problem() {
         bail!("{problem}");
     }
@@ -335,8 +335,8 @@ fn create(me: &Identity, data_dir: &Path, family: &Family, file: Option<&Path>) 
             println!("Não confere com o grupo {index}. Confirma o que escreveste no papel.");
         }
     }
-    // A palavra-passe antes de criar (desistir aqui ainda não deixa nada); o
-    // ficheiro só depois, para nunca ficar a raiz de uma família que falhou.
+    // The password before creating (giving up here still leaves nothing); the
+    // file only afterwards, so the root of a failed family is never left behind.
     let password = file.map(|_| choose_password()).transpose()?;
     let root = FamilyKey::from_bytes(founding.root().bytes());
     family.create(founding, &data_dir.join("administracao"))?;
@@ -349,7 +349,8 @@ fn create(me: &Identity, data_dir: &Path, family: &Family, file: Option<&Path>) 
     Ok(())
 }
 
-/// A raiz da família deste aparelho, do papel (pela entrada) ou de um ficheiro.
+/// The root of this device's family, from paper (through input) or from a
+/// file.
 fn read_root(family: &Family, file: Option<&Path>) -> Result<FamilyKey> {
     if family.list().is_none() {
         bail!("este aparelho não está em nenhuma família");
@@ -357,7 +358,7 @@ fn read_root(family: &Family, file: Option<&Path>) -> Result<FamilyKey> {
     match file {
         Some(f) => {
             let bytes = read_root_file(f)?;
-            // A família vê-se sem palavra-passe: não se pede uma para nada.
+            // The family is visible without a password: none is asked for anything.
             family.verify_root_file(&bytes)?;
             let password = read_password("Palavra-passe do ficheiro: ")?;
             println!("A abrir (demora um pouco, de propósito)...");
@@ -391,13 +392,14 @@ fn panel(me: &Identity, data_dir: &Path, family: &Family) -> Result<Panel> {
     family.panel(&data_dir.join("administracao"), &me.public()).context("este aparelho não está em nenhuma família")
 }
 
-/// [`pombo_correio_net::panel::choose`], com a dica do comando que mostra as chaves.
+/// [`pombo_correio_net::panel::choose`], with the hint of the command that
+/// shows the keys.
 fn choose<'a>(candidates: impl Iterator<Item = (&'a str, &'a str)>, name: &str, what: &str) -> Result<String> {
     pombo_correio_net::panel::choose(candidates, name, what).map_err(|e| anyhow::anyhow!("{e}; vê `pombo familia estado`"))
 }
 
 fn from_hex<const N: usize>(hex: &str) -> [u8; N] {
-    hex::decode(hex).ok().and_then(|v| v.try_into().ok()).expect("o painel dá hexadecimal válido")
+    hex::decode(hex).ok().and_then(|v| v.try_into().ok()).expect("the panel gives valid hexadecimal")
 }
 
 fn appoint(me: &Identity, data_dir: &Path, family: &Family, file: Option<&Path>) -> Result<()> {
@@ -410,14 +412,14 @@ fn appoint(me: &Identity, data_dir: &Path, family: &Family, file: Option<&Path>)
     Ok(())
 }
 
-/// `raiz`: `None` assina com a chave deste aparelho; `Some(ficheiro)` com a
-/// raiz, do papel (`None`) ou do ficheiro.
+/// `root`: `None` signs with this device's key; `Some(file)` with the root,
+/// from paper (`None`) or from the file.
 fn remove(me: &Identity, data_dir: &Path, family: &Family, name: &str, root: Option<Option<&Path>>) -> Result<()> {
     let p = panel(me, data_dir, family)?;
-    // Com a raiz, também quem está na reserva.
+    // With the root, also whoever is on standby.
     let candidates: Vec<_> = p.admins.iter().chain(p.standby.iter().filter(|_| root.is_some())).collect();
     let key = choose(candidates.iter().map(|a| (a.key.as_str(), a.name.as_str())), name, "nenhum administrador")?;
-    let name = &candidates.iter().find(|a| a.key == key).expect("escolhido da lista").name;
+    let name = &candidates.iter().find(|a| a.key == key).expect("picked from the list").name;
     let root = root.map(|f| read_root(family, f)).transpose()?;
     family.remove(&from_hex(&key), root.as_ref(), &data_dir.join("administracao"))?;
     if root.is_some() {
@@ -473,8 +475,8 @@ fn validity(data_dir: &Path, family: &Family, days: &str) -> Result<()> {
     Ok(())
 }
 
-/// A data (UTC) de um instante em segundos desde 1970, sem dependência:
-/// o algoritmo dos dias civis de Howard Hinnant.
+/// The date (UTC) of an instant in seconds since 1970, without a dependency:
+/// Howard Hinnant's civil-days algorithm.
 pub(crate) fn data(seconds: u64) -> String {
     let days = (seconds / 86_400) as i64 + 719_468;
     let era = days.div_euclid(146_097);
@@ -488,7 +490,7 @@ pub(crate) fn data(seconds: u64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-/// A frase de uma linha do registo.
+/// The sentence of a log line.
 fn sentence(l: &LogLine) -> String {
     let who = l.author.as_deref().unwrap_or("a raiz");
     let target = &l.target;

@@ -1,11 +1,11 @@
-//! Ida e volta real: dois processos, um socket, um ficheiro.
+//! A real round trip: two processes, a socket, a file.
 //!
-//! Cobre o que os testes de unidade não alcançam — o enquadramento do fluxo no
-//! recetor, que é a parte do protocolo mais fácil de partir sem dar por isso.
+//! Covers what unit tests cannot reach: the stream framing on the receiver,
+//! which is the part of the protocol easiest to break without noticing.
 
 use std::io::{BufRead, BufReader, Write};
 
-/// Diretório temporário que se limpa sozinho.
+/// Temporary directory that cleans itself up.
 struct Temp(std::path::PathBuf);
 
 impl Temp {
@@ -26,7 +26,7 @@ impl Drop for Temp {
     }
 }
 
-/// Mata o processo quando o teste acaba, mesmo se falhar a meio.
+/// Kills the process when the test ends, even if it fails midway.
 struct Process(std::process::Child);
 
 impl Drop for Process {
@@ -36,16 +36,16 @@ impl Drop for Process {
     }
 }
 
-/// Arranca o recetor e espera até saber em que porta ficou.
+/// Starts the receiver and waits until it knows which port it got.
 ///
-/// Pedir a porta 0 deixa o sistema escolher uma livre; adivinhar um número
-/// fixo tornaria o teste dependente do que mais estivesse a correr na máquina.
-/// `aceitar`: as pastas dos aparelhos que este aceita de antemão.
+/// Asking for port 0 lets the system pick a free one; guessing a fixed number
+/// would make the test depend on whatever else was running on the machine.
+/// `accept`: the folders of the devices it accepts in advance.
 fn start_receiver(data_dir: &std::path::Path, accept: &[&std::path::Path]) -> (Process, u16) {
     start(std::process::Command::new(env!("CARGO_BIN_EXE_pombo")), data_dir, accept)
 }
 
-/// `comando` é o que corre o programa; leva a seguir os argumentos do recetor.
+/// `command` is what runs the program; the receiver's arguments are appended.
 fn start(mut command: std::process::Command, data_dir: &std::path::Path, accept: &[&std::path::Path]) -> (Process, u16) {
     command.args(["--dados", data_dir.to_str().unwrap(), "receber", "--porta", "0"]);
     for who in accept {
@@ -54,43 +54,43 @@ fn start(mut command: std::process::Command, data_dir: &std::path::Path, accept:
     let mut child = command
         .stdout(std::process::Stdio::piped())
         .spawn()
-        .expect("arrancar o recetor");
+        .expect("start the receiver");
 
     let output = BufReader::new(child.stdout.take().unwrap());
     let (sends, receives) = std::sync::mpsc::channel();
 
-    // O tubo tem de continuar a ser drenado depois de encontrada a porta. Se o
-    // leitor fosse largado aqui, o `println!` seguinte do recetor apanhava
-    // EPIPE e rebentava o processo a meio da transferência.
+    // The pipe must keep being drained after the port is found. If the reader
+    // were dropped here, the receiver's next `println!` would hit EPIPE and
+    // crash the process midway through the transfer.
     std::thread::spawn(move || {
         let mut announced = false;
         for line in output.lines().map_while(Result::ok) {
             if !announced && let Some((_, p)) = line.rsplit_once("porta ") {
                 announced = true;
-                let _ = sends.send(p.trim().parse::<u16>().expect("porta numérica"));
+                let _ = sends.send(p.trim().parse::<u16>().expect("numeric port"));
             }
         }
     });
 
     let port = receives
         .recv_timeout(std::time::Duration::from_secs(10))
-        .expect("o recetor não anunciou a porta");
+        .expect("the receiver did not announce the port");
 
     (Process(child), port)
 }
 
-/// O número de segurança que o aparelho com estes dados mostra.
+/// The safety number the device with this data shows.
 fn number_of(data_dir: &std::path::Path) -> String {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_pombo"))
         .args(["--dados", data_dir.to_str().unwrap(), "identidade"])
         .output()
         .expect("correr pombo identidade");
     let text = String::from_utf8(output.stdout).unwrap();
-    let (_, number) = text.split_once("Número de segurança: ").expect("sem número");
+    let (_, number) = text.split_once("Número de segurança: ").expect("no number");
     number.trim().to_string()
 }
 
-/// Envia como quem já comparou o número do recetor.
+/// Sends as someone who already compared the receiver's number.
 fn send(data_dir: &std::path::Path, file: &std::path::Path, port: u16, receiver: &std::path::Path) -> std::process::Output {
     send_with(data_dir, file, port, &["--confirmar", &number_of(receiver)])
 }
@@ -106,7 +106,7 @@ fn send_with(data_dir: &std::path::Path, file: &std::path::Path, port: u16, extr
         ])
         .args(extra)
         .output()
-        .expect("correr o emissor")
+        .expect("run the sender")
 }
 
 #[test]
@@ -116,16 +116,16 @@ fn a_sender_not_accepted_does_not_deliver_and_the_exit_code_says_why() {
     let source_path = sender.join("nota.txt");
     std::fs::write(&source_path, b"ola").unwrap();
 
-    // Sem aceitar ninguém: recusa.
+    // Accepting nobody: rejected.
     let guard = start_receiver(&receiver.0, &[]);
     let output = send(&sender.0, &source_path, guard.1, &receiver.0);
     assert_eq!(output.status.code(), Some(4), "{}", String::from_utf8_lossy(&output.stdout));
     let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.contains(&number_of(&sender.0)), "não mostrou o número deste aparelho: {text}");
+    assert!(text.contains(&number_of(&sender.0)), "did not show this device's number: {text}");
     assert!(!receiver.join("recebidos/nota.txt").exists());
     drop(guard);
 
-    // Arrancado a aceitá-lo, passa; e fica aceite para a vez seguinte.
+    // Started accepting it, it passes; and stays accepted for next time.
     let guard = start_receiver(&receiver.0, &[&sender.0]);
     assert!(send(&sender.0, &source_path, guard.1, &receiver.0).status.success());
     drop(guard);
@@ -148,11 +148,11 @@ fn unconfirmed_destination_receives_nothing_and_the_exit_code_says_why() {
     let output = send_with(&sender.0, &source_path, port, &[]);
     assert_eq!(output.status.code(), Some(3));
     let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.contains(&format!("--confirmar \"{number}\"")), "não mostrou como confirmar: {text}");
+    assert!(text.contains(&format!("--confirmar \"{number}\"")), "did not show how to confirm: {text}");
     assert!(!receiver.join("recebidos/nota.txt").exists());
 
     assert!(send(&sender.0, &source_path, port, &receiver.0).status.success());
-    // Fica confirmado: a seguir já não é preciso.
+    // It stays confirmed: next time it is not needed.
     assert!(send_with(&sender.0, &source_path, port, &[]).status.success());
     assert_eq!(std::fs::read(receiver.join("recebidos/nota.txt")).unwrap(), b"segredo");
 }
@@ -162,8 +162,8 @@ fn file_crosses_the_network_byte_for_byte() {
     let sender = Temp::new("emissor");
     let receiver = Temp::new("recetor");
 
-    // Tamanho escolhido para dar vários blocos e um último bloco incompleto:
-    // é onde o enquadramento do fluxo se parte.
+    // Size chosen to give several chunks and an incomplete last chunk: that is
+    // where the stream framing breaks.
     let size = pombo_correio_core::chunk::CHUNK_SIZE * 3 + 12_345;
     let content: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
 
@@ -183,13 +183,13 @@ fn file_crosses_the_network_byte_for_byte() {
 
     let arrived = std::fs::read(receiver.join("recebidos/ferias.bin")).expect("ficheiro recebido");
     assert_eq!(arrived.len(), content.len(), "tamanho diferente");
-    assert!(arrived == content, "conteúdo diferente");
+    assert!(arrived == content, "different content");
 }
 
 #[test]
 fn resending_the_same_file_does_not_duplicate_it() {
-    // A segunda tentativa encontra a transferência já completa e não escreve
-    // nada de novo — é o caso degenerado da retoma.
+    // The second attempt finds the transfer already complete and writes nothing
+    // new: the degenerate case of resuming.
     let sender = Temp::new("emissor2");
     let receiver = Temp::new("recetor2");
 
@@ -206,8 +206,8 @@ fn resending_the_same_file_does_not_duplicate_it() {
     );
 }
 
-/// Só em Linux: o recetor corre com um limite ao tamanho dos ficheiros, que
-/// falha a escrita a meio como um disco sem espaço.
+/// Linux only: the receiver runs with a file size limit, which fails the
+/// write midway like a disk with no space.
 #[cfg(target_os = "linux")]
 #[test]
 fn full_disk_at_destination_exits_with_error_code() {
@@ -218,16 +218,17 @@ fn full_disk_at_destination_exits_with_error_code() {
     let source_path = sender.join("a.bin");
     std::fs::write(&source_path, vec![5u8; 3 * CHUNK_SIZE]).unwrap();
 
-    // Blocos de 512 ou 1024 bytes, conforme a `sh`: 1 ou 2 MiB, menos do que o
-    // ficheiro. Sem o `trap`, o sistema matava o processo em vez de falhar.
+    // Blocks of 512 or 1024 bytes, depending on `sh`: 1 or 2 MiB, less than the
+    // file. Without the `trap`, the system would kill the process instead of
+    // failing.
     let mut limited = std::process::Command::new("sh");
     limited.args(["-c", r#"ulimit -f 2048; trap '' XFSZ; exec "$0" "$@""#, env!("CARGO_BIN_EXE_pombo")]);
     let (_guard, port) = start(limited, &receiver.0, &[&sender.0]);
 
     let output = send(&sender.0, &source_path, port, &receiver.0);
     let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.contains("não conseguiu gravar"), "não falhou por falta de espaço: {text}");
-    assert_eq!(output.status.code(), Some(1), "um script daria o envio por bom");
+    assert!(text.contains("não conseguiu gravar"), "did not fail for lack of space: {text}");
+    assert_eq!(output.status.code(), Some(1), "a script would take the send as good");
 }
 
 /// Compares `text` with `snapshots/<name>`, or writes it when
