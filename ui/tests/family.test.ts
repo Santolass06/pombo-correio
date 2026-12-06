@@ -6,13 +6,13 @@ import { texts } from "../src/lib/texts.ts";
 const sentence = (l: Parameters<typeof sentenceIn>[0]) => sentenceIn(l, texts.family.log);
 
 const line = (action: string, target: string, author: string | null = "Portátil") =>
-  ({ quando: 0, autor: author, acao: action, alvo: target }) as Parameters<typeof sentenceIn>[0];
+  ({ when: 0, author: author, action: action, target: target }) as Parameters<typeof sentenceIn>[0];
 
 test("cada ato do registo tem a sua frase", () => {
-  assert.equal(sentence(line("nomear", "Tablet", null)), "a raiz nomeou Tablet administrador");
-  assert.equal(sentence(line("validade", "365")), "Portátil mudou a validade para 365 dias");
-  assert.equal(sentence(line("validade", "nunca")), "Portátil pôs a lista a não expirar");
-  assert.equal(sentence(line("cancelar_retirada", "Tablet")), "Portátil cancelou o pedido contra Tablet");
+  assert.equal(sentence(line("appoint", "Tablet", null)), "a raiz nomeou Tablet administrador");
+  assert.equal(sentence(line("validity", "365")), "Portátil mudou a validade para 365 dias");
+  assert.equal(sentence(line("validity", "nunca")), "Portátil pôs a lista a não expirar");
+  assert.equal(sentence(line("cancel_removal", "Tablet")), "Portátil cancelou o pedido contra Tablet");
   assert.match(sentence(line("algo_novo", "")), /não conhece/);
 });
 

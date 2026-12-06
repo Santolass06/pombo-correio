@@ -2893,8 +2893,9 @@ serializam, o nome que sai passa a ser o do campo em Rust (já em inglês, em
   → `pending-share`; o canal de notificação `pombo_rececao` →
   `pombo_reception` (o antigo apaga-se).
 - **Ponte (IPC):** os campos e as etiquetas dos eventos e das estruturas da
-  janela (`tipo` → `kind`, `estado` → `state` e os valores); o `api.ts` e as
-  fixtures acompanham.
+  janela (`tipo` → `kind`, `estado` → `state` e os valores), e os nomes das
+  ações no registo do painel, iguais aos do formato da família (`appoint`,
+  `enroll`, ...); o `api.ts` e as fixtures acompanham.
 - **Terminal:** `receber` → `receive`, `enviar` → `send`, `dispositivos` →
   `devices`, `identidade` → `identity`, `familia` → `family` (`criar` →
   `create`, `estado` → `status`, `raiz` → `root`, `nomear` → `appoint`,

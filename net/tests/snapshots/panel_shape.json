@@ -1,37 +1,37 @@
 {
-  "administradores": [
+  "admins": [
     {
-      "chave": "string",
-      "este": "bool",
-      "nome": "string"
+      "key": "string",
+      "name": "string",
+      "this_one": "bool"
     }
   ],
-  "administro": "bool",
-  "desconhecida": "bool",
-  "expirada": "bool",
-  "familia": "string",
-  "membros": [
+  "days_left": "number",
+  "expired": "bool",
+  "family": "string",
+  "i_administer": "bool",
+  "log": [
     {
-      "administra": "string",
-      "este": "bool",
-      "impressao": "string",
-      "nome": "string"
+      "action": "string",
+      "author": "string",
+      "target": "string",
+      "when": "number"
     }
   ],
-  "membros_total": "number",
-  "pedidos": [],
-  "registo": [
+  "log_total": "number",
+  "members": [
     {
-      "acao": "string",
-      "alvo": "string",
-      "autor": "string",
-      "quando": "number"
+      "admin_of": "string",
+      "fingerprint": "string",
+      "name": "string",
+      "this_one": "bool"
     }
   ],
-  "registo_total": "number",
-  "reserva": [],
-  "resta_dias": "number",
-  "revogados": [],
-  "revogados_total": "number",
-  "validade": "number"
+  "members_total": "number",
+  "requests": [],
+  "revoked": [],
+  "revoked_total": "number",
+  "standby": [],
+  "unknown": "bool",
+  "validity": "number"
 }

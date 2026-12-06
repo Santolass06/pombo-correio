@@ -3,95 +3,95 @@
 import type { Code, Created, FamilyView, Who } from "./api";
 
 export const view: FamilyView = {
-  "convites": [
+  "invitations": [
     {
-      "administrador": "a",
-      "atualizada": 1,
-      "familia": "0",
-      "impressao": "0",
-      "nome": "n",
-      "numero_seguranca": "1"
+      "admin": "a",
+      "family": "0",
+      "fingerprint": "0",
+      "name": "n",
+      "safety_number": "1",
+      "updated": 1
     }
   ],
-  "painel": {
-    "administradores": [
+  "panel": {
+    "admins": [
       {
-        "chave": "0",
-        "este": true,
-        "nome": "Me"
+        "key": "0",
+        "name": "Me",
+        "this_one": true
       }
     ],
-    "administro": true,
-    "desconhecida": false,
-    "expirada": false,
-    "familia": "0",
-    "membros": [
+    "days_left": 90,
+    "expired": false,
+    "family": "0",
+    "i_administer": true,
+    "log": [
       {
-        "administra": "Me",
-        "este": true,
-        "impressao": "0",
-        "nome": "Me"
-      }
-    ],
-    "membros_total": 1,
-    "pedidos": [],
-    "registo": [
-      {
-        "acao": "inscrever",
-        "alvo": "Me",
-        "autor": "Me",
-        "quando": 0
+        "action": "enroll",
+        "author": "Me",
+        "target": "Me",
+        "when": 0
       },
       {
-        "acao": "nomear",
-        "alvo": "Me",
-        "autor": null,
-        "quando": 0
+        "action": "appoint",
+        "author": null,
+        "target": "Me",
+        "when": 0
       }
     ],
-    "registo_total": 2,
-    "reserva": [
+    "log_total": 2,
+    "members": [
       {
-        "chave": "0",
-        "este": true,
-        "nome": "Me"
+        "admin_of": "Me",
+        "fingerprint": "0",
+        "name": "Me",
+        "this_one": true
       }
     ],
-    "resta_dias": 90,
-    "revogados": [
+    "members_total": 1,
+    "requests": [],
+    "revoked": [
       {
-        "administra": "Me",
-        "este": true,
-        "impressao": "0",
-        "nome": "Me"
+        "admin_of": "Me",
+        "fingerprint": "0",
+        "name": "Me",
+        "this_one": true
       }
     ],
-    "revogados_total": 0,
-    "validade": 90
+    "revoked_total": 0,
+    "standby": [
+      {
+        "key": "0",
+        "name": "Me",
+        "this_one": true
+      }
+    ],
+    "unknown": false,
+    "validity": 90
   },
-  "problema": "p"
+  "problem": "p"
 };
 
 export const code: Code = {
-  "grupos": [
-    "ABCDE"
-  ],
-  "pedir": [
+  "ask": [
     1,
     2
+  ],
+  "groups": [
+    "ABCDE"
   ]
 };
 
 export const who: Who = {
-  "nome": "n",
-  "numero_seguranca": "1"
+  "name": "n",
+  "safety_number": "1"
 };
 
 export const created: Created = {
-  "aviso": null,
-  "vista": {
-    "convites": [],
-    "painel": null,
-    "problema": null
+  "notice": null,
+  "view": {
+    "invitations": [],
+    "panel": null,
+    "problem": null
   }
 };

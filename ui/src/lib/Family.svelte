@@ -80,7 +80,7 @@
   const checkWhoIs = (destination: Neighbor) =>
     run(async () => {
       const q = await familyWhoIs(destination);
-      enrolling = { destination, name: q.nome, number: q.numero_seguranca };
+      enrolling = { destination, name: q.name, number: q.safety_number };
     });
 
   const enroll = () =>
@@ -130,8 +130,8 @@
   const begin = () =>
     run(async () => {
       const c = await familyBegin();
-      groups = c.grupos;
-      ask = c.pedir;
+      groups = c.groups;
+      ask = c.ask;
       typed = ["", ""];
       step = "code";
     });
@@ -154,8 +154,8 @@
       const r = await familyCreate(withFile ? password || suggested : null);
       if (!r) return; // gave up on the picker: nothing changed, it can try again
       clearCreation();
-      if (r.aviso) notice = r.aviso;
-      show(r.vista);
+      if (r.notice) notice = r.notice;
+      show(r.view);
     });
 
   function clearCreation() {
@@ -196,8 +196,8 @@
       if (!needsRoot) return;
       const root: Root =
         source === "paper"
-          ? { tipo: "papel", codigo: rootCode }
-          : { tipo: "ficheiro", palavra_passe: filePassword };
+          ? { kind: "paper", code: rootCode }
+          : { kind: "file", password: filePassword };
       show(await needsRoot.doIt(root));
       closeRoot();
     });
@@ -259,11 +259,11 @@
     });
 </script>
 
-{#if view?.problema}
+{#if view?.problem}
   <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
     <strong>{t.problem}</strong>
-    <div class="card-meta text-muted">{view.problema}</div>
-    {#if view.painel}
+    <div class="card-meta text-muted">{view.problem}</div>
+    {#if view.panel}
       <button class="btn btn-secondary" style="margin-top: var(--space-3)" disabled={busy} onclick={repair}>
         {t.repair}
       </button>
@@ -321,19 +321,19 @@
   </div>
 {/if}
 
-{#if view && !view.painel}
-  {#each view.convites as c (c.impressao)}
+{#if view && !view.panel}
+  {#each view.invitations as c (c.fingerprint)}
     <div class="card elev-sm" style="margin-bottom: var(--space-4)">
-      <div class="card-title">{t.invitation.title(c.nome)}</div>
-      <p class="text-muted">{t.invitation.from(c.administrador, c.familia, dateOf(c.atualizada))}</p>
+      <div class="card-title">{t.invitation.title(c.name)}</div>
+      <p class="text-muted">{t.invitation.from(c.admin, c.family, dateOf(c.updated))}</p>
       <p class="text-muted">{t.invitation.body}</p>
-      <div class="safety-number">{c.numero_seguranca}</div>
+      <div class="safety-number">{c.safety_number}</div>
       <div class="row" style="margin-top: var(--space-3)">
         <span class="grow"></span>
         <button class="btn btn-ghost" disabled={busy}
-          onclick={() => act(() => familyRejectInvitation(c.impressao))}>{t.invitation.reject}</button>
+          onclick={() => act(() => familyRejectInvitation(c.fingerprint))}>{t.invitation.reject}</button>
         <button class="btn btn-primary" disabled={busy}
-          onclick={() => act(() => familyAcceptInvitation(c.impressao))}>{t.invitation.accept}</button>
+          onclick={() => act(() => familyAcceptInvitation(c.fingerprint))}>{t.invitation.accept}</button>
       </div>
     </div>
   {/each}
@@ -341,7 +341,7 @@
     <div class="card elev-sm empty">
       <h3>{t.noFamily.title}</h3>
       <p class="text-muted">{t.noFamily.body}</p>
-      <button class="btn btn-primary" onclick={begin} disabled={busy || !!view.problema}>
+      <button class="btn btn-primary" onclick={begin} disabled={busy || !!view.problem}>
         {t.noFamily.create}
       </button>
     </div>
@@ -403,22 +403,22 @@
       </div>
     </div>
   {/if}
-{:else if view?.painel}
-  {@const p = view.painel}
+{:else if view?.panel}
+  {@const p = view.panel}
   <div class="list">
     <div class="card elev-sm">
-      <div class="card-title">{t.tab} {p.familia}</div>
-      {#if p.expirada}
+      <div class="card-title">{t.tab} {p.family}</div>
+      {#if p.expired}
         <div class="card-meta" role="alert"><strong>{t.validity.expired}</strong></div>
       {:else}
         <div class="card-meta text-muted">
-          {p.resta_dias === null ? t.validity.neverExpires : t.validity.remaining(p.resta_dias)}
+          {p.days_left === null ? t.validity.neverExpires : t.validity.remaining(p.days_left)}
         </div>
       {/if}
-      {#if p.validade === null}<div class="card-meta text-muted">{t.validity.neverWarning}</div>{/if}
-      {#if p.desconhecida}
+      {#if p.validity === null}<div class="card-meta text-muted">{t.validity.neverWarning}</div>{/if}
+      {#if p.unknown}
         <div class="card-meta" role="alert"><strong>{t.unknown}</strong></div>
-        {#if !p.administro}
+        {#if !p.i_administer}
           <div class="row" style="margin-top: var(--space-2)">
             <span class="grow"></span>
             <button class="btn {leaving ? 'btn-primary' : 'btn-ghost'}" disabled={busy} onclick={leave}>
@@ -428,13 +428,13 @@
         {/if}
       {/if}
       <div class="card-meta text-muted">{t.others}</div>
-      {#if p.administro}
+      {#if p.i_administer}
         <div class="row" style="margin-top: var(--space-3); flex-wrap: wrap">
           <span class="card-meta text-muted grow">{t.validity.title}</span>
           {#each VALIDITIES as d (d)}
             <button
-              class="btn {p.validade === d ? 'btn-secondary' : 'btn-ghost'}"
-              disabled={busy || p.validade === d} onclick={() => act(() => familyValidity(d))}>
+              class="btn {p.validity === d ? 'btn-secondary' : 'btn-ghost'}"
+              disabled={busy || p.validity === d} onclick={() => act(() => familyValidity(d))}>
               {t.validity.option(d)}
             </button>
           {/each}
@@ -444,54 +444,54 @@
 
     <div class="card elev-sm">
       <div class="card-title">{t.admins}</div>
-      {#each p.administradores as a (a.chave)}
+      {#each p.admins as a (a.key)}
         <div class="row" style="margin-top: var(--space-2); flex-wrap: wrap">
-          <span class="grow truncate">{a.nome} <code class="text-muted">{a.chave.slice(0, 8)}</code>
-            {#if a.este}<span class="tag tag-outline">{t.thisDevice}</span>{/if}</span>
-          {#if !a.este && p.administradores.length > 1}
-            {#if p.administro}
-              <button class="btn btn-ghost" disabled={busy} onclick={() => act(() => familyRemove(a.chave, null))}>
+          <span class="grow truncate">{a.name} <code class="text-muted">{a.key.slice(0, 8)}</code>
+            {#if a.this_one}<span class="tag tag-outline">{t.thisDevice}</span>{/if}</span>
+          {#if !a.this_one && p.admins.length > 1}
+            {#if p.i_administer}
+              <button class="btn btn-ghost" disabled={busy} onclick={() => act(() => familyRemove(a.key, null))}>
                 {t.actions.requestRemoval}
               </button>
             {/if}
             <button class="btn btn-ghost" disabled={busy}
-              onclick={() => withRoot(a.nome, (r) => familyRemove(a.chave, r))}>{t.actions.removeNow}</button>
+              onclick={() => withRoot(a.name, (r) => familyRemove(a.key, r))}>{t.actions.removeNow}</button>
           {/if}
         </div>
       {/each}
-      {#if p.reserva.length > 0}
+      {#if p.standby.length > 0}
         <div class="card-meta text-muted" style="margin-top: var(--space-3)">{t.standby}</div>
-        {#each p.reserva as a (a.chave)}
+        {#each p.standby as a (a.key)}
           <div class="row" style="margin-top: var(--space-2)">
-            <span class="grow truncate">{a.nome} <code class="text-muted">{a.chave.slice(0, 8)}</code></span>
+            <span class="grow truncate">{a.name} <code class="text-muted">{a.key.slice(0, 8)}</code></span>
             <button class="btn btn-ghost" disabled={busy}
-              onclick={() => withRoot(a.nome, (r) => familyRemove(a.chave, r))}>{t.actions.removeNow}</button>
+              onclick={() => withRoot(a.name, (r) => familyRemove(a.key, r))}>{t.actions.removeNow}</button>
           </div>
         {/each}
       {/if}
-      {#if !p.administro}
+      {#if !p.i_administer}
         <button class="btn btn-secondary" style="margin-top: var(--space-3)" disabled={busy}
           onclick={() => withRoot(t.actions.appointThis, (r) => familyAppointThis(r))}>{t.actions.appointThis}</button>
       {/if}
     </div>
 
-    {#if p.pedidos.length > 0}
+    {#if p.requests.length > 0}
       <div class="card elev-sm">
         <div class="card-title">{t.requests}</div>
         <div class="card-meta text-muted">{t.onlyRootRemoves}</div>
-        {#each p.pedidos as x (x.id)}
+        {#each p.requests as x (x.id)}
           <div class="row" style="margin-top: var(--space-2); flex-wrap: wrap">
             <span class="grow">
-              {t.request(x.autor, x.nome)}:
-              <span class="text-muted">{x.cancelado ? t.cancelled : x.nao_se_aplica ? t.noLongerApplies : x.falta_horas !== null ? t.hoursLeft(x.falta_horas) : t.alreadyValid}</span>
+              {t.request(x.author, x.name)}:
+              <span class="text-muted">{x.cancelled ? t.cancelled : x.not_applicable ? t.noLongerApplies : x.hours_left !== null ? t.hoursLeft(x.hours_left) : t.alreadyValid}</span>
             </span>
-            {#if x.contra_mim}
+            {#if x.against_me}
               <button class="btn btn-primary" disabled={busy} onclick={() => act(() => familyCancel(null, null))}>
                 {t.actions.cancel}
               </button>
-            {:else if !x.cancelado && !x.nao_se_aplica}
+            {:else if !x.cancelled && !x.not_applicable}
               <button class="btn btn-ghost" disabled={busy}
-                onclick={() => withRoot(x.nome, (r) => familyCancel(x.visado, r))}>{t.actions.cancelWithRoot}</button>
+                onclick={() => withRoot(x.name, (r) => familyCancel(x.target_admin, r))}>{t.actions.cancelWithRoot}</button>
             {/if}
           </div>
         {/each}
@@ -500,27 +500,27 @@
 
     <div class="card elev-sm">
       <div class="card-title">{t.members}</div>
-      {#each p.membros as m (m.impressao)}
+      {#each p.members as m (m.fingerprint)}
         <div class="row" style="margin-top: var(--space-2)">
-          <span class="grow truncate">{m.nome}
-            {#if m.este}<span class="tag tag-outline">{t.thisDevice}</span>{/if}
-            {#if m.administra}<span class="tag tag-outline">{t.administers(m.administra)}</span>{/if}</span>
-          {#if p.administro && !m.este}
-            <button class="btn {revoking === m.impressao ? 'btn-primary' : 'btn-ghost'}" disabled={busy}
-              onclick={() => revoke(m.impressao)}>
-              {revoking === m.impressao ? t.actions.revokeConfirm(m.nome) : t.actions.revoke}
+          <span class="grow truncate">{m.name}
+            {#if m.this_one}<span class="tag tag-outline">{t.thisDevice}</span>{/if}
+            {#if m.admin_of}<span class="tag tag-outline">{t.administers(m.admin_of)}</span>{/if}</span>
+          {#if p.i_administer && !m.this_one}
+            <button class="btn {revoking === m.fingerprint ? 'btn-primary' : 'btn-ghost'}" disabled={busy}
+              onclick={() => revoke(m.fingerprint)}>
+              {revoking === m.fingerprint ? t.actions.revokeConfirm(m.name) : t.actions.revoke}
             </button>
           {/if}
         </div>
-        {#if revoking === m.impressao}
+        {#if revoking === m.fingerprint}
           <div class="card-meta text-muted">
-            {m.administra ? t.actions.revokeAdmin(m.administra) : t.actions.revokeNote}
+            {m.admin_of ? t.actions.revokeAdmin(m.admin_of) : t.actions.revokeNote}
           </div>
         {/if}
       {/each}
-      {#if p.membros_total > p.membros.length}
-        <div class="card-meta text-muted">{t.membersCut(p.membros.length, p.membros_total)}</div>
-        {#if p.administro}
+      {#if p.members_total > p.members.length}
+        <div class="card-meta text-muted">{t.membersCut(p.members.length, p.members_total)}</div>
+        {#if p.i_administer}
           <label class="card-meta text-muted" for="revoke-name">{t.revokeByName}</label>
           <div class="row">
             <input id="revoke-name" class="input grow" autocomplete="off" spellcheck="false"
@@ -532,18 +532,18 @@
           </div>
         {/if}
       {/if}
-      {#each p.revogados.filter((r) => r.administra) as r (r.impressao)}
-        <div class="card-meta text-muted">{t.revokedAdministers(r.nome, r.administra ?? "")}</div>
+      {#each p.revoked.filter((r) => r.admin_of) as r (r.fingerprint)}
+        <div class="card-meta text-muted">{t.revokedAdministers(r.name, r.admin_of ?? "")}</div>
       {/each}
-      {#if p.revogados.length > 0}
+      {#if p.revoked.length > 0}
         <div class="card-meta text-muted" style="margin-top: var(--space-3)">
-          {t.revoked}: {p.revogados.map((r) => r.nome).join(", ")}
-          {#if p.revogados_total > p.revogados.length}{t.revokedCut(p.revogados_total - p.revogados.length)}{/if}
+          {t.revoked}: {p.revoked.map((r) => r.name).join(", ")}
+          {#if p.revoked_total > p.revoked.length}{t.revokedCut(p.revoked_total - p.revoked.length)}{/if}
         </div>
       {/if}
     </div>
 
-    {#if p.administro}
+    {#if p.i_administer}
       <div class="card elev-sm">
         <div class="card-title">{t.enroll.title}</div>
         {#if enrolling}
@@ -556,9 +556,9 @@
           </div>
         {:else}
           <p class="card-meta text-muted">{t.enroll.body}</p>
-          {#each neighbors as v (v.endereco)}
+          {#each neighbors as v (v.address)}
             <div class="row" style="margin-top: var(--space-2)">
-              <span class="grow truncate">{v.nome}</span>
+              <span class="grow truncate">{v.name}</span>
               <button class="btn btn-ghost" disabled={busy} onclick={() => checkWhoIs(v)}>{t.enroll.title}</button>
             </div>
           {:else}
@@ -570,12 +570,12 @@
 
     <div class="card elev-sm">
       <div class="card-title">{t.logTitle}</div>
-      {#if p.registo_total > p.registo.length}
-        <div class="card-meta text-muted">{t.logCut(p.registo.length, p.registo_total)}</div>
+      {#if p.log_total > p.log.length}
+        <div class="card-meta text-muted">{t.logCut(p.log.length, p.log_total)}</div>
       {/if}
-      {#each p.registo as l, i (i)}
+      {#each p.log as l, i (i)}
         <div class="card-meta" style="margin-top: var(--space-1)">
-          <span class="text-muted">{dateOf(l.quando)}</span> {sentence(l, t.log)}
+          <span class="text-muted">{dateOf(l.when)}</span> {sentence(l, t.log)}
         </div>
       {/each}
     </div>

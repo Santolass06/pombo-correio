@@ -47,30 +47,22 @@ pub(crate) fn keep_invitation(invitations: &Invitations, invitation: Invitation)
 /// A pending invitation, as the tab shows it.
 #[derive(Serialize)]
 pub(crate) struct InvitationView {
-    #[serde(rename = "impressao")]
     fingerprint: String,
-    #[serde(rename = "nome")]
     name: String,
-    #[serde(rename = "numero_seguranca")]
     safety_number: String,
     /// The admin (in the list) whose key signed the invitation.
-    #[serde(rename = "administrador")]
     admin: String,
     /// The start of the family root, as the panel shows it.
-    #[serde(rename = "familia")]
     family: String,
     /// The `when` of the most recent entry of the list it carries: an old date
     /// may be an earlier copy.
-    #[serde(rename = "atualizada")]
     updated: u64,
 }
 
 /// Who is at a destination, to compare the number before enrolling it.
 #[derive(Serialize)]
 pub(crate) struct Who {
-    #[serde(rename = "nome")]
     name: String,
-    #[serde(rename = "numero_seguranca")]
     safety_number: String,
 }
 
@@ -140,44 +132,35 @@ impl FamilyState {
 pub(crate) struct View {
     /// The `family.json` cannot be read or followed: a warning for the top of
     /// the app.
-    #[serde(rename = "problema")]
     problem: Option<String>,
     /// `None` without a family.
-    #[serde(rename = "painel")]
     panel: Option<Panel>,
     /// Pending invitations (only without a family).
-    #[serde(rename = "convites")]
     invitations: Vec<InvitationView>,
 }
 
 /// Where the root comes from, for the entries that need it.
 #[derive(Deserialize)]
-#[serde(tag = "tipo", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Root {
     /// The 14 paper groups.
-    #[serde(rename = "papel")]
-    Paper { #[serde(rename = "codigo")] code: String },
+    Paper { code: String },
     /// The file chosen earlier with `family_open_file`.
-    #[serde(rename = "ficheiro")]
-    File { #[serde(rename = "palavra_passe")] password: String },
+    File { password: String },
 }
 
 /// The code to put on paper, and the two groups to ask back.
 #[derive(Serialize)]
 pub(crate) struct Code {
-    #[serde(rename = "grupos")]
     groups: Vec<String>,
-    #[serde(rename = "pedir")]
     ask: [usize; 2],
 }
 
 /// What came out of creating.
 #[derive(Serialize)]
 pub(crate) struct Created {
-    #[serde(rename = "vista")]
     view: View,
     /// The family exists, but the file was not saved.
-    #[serde(rename = "aviso")]
     notice: Option<String>,
 }
 
@@ -579,8 +562,8 @@ mod ipc_contract {
                 serde_json::Value::Object(m) => {
                     for (k, x) in m.iter_mut() {
                         match k.as_str() {
-                            "familia" | "chave" | "impressao" => *x = serde_json::json!("0"),
-                            "quando" => *x = serde_json::json!(0),
+                            "family" | "key" | "fingerprint" => *x = serde_json::json!("0"),
+                            "when" => *x = serde_json::json!(0),
                             _ => fix(x),
                         }
                     }
@@ -605,6 +588,6 @@ mod ipc_contract {
     /// The panel's request list is empty in a new family: its element type is
     /// only checked by the core snapshots, not here.
     fn check_view_has_requests(view: &serde_json::Value) {
-        assert!(view["painel"]["pedidos"].is_array());
+        assert!(view["panel"]["requests"].is_array());
     }
 }

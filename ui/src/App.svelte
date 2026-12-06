@@ -32,7 +32,7 @@
   let me = $state<Me | null>(null);
   let neighbors = $state<Neighbor[]>([]);
   let searching = $state(false);
-  let reception = $state<Reception>({ estado: "a_arrancar" });
+  let reception = $state<Reception>({ state: "starting" });
   let transfers = $state<Transfer[]>([]);
   let tab = $state<"devices" | "transfers" | "family" | "settings">("devices");
   /** The `family.json` cannot be read or followed: it stays visible on every tab. */
@@ -44,11 +44,11 @@
   /** Stays until the person closes it: passing notices do not cover it. */
   let alert = $state("");
   /** Sends stopped until the destination's safety number is compared. */
-  let toConfirm = $state<Extract<Event, { tipo: "por_confirmar" }>[]>([]);
+  let toConfirm = $state<Extract<Event, { kind: "to_confirm" }>[]>([]);
   /** Sends stopped until the destination accepts this device. */
-  let waiting = $state<Extract<Event, { tipo: "a_espera_de_aceitacao" }>[]>([]);
+  let waiting = $state<Extract<Event, { kind: "awaiting_acceptance" }>[]>([]);
   /** Devices not yet accepted that wanted to send here; one per device. */
-  let requests = $state<Extract<Event, { tipo: "pedido" }>[]>([]);
+  let requests = $state<Extract<Event, { kind: "request" }>[]>([]);
   /** Files another app shared here that have no destination yet. */
   let share = $state<SharedItem[]>([]);
 
@@ -69,7 +69,7 @@
       // Cards waiting for a person survive reloading the window.
       for (const p of await pending()) handle(p);
       me = await identity();
-      familyProblem = (await familyView()).problema;
+      familyProblem = (await familyView()).problem;
       search();
       checkShare();
     })().catch((error) => (notice = String(error)));
@@ -114,46 +114,46 @@
   }
 
   function handle(e: Event) {
-    if (e.tipo === "rececao") {
+    if (e.kind === "reception") {
       reception = merge(reception, e);
       return;
     }
 
-    if (e.tipo === "convite") {
+    if (e.kind === "invitation") {
       tab = "family";
       invitations++;
       return;
     }
 
-    if (e.tipo === "alerta") {
-      alert = e.texto;
+    if (e.kind === "alert") {
+      alert = e.text;
       return;
     }
 
     // A waiting send has a single card, per destination; the reason may change
     // (number compared, now it needs to be accepted), and the new card replaces
     // the old one.
-    if (e.tipo === "por_confirmar" || e.tipo === "a_espera_de_aceitacao") {
-      toConfirm = toConfirm.filter((p) => p.chave !== e.chave);
-      waiting = waiting.filter((p) => p.chave !== e.chave);
-      if (e.tipo === "por_confirmar") toConfirm = [...toConfirm, e];
+    if (e.kind === "to_confirm" || e.kind === "awaiting_acceptance") {
+      toConfirm = toConfirm.filter((p) => p.key !== e.key);
+      waiting = waiting.filter((p) => p.key !== e.key);
+      if (e.kind === "to_confirm") toConfirm = [...toConfirm, e];
       else waiting = [...waiting, e];
       return;
     }
 
-    if (e.tipo === "pedido") {
-      requests = [...requests.filter((p) => p.impressao !== e.impressao), e];
+    if (e.kind === "request") {
+      requests = [...requests.filter((p) => p.fingerprint !== e.fingerprint), e];
       return;
     }
 
-    if (e.tipo === "destino") {
-      notice = `A falar com ${e.nome}`;
+    if (e.kind === "destination") {
+      notice = `A falar com ${e.name}`;
       return;
     }
 
     const changed = apply(transfers, e);
     transfers = changed.transfers;
-    if (e.tipo === "oferta") tab = "transfers";
+    if (e.kind === "offer") tab = "transfers";
     if (changed.notice) notice = changed.notice;
   }
 
@@ -194,11 +194,11 @@
   }
 
   async function decide(key: string, equal: boolean) {
-    const p = toConfirm.find((x) => x.chave === key);
-    toConfirm = toConfirm.filter((x) => x.chave !== key);
+    const p = toConfirm.find((x) => x.key === key);
+    toConfirm = toConfirm.filter((x) => x.key !== key);
     if (!p) return;
     try {
-      if (equal) await resumeSend(key, p.numero_seguranca);
+      if (equal) await resumeSend(key, p.safety_number);
       else await giveUpSend(key);
     } catch (error) {
       notice = String(error);
@@ -206,7 +206,7 @@
   }
 
   async function tryAgain(key: string, yes: boolean) {
-    waiting = waiting.filter((x) => x.chave !== key);
+    waiting = waiting.filter((x) => x.key !== key);
     try {
       if (yes) await resumeSend(key, null);
       else await giveUpSend(key);
@@ -223,7 +223,7 @@
         await acceptDevice(fingerprint);
         notice = texts.request.accepted;
       } else await rejectDevice(fingerprint);
-      requests = requests.filter((x) => x.impressao !== fingerprint);
+      requests = requests.filter((x) => x.fingerprint !== fingerprint);
     } catch (error) {
       notice = String(error);
     }
@@ -270,10 +270,10 @@
       onclick={() => (tab = "settings")}>Definições</button>
   </div>
 
-  {#if reception.estado === "falhou"}
+  {#if reception.state === "failed"}
     <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
       <strong>Este dispositivo não está a receber.</strong>
-      <div class="card-meta text-muted">{reception.erro}</div>
+      <div class="card-meta text-muted">{reception.error}</div>
     </div>
   {/if}
 
@@ -291,46 +291,46 @@
     </div>
   {/if}
 
-  {#each toConfirm as p (p.chave)}
+  {#each toConfirm as p (p.key)}
     <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
-      {#if p.mudou}
-        <strong>{texts.confirm.changedTitle(p.nome)}</strong>
+      {#if p.changed}
+        <strong>{texts.confirm.changedTitle(p.name)}</strong>
         <p class="text-muted" style="margin:var(--space-1) 0">{texts.confirm.changedBody}</p>
       {:else}
-        <strong>{texts.confirm.title(p.nome)}</strong>
+        <strong>{texts.confirm.title(p.name)}</strong>
         <p class="text-muted" style="margin:var(--space-1) 0">{texts.confirm.body}</p>
       {/if}
-      <div class="safety-number">{p.numero_seguranca}</div>
+      <div class="safety-number">{p.safety_number}</div>
       <div class="row" style="margin-top: var(--space-3)">
         <span class="grow"></span>
-        <button class="btn btn-ghost" onclick={() => decide(p.chave, false)}>{texts.confirm.no}</button>
-        <button class="btn btn-primary" onclick={() => decide(p.chave, true)}>{texts.confirm.yes}</button>
+        <button class="btn btn-ghost" onclick={() => decide(p.key, false)}>{texts.confirm.no}</button>
+        <button class="btn btn-primary" onclick={() => decide(p.key, true)}>{texts.confirm.yes}</button>
       </div>
     </div>
   {/each}
 
-  {#each requests as p (p.impressao)}
+  {#each requests as p (p.fingerprint)}
     <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
-      <strong>{texts.request.title(p.nome, p.ficheiro, readableSize(p.tamanho))}</strong>
+      <strong>{texts.request.title(p.name, p.file, readableSize(p.size))}</strong>
       <p class="text-muted" style="margin:var(--space-1) 0">{texts.request.body}</p>
-      <div class="safety-number">{p.numero_seguranca}</div>
+      <div class="safety-number">{p.safety_number}</div>
       <div class="row" style="margin-top: var(--space-3)">
         <span class="grow"></span>
-        <button class="btn btn-ghost" onclick={() => answer(p.impressao, false)}>{texts.request.no}</button>
-        <button class="btn btn-primary" onclick={() => answer(p.impressao, true)}>{texts.request.yes}</button>
+        <button class="btn btn-ghost" onclick={() => answer(p.fingerprint, false)}>{texts.request.no}</button>
+        <button class="btn btn-primary" onclick={() => answer(p.fingerprint, true)}>{texts.request.yes}</button>
       </div>
     </div>
   {/each}
 
-  {#each waiting as p (p.chave)}
+  {#each waiting as p (p.key)}
     <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
-      <strong>{texts.waiting.title(p.nome)}</strong>
+      <strong>{texts.waiting.title(p.name)}</strong>
       <p class="text-muted" style="margin:var(--space-1) 0">{texts.waiting.body}</p>
-      <div class="safety-number">{p.meu_numero}</div>
+      <div class="safety-number">{p.my_number}</div>
       <div class="row" style="margin-top: var(--space-3)">
         <span class="grow"></span>
-        <button class="btn btn-ghost" onclick={() => tryAgain(p.chave, false)}>{texts.waiting.no}</button>
-        <button class="btn btn-primary" onclick={() => tryAgain(p.chave, true)}>{texts.waiting.yes}</button>
+        <button class="btn btn-ghost" onclick={() => tryAgain(p.key, false)}>{texts.waiting.no}</button>
+        <button class="btn btn-primary" onclick={() => tryAgain(p.key, true)}>{texts.waiting.yes}</button>
       </div>
     </div>
   {/each}
@@ -347,7 +347,7 @@
       <div class="card elev-sm row" style="margin-bottom: var(--space-4)">
         <div class="grow">
           <div class="card-title truncate">
-            {share.length === 1 ? share[0].nome : `${share.length} ficheiros`}
+            {share.length === 1 ? share[0].name : `${share.length} ficheiros`}
           </div>
           <div class="card-meta text-muted">Escolhe para onde enviar.</div>
         </div>
@@ -372,11 +372,11 @@
       </div>
     {:else}
       <div class="list">
-        {#each neighbors as v (v.endereco)}
+        {#each neighbors as v (v.address)}
           <div class="card elev-sm row">
             <div class="grow">
-              <div class="card-title truncate">{v.nome}</div>
-              <div class="card-meta text-muted truncate">{v.endereco}</div>
+              <div class="card-title truncate">{v.name}</div>
+              <div class="card-meta text-muted truncate">{v.address}</div>
             </div>
             <button class="btn btn-primary btn-block-mobile" onclick={() => sendTo(v)}>
               {share.length > 0 ? "Enviar aqui" : "Enviar ficheiro"}
@@ -435,14 +435,14 @@
     {/if}
 
   {:else if tab === "family"}
-    <Family onChange={(v) => (familyProblem = v.problema)} {neighbors} reload={invitations} />
+    <Family onChange={(v) => (familyProblem = v.problem)} {neighbors} reload={invitations} />
 
   {:else}
     <h2 style="margin-top:0">Definições</h2>
     <div class="list">
       <div class="card elev-sm">
         <div class="card-title">Este dispositivo</div>
-        <div class="card-meta text-muted">{me?.nome ?? "..."}</div>
+        <div class="card-meta text-muted">{me?.name ?? "..."}</div>
       </div>
 
       <div class="card elev-sm">
@@ -450,19 +450,19 @@
         <p class="text-muted" style="margin:var(--space-1) 0">
           Serve para confirmar, ao telefone, que é mesmo contigo que estão a falar.
         </p>
-        <div class="safety-number">{me?.numero_seguranca ?? ""}</div>
+        <div class="safety-number">{me?.safety_number ?? ""}</div>
       </div>
 
       <div class="card elev-sm">
         <div class="card-title">Receção</div>
         <div class="card-meta text-muted">
-          {#if reception.estado === "a_escuta"}
-            À escuta na porta {reception.porta}.
-            {reception.anunciado
+          {#if reception.state === "listening"}
+            À escuta na porta {reception.port}.
+            {reception.announced
               ? "Visível na rede local."
               : "Sem anúncio na rede — os outros têm de escrever o endereço."}
-          {:else if reception.estado === "falhou"}
-            Parada: {reception.erro}
+          {:else if reception.state === "failed"}
+            Parada: {reception.error}
           {:else}
             A arrancar...
           {/if}

@@ -23,12 +23,9 @@ use crate::{
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct AdminView {
     /// The public key, in hexadecimal.
-    #[serde(rename = "chave")]
     pub key: String,
-    #[serde(rename = "nome")]
     pub name: String,
     /// It is this device's admin key.
-    #[serde(rename = "este")]
     pub this_one: bool,
 }
 
@@ -37,25 +34,18 @@ pub struct AdminView {
 pub struct RequestView {
     pub id: String,
     /// Who requested it.
-    #[serde(rename = "autor")]
     pub author: String,
     /// Who leaves: the key (hexadecimal) and the name.
-    #[serde(rename = "visado")]
     pub target_admin: String,
-    #[serde(rename = "nome")]
     pub name: String,
-    #[serde(rename = "cancelado")]
     pub cancelled: bool,
     /// It can no longer take effect: the requester or the target left meanwhile,
     /// or the target would be the last one.
-    #[serde(rename = "nao_se_aplica")]
     pub not_applicable: bool,
     /// Hours left before it takes effect on this device; `None` if it already
     /// does, was cancelled or does not apply.
-    #[serde(rename = "falta_horas")]
     pub hours_left: Option<u64>,
     /// It is against this device: it can cancel it.
-    #[serde(rename = "contra_mim")]
     pub against_me: bool,
 }
 
@@ -63,16 +53,12 @@ pub struct RequestView {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Device {
     /// The full fingerprint, in hexadecimal.
-    #[serde(rename = "impressao")]
     pub fingerprint: String,
-    #[serde(rename = "nome")]
     pub name: String,
     /// It is this device.
-    #[serde(rename = "este")]
     pub this_one: bool,
     /// The name of the admin whose key this device holds (in office), if the
     /// appointment said so. Revoking the device does not take away the key.
-    #[serde(rename = "administra")]
     pub admin_of: Option<String>,
 }
 
@@ -80,18 +66,14 @@ pub struct Device {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct LogLine {
     /// Seconds since 1970, by the signer's clock: display only.
-    #[serde(rename = "quando")]
     pub when: u64,
     /// Who signed: the admin's name, or `None` if it was the root.
-    #[serde(rename = "autor")]
     pub author: Option<String>,
     /// `nomear`, `inscrever`, `revogar`, `validade`, `retirar`,
     /// `pedir_retirada`, `cancelar_retirada` or `desconhecida` (presences do not
     /// appear).
-    #[serde(rename = "acao")]
     pub action: &'static str,
     /// About whom: a name; for validity, the days or `nunca`.
-    #[serde(rename = "alvo")]
     pub target: String,
 }
 
@@ -99,51 +81,36 @@ pub struct LogLine {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Panel {
     /// The start of the root key: identifies the family at a glance.
-    #[serde(rename = "familia")]
     pub family: String,
     /// Days the list is still valid on this device; `None` if it does not
     /// expire.
-    #[serde(rename = "resta_dias")]
     pub days_left: Option<u64>,
     /// The list expired on this device: members are no longer accepted
     /// (revocations still hold). It restarts with a new entry from an admin.
-    #[serde(rename = "expirada")]
     pub expired: bool,
     /// The chosen validity, in days; `None` is never.
-    #[serde(rename = "validade")]
     pub validity: Option<u32>,
-    #[serde(rename = "administradores")]
     pub admins: Vec<AdminView>,
     /// Appointees waiting for a seat (rare); the root can remove them.
-    #[serde(rename = "reserva")]
     pub standby: Vec<AdminView>,
-    #[serde(rename = "pedidos")]
     pub requests: Vec<RequestView>,
     /// At most [`MAX_MEMBERS`], by name.
-    #[serde(rename = "membros")]
     pub members: Vec<Device>,
     /// How many members there are.
-    #[serde(rename = "membros_total")]
     pub members_total: usize,
     /// At most [`MAX_MEMBERS`]; first those that still hold an admin key in
     /// office (the panel warns).
-    #[serde(rename = "revogados")]
     pub revoked: Vec<Device>,
     /// How many revoked devices there are.
-    #[serde(rename = "revogados_total")]
     pub revoked_total: usize,
     /// No member recognizes this device (see [`Family::unknown`]): it may be a
     /// removed admin's stale copy. It can leave.
-    #[serde(rename = "desconhecida")]
     pub unknown: bool,
     /// From most recent to oldest, at most [`LOG_LINES`].
-    #[serde(rename = "registo")]
     pub log: Vec<LogLine>,
     /// How many lines the whole log has.
-    #[serde(rename = "registo_total")]
     pub log_total: usize,
     /// This device is an admin in office.
-    #[serde(rename = "administro")]
     pub i_administer: bool,
 }
 
@@ -185,15 +152,15 @@ pub fn read_root_file(path: &Path) -> Result<Vec<u8>> {
 
 fn action_name(action: &Action) -> &'static str {
     match action {
-        Action::Appoint { .. } => "nomear",
-        Action::Enroll { .. } => "inscrever",
-        Action::Revoke { .. } => "revogar",
-        Action::Validity { .. } => "validade",
-        Action::Remove { .. } => "retirar",
-        Action::RequestRemoval { .. } => "pedir_retirada",
-        Action::CancelRemoval { .. } => "cancelar_retirada",
-        Action::Presence => "presenca",
-        Action::Unknown => "desconhecida",
+        Action::Appoint { .. } => "appoint",
+        Action::Enroll { .. } => "enroll",
+        Action::Revoke { .. } => "revoke",
+        Action::Validity { .. } => "validity",
+        Action::Remove { .. } => "remove",
+        Action::RequestRemoval { .. } => "request_removal",
+        Action::CancelRemoval { .. } => "cancel_removal",
+        Action::Presence => "presence",
+        Action::Unknown => "unknown",
     }
 }
 
@@ -692,7 +659,7 @@ mod tests {
         // The log, most recent first: enrolling this device, appointment by the
         // root.
         let actions: Vec<_> = p.log.iter().map(|l| (l.action, l.author.is_none())).collect();
-        assert_eq!(actions, [("inscrever", false), ("nomear", true)]);
+        assert_eq!(actions, [("enroll", false), ("appoint", true)]);
     }
 
     #[test]
@@ -714,9 +681,9 @@ mod tests {
         // The name comes out cleaned, without the character that flips the text.
         assert!(!p.revoked[0].name.contains('\u{202e}'));
         assert_eq!(p.validity, Some(365));
-        assert_eq!(p.log[0].action, "validade");
+        assert_eq!(p.log[0].action, "validity");
         assert_eq!(p.log[0].target, "365");
-        assert_eq!(p.log[1].action, "revogar");
+        assert_eq!(p.log[1].action, "revoke");
     }
 
     #[test]
@@ -762,7 +729,7 @@ mod tests {
         // With the root, immediately.
         c.family.remove(&target_admin, Some(&c.root), &c.admin()).unwrap();
         assert_eq!(c.panel().admins.len(), 1);
-        assert_eq!(c.panel().log[0].action, "retirar");
+        assert_eq!(c.panel().log[0].action, "remove");
     }
 
     #[test]

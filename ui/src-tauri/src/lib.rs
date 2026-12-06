@@ -154,15 +154,12 @@ impl Waits {
 /// How the reception is doing. It is stored, not just announced: the server
 /// starts with the application, often before the window is listening.
 #[derive(Serialize, Clone, Default, Debug, PartialEq)]
-#[serde(tag = "estado", rename_all = "snake_case")]
+#[serde(tag = "state", rename_all = "snake_case")]
 enum Reception {
     #[default]
-    #[serde(rename = "a_arrancar")]
     Starting,
-    #[serde(rename = "a_escuta")]
-    Listening { #[serde(rename = "porta")] port: u16, #[serde(rename = "anunciado")] announced: bool },
-    #[serde(rename = "falhou")]
-    Failed { #[serde(rename = "erro")] error: String },
+    Listening { port: u16, announced: bool },
+    Failed { error: String },
 }
 
 type ReceptionState = Arc<std::sync::Mutex<Reception>>;
@@ -181,9 +178,7 @@ fn reception_state(state: tauri::State<'_, State>) -> Reception {
 /// How the interface sees this device.
 #[derive(Serialize)]
 struct Me {
-    #[serde(rename = "nome")]
     name: String,
-    #[serde(rename = "numero_seguranca")]
     safety_number: String,
 }
 
@@ -193,11 +188,8 @@ struct Me {
 /// discovered address be used instead of looking for it again.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Neighbor {
-    #[serde(rename = "nome")]
     name: String,
-    #[serde(rename = "endereco")]
     address: String,
-    #[serde(rename = "impressao")]
     fingerprint: Option<String>,
 }
 
@@ -534,7 +526,6 @@ async fn send_android(app: tauri::AppHandle, destination: Neighbor) -> Result<()
 #[derive(Serialize, Deserialize, Clone)]
 struct SharedItem {
     uri: String,
-    #[serde(rename = "nome")]
     name: String,
 }
 
@@ -690,116 +681,78 @@ use pombo_correio_net::displayable;
 /// key gives the interface a simple `switch`, and the boundary is documented
 /// in one place instead of spread across the TypeScript.
 #[derive(Serialize, Clone)]
-#[serde(tag = "tipo")]
+#[serde(tag = "kind", rename_all = "snake_case")]
 enum ToInterface {
-    #[serde(rename = "rececao")]
     Reception(Reception),
 
-    #[serde(rename = "oferta")]
     Offer {
-        #[serde(rename = "chave")]
         key: String,
         id: String,
-        #[serde(rename = "envio")]
         outgoing: bool,
-        #[serde(rename = "de")]
         from: String,
-        #[serde(rename = "numero_seguranca")]
         safety_number: String,
-        #[serde(rename = "ficheiro")]
         file: String,
-        #[serde(rename = "tamanho")]
         size: u64,
-        #[serde(rename = "nome_anterior")]
         previous_name: Option<String>,
-        #[serde(rename = "retoma")]
         resume: u32,
         total: u32,
     },
 
     /// A send stopped before going out: the destination's number still has to be
     /// compared.
-    #[serde(rename = "por_confirmar")]
     ToConfirm {
-        #[serde(rename = "chave")]
         key: String,
-        #[serde(rename = "nome")]
         name: String,
-        #[serde(rename = "numero_seguranca")]
         safety_number: String,
         /// A device with this name was already confirmed, but with another key.
-        #[serde(rename = "mudou")]
         changed: bool,
     },
 
     /// A send stopped before going out: the destination has not accepted this
     /// device yet.
-    #[serde(rename = "a_espera_de_aceitacao")]
     AwaitingAcceptance {
-        #[serde(rename = "chave")]
         key: String,
-        #[serde(rename = "nome")]
         name: String,
         /// For the other side to compare with what shows up in the request.
-        #[serde(rename = "meu_numero")]
         my_number: String,
     },
 
     /// A device not yet accepted wanted to send here.
-    #[serde(rename = "pedido")]
     Request {
-        #[serde(rename = "impressao")]
         fingerprint: String,
-        #[serde(rename = "nome")]
         name: String,
-        #[serde(rename = "numero_seguranca")]
         safety_number: String,
-        #[serde(rename = "ficheiro")]
         file: String,
-        #[serde(rename = "tamanho")]
         size: u64,
     },
 
-    #[serde(rename = "destino")]
     Destination {
-        #[serde(rename = "nome")]
         name: String,
-        #[serde(rename = "numero_seguranca")]
         safety_number: String,
     },
 
-    #[serde(rename = "progresso")]
     Progress {
-        #[serde(rename = "chave")]
         key: String,
-        #[serde(rename = "feitos")]
         done: u32,
         total: u32,
         bytes: u64,
-        #[serde(rename = "bytes_por_seg")]
         bytes_per_sec: f64,
     },
 
-    #[serde(rename = "recebido")]
-    Received { #[serde(rename = "chave")] key: String, #[serde(rename = "caminho")] path: String },
+    Received { key: String, path: String },
 
-    #[serde(rename = "enviado")]
-    Sent { #[serde(rename = "chave")] key: String },
+    Sent { key: String },
 
-    #[serde(rename = "cancelado")]
-    Cancelled { #[serde(rename = "chave")] key: String },
+    Cancelled { key: String },
 
-    #[serde(rename = "falhou")]
-    Failed { #[serde(rename = "chave")] key: String, #[serde(rename = "erro")] error: String },
+    Failed { key: String, error: String },
 
     /// A family invitation arrived: the Family tab shows it.
-    #[serde(rename = "convite")]
-    Invitation { #[serde(rename = "nome")] name: String },
+    Invitation { name: String },
 
     /// Stays visible until the person closes it. Only Android emits it.
-    #[serde(rename = "alerta")]
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    Alert { #[serde(rename = "texto")] text: String },
+    Alert { text: String },
 }
 
 /// `outgoing` is the card key when the event belongs to a send; the others
@@ -1210,7 +1163,7 @@ mod tests {
 
     #[test]
     fn each_card_has_its_own_key() {
-        let key = |e: ToInterface| serde_json::to_value(e).unwrap()["chave"].clone();
+        let key = |e: ToInterface| serde_json::to_value(e).unwrap()["key"].clone();
         let end = || Event::Sent { id: "abc".into() };
         let (one, other) = (send_key(), send_key());
         assert_ne!(one, other);
@@ -1240,7 +1193,7 @@ mod tests {
         let notice = record(&saved, Reception::Failed { error: "porta ocupada".into() });
         assert_eq!(
             serde_json::to_value(notice).unwrap(),
-            serde_json::json!({ "tipo": "rececao", "estado": "falhou", "erro": "porta ocupada" })
+            serde_json::json!({ "kind": "reception", "state": "failed", "error": "porta ocupada" })
         );
     }
 
@@ -1263,11 +1216,11 @@ mod tests {
         assert_eq!(
             serde_json::to_value(reason.notice("espera-x", &me)).unwrap(),
             serde_json::json!({
-                "tipo": "por_confirmar",
-                "chave": "espera-x",
-                "nome": "Tablet",
-                "numero_seguranca": who.safety_number(),
-                "mudou": true,
+                "kind": "to_confirm",
+                "key": "espera-x",
+                "name": "Tablet",
+                "safety_number": who.safety_number(),
+                "changed": true,
             })
         );
         // Waiting to be accepted: **this** device's number is shown, which is what
@@ -1276,10 +1229,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Reason::from(error.as_ref()).unwrap().notice("espera-x", &me)).unwrap(),
             serde_json::json!({
-                "tipo": "a_espera_de_aceitacao",
-                "chave": "espera-x",
-                "nome": "Tablet",
-                "meu_numero": me.safety_number(),
+                "kind": "awaiting_acceptance",
+                "key": "espera-x",
+                "name": "Tablet",
+                "my_number": me.safety_number(),
             })
         );
         let other: Error = "a ligação caiu".into();
@@ -1295,7 +1248,7 @@ mod tests {
 
         let one = waits.keep(&Reason::Confirm(&confirm), &me, files(&["a"]), address());
         let two = waits.keep(&Reason::Confirm(&confirm), &me, files(&["b", "c"]), address());
-        let key = |a: &ToInterface| serde_json::to_value(a).unwrap()["chave"].as_str().unwrap().to_string();
+        let key = |a: &ToInterface| serde_json::to_value(a).unwrap()["key"].as_str().unwrap().to_string();
         assert_eq!(key(&one), key(&two), "the same destination gave two cards");
         assert_eq!(waits.notices().count(), 1);
 
@@ -1310,7 +1263,7 @@ mod tests {
         let accept = NotYetAccepted { destination: tablet };
         let three = waits.keep(&Reason::Acceptance(&accept), &me, Vec::new(), address());
         assert_eq!(key(&three), key(&one));
-        assert_eq!(serde_json::to_value(&three).unwrap()["tipo"], "a_espera_de_aceitacao");
+        assert_eq!(serde_json::to_value(&three).unwrap()["kind"], "awaiting_acceptance");
 
         // Resuming takes all the files for that destination, and only once.
         let wait = waits.take_out(&key(&one)).unwrap();
@@ -1334,7 +1287,7 @@ mod tests {
         // The stored notice is the one that was given, to repeat it if the window
         // reloads.
         assert_eq!(serde_json::to_value(&repeat_it).unwrap(), serde_json::to_value(&notice).unwrap());
-        assert_eq!(serde_json::to_value(notice).unwrap()["impressao"], fingerprint.as_str());
+        assert_eq!(serde_json::to_value(notice).unwrap()["fingerprint"], fingerprint.as_str());
     }
 
     fn request_of(who: &PublicIdentity) -> Event {
@@ -1390,9 +1343,9 @@ mod tests {
         drop(of_receiver(&Default::default(), &requests, &Default::default(), request_of(&Identity::generate("PC").public())));
         let kinds: Vec<_> = all_pending(&waits, &requests)
             .iter()
-            .map(|a| serde_json::to_value(a).unwrap()["tipo"].as_str().unwrap().to_string())
+            .map(|a| serde_json::to_value(a).unwrap()["kind"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(kinds, ["por_confirmar", "pedido"]);
+        assert_eq!(kinds, ["to_confirm", "request"]);
     }
 
     #[test]
@@ -1407,7 +1360,7 @@ mod tests {
         let mut who = Identity::generate("x").public();
         who.label = "PC\u{1b}[2J".into();
         let notice = of_receiver(&Default::default(), &Default::default(), &Default::default(), request_of(&who)).unwrap();
-        assert_eq!(serde_json::to_value(notice).unwrap()["nome"], "PC?[2J");
+        assert_eq!(serde_json::to_value(notice).unwrap()["name"], "PC?[2J");
     }
 
     #[test]

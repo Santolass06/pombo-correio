@@ -22,64 +22,64 @@ export type Transfer = {
 /** The events that concern a transfer. */
 export type TransferEvent = Exclude<
   Event,
-  | { tipo: "rececao" }
-  | { tipo: "destino" }
-  | { tipo: "alerta" }
-  | { tipo: "por_confirmar" }
-  | { tipo: "a_espera_de_aceitacao" }
-  | { tipo: "pedido" }
-  | { tipo: "convite" }
+  | { kind: "reception" }
+  | { kind: "destination" }
+  | { kind: "alert" }
+  | { kind: "to_confirm" }
+  | { kind: "awaiting_acceptance" }
+  | { kind: "request" }
+  | { kind: "invitation" }
 >;
 
 export function apply(
   list: Transfer[],
   e: TransferEvent,
 ): { transfers: Transfer[]; notice?: string } {
-  if (e.tipo === "oferta") {
+  if (e.kind === "offer") {
     const fresh: Transfer = {
-      key: e.chave,
+      key: e.key,
       id: e.id,
-      outgoing: e.envio,
-      file: e.ficheiro,
-      size: e.tamanho,
-      done: e.retoma,
+      outgoing: e.outgoing,
+      file: e.file,
+      size: e.size,
+      done: e.resume,
       total: e.total,
       status: "running",
       speed: 0,
       detail:
-        e.retoma > 0
+        e.resume > 0
           ? "Retomada — o progresso anterior foi mantido"
-          : e.nome_anterior
-            ? `Este aparelho chamava-se «${e.nome_anterior}»`
+          : e.previous_name
+            ? `Este aparelho chamava-se «${e.previous_name}»`
             : undefined,
     };
     // Repeating replaces the already finished card of the same content and
     // direction; a running one is another transfer, and stays.
     const repeatedItem = (t: Transfer) =>
-      t.key === e.chave || (t.id === e.id && t.outgoing === e.envio && t.status !== "running");
+      t.key === e.key || (t.id === e.id && t.outgoing === e.outgoing && t.status !== "running");
     return { transfers: [fresh, ...list.filter((t) => !repeatedItem(t))] };
   }
 
   const transfers = list.map((t): Transfer => {
-    if (t.key !== e.chave) return t;
-    switch (e.tipo) {
-      case "progresso":
-        return { ...t, done: e.feitos, speed: e.bytes_por_seg };
-      case "recebido":
-        return { ...t, status: "done", done: t.total, detail: e.caminho };
-      case "enviado":
+    if (t.key !== e.key) return t;
+    switch (e.kind) {
+      case "progress":
+        return { ...t, done: e.done, speed: e.bytes_per_sec };
+      case "received":
+        return { ...t, status: "done", done: t.total, detail: e.path };
+      case "sent":
         return { ...t, status: "done", done: t.total };
-      case "cancelado":
+      case "cancelled":
         return { ...t, status: "cancelled", detail: "Cancelado — o que já passou fica guardado" };
-      case "falhou":
-        return { ...t, status: "failed", detail: e.erro };
+      case "failed":
+        return { ...t, status: "failed", detail: e.error };
     }
   });
 
   // A failure before any transfer exists (an unreachable destination, for
   // instance) has nothing to attach to, and is shown separately.
-  if (e.tipo === "falhou" && !list.some((t) => t.key === e.chave)) {
-    return { transfers, notice: e.erro };
+  if (e.kind === "failed" && !list.some((t) => t.key === e.key)) {
+    return { transfers, notice: e.error };
   }
   return { transfers };
 }

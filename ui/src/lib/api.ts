@@ -9,72 +9,72 @@ import { listen } from "@tauri-apps/api/event";
 import type { Reception } from "./reception";
 export type { Reception };
 
-export type Me = { nome: string; numero_seguranca: string };
+export type Me = { name: string; safety_number: string };
 
 export type Neighbor = {
-  nome: string;
-  endereco: string;
-  impressao: string | null;
+  name: string;
+  address: string;
+  fingerprint: string | null;
 };
 
 export type Event =
-  | ({ tipo: "rececao" } & Reception)
+  | ({ kind: "reception" } & Reception)
   | {
-      tipo: "oferta";
+      kind: "offer";
       /** Identifies the card. The `id` belongs to the content, and repeats. */
-      chave: string;
+      key: string;
       id: string;
-      envio: boolean;
-      de: string;
-      numero_seguranca: string;
-      ficheiro: string;
-      tamanho: number;
-      nome_anterior: string | null;
-      retoma: number;
+      outgoing: boolean;
+      from: string;
+      safety_number: string;
+      file: string;
+      size: number;
+      previous_name: string | null;
+      resume: number;
       total: number;
     }
-  | { tipo: "destino"; nome: string; numero_seguranca: string }
+  | { kind: "destination"; name: string; safety_number: string }
   | {
       /** A send stopped before going out: the destination's number still has to be compared. */
-      tipo: "por_confirmar";
-      chave: string;
-      nome: string;
-      numero_seguranca: string;
+      kind: "to_confirm";
+      key: string;
+      name: string;
+      safety_number: string;
       /** A device with this name was already confirmed, but with another key. */
-      mudou: boolean;
+      changed: boolean;
     }
   | {
       /** A send stopped before going out: the destination has not accepted this device yet. */
-      tipo: "a_espera_de_aceitacao";
-      chave: string;
-      nome: string;
+      kind: "awaiting_acceptance";
+      key: string;
+      name: string;
       /** This device's number, which the other side has in front of it to compare. */
-      meu_numero: string;
+      my_number: string;
     }
   | {
       /** A device not yet accepted wanted to send here. */
-      tipo: "pedido";
-      impressao: string;
-      nome: string;
-      numero_seguranca: string;
-      ficheiro: string;
-      tamanho: number;
+      kind: "request";
+      fingerprint: string;
+      name: string;
+      safety_number: string;
+      file: string;
+      size: number;
     }
   | {
-      tipo: "progresso";
-      chave: string;
-      feitos: number;
+      kind: "progress";
+      key: string;
+      done: number;
       total: number;
       bytes: number;
-      bytes_por_seg: number;
+      bytes_per_sec: number;
     }
-  | { tipo: "recebido"; chave: string; caminho: string }
-  | { tipo: "enviado"; chave: string }
-  | { tipo: "cancelado"; chave: string }
-  | { tipo: "falhou"; chave: string; erro: string }
-  | { tipo: "alerta"; texto: string }
+  | { kind: "received"; key: string; path: string }
+  | { kind: "sent"; key: string }
+  | { kind: "cancelled"; key: string }
+  | { kind: "failed"; key: string; error: string }
+  | { kind: "alert"; text: string }
   /** A family invitation arrived: the Family tab shows it. */
-  | { tipo: "convite"; nome: string };
+  | { kind: "invitation"; name: string };
 
 export const identity = () => invoke<Me>("identity");
 export const receptionState = () => invoke<Reception>("reception_state");
@@ -91,7 +91,7 @@ export const sendAndroid = (destination: Neighbor) =>
   invoke<void>("send_android", { destination });
 
 /// A file another app shared here through the share sheet.
-export type SharedItem = { uri: string; nome: string };
+export type SharedItem = { uri: string; name: string };
 
 /// What another app shared here since the last question. Consumes: the
 /// answer only comes once, because the URI is not valid outside this app
@@ -145,94 +145,94 @@ export function readableSize(bytes: number): string {
 // The root code and passwords pass through here (small text); files do not:
 // the pickers open in Rust, which reads and writes.
 
-export type AdminView = { chave: string; nome: string; este: boolean };
+export type AdminView = { key: string; name: string; this_one: boolean };
 export type RequestView = {
   id: string;
-  autor: string;
-  visado: string;
-  nome: string;
-  cancelado: boolean;
+  author: string;
+  target_admin: string;
+  name: string;
+  cancelled: boolean;
   /** It can no longer take effect: the requester or the target left meanwhile. */
-  nao_se_aplica: boolean;
+  not_applicable: boolean;
   /** Hours left before it takes effect on this device; `null` if it already does, was cancelled or does not apply. */
-  falta_horas: number | null;
-  contra_mim: boolean;
+  hours_left: number | null;
+  against_me: boolean;
 };
 export type Device = {
-  impressao: string;
-  nome: string;
-  este: boolean;
+  fingerprint: string;
+  name: string;
+  this_one: boolean;
   /** The admin whose key this device holds, if known. */
-  administra: string | null;
+  admin_of: string | null;
 };
 export type LogLine = {
   /** Seconds since 1970, by the signer's clock. */
-  quando: number;
+  when: number;
   /** `null`: it was the root. */
-  autor: string | null;
-  acao:
-    | "nomear"
-    | "inscrever"
-    | "revogar"
-    | "validade"
-    | "retirar"
-    | "pedir_retirada"
-    | "cancelar_retirada"
-    | "desconhecida";
-  alvo: string;
+  author: string | null;
+  action:
+    | "appoint"
+    | "enroll"
+    | "revoke"
+    | "validity"
+    | "remove"
+    | "request_removal"
+    | "cancel_removal"
+    | "unknown";
+  target: string;
 };
 export type Panel = {
-  familia: string;
-  resta_dias: number | null;
+  family: string;
+  days_left: number | null;
   /** The list expired on this device: members are no longer accepted. */
-  expirada: boolean;
-  validade: number | null;
-  administradores: AdminView[];
+  expired: boolean;
+  validity: number | null;
+  admins: AdminView[];
   /** Appointees waiting for a seat (rare); the root can remove them. */
-  reserva: AdminView[];
-  pedidos: RequestView[];
+  standby: AdminView[];
+  requests: RequestView[];
   /** At most 500. */
-  membros: Device[];
+  members: Device[];
   /** How many members there are. */
-  membros_total: number;
+  members_total: number;
   /** At most 500; first those that hold an admin key. */
-  revogados: Device[];
+  revoked: Device[];
   /** How many revoked devices there are. */
-  revogados_total: number;
+  revoked_total: number;
   /** No member recognizes this device: it can leave. */
-  desconhecida: boolean;
+  unknown: boolean;
   /** The most recent lines (at most 200). */
-  registo: LogLine[];
+  log: LogLine[];
   /** How many lines the whole log has. */
-  registo_total: number;
-  administro: boolean;
+  log_total: number;
+  i_administer: boolean;
 };
 export type InvitationView = {
-  impressao: string;
-  nome: string;
-  numero_seguranca: string;
+  fingerprint: string;
+  name: string;
+  safety_number: string;
   /** The admin whose key signed the invitation. */
-  administrador: string;
+  admin: string;
   /** The start of the family root. */
-  familia: string;
+  family: string;
   /** Date (seconds) of the list's most recent entry: an old one may be an earlier copy. */
-  atualizada: number;
+  updated: number;
 };
 export type FamilyView = {
-  problema: string | null;
-  painel: Panel | null;
+  problem: string | null;
+  panel: Panel | null;
   /** Pending invitations (only without a family). */
-  convites: InvitationView[];
+  invitations: InvitationView[];
 };
 /** Where the root comes from: paper, or the file already chosen with `familyOpenFile`. */
 export type Root =
-  | { tipo: "papel"; codigo: string }
-  | { tipo: "ficheiro"; palavra_passe: string };
+  | { kind: "paper"; code: string }
+  | { kind: "file"; password: string };
 
 /** The code to put on paper, and the two groups to ask back. */
-export type Code = { grupos: string[]; pedir: [number, number] };
-export type Created = { vista: FamilyView; aviso: string | null };
-export type Who = { nome: string; numero_seguranca: string };
+export type Code = { groups: string[]; ask: [number, number] };
+export type Created = { view: FamilyView; notice: string | null };
+export type Who = { name: string; safety_number: string };
 
 export const familyView = () => invoke<FamilyView>("family_view");
 /** Repairs a family.json with invalid entries; returns the view and where the copy went. */

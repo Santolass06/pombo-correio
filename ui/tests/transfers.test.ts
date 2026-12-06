@@ -10,16 +10,16 @@ import {
 
 // By default each identifier is a card: the case of a reception.
 const offer = (id: string, resume = 0, key = id, outgoing = false): TransferEvent => ({
-  tipo: "oferta", chave: key, id, envio: outgoing, de: "Portátil", numero_seguranca: "1 2 3", ficheiro: `${id}.bin`,
-  tamanho: 10, nome_anterior: null, retoma: resume, total: 4,
+  kind: "offer", key: key, id, outgoing: outgoing, from: "Portátil", safety_number: "1 2 3", file: `${id}.bin`,
+  size: 10, previous_name: null, resume: resume, total: 4,
 });
 const progress = (key: string): TransferEvent =>
-  ({ tipo: "progresso", chave: key, feitos: 2, total: 4, bytes: 5, bytes_por_seg: 100 });
+  ({ kind: "progress", key: key, done: 2, total: 4, bytes: 5, bytes_per_sec: 100 });
 const finals: ((id: string) => TransferEvent)[] = [
-  (key) => ({ tipo: "recebido", chave: key, caminho: "/x" }),
-  (key) => ({ tipo: "enviado", chave: key }),
-  (key) => ({ tipo: "cancelado", chave: key }),
-  (key) => ({ tipo: "falhou", chave: key, erro: "caiu" }),
+  (key) => ({ kind: "received", key: key, path: "/x" }),
+  (key) => ({ kind: "sent", key: key }),
+  (key) => ({ kind: "cancelled", key: key }),
+  (key) => ({ kind: "failed", key: key, error: "caiu" }),
 ];
 
 const run = (events: TransferEvent[]) => {
@@ -37,7 +37,7 @@ test("cada acontecimento final fecha o cartão, com ou sem progresso antes", () 
   for (const end of finals) {
     for (const middle of [[], [progress("a")]]) {
       const { list } = run([offer("a"), ...middle, end("a")]);
-      assert.notEqual(list[0].status, "running", end("a").tipo);
+      assert.notEqual(list[0].status, "running", end("a").kind);
     }
   }
 });
@@ -45,7 +45,7 @@ test("cada acontecimento final fecha o cartão, com ou sem progresso antes", () 
 test("progresso atrasado não reabre um cartão fechado", () => {
   for (const end of finals) {
     const { list } = run([offer("a"), end("a"), progress("a")]);
-    assert.notEqual(list[0].status, "running", end("a").tipo);
+    assert.notEqual(list[0].status, "running", end("a").kind);
   }
 });
 
@@ -86,7 +86,7 @@ test("repetir um envio substitui o cartão acabado, e só esse", () => {
 });
 
 test("uma falha sem transferência vai para o aviso e não mexe em cartões", () => {
-  const { list, notices } = run([offer("a"), { tipo: "falhou", chave: "envio-9", erro: "sem destino" }]);
+  const { list, notices } = run([offer("a"), { kind: "failed", key: "envio-9", error: "sem destino" }]);
   assert.deepEqual(notices, ["sem destino"]);
   assert.equal(list[0].status, "running");
 });

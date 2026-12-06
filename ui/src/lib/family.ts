@@ -5,22 +5,22 @@ import type { texts } from "./texts";
 
 /** The sentence of a log line, with the texts of language `t`. */
 export function sentence(l: LogLine, t: typeof texts.family.log): string {
-  const who = l.autor ?? t.root;
-  switch (l.acao) {
-    case "nomear":
-      return t.appoint(who, l.alvo);
-    case "inscrever":
-      return t.enroll(who, l.alvo);
-    case "revogar":
-      return t.revoke(who, l.alvo);
-    case "validade":
-      return l.alvo === "nunca" ? t.neverExpires(who) : t.validity(who, l.alvo);
-    case "retirar":
-      return t.remove(who, l.alvo);
-    case "pedir_retirada":
-      return t.requestRemoval(who, l.alvo);
-    case "cancelar_retirada":
-      return t.cancelRemoval(who, l.alvo);
+  const who = l.author ?? t.root;
+  switch (l.action) {
+    case "appoint":
+      return t.appoint(who, l.target);
+    case "enroll":
+      return t.enroll(who, l.target);
+    case "revoke":
+      return t.revoke(who, l.target);
+    case "validity":
+      return l.target === "nunca" ? t.neverExpires(who) : t.validity(who, l.target);
+    case "remove":
+      return t.remove(who, l.target);
+    case "request_removal":
+      return t.requestRemoval(who, l.target);
+    case "cancel_removal":
+      return t.cancelRemoval(who, l.target);
     default:
       return t.unknown(who);
   }

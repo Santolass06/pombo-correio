@@ -3,114 +3,114 @@
 import type { Event, Me, Neighbor, Reception, SharedItem } from "./api";
 
 export const me: Me = {
-  "nome": "n",
-  "numero_seguranca": "1"
+  "name": "n",
+  "safety_number": "1"
 };
 
 export const neighbor: Neighbor = {
-  "endereco": "e",
-  "impressao": "p",
-  "nome": "n"
+  "address": "e",
+  "fingerprint": "p",
+  "name": "n"
 };
 
 export const shared: SharedItem = {
-  "nome": "n",
+  "name": "n",
   "uri": "content://x"
 };
 
 export const starting: Reception = {
-  "estado": "a_arrancar"
+  "state": "starting"
 };
 
 export const listening: Reception = {
-  "anunciado": false,
-  "estado": "a_escuta",
-  "porta": 1
+  "announced": false,
+  "port": 1,
+  "state": "listening"
 };
 
 export const failed: Reception = {
-  "erro": "e",
-  "estado": "falhou"
+  "error": "e",
+  "state": "failed"
 };
 
 export const events: Event[] = [
   {
-    "anunciado": true,
-    "estado": "a_escuta",
-    "porta": 53318,
-    "tipo": "rececao"
+    "announced": true,
+    "kind": "reception",
+    "port": 53318,
+    "state": "listening"
   },
   {
-    "chave": "k",
-    "de": "d",
-    "envio": false,
-    "ficheiro": "f",
+    "file": "f",
+    "from": "d",
     "id": "i",
-    "nome_anterior": null,
-    "numero_seguranca": "1",
-    "retoma": 0,
-    "tamanho": 1,
-    "tipo": "oferta",
+    "key": "k",
+    "kind": "offer",
+    "outgoing": false,
+    "previous_name": null,
+    "resume": 0,
+    "safety_number": "1",
+    "size": 1,
     "total": 1
   },
   {
-    "chave": "k",
-    "mudou": false,
-    "nome": "n",
-    "numero_seguranca": "1",
-    "tipo": "por_confirmar"
+    "changed": false,
+    "key": "k",
+    "kind": "to_confirm",
+    "name": "n",
+    "safety_number": "1"
   },
   {
-    "chave": "k",
-    "meu_numero": "1",
-    "nome": "n",
-    "tipo": "a_espera_de_aceitacao"
+    "key": "k",
+    "kind": "awaiting_acceptance",
+    "my_number": "1",
+    "name": "n"
   },
   {
-    "ficheiro": "f",
-    "impressao": "p",
-    "nome": "n",
-    "numero_seguranca": "1",
-    "tamanho": 1,
-    "tipo": "pedido"
+    "file": "f",
+    "fingerprint": "p",
+    "kind": "request",
+    "name": "n",
+    "safety_number": "1",
+    "size": 1
   },
   {
-    "nome": "n",
-    "numero_seguranca": "1",
-    "tipo": "destino"
+    "kind": "destination",
+    "name": "n",
+    "safety_number": "1"
   },
   {
     "bytes": 3,
-    "bytes_por_seg": 4.5,
-    "chave": "k",
-    "feitos": 1,
-    "tipo": "progresso",
+    "bytes_per_sec": 4.5,
+    "done": 1,
+    "key": "k",
+    "kind": "progress",
     "total": 2
   },
   {
-    "caminho": "c",
-    "chave": "k",
-    "tipo": "recebido"
+    "key": "k",
+    "kind": "received",
+    "path": "c"
   },
   {
-    "chave": "k",
-    "tipo": "enviado"
+    "key": "k",
+    "kind": "sent"
   },
   {
-    "chave": "k",
-    "tipo": "cancelado"
+    "key": "k",
+    "kind": "cancelled"
   },
   {
-    "chave": "k",
-    "erro": "e",
-    "tipo": "falhou"
+    "error": "e",
+    "key": "k",
+    "kind": "failed"
   },
   {
-    "nome": "n",
-    "tipo": "convite"
+    "kind": "invitation",
+    "name": "n"
   },
   {
-    "texto": "t",
-    "tipo": "alerta"
+    "kind": "alert",
+    "text": "t"
   }
 ];
