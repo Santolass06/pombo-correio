@@ -140,11 +140,7 @@ pub fn read_root_from(reader: impl std::io::Read) -> Result<Vec<u8>> {
 /// Reads the root file at `path`: only a regular file (opening a FIFO would
 /// hang the program).
 pub fn read_root_file(path: &Path) -> Result<Vec<u8>> {
-    let kind = std::fs::metadata(path).with_context(|| format!("não consegui abrir {}", path.display()))?;
-    if !kind.is_file() {
-        bail!("{} não é um ficheiro da raiz", path.display());
-    }
-    let file = std::fs::File::open(path).with_context(|| format!("não consegui abrir {}", path.display()))?;
+    let file = pombo_correio_core::regular::open(path).with_context(|| format!("não consegui abrir {}", path.display()))?;
     read_root_from(file).with_context(|| path.display().to_string())
 }
 

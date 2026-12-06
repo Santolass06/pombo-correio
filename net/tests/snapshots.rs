@@ -7,6 +7,7 @@
 //! `POMBO_UPDATE_SNAPSHOTS=1 cargo test -p pombo-correio-net --test snapshots`.
 //!
 //! Keys are test keys with known bytes and protect nothing.
+#![allow(clippy::disallowed_methods)]
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 

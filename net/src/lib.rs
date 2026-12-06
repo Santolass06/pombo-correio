@@ -6,6 +6,7 @@
 //!
 //! That is why this layer **does not write to the terminal**. It communicates
 //! through [`Event`], delivered to a closure the caller provides.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod trusted;
 pub mod discovery;
@@ -189,7 +190,7 @@ impl Source for PathSource {
             .unwrap_or_else(|| "ficheiro".into())
     }
     fn open(&self) -> std::io::Result<std::fs::File> {
-        std::fs::File::open(&self.0)
+        pombo_correio_core::regular::open(&self.0)
     }
 }
 

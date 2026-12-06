@@ -51,8 +51,8 @@ pub fn from_system() -> String {
         &[|| command("getprop", &["ro.product.model"])]
     } else {
         &[
-            || std::fs::read_to_string("/etc/hostname").ok(),
-            || std::fs::read_to_string("/proc/sys/kernel/hostname").ok(),
+            || pombo_correio_core::regular::read_text(std::path::Path::new("/etc/hostname"), 4096).ok(),
+            || pombo_correio_core::regular::read_text(std::path::Path::new("/proc/sys/kernel/hostname"), 4096).ok(),
         ]
     };
     choose(sources.iter().map(|f| f()))

@@ -1,5 +1,6 @@
 //! Acceptance on reception: a device only delivers files after the receiver
 //! accepts it. On loopback.
+#![allow(clippy::disallowed_methods)]
 
 use std::{
     path::{Path, PathBuf},

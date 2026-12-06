@@ -1,5 +1,6 @@
 //! The identity on disk: permissions, symbolic links, failing writes and
 //! simultaneous starts.
+#![allow(clippy::disallowed_methods)]
 
 #[cfg(unix)]
 use std::path::Path;

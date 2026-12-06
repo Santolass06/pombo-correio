@@ -1,4 +1,5 @@
 //! Invitation and list exchange between two real servers, on loopback.
+#![allow(clippy::disallowed_methods)]
 
 use std::{
     net::SocketAddr,

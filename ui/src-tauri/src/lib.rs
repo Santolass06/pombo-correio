@@ -6,6 +6,7 @@
 //! finish, and only events go to the WebView: names, sizes, counts.
 //!
 //! This rule is architectural, not an optimization.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::sync::Arc;
 
@@ -554,7 +555,7 @@ fn shareable(uri: &str) -> bool {
 /// rule has a test where running it is convenient.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn take_pending(path: &std::path::Path) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Ok(text) = pombo_correio_core::regular::read_text(path, 1 << 20) else {
         return Vec::new();
     };
     let _ = std::fs::remove_file(path);
@@ -829,7 +830,7 @@ fn device_name_of(data_dir: &std::path::Path) -> String {
     // it and writes it to this file before Rust starts. Falls back to the model
     // if it is not there yet.
     #[cfg(target_os = "android")]
-    if let Ok(name) = std::fs::read_to_string(data_dir.join("device-name"))
+    if let Ok(name) = pombo_correio_core::regular::read_text(&data_dir.join("device-name"), 4096)
         && !name.trim().is_empty()
     {
         return pombo_correio_net::device_name::limit_to(&name);

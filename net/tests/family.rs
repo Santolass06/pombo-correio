@@ -1,5 +1,6 @@
 //! The family list at both doors: a member passes without a question, a
 //! revoked device never, even if accepted or confirmed by hand. On loopback.
+#![allow(clippy::disallowed_methods)]
 
 use std::{
     path::{Path, PathBuf},

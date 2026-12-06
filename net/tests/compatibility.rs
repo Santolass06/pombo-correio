@@ -17,6 +17,7 @@
 //!   again.
 //!
 //! The keys are test keys, with known bytes: they protect nothing.
+#![allow(clippy::disallowed_methods)]
 
 use std::path::PathBuf;
 

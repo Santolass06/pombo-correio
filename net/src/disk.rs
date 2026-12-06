@@ -109,6 +109,7 @@ pub(crate) fn save_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 pub(crate) fn sync_dir(path: &Path) {
     #[cfg(unix)]
     if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        #[expect(clippy::disallowed_methods, reason = "a pasta abre-se só para o fsync")]
         let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
     }
     #[cfg(not(unix))]
@@ -125,12 +126,7 @@ pub(crate) fn read(path: &Path) -> Option<Vec<u8>> {
 
 /// Like [`read`], with another limit.
 pub(crate) fn read_with_limit(path: &Path, limit: u64) -> Option<Vec<u8>> {
-    // Only a regular file: neither a symbolic link, nor a FIFO, which would hang
-    // whoever opened it waiting for a writer.
-    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
-        return None;
-    }
-    let file = std::fs::File::open(path).ok()?;
+    let file = pombo_correio_core::regular::open(path).ok()?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

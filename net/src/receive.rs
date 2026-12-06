@@ -547,8 +547,8 @@ fn alternative_name(name: &str, n: u32) -> String {
 /// Only a regular file: a symbolic link, even to a file with the same
 /// content, does not count (the target may change later, outside the folder).
 fn same_content(path: &std::path::Path, manifest: &Manifest) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == manifest.size)
-        && std::fs::File::open(path)
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.len() == manifest.size)
+        && pombo_correio_core::regular::open(path)
             .and_then(|f| good_chunks(f, manifest))
             .is_ok_and(|n| n == manifest.expected_chunks())
 }

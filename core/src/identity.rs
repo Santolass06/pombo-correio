@@ -233,15 +233,7 @@ impl Identity {
 
     /// The identity, and whether it came in the old format (to save it again).
     fn read(path: &std::path::Path) -> Result<(Self, bool)> {
-        // Only a regular file: a link would let a move read the keys through
-        // it and delete the original, and reading a FIFO hangs the start.
-        let meta = std::fs::symlink_metadata(path)?;
-        if !meta.is_file() {
-            return Err(Error::Io(std::io::Error::other(
-                "o ficheiro de identidade não é um ficheiro normal (ligação, pasta ou FIFO)",
-            )));
-        }
-        let bytes = Zeroizing::new(std::fs::read(path)?);
+        let bytes = Zeroizing::new(crate::regular::read(path, 64 * 1024)?);
         let (keys, name, old) = if let Some(rest) = bytes.strip_prefix(MAGIC.as_slice()) {
             if bytes.len() < HEADER + CHECKSUM {
                 return Err(broken("curta demais"));

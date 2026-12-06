@@ -5,6 +5,7 @@
 //! connections for the same file.
 //!
 //! All on loopback.
+#![allow(clippy::disallowed_methods)]
 
 use std::{
     path::{Path, PathBuf},

@@ -3,6 +3,7 @@
 //! What matters to prove: cancelling really stops, is reported as a
 //! cancellation and not as a failure, and what already went through stays on
 //! disk; resuming must keep working.
+#![allow(clippy::disallowed_methods)]
 
 use std::sync::{
     Arc, Mutex,

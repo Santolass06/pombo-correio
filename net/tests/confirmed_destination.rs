@@ -1,5 +1,6 @@
 //! Confirmed destination: the sender only encrypts for a destination whose
 //! safety number was compared. On loopback.
+#![allow(clippy::disallowed_methods)]
 
 use std::{
     path::{Path, PathBuf},
