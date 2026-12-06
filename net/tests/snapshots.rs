@@ -189,5 +189,8 @@ async fn routes() {
     let r = client.get(format!("http://{address}/does-not-exist")).send().await.unwrap();
     assert_eq!(r.status(), 404);
     check("routes", &json!(routes.iter().map(|(m, p)| format!("{m} {p}")).collect::<Vec<_>>()));
+    // The version is the first field of the contract: lowering it by mistake
+    // must not pass silently.
+    check("version", &json!(pombo_correio_net::protocol::VERSION));
     let _ = std::fs::remove_dir_all(&dir);
 }

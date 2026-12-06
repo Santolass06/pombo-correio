@@ -220,6 +220,21 @@ pub const DEFAULT_PORT: u16 = 53318;
 /// It carries the session, so the other side stops only this transfer and not
 /// another of the same content, and the canceller's signature, without which
 /// the other side does not stop.
+/// The identity a Pombo-Correio publishes, from `request` (a `GET` of
+/// [`protocol::ROUTE_IDENTITY`]). A 404 there is another version (the routes
+/// changed in S7b): it is said as such, not as a JSON error.
+pub(crate) async fn read_identity(
+    request: reqwest::RequestBuilder,
+    unreachable: &'static str,
+) -> anyhow::Result<pombo_correio_core::identity::PublicIdentity> {
+    use anyhow::Context;
+    let reply = request.send().await.context(unreachable)?;
+    if reply.status() == reqwest::StatusCode::NOT_FOUND {
+        anyhow::bail!("{}", texts::for_sender(protocol::Rejection::DifferentVersion));
+    }
+    reply.json().await.context("esse aparelho não respondeu como um Pombo-Correio")
+}
+
 pub(crate) async fn notify_cancellation(base: &str, id: &str, session: &str, notice: &protocol::Cancellation) {
     let client = reqwest::Client::new();
     let url = format!("{base}{}?session={session}", protocol::route_for(protocol::ROUTE_CANCEL, id));

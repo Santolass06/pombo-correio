@@ -166,14 +166,11 @@ async fn rejection_of(reply: reqwest::Response) -> Option<Rejection> {
 /// The identity of whoever is at `address`, to compare the number before
 /// inviting it.
 pub async fn identity_at(address: SocketAddr) -> Result<PublicIdentity> {
-    client_with(Duration::from_secs(10))?
-        .get(format!("http://{address}{ROUTE_IDENTITY}"))
-        .send()
-        .await
-        .context("não consegui falar com esse aparelho")?
-        .json()
-        .await
-        .context("esse aparelho não respondeu como um Pombo-Correio")
+    crate::read_identity(
+        client_with(Duration::from_secs(10))?.get(format!("http://{address}{ROUTE_IDENTITY}")),
+        "não consegui falar com esse aparelho",
+    )
+    .await
 }
 
 /// How an invitation ended.
@@ -294,6 +291,8 @@ pub async fn exchange(
         403 if rejection_of(reply).await == Some(Rejection::Revoked) => {
             bail!("{}", crate::texts::for_sender(Rejection::Revoked))
         }
+        // Another version: the routes changed in S7b.
+        404 => bail!("{}", crate::texts::for_sender(Rejection::DifferentVersion)),
         _ => return Ok(0),
     }
     let theirs: EncryptedList = reply.json().await?;

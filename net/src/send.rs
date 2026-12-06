@@ -276,14 +276,11 @@ pub async fn send_source_with_deadlines(
 
     // The receiver publishes its public key; that is what the transfer key gets
     // wrapped for.
-    let theirs: PublicIdentity = client
-        .get(format!("{base}{ROUTE_IDENTITY}"))
-        .timeout(deadlines.reply)
-        .send()
-        .await
-        .context("não consegui falar com o destino")?
-        .json()
-        .await?;
+    let theirs = crate::read_identity(
+        client.get(format!("{base}{ROUTE_IDENTITY}")).timeout(deadlines.reply),
+        "não consegui falar com o destino",
+    )
+    .await?;
 
     // Before sealing anything, and on this very identity: that is what the key
     // gets wrapped for. Rejected here, the destination has seen no more than

@@ -161,3 +161,37 @@ fn what_was_already_written_still_opens() {
 }
 
 const SAFETY_NUMBER: &str = "39523 50173 18110 10981 56032 57379";
+
+/// A device of another version answers 404 to today's routes (they changed
+/// in S7b). Whoever sends or invites has to read "another version", not a
+/// JSON error.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_version_404_says_so() {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    // Nothing is routed: every path is a 404, as on a device of another version.
+    tokio::spawn(async move { axum::serve(listener, axum::Router::new()).await });
+
+    let expected = pombo_correio_net::texts::for_sender(pombo_correio_net::protocol::Rejection::DifferentVersion);
+    let err = pombo_correio_net::exchange::identity_at(address).await.unwrap_err();
+    assert_eq!(format!("{err:#}"), expected);
+
+    let dir = std::env::temp_dir().join(format!("pombo-404-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("f.txt");
+    std::fs::write(&file, b"x").unwrap();
+    let err = pombo_correio_net::send::send(
+        &receiver(),
+        &file,
+        address,
+        pombo_correio_net::silence(),
+        Default::default(),
+        &pombo_correio_net::Metrics::off(),
+        0,
+        &|_| Ok(()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(format!("{err:#}"), expected);
+    let _ = std::fs::remove_dir_all(&dir);
+}
