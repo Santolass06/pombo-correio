@@ -53,6 +53,9 @@ mod tests {
         std::fs::write(&file, b"abc").unwrap();
         assert_eq!(read(&file, 3).unwrap(), b"abc");
         assert!(read(&file, 2).is_err());
+        assert_eq!(read_text(&file, 3).unwrap(), "abc");
+        std::fs::write(d.join("binary"), [0xff, 0xfe]).unwrap();
+        assert!(read_text(&d.join("binary"), 10).is_err(), "invalid UTF-8 read as text");
         assert!(read(&d, 10).is_err());
         assert!(read(&d.join("nothing"), 10).is_err());
         #[cfg(unix)]
