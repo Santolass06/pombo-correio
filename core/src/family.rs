@@ -746,6 +746,62 @@ mod tests {
         assert!(matches!(ab.validity_days(&NOTHING), Some(30 | 365)));
     }
 
+    struct Seeded(u64);
+
+    impl Seeded {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % n
+        }
+    }
+
+    fn replica(f: &Family, dice: &mut Seeded) -> List {
+        let mut list = f.list.clone();
+        for when in 10..10 + dice.below(8) {
+            let device = 1 + dice.below(5) as u8;
+            let (key, action) = match dice.below(6) {
+                0 | 1 => (if dice.below(2) == 0 { &f.ana } else { &f.rui }, enroll(device)),
+                2 => (if dice.below(2) == 0 { &f.ana } else { &f.rui }, revoke(device)),
+                3 => (&f.rui, Action::Validity { days: [Some(30), Some(90), None][dice.below(3) as usize] }),
+                4 => (&f.root, Action::Remove { admin: f.ana.public(), name: "A".into(), keep: vec![] }),
+                _ => (&f.ana, Action::RequestRemoval { admin: f.rui.public(), name: "R".into(), keep: vec![] }),
+            };
+            let _ = list.sign(key, action, when);
+        }
+        list
+    }
+
+    type Seen = (BTreeMap<Fingerprint, String>, BTreeSet<Fingerprint>, BTreeMap<Key, String>, Option<u32>);
+
+    fn seen(l: &List, m: &Matured) -> Seen {
+        (l.members(m), l.revoked(m), l.admins(m), l.validity_days(m))
+    }
+
+    #[test]
+    fn merge_is_a_union_whatever_the_replicas_did() {
+        let f = family();
+        for seed in 1..=300u64 {
+            let mut dice = Seeded(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let (a, b, c) = (replica(&f, &mut dice), replica(&f, &mut dice), replica(&f, &mut dice));
+            let ab = merged(&a, &b);
+            assert_eq!(ab, merged(&b, &a), "seed {seed}: the order of the merge decides");
+            assert_eq!(merged(&ab, &c), merged(&a, &merged(&b, &c)), "seed {seed}: the grouping decides");
+            assert_eq!(merged(&ab, &ab), ab, "seed {seed}: merging again changes the list");
+            let all: Matured = merged(&ab, &c).ids();
+            for m in [&NOTHING, &all] {
+                assert_eq!(seen(&ab, m), seen(&merged(&b, &a), m), "seed {seed}");
+                for side in [&a, &b] {
+                    assert!(side.revoked(m).is_subset(&ab.revoked(m)), "seed {seed}: a merge undid a revocation");
+                }
+                for fingerprint in ab.revoked(m) {
+                    assert_eq!(ab.membership(&fingerprint, m), Membership::Revoked, "seed {seed}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn revocation_beats_enrollment() {
         let f = family();
