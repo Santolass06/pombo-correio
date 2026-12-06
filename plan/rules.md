@@ -90,6 +90,15 @@ As regras de cada sessão, com a fundamentação. O resumo operacional está em 
       testes pela guarda);
     - **limpar os exemplos antigos** que o agente seguinte copiaria, logo a
       seguir a pôr a lint.
+    - **ler provas, não código.** Uma mudança fecha com a prova de que faz o
+      que diz: um teste que falha sem ela, a app conduzida
+      (`scripts/app.py`, captura de ecrã), o mapa
+      [features.md](features.md) atualizado, e antes de juntar um ramo os
+      mutantes do que ele mudou (`scripts/mutants.sh`; um sobrevivente é
+      código que nenhum teste vigia). Estado partilhado entre duas pontas
+      ganha um desenho que um teste lê ([statechart.md](statechart.md)) ou
+      um modelo TLA+ ([tla/](tla/README.md)); os números do que uma pessoa
+      sente comparam-se com `scripts/metrics.py`.
 
 ---
 
