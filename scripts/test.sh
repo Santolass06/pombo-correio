@@ -35,7 +35,10 @@ fi
 
 # The app embeds the built interface, so that comes first.
 step "interface: dependencies, tests, types and build"
-(cd ui && { [ -d node_modules ] || npm ci; } && npm test && npm run check && npm run build)
+# `npm ci` again when the lock changed (another branch, an update): a
+# node_modules from other versions fails only later, when building the app.
+(cd ui && { [ node_modules/.package-lock.json -nt package-lock.json ] || npm ci; } \
+  && npm test && npm run check && npm run build)
 
 step "tests"
 cargo test --workspace

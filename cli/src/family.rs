@@ -89,7 +89,7 @@ pub enum FamilyAction {
         #[arg(value_name = "NAME")]
         name: String,
     },
-    /// Muda a validade da lista: 30, 90, 365 dias, ou «never».
+    /// Muda a validade da lista: 30, 90, 365 dias, ou «never» (sem fim).
     #[command(name = "validity")]
     Validity { #[arg(value_name = "DAYS")] days: String },
     /// Inscreve um aparelho na família e manda-lhe o convite. Do outro lado

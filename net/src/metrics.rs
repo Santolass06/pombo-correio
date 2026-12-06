@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 #[derive(Clone)]
 pub struct Metrics(Option<Arc<Mutex<Log>>>);
 
-/// Above this, the log moves to `eventos.1.jsonl` (replacing the previous
+/// Above this, the log moves to `events.1.jsonl` (replacing the previous
 /// one) and starts again: at most twice this on disk, even on a receiver that
 /// runs for months on an SD card.
 const MAX_LOG: u64 = 5 << 20;

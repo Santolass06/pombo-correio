@@ -18,7 +18,8 @@ export JAVA_HOME
 export PATH="$JAVA_HOME/bin:$PATH"
 [ -d "$NDK_HOME" ] || { echo "Android SDK missing: run scripts/prepare-android.sh"; exit 1; }
 
-(cd ui && { [ -d node_modules ] || npm ci; } && npx tauri android build --apk --target aarch64)
+# `npm ci` again when the lock changed (see scripts/test.sh).
+(cd ui && { [ node_modules/.package-lock.json -nt package-lock.json ] || npm ci; } && npx tauri android build --apk --target aarch64)
 
 apk=$(find ui/src-tauri/gen/android/app/build/outputs/apk -name '*release*.apk' -mmin -30 | head -n1)
 [ -n "$apk" ] || { echo "could not find the freshly built APK"; exit 1; }

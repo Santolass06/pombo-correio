@@ -71,7 +71,7 @@ Commands:
   remove    Retira um administrador. Com a chave deste aparelho é um pedido, que vale 48 h depois de cada aparelho o ver se o visado não o cancelar; com a raiz vale na hora
   cancel    Cancela os pedidos para retirar este aparelho de administrador. Com a raiz, os pedidos contra NOME
   revoke    Revoga um membro, para sempre (um aparelho perdido ou de quem saiu)
-  validity  Muda a validade da lista: 30, 90, 365 dias, ou «never»
+  validity  Muda a validade da lista: 30, 90, 365 dias, ou «never» (sem fim)
   enroll    Inscreve um aparelho na família e manda-lhe o convite. Do outro lado tem de estar `pombo receive --join "<número deste aparelho>"`
   status    Mostra a família que este aparelho segue
   log       Mostra o registo de ações da família, do mais recente
@@ -155,7 +155,7 @@ Options:
   -h, --help         Print help
 
 ==== pombo family validity
-Muda a validade da lista: 30, 90, 365 dias, ou «never»
+Muda a validade da lista: 30, 90, 365 dias, ou «never» (sem fim)
 
 Usage: pombo family validity [OPTIONS] <DAYS>
 

@@ -410,7 +410,7 @@ mod tests {
         // another one, with nobody understanding why.
         let dir = std::env::temp_dir().join(format!("pombo-estragada-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("identidade");
+        let file = dir.join("identity");
         std::fs::write(&file, b"too short").unwrap();
         assert!(Identity::load_or_create(&file, "x").is_err());
         assert_eq!(std::fs::read(&file).unwrap(), b"too short");

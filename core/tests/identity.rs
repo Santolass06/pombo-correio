@@ -22,7 +22,7 @@ impl Temp {
             .unwrap()
             .as_nanos();
         let d = std::env::temp_dir().join(format!(
-            "pombo-identidade-{name}-{}-{nanos}",
+            "pombo-identity-{name}-{}-{nanos}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&d);
@@ -53,7 +53,7 @@ fn mode(path: &Path) -> u32 {
 #[test]
 fn existing_file_with_loose_mode_is_tightened_to_0600() {
     let dir = Temp::new("modo");
-    let path = dir.path("identidade");
+    let path = dir.path("identity");
 
     let original = Identity::generate("dispositivo");
     original.save(&path).unwrap();
@@ -80,7 +80,7 @@ fn save_rejects_symlink() {
 
     let dir = Temp::new("symlink");
     let target = dir.path("alvo");
-    let link = dir.path("identidade");
+    let link = dir.path("identity");
 
     std::fs::write(&target, b"public content").unwrap();
     std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -115,7 +115,7 @@ fn load_or_create_rejects_symlink() {
     let real = dir.path("real");
     Identity::generate("real").save(&real).unwrap();
 
-    let link = dir.path("identidade");
+    let link = dir.path("identity");
     symlink(&real, &link).unwrap();
 
     assert!(
@@ -145,7 +145,7 @@ fn write_failure_does_not_erase_the_old_identity() {
     }
 
     let dir = Temp::new("falha");
-    let path = dir.path("identidade");
+    let path = dir.path("identity");
     let original = Identity::generate("antiga");
     original.save(&path).unwrap();
     let bytes = std::fs::read(&path).unwrap();
@@ -193,7 +193,7 @@ fn concurrent_load_or_create_gives_one_identity() {
 
     for round in 0..ROUNDS {
         let dir = Temp::new(&format!("corrida-{round}"));
-        let path = Arc::new(dir.path("identidade"));
+        let path = Arc::new(dir.path("identity"));
         let barrier = Arc::new(Barrier::new(N));
 
         let threads: Vec<_> = (0..N)
@@ -227,7 +227,7 @@ fn concurrent_load_or_create_gives_one_identity() {
 #[test]
 fn identity_stays_readable_after_the_cycle() {
     let dir = Temp::new("ciclo");
-    let path = dir.path("sub/dir/identidade");
+    let path = dir.path("sub/dir/identity");
 
     let first = Identity::load_or_create(&path, "antigo").unwrap();
     let second = Identity::load_or_create(&path, "novo").unwrap();

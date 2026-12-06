@@ -26,9 +26,26 @@ def cited(text):
     return out
 
 
+KINDS = (".rs", ".ts", ".svelte", ".kt", ".sh", ".py", ".yml")
+SKIP = {".git", "target", "node_modules", "dist", "build"}
+
+
+def source_files():
+    """The tracked files, or, outside a git checkout (a tarball, `git archive`),
+    every source file in the tree."""
+    try:
+        out = subprocess.run(["git", "ls-files", *(f"*{k}" for k in KINDS)],
+                             cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+        if out:
+            return out
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return [p.relative_to(ROOT).as_posix() for p in ROOT.rglob("*")
+            if p.suffix in KINDS and p.is_file() and not SKIP & set(p.relative_to(ROOT).parts)]
+
+
 def main():
-    files = subprocess.run(["git", "ls-files", "*.rs", "*.ts", "*.svelte", "*.kt", "*.sh", "*.py", "*.yml"],
-                           cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+    files = source_files()
     broken = []
     for f in files:
         if f.startswith("plan/"):

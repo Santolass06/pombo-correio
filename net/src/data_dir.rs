@@ -73,22 +73,33 @@ impl DataDir {
         }
         // The family entries are signed over the old names: they cannot be
         // moved, only set aside (only the keys' owners could sign again).
+        // So are its copies (`.estragado-…`, `.saida-…`, `.novo`): they hold an
+        // old family too, which repairs nothing here. The old lock goes with
+        // them instead of being deleted, in case an old process still has it.
         let mut aside = Vec::new();
-        for old in ["familia.json", "familia-raiz", "administracao"] {
-            let old = self.root.join(old);
-            if std::fs::symlink_metadata(&old).is_ok() {
-                let mut to = old.clone().into_os_string();
-                to.push(SET_ASIDE);
-                match std::fs::rename(&old, &to) {
-                    Ok(()) => aside.push(PathBuf::from(to).display().to_string()),
-                    Err(e) => notices.push(format!("não consegui pôr de parte {}: {e}", old.display())),
-                }
+        let mut olds: Vec<PathBuf> = std::fs::read_dir(&self.root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                let name = p.file_name().unwrap_or_default().to_string_lossy();
+                (name.starts_with("familia") || name.starts_with("administracao")) && !name.ends_with(SET_ASIDE)
+            })
+            .collect();
+        olds.sort();
+        for old in olds {
+            let mut to = old.clone().into_os_string();
+            to.push(SET_ASIDE);
+            match std::fs::rename(&old, &to) {
+                Ok(()) => aside.push(PathBuf::from(to).display().to_string()),
+                Err(e) => notices.push(format!("não consegui pôr de parte {}: {e}", old.display())),
             }
         }
-        let _ = std::fs::remove_file(self.root.join("familia.trava"));
         if !aside.is_empty() {
             notices.push(format!(
-                "a família de uma versão anterior já não vale nesta e ficou posta de parte ({}); cria-a outra vez",
+                "a família de uma versão anterior já não vale nesta e ficou posta de parte ({}); \
+                 o código em papel e o ficheiro da raiz dessa família também deixam de servir; cria-a outra vez",
                 aside.join(", ")
             ));
         }
@@ -169,6 +180,8 @@ mod tests {
         std::fs::write(d.join("recebidos/foto.jpg"), b"x").unwrap();
         std::fs::write(d.join("familia.json"), b"{}").unwrap();
         std::fs::write(d.join("administracao"), b"k").unwrap();
+        std::fs::write(d.join("familia.json.estragado-1"), b"{}").unwrap();
+        std::fs::write(d.join("familia.trava"), b"").unwrap();
 
         let data = DataDir::new(&d);
         let notices = data.migrate();
@@ -180,6 +193,8 @@ mod tests {
         assert!(data.trusted().exists() && data.destinations().exists());
         assert_eq!(std::fs::read(data.received().join("foto.jpg")).unwrap(), b"x");
         assert!(d.join("familia.json.pre-s7b").exists() && d.join("administracao.pre-s7b").exists());
+        assert!(d.join("familia.json.estragado-1.pre-s7b").exists(), "an old copy stayed as it was");
+        assert!(d.join("familia.trava.pre-s7b").exists());
         assert!(!data.family().exists());
         assert_eq!(notices.len(), 1, "{notices:?}");
         // A second start finds nothing to do.

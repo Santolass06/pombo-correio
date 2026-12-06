@@ -296,10 +296,19 @@ accepted to send here), `destinations.json` (destinations whose safety number wa
 confirmed), `family.json` (the family list, once the device belongs to one),
 `admin-key` (this device's administrator key, if it created the family;
 `0600`), `family-root` (the family root this device joined; a `family.json`
-from another family is not followed) and `recebidos/` (received files). If
+from another family is not followed) and `received/` (received files). If
 `family.json` exists but cannot be read, the program says so at startup and
 does not write over it. A `conhecidos.json` left by an older version is no
 longer used.
+
+A folder from a version before the rename to English is moved on the first
+start: `identidade` becomes `identity` with the same safety number, and the
+other files take the names above. A family from that version no longer counts
+and is set aside (`.pre-s7b`), together with its paper code and root file; the
+window says so. If the old identity cannot be read, the program stops instead
+of making a new one. Do not run an older version on a folder already moved: it
+does not see `identity` and makes a second identity under the old name. The new
+version then keeps both, uses `identity` and says so.
 
 Deleting `identity` creates a new device as far as the others are concerned, and
 the safety number changes: it has to be accepted again before it can send, and

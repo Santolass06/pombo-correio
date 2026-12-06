@@ -883,7 +883,7 @@ async fn partial_swapped_midway_for_one_of_the_same_size_is_not_published() {
 /// file was deleted and reported as received) or another transfer's.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_partials_name_is_not_a_received_file_name() {
-    let r = Receiver::new("nome-parcial").await;
+    let r = Receiver::new("partial-name").await;
     let d = data(CHUNK + 100, 33);
     let own = r.partial("", &d);
     let name = own.file_name().unwrap().to_str().unwrap().to_string();

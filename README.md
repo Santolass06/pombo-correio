@@ -95,7 +95,7 @@ npm run app:build
 
 Open it on both devices, on the same network, pick the destination from the list
 and then the file to send. It only receives while it is open. Received files go to
-the `recebidos` folder inside the app's data directory
+the `received` folder inside the app's data directory
 ([where that is](COMO_CORRER.md#where-data-is-stored)).
 
 ### Command line
