@@ -1,6 +1,4 @@
 <script lang="ts">
-  // The Family tab: create, view and administer. The logic is in Rust
-  // (`net::panel`); here it is only shown and asked.
   import { onMount } from "svelte";
   import {
     familyOpenFile,
@@ -44,7 +42,6 @@
   let notice = $state("");
   let busy = $state(false);
 
-  // Creating: start → code → confirm → file.
   let step = $state<"start" | "code" | "confirm" | "file">("start");
   let groups = $state<string[]>([]);
   let ask = $state<[number, number]>([1, 2]);
@@ -55,24 +52,18 @@
   let repeated = $state("");
   let weak = $state<string | null>(null);
 
-  // An entry that needs the root waits for it here.
   let needsRoot = $state<{ title: string; doIt: (r: Root) => Promise<FamilyView> } | null>(null);
   let source = $state<"paper" | "file">("paper");
   let rootCode = $state("");
   let fileReady = $state(false);
   let filePassword = $state("");
 
-  /** The fingerprint of the member to revoke, after the first tap. */
   let revoking = $state<string | null>(null);
-  /** Revoke by name, when the panel shows only part of the members. */
   let nameToRevoke = $state("");
-  /** The first tap on «Sair» arms; the second, right after, leaves. */
   let leaving = $state(false);
 
-  /** Enrolling: the chosen device and the number it showed. */
   let enrolling = $state<{ destination: Neighbor; name: string; number: string } | null>(null);
 
-  // An invitation arrived with the tab open.
   $effect(() => {
     if (reload > 0) refresh();
   });
@@ -94,8 +85,6 @@
 
   onMount(() => {
     refresh();
-    // Leaving the tab drops whatever was half-done: the root does not stay in
-    // memory for nothing.
     return () => void familyGiveUp();
   });
 
@@ -112,8 +101,6 @@
     }
   }
 
-  /** Runs an action, with the button disabled and the error visible. Any action
-   * disarms a «Revogar» that was waiting for the second tap. */
   async function run(f: () => Promise<void>) {
     error = "";
     revoking = null;
@@ -139,7 +126,6 @@
   const confirm = () =>
     run(async () => {
       await familyConfirm(typed);
-      // The code no longer needs to be on screen.
       groups = [];
       suggested = await familySuggest();
       step = "file";
@@ -152,7 +138,7 @@
   const create = () =>
     run(async () => {
       const r = await familyCreate(withFile ? password || suggested : null);
-      if (!r) return; // gave up on the picker: nothing changed, it can try again
+      if (!r) return;
       clearCreation();
       if (r.notice) notice = r.notice;
       show(r.view);
@@ -176,8 +162,6 @@
   const canCreate = $derived(
     !withFile || (password === "" ? repeated === suggested : repeated === password && !weak),
   );
-
-  // --- The root ---
 
   function withRoot(title: string, doIt: (r: Root) => Promise<FamilyView>) {
     needsRoot = { title, doIt };
@@ -219,8 +203,6 @@
   function revoke(fingerprint: string) {
     if (revoking !== fingerprint) {
       revoking = fingerprint;
-      // The second tap must come right away: armed forever, a distracted click
-      // later would revoke without warning.
       clearTimeout(disarm);
       disarm = setTimeout(() => (revoking = null), 8000);
       return;

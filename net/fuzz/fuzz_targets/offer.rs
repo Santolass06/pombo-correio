@@ -1,5 +1,3 @@
-//! The body of `POST /transfer`, from anyone on the network: reading,
-//! verifying the signature and trying to open the envelope never crash.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;

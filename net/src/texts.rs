@@ -1,12 +1,5 @@
-//! The texts the network layer hands over for display, in one place.
-//!
-//! What crosses the network is the code ([`Rejection`]); each side picks the
-//! text here. Translating (in S16) means adding a language to this file,
-//! without touching the protocol or the rest of the code.
-
 use crate::protocol::Rejection;
 
-/// The text of a rejection for **the receiver**, who is the one who gave it.
 pub fn for_receiver(r: Rejection) -> &'static str {
     match r {
         Rejection::DifferentVersion => "as duas apps são de versões diferentes — atualiza a mais antiga",
@@ -32,8 +25,6 @@ pub fn for_receiver(r: Rejection) -> &'static str {
     }
 }
 
-/// The text of a rejection for **the sender**, who got it from the
-/// destination.
 pub fn for_sender(r: Rejection) -> &'static str {
     match r {
         Rejection::DifferentVersion => "o destino tem uma versão diferente da app — atualiza a mais antiga",
@@ -59,7 +50,6 @@ pub fn for_sender(r: Rejection) -> &'static str {
     }
 }
 
-/// To log a rejection as an error: shown as the receiver says it.
 impl std::fmt::Display for Rejection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(for_receiver(*self))
@@ -68,7 +58,6 @@ impl std::fmt::Display for Rejection {
 
 impl std::error::Error for Rejection {}
 
-// Sender failures, before there is a reply from the destination.
 pub const NO_CONNECTION: &str = "não consegui ligar-me ao destino — está aberto e na mesma rede?";
 pub const TOOK: &str = "o destino demorou demasiado a responder";
 pub const CONNECTION_ENDED: &str = "a ligação ao destino terminou — podes tentar enviar de novo";
@@ -80,7 +69,6 @@ pub const STOPPED: &str = "o destino deixou de responder — podes tentar enviar
 mod tests {
     use super::*;
 
-    /// Names on the wire are forever: this test breaks if any changes.
     #[test]
     fn the_codes_on_the_wire_do_not_change() {
         let everyone = [
@@ -109,7 +97,6 @@ mod tests {
             assert_eq!(serde_json::from_value::<Rejection>(name.into()).unwrap(), r);
             assert!(!for_receiver(r).is_empty() && !for_sender(r).is_empty());
         }
-        // A code from a newer version does not crash: it stays "unknown".
         assert_eq!(serde_json::from_value::<Rejection>("from_tomorrow".into()).unwrap(), Rejection::UnknownCode);
     }
 }

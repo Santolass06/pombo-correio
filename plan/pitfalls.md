@@ -16,6 +16,9 @@ Quem repete uma destas vê falhar o `scripts/test.sh`, a CI ou o ensaio.
 | o cancelamento vai por canal à parte, não pela ligação que se está a cortar | `cancel_reaches_both_sides_through_the_channel` em `net/tests/cancel.rs` |
 | `/tmp` é tmpfs (memória): pastas temporárias em `/var/tmp` | `scripts/guards.py`, `tmp_in_memory` |
 | testes tokio em `multi_thread`, senão a tarefa do cancelamento fica esfomeada | `scripts/guards.py`, `tokio_flavor` |
+| abrir um ficheiro sem confirmar que é normal (um link lê outro sítio, um FIFO prende) | `clippy.toml` (`disallowed-methods`) e `only_a_regular_file_within_the_limit_is_read` em `core/src/regular.rs` |
+| esperar um tempo fixo em vez do que acontece (o remendo dos temporizadores) | `clippy.toml` e `scripts/guards.py`, `fixed_sleeps_in_tests` |
+| devolver a ficha do limite antes de haver trabalho aceite | `AcceptedWork` em `net/src/limit.rs` (não compila sem a prova) |
 
 ## Ainda em prosa (pedem juízo)
 

@@ -1,8 +1,3 @@
-// What each event from Rust does to the list of transfers.
-//
-// Kept outside the component so it can be proven without a window: a card
-// that never reaches a final state is a defect only visible on screen.
-
 import type { Event } from "./api";
 
 export type Transfer = {
@@ -15,11 +10,9 @@ export type Transfer = {
   total: number;
   status: "running" | "done" | "cancelled" | "failed";
   detail?: string;
-  /** Speed in bytes per second, measured by Rust and only displayed here. */
   speed: number;
 };
 
-/** The events that concern a transfer. */
 export type TransferEvent = Exclude<
   Event,
   | { kind: "reception" }
@@ -53,8 +46,6 @@ export function apply(
             ? `Este aparelho chamava-se «${e.previous_name}»`
             : undefined,
     };
-    // Repeating replaces the already finished card of the same content and
-    // direction; a running one is another transfer, and stays.
     const repeatedItem = (t: Transfer) =>
       t.key === e.key || (t.id === e.id && t.outgoing === e.outgoing && t.status !== "running");
     return { transfers: [fresh, ...list.filter((t) => !repeatedItem(t))] };
@@ -76,8 +67,6 @@ export function apply(
     }
   });
 
-  // A failure before any transfer exists (an unreachable destination, for
-  // instance) has nothing to attach to, and is shown separately.
   if (e.kind === "failed" && !list.some((t) => t.key === e.key)) {
     return { transfers, notice: e.error };
   }

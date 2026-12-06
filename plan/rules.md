@@ -78,10 +78,18 @@ As regras de cada sessão, com a fundamentação. O resumo operacional está em 
     verificação (um teste, uma guarda em `scripts/guards.py`, um passo de um
     ensaio). Prosa ([pitfalls.md](pitfalls.md), memórias, comentários) só para o
     que pede juízo. Com agentes, o código é a memória: um remendo no repositório
-    copia-se como padrão, e a prosa não trava a alteração seguinte. Na primeira
-    passagem, seis das quinze armadilhas passaram a verificações e as guardas
-    acharam logo duas repetições: um teste tokio de uma só thread e uma
-    descarga do SDK do Android para `/tmp`.
+    copia-se como padrão, e a prosa não trava a alteração seguinte. Por isso:
+    - **o código não tem comentários.** Uma razão vai para um nome, um teste,
+      a mensagem de uma lint (`clippy.toml`) ou o `reason` de um
+      `#[expect(...)]`. Fica só o `// SAFETY:` junto de um `unsafe`. Guarda:
+      `comments` em `scripts/guards.py`;
+    - **uma família de erros que volta vira API ou lint:** ler ficheiros só
+      por `core::regular`, devolver a ficha do limite só com `AcceptedWork`,
+      esperar pelo cancelamento com `Cancel::cancelled` em vez de o consultar
+      com temporizadores, e nunca um `sleep` fixo (proibido pelo clippy, e nos
+      testes pela guarda);
+    - **limpar os exemplos antigos** que o agente seguinte copiaria, logo a
+      seguir a pôr a lint.
 
 ---
 

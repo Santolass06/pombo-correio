@@ -1,9 +1,6 @@
-// The family log as sentences. Outside the component so it has a test.
-
 import type { LogLine } from "./api";
 import type { texts } from "./texts";
 
-/** The sentence of a log line, with the texts of language `t`. */
 export function sentence(l: LogLine, t: typeof texts.family.log): string {
   const who = l.author ?? t.root;
   switch (l.action) {
@@ -26,8 +23,6 @@ export function sentence(l: LogLine, t: typeof texts.family.log): string {
   }
 }
 
-/** The date (UTC) of an instant in seconds, YYYY-MM-DD; "?" if it is not a
- * date that can be shown (the instant comes signed by another device). */
 export function dateOf(seconds: number): string {
   const d = new Date(seconds * 1000);
   return Number.isNaN(d.getTime()) ? "?" : d.toISOString().slice(0, 10);

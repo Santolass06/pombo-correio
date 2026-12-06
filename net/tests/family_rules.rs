@@ -1,7 +1,3 @@
-//! Family rules the external review of the `nucleo` found broken
-//! (plan/sprints/s07/core-review.md). Each test fails if its rule breaks
-//! again.
-
 mod common;
 use std::{path::PathBuf, sync::Arc};
 
@@ -30,8 +26,6 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
 }
 
-/// P4: a removed key can still sign a `Presence`; it must not freshen the
-/// date the invitation card shows.
 #[test]
 fn a_removed_admin_does_not_freshen_the_date() {
     let d = dir("date");
@@ -52,8 +46,6 @@ fn a_removed_admin_does_not_freshen_the_date() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// P5: a device whose admin key was removed is no longer an admin, and
-/// leaves like any member.
 #[test]
 fn a_removed_admin_key_can_leave() {
     let d = dir("leave");
@@ -74,7 +66,6 @@ fn a_removed_admin_key_can_leave() {
     pombo_correio_net::family::save_admin_key(&bd.join("admin-key"), &root.public(), &k).unwrap();
     let family_b = Family::load(bd.join("family.json"));
     family_b.follow(family_a.list().unwrap()).unwrap();
-    // While the key is in office, the device does not leave.
     assert!(family_b.leave(&bd.join("admin-key")).is_err());
     family_a.sign(&root, Action::Remove { admin: k.public(), name: "k".into(), keep: vec![] }).unwrap();
     family_b.merge(&family_a.list().unwrap()).unwrap();
@@ -84,8 +75,6 @@ fn a_removed_admin_key_can_leave() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-
-/// A device with its own folder, family and server, on loopback.
 struct Device {
     dir: PathBuf,
     me: Identity,
@@ -135,8 +124,6 @@ async fn post_exchange(address: std::net::SocketAddr, from: &Identity, list: &Li
         .as_u16()
 }
 
-/// P1: a revoked admin device whose key the root has not removed yet does not
-/// admit anyone through the exchange (through the invitation it never could).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_revoked_admin_device_does_not_enroll_through_the_exchange() {
     let a = Device::new("p1-a").await;
@@ -155,7 +142,6 @@ async fn a_revoked_admin_device_does_not_enroll_through_the_exchange() {
     assert_eq!(post_exchange(a.address, &x, &copy, &a.me).await, 403);
     assert_eq!(a.family.membership(&x.public()), Membership::Outsider, "the revoked device's key enrolled X");
 
-    // A good key still admits through the exchange (the lost 202).
     let n = Identity::generate("n");
     let mut copy = a.family.list().unwrap();
     copy.sign(&admin, Action::Enroll { fingerprint: n.public().fingerprint(), name: "n".into() }, 11).unwrap();
@@ -163,7 +149,6 @@ async fn a_revoked_admin_device_does_not_enroll_through_the_exchange() {
     assert!(matches!(a.family.membership(&n.public()), Membership::Member { .. }));
 }
 
-/// P2: if A cannot save the enrollment, it does not answer as if it had.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn an_enrollment_not_saved_is_not_answered_with_the_list() {
@@ -175,7 +160,7 @@ async fn an_enrollment_not_saved_is_not_answered_with_the_list() {
     let mut copy = a.family.list().unwrap();
     copy.sign(&key, Action::Enroll { fingerprint: n.public().fingerprint(), name: "n".into() }, 1).unwrap();
     std::fs::set_permissions(&a.dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-    let writable = std::fs::write(a.dir.join("probe"), b"").is_ok(); // root ignores permissions
+    let writable = std::fs::write(a.dir.join("probe"), b"").is_ok();
     let status = post_exchange(a.address, &n, &copy, &a.me).await;
     std::fs::set_permissions(&a.dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     if !writable {
@@ -184,8 +169,6 @@ async fn an_enrollment_not_saved_is_not_answered_with_the_list() {
     }
 }
 
-/// A server that pretends to be `identity`: it serves its public identity and
-/// answers the exchange with `status` and `body`.
 async fn impostor(identity: PublicIdentity, status: u16, body: &'static str) -> std::net::SocketAddr {
     use axum::{Json, Router, body::Bytes, http::StatusCode, routing::{get, post}};
     let app = Router::new()
@@ -197,9 +180,6 @@ async fn impostor(identity: PublicIdentity, status: u16, body: &'static str) -> 
     address
 }
 
-/// P3: only a refusal signed by the member it claims to be counts towards
-/// "no member recognizes this device". Impostors with the members' public
-/// identities (mDNS and `/identity` are public) count nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_signed_refusal_marks_the_family_unknown() {
     let a = Device::new("p3-a").await;
@@ -211,7 +191,6 @@ async fn only_a_signed_refusal_marks_the_family_unknown() {
     let b = Identity::generate("b");
     a.family.sign(&key, Action::Enroll { fingerprint: b.public().fingerprint(), name: "b".into() }).unwrap();
 
-    // N's copy enrolls N with a key the root then removes on A.
     let k = FamilyKey::generate();
     a.family.sign(&root, Action::Appoint { admin: k.public(), name: "k".into(), device: None }).unwrap();
     let mut copy = a.family.list().unwrap();
@@ -230,12 +209,8 @@ async fn only_a_signed_refusal_marks_the_family_unknown() {
     let fake_b = impostor(b.public(), 403, forged).await;
     exchange::exchange_with_seen(&n.me, &n.family, &n.admin(), seen(fake_a, fake_b)).await;
     assert!(!n.family.unknown(&n.me.public()), "unsigned or forged refusals marked the family unknown");
-
 }
 
-/// P3, the other side: a real member's signed refusal does count. A is N's
-/// only other member, and N's enrollment no longer counts on A (its key was
-/// removed): one verified refusal marks the family unknown.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_real_members_signed_refusal_counts() {
     let a = Device::new("p3b-a").await;
@@ -255,9 +230,6 @@ async fn a_real_members_signed_refusal_counts() {
     assert!(n.family.unknown(&n.me.public()), "a real member's signed refusal did not count");
 }
 
-/// P6: a revoked device is refused (403 `revoked`) before its list is read:
-/// a list that does not even parse gets the same answer, without A spending
-/// a verification on it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_revoked_device_is_refused_before_its_list_is_read() {
     let a = Device::new("p6-a").await;

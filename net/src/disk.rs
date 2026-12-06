@@ -1,15 +1,8 @@
-//! The trust records on disk (`destinations.json`, `trusted.json`): saved like the
-//! identity (all at once, owner-only, without following symbolic links) and
-//! read with a limit.
-
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
 };
 
-/// Largest record that is read. One device per line of about a hundred
-/// letters allows thousands of devices; a larger file is garbage or an
-/// attack, and reads as empty (asks again, never lets anything through).
 pub(crate) const LIMIT: u64 = 1 << 20;
 
 fn beside(path: &Path) -> PathBuf {
@@ -22,12 +15,6 @@ fn link(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink())
 }
 
-/// Saves `bytes` to `path` all at once: writes alongside, syncs and swaps. An
-/// interrupted write leaves the old file intact. On Unix the file is born
-/// `0600`. Rejects a symbolic link in place of the record; one alongside,
-/// which someone may have put there, is deleted (deleting a link does not
-/// touch the file it points to) and the new file is only created if it does
-/// not exist.
 pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if link(path) {
         return Err(std::io::Error::other("o registo é uma ligação simbólica"));
@@ -58,14 +45,6 @@ pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Saves `bytes` to a file that **does not exist yet** (never over another,
-/// nor through a symbolic link), `0600` on Unix. For what is taken off the
-/// device, like the root file: writing over could erase the only copy of a
-/// key.
-///
-/// It is written alongside, synced, and only then published under the final
-/// name: a process killed midway leaves, at most, the file alongside, never
-/// an empty or half-written file under the backup's name.
 pub(crate) fn save_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let already_exists = || std::io::Error::from(std::io::ErrorKind::AlreadyExists);
     if std::fs::symlink_metadata(path).is_ok() {
@@ -87,9 +66,6 @@ pub(crate) fn save_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         f.write_all(bytes)?;
         f.sync_all()
     });
-    // A hard link fails if the name already exists: publishes without
-    // overwriting. Where the file system has none (FAT, on a USB stick), it is
-    // renamed, after checking the name is free.
     let published = written.and_then(|()| match std::fs::hard_link(&new, path) {
         Ok(()) => std::fs::remove_file(&new),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
@@ -104,8 +80,6 @@ pub(crate) fn save_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Syncs the folder, so the new entry is not lost in a power cut. Unix only;
-/// on other systems the folder cannot be opened like this.
 pub(crate) fn sync_dir(path: &Path) {
     #[cfg(unix)]
     if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -116,15 +90,10 @@ pub(crate) fn sync_dir(path: &Path) {
     let _ = path;
 }
 
-/// Reads a record. Missing, unreadable, a symbolic link or larger than
-/// [`LIMIT`]: `None`, which the caller treats as empty. On Unix, a record
-/// from an old version, world-readable, becomes owner-only (like the identity
-/// when loading).
 pub(crate) fn read(path: &Path) -> Option<Vec<u8>> {
     read_with_limit(path, LIMIT)
 }
 
-/// Like [`read`], with another limit.
 pub(crate) fn read_with_limit(path: &Path, limit: u64) -> Option<Vec<u8>> {
     let file = pombo_correio_core::regular::open(path).ok()?;
     #[cfg(unix)]
@@ -137,18 +106,12 @@ pub(crate) fn read_with_limit(path: &Path, limit: u64) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= limit).then_some(bytes)
 }
 
-/// A fingerprint → name record, as `destinations.json` and `trusted.json` store
-/// it.
 pub(crate) type Log = std::collections::HashMap<String, String>;
 
-/// Reads a record; any problem gives an empty one.
 pub(crate) fn read_record_map(path: &Path) -> Log {
     read(path).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-/// Adds `key → name` to the record, saving **first** and only then changing
-/// memory: if saving fails, memory stays as the disk is, and the device is
-/// asked again instead of passing only for this session.
 pub(crate) fn append(
     path: Option<&Path>,
     log: &mut Log,
@@ -195,7 +158,6 @@ mod tests {
     #[test]
     fn if_saving_fails_memory_stays_as_it_was() {
         let d = dir("falha");
-        // A folder in place of the file: the final swap fails.
         let f = d.join("r.json");
         std::fs::create_dir_all(f.join("dentro")).unwrap();
         let mut log = Log::new();
@@ -221,7 +183,6 @@ mod tests {
     fn save_new_never_overwrites() {
         let d = dir("novo");
         let f = d.join("raiz.pombo");
-        // A file alongside left by a killed process does not get in the way.
         std::fs::write(beside(&f), b"meio").unwrap();
         save_new(&f, b"primeiro").unwrap();
         assert!(!beside(&f).exists(), "the file alongside was left");
@@ -265,14 +226,11 @@ mod tests {
         let target = d.join("alvo");
         std::fs::write(&target, b"intacto").unwrap();
 
-        // A link put in place of the file alongside: it is deleted, and the target
-        // stays as it was.
         let f = d.join("r.json");
         std::os::unix::fs::symlink(&target, beside(&f)).unwrap();
         write_whole(&f, b"{}").unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"intacto");
 
-        // In place of the record itself: refuses to save and reads as nothing.
         let g = d.join("g.json");
         std::os::unix::fs::symlink(&target, &g).unwrap();
         assert!(write_whole(&g, b"{}").is_err());

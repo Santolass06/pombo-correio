@@ -1,20 +1,3 @@
-//! The address hint the list already carries, and when it cannot be trusted.
-//!
-//! What matters to prove:
-//!
-//! 1. A good hint **avoids the network search**. That is the reason all this
-//!    exists: searching again cost the whole mDNS window (3 s) before each
-//!    send, and on Android before the file picker even opened.
-//! 2. A hint pointing to **another device is rejected**. Storing addresses
-//!    brings the risk of an IP having changed owner since the list was made,
-//!    and handing the file to the wrong party is far worse than taking
-//!    longer.
-//!
-//! Proven on loopback: enough for what is at stake here, which is the decision
-//! to use or drop the hint. The fallback path (the mDNS search when the hint
-//! does not work) is not exercised here, because it depends on multicast on
-//! the network; it only counts as validated between real machines.
-
 mod common;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -22,8 +5,6 @@ use std::time::{Duration, Instant};
 use pombo_correio_core::identity::Identity;
 use pombo_correio_net::{Metrics, discovery, receive};
 
-/// Temporary directory that cleans itself up.
-/// Transfer tests are not about acceptance: everyone is accepted.
 fn accept_all() -> receive::Gatekeeper {
     Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::Acceptance { previous_name: None }))
 }
@@ -43,8 +24,6 @@ impl Drop for Temp {
     }
 }
 
-/// Brings up a receiver on a free port and returns the address and the
-/// fingerprint it presents.
 async fn receiver_up(dir: &Temp, name: &str) -> (std::net::SocketAddr, String) {
     let me = Identity::generate(name);
     let fingerprint = discovery::short_fingerprint(&me.public());
@@ -60,12 +39,6 @@ async fn receiver_up(dir: &Temp, name: &str) -> (std::net::SocketAddr, String) {
     (format!("127.0.0.1:{port}").parse().unwrap(), fingerprint)
 }
 
-/// A correct hint is accepted, and quickly.
-///
-/// The time limit is the assertion that matters: the search window is 3
-/// seconds, so anything close to that means it went searching the network
-/// instead of using what was already known. This is the test that fails if
-/// someone puts back the direct call to `resolver`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn right_hint_skips_the_search() {
     let dir = Temp::new("certa");
@@ -90,17 +63,11 @@ async fn right_hint_skips_the_search() {
     );
 }
 
-/// A hint pointing to another device is not used.
-///
-/// The given name does not exist on the network, so the fallback search fails,
-/// and that is exactly what we want to see: failing, instead of handing the
-/// file to whoever was at that address.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hint_to_the_wrong_device_is_rejected() {
     let dir = Temp::new("errada");
     let (address, _) = receiver_up(&dir, "outro").await;
 
-    // The fingerprint of someone other than whoever is at that address.
     let expected = discovery::short_fingerprint(&Identity::generate("quem-eu-queria").public());
 
     let result_of = discovery::resolve_with_hint(
@@ -118,14 +85,8 @@ async fn hint_to_the_wrong_device_is_rejected() {
     );
 }
 
-/// A hint pointing at nobody is abandoned quickly.
-///
-/// Without a connection timeout, a silent IP holds the send for the minutes
-/// the system takes to give up, far worse than the search being avoided.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dead_hint_does_not_hang() {
-    // Free port: the connection is refused, or stays silent. Either way it must
-    // not take longer than the short limit.
     let tcp_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let dead: std::net::SocketAddr = tcp_listener.local_addr().unwrap();
     drop(tcp_listener);
@@ -140,7 +101,6 @@ async fn dead_hint_does_not_hang() {
     )
     .await;
 
-    // Generous: what we want to rule out are the minutes of the system timeout.
     assert!(
         clock.elapsed() < Duration::from_secs(10),
         "was stuck {:?} on a dead hint",

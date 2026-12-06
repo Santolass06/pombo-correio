@@ -67,6 +67,30 @@ def fixed_sleeps_in_tests(path, text):
     ]
 
 
+def comments(path, text):
+    """Code carries no comments: they go stale and stop nothing. A reason
+    goes into a name, a test, a lint message or an #[expect(..., reason)];
+    only `// SAFETY:` stays, beside an unsafe block."""
+    problems = []
+    in_block = False
+    for i, line in enumerate(text.splitlines(), 1):
+        s = line.strip()
+        if in_block:
+            in_block = "*/" not in s and "-->" not in s
+            continue
+        if s.startswith(("/*", "<!--")):
+            in_block = "*/" not in s and "-->" not in s
+            problems.append(f"{i}: a comment")
+        elif s.startswith("//"):
+            if not s.startswith("// SAFETY:"):
+                problems.append(f"{i}: a comment")
+        else:
+            m = re.search(r"\s//\s", line)
+            if m and all(line[: m.start()].count(q) % 2 == 0 for q in "\"'`") and "://" not in line[m.start() - 6 : m.start() + 3]:
+                problems.append(f"{i}: a comment at the end of the line")
+    return problems
+
+
 def tmp_in_memory(path, text):
     """`/tmp` is tmpfs (memory): temporary folders go to `/var/tmp`."""
     problems = []
@@ -91,7 +115,8 @@ def named_checks_exist(table):
             continue
         guard = line.rstrip(" |").rsplit("|", 1)[-1]
         names = re.findall(r"`([^`]+)`", guard)
-        paths = [n for n in names if "/" in n]
+        is_path = lambda n: "/" in n or re.fullmatch(r"[\w.-]+\.(toml|rs|py|sh|md)", n)
+        paths = [n for n in names if is_path(n)]
         if not paths:
             problems.append(f"{i}: names no file")
         for p in paths:
@@ -99,7 +124,7 @@ def named_checks_exist(table):
                 problems.append(f"{i}: {p} does not exist")
         texts = [open(os.path.join(ROOT, p), encoding="utf-8").read() for p in paths if os.path.isfile(os.path.join(ROOT, p))]
         for n in names:
-            if "/" not in n and not any(re.search(rf"\b{re.escape(n)}\b", t) for t in texts):
+            if not is_path(n) and not any(re.search(rf"\b{re.escape(n)}\b", t) for t in texts):
                 problems.append(f"{i}: {n} is not in {', '.join(paths)}")
     return problems
 
@@ -110,6 +135,8 @@ GUARDS = [
     (tokio_flavor, RUST, (".rs",)),
     (tmp_in_memory, RUST + ["scripts"], (".rs", ".sh", ".py")),
     (fixed_sleeps_in_tests, ["net/tests", "cli/tests", "core/tests"], (".rs",)),
+    (comments, RUST + ["core/tests", "net/tests", "cli/tests"], (".rs",)),
+    (comments, ["ui/src"], (".ts", ".svelte")),
 ]
 
 
@@ -129,6 +156,11 @@ def self_test():
     assert not tmp_in_memory("x.sh", "# /tmp is tmpfs")
     assert fixed_sleeps_in_tests("net/tests/x.rs", "    sleep(Duration::from_millis(200)).await;")
     assert not fixed_sleeps_in_tests("net/tests/common/mod.rs", "    tokio::time::sleep(window).await;")
+    assert comments("x.rs", "    // why this is fine")
+    assert comments("x.rs", "let a = 1; // why")
+    assert not comments("x.rs", "        // SAFETY: before any thread")
+    assert not comments("x.rs", 'let url = "http://x"; let y = 2;')
+    assert comments("x.svelte", "<!-- a note -->")
     good = "| a | `lan_beats_tailscale` em `net/src/discovery.rs` |"
     assert not named_checks_exist(good)
     assert named_checks_exist("| a | `gone_test` em `net/src/discovery.rs` |")
@@ -143,7 +175,7 @@ def main():
     failures = 0
     for guard, dirs, exts in GUARDS:
         for path in files(dirs, exts):
-            if os.path.abspath(path) == os.path.abspath(__file__):
+            if os.path.abspath(path) == os.path.abspath(__file__) or path.endswith(".fixture.ts"):
                 continue
             with open(path, encoding="utf-8") as f:
                 text = f.read()

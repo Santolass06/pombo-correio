@@ -1,15 +1,3 @@
-//! Metrics log for diagnosis.
-//!
-//! It exists because validating across devices is hard: whoever develops does
-//! not see the ARM board or the home network. Each relevant event goes into a
-//! JSONL file (one JSON line per event) that can be read, filtered with
-//! command-line tools, or pasted for analysis.
-//!
-//! The most useful piece is the **time per phase** of each transfer: reading
-//! from the network, decrypting, verifying, writing to disk. That answers the
-//! question "where is the speed lost?", which otherwise is only answered by
-//! guessing.
-
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -17,17 +5,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-/// Writes events, or does nothing if switched off.
-///
-/// Clonable on purpose: the reception server and each send share the same
-/// file, and the shared `Mutex` serializes the writes so lines do not
-/// interleave.
 #[derive(Clone)]
 pub struct Metrics(Option<Arc<Mutex<Log>>>);
 
-/// Above this, the log moves to `events.1.jsonl` (replacing the previous
-/// one) and starts again: at most twice this on disk, even on a receiver that
-/// runs for months on an SD card.
 const MAX_LOG: u64 = 5 << 20;
 
 pub struct Log {
@@ -37,15 +17,12 @@ pub struct Log {
 }
 
 impl Log {
-    /// Only the owner reads it: it carries file names and other devices'
-    /// addresses.
     fn open(path: PathBuf) -> std::io::Result<Self> {
         let mut options = std::fs::OpenOptions::new();
         options.create(true).append(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let file = options.open(&path)?;
-        // An older log, created with the umask.
         #[cfg(unix)]
         file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
         let size = file.metadata()?.len();
@@ -69,11 +46,6 @@ impl Log {
 }
 
 impl Metrics {
-    /// Opens `<dir>/metrics/events.jsonl` for appending (folder `0700`, file
-    /// `0600`).
-    ///
-    /// Failing is not fatal: without metrics, transfers still work. An error here
-    /// becomes a switched-off log, not an error that propagates.
     pub fn in_dir(dir: &Path) -> Self {
         let dir = dir.join("metrics");
         let mut create = std::fs::DirBuilder::new();
@@ -91,14 +63,10 @@ impl Metrics {
         Self(log.map(|r| Arc::new(Mutex::new(r))))
     }
 
-    /// A log that throws everything away, for tests and for those who do not
-    /// want to measure.
     pub fn off() -> Self {
         Self(None)
     }
 
-    /// Appends an event. `data` must be a JSON object; its keys are added to the
-    /// usual ones (`ts`, `kind`).
     pub fn register_it(&self, kind: &str, data: Value) {
         let Some(blocking) = &self.0 else { return };
 
@@ -112,19 +80,12 @@ impl Metrics {
             base.extend(extra);
         }
 
-        // A write error must not bring down a transfer: the log is observation, not
-        // part of the work.
         if let Ok(mut r) = blocking.lock() {
             r.write(&obj.to_string());
         }
     }
 }
 
-/// Accumulates the time spent in each phase of a transfer.
-///
-/// The four fields add up (roughly) to the total time: if one dominates, it is
-/// the bottleneck. `network` dominating points to the connection or the other
-/// side; `disk` dominating on an ARM board points to the SD card.
 #[derive(Default, Clone, Copy)]
 pub struct Phases {
     pub network: Duration,
@@ -134,7 +95,6 @@ pub struct Phases {
 }
 
 impl Phases {
-    /// The phases as a JSON object, in milliseconds.
     pub fn json(&self) -> Value {
         json!({
             "network_ms": self.network.as_millis(),
@@ -145,9 +105,6 @@ impl Phases {
     }
 }
 
-/// Measures how long a chunk takes and adds it to the given phase.
-///
-/// `let plain = time_it(&mut phases.decrypts, || open_chunk(...))?;`
 pub fn time_it<T>(phase: &mut Duration, f: impl FnOnce() -> T) -> T {
     let start = std::time::Instant::now();
     let r = f();
@@ -165,7 +122,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         let path = d.join("metrics/events.jsonl");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        // An older log, world-readable and already at the limit.
         std::fs::write(&path, vec![b'x'; MAX_LOG as usize]).unwrap();
         #[cfg(unix)]
         {

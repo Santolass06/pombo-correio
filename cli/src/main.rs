@@ -24,8 +24,7 @@ use pombo_correio_net::DEFAULT_PORT as PORT;
 #[derive(Parser)]
 #[command(name = "pombo", bin_name = "pombo", about = "Envia ficheiros entre os dispositivos de casa")]
 struct Cli {
-    /// Pasta com a identidade e os ficheiros recebidos.
-    #[arg(long = "data", value_name = "DATA", global = true)]
+    #[arg(long = "data", value_name = "DATA", global = true, help = "Pasta com a identidade e os ficheiros recebidos")]
     data_dir: Option<std::path::PathBuf>,
 
     #[command(subcommand)]
@@ -34,52 +33,35 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Fica à espera de ficheiros.
-    #[command(name = "receive")]
+    #[command(name = "receive", about = "Fica à espera de ficheiros")]
     Receive {
         #[arg(long = "port", value_name = "PORT", default_value_t = PORT)]
         port: u16,
-        /// Aceita o aparelho com este número de segurança, depois de o comparar
-        /// com o que ele mostra. Pode repetir-se.
-        #[arg(long = "accept", value_name = "NUMBER")]
+        #[arg(long = "accept", value_name = "NUMBER", help = "Aceita o aparelho com este número de segurança, depois de o comparar com o que ele mostra. Pode repetir-se")]
         accept: Vec<String>,
-        /// Aceita o convite para a família do administrador com este número de
-        /// segurança, depois de o comparar com o que ele mostra.
-        #[arg(long = "join", value_name = "NUMBER")]
+        #[arg(long = "join", value_name = "NUMBER", help = "Aceita o convite para a família do administrador com este número de segurança, depois de o comparar com o que ele mostra")]
         join: Option<String>,
     },
-    /// Envia um ficheiro para outro dispositivo.
-    #[command(name = "send")]
+    #[command(name = "send", about = "Envia um ficheiro para outro dispositivo")]
     Send {
         #[arg(value_name = "FILE")]
         file: std::path::PathBuf,
-        /// Nome do dispositivo na rede local, ou endereço como
-        /// `192.168.1.50:53318` para fora dela.
-        #[arg(value_name = "DESTINATION")]
+        #[arg(value_name = "DESTINATION", help = "Nome do dispositivo na rede local, ou endereço como `192.168.1.50:53318` para fora dela")]
         destination: String,
-        /// Número de segurança do destino, depois de o comparar com o que o
-        /// outro aparelho mostra. Só é preciso da primeira vez.
-        #[arg(long = "confirm", value_name = "NUMBER")]
+        #[arg(long = "confirm", value_name = "NUMBER", help = "Número de segurança do destino, depois de o comparar com o que o outro aparelho mostra. Só é preciso da primeira vez")]
         confirm: Option<String>,
     },
-    /// Lista os dispositivos à espera na rede local.
-    #[command(name = "devices")]
+    #[command(name = "devices", about = "Lista os dispositivos à espera na rede local")]
     Devices,
-    /// Mostra a identidade deste dispositivo.
-    #[command(name = "identity")]
+    #[command(name = "identity", about = "Mostra a identidade deste dispositivo")]
     Identity,
-    /// A família: criar, usar a raiz, ver o estado.
-    #[command(name = "family")]
+    #[command(name = "family", about = "A família: criar, usar a raiz, ver o estado")]
     Family {
         #[command(subcommand)]
         action: family::FamilyAction,
     },
 }
 
-/// Where the identity and the received files live.
-///
-/// Each system has its own convention and none can be guessed from the
-/// others: Windows does not define `HOME`, and Unix has no `APPDATA`.
 fn data_folder(chosen: Option<std::path::PathBuf>) -> Result<std::path::PathBuf> {
     if let Some(d) = chosen {
         return Ok(d);
@@ -101,10 +83,6 @@ fn data_folder(chosen: Option<std::path::PathBuf>) -> Result<std::path::PathBuf>
     Ok(base.join("pombo"))
 }
 
-/// Turns the network events into terminal lines.
-///
-/// This is all that separates the CLI from the graphical interface: the
-/// transfer logic is the same in both.
 fn terminal_listener() -> Listener {
     let bars = Arc::new(Bars::default());
 
@@ -158,8 +136,6 @@ fn terminal_listener() -> Listener {
             done,
             total,
             bytes,
-            // The CLI runs synchronously, with no IPC in between, so it measures its
-            // own speed reliably from the bytes.
             bytes_per_sec: _,
         } => {
             bars.step(id, done, total, bytes);
@@ -201,8 +177,6 @@ fn terminal_listener() -> Listener {
     })
 }
 
-/// With `--join`, accepts the invitation from whoever has that number; the
-/// other events go on to `base`.
 fn join_by_invitation(base: Listener, join: Option<String>, family: Arc<Family>) -> Listener {
     let Some(number) = join.map(|n| digits(&n)) else { return base };
     Arc::new(move |e| match &e {
@@ -224,7 +198,6 @@ fn join_by_invitation(base: Listener, join: Option<String>, family: Arc<Family>)
     })
 }
 
-/// Nothing went out: says which number to compare and how to retry.
 fn explain_confirmation(p: &ToConfirm, tried: bool) {
     let name = displayable(&p.who.label);
     let number = p.who.safety_number();
@@ -241,9 +214,6 @@ fn explain_confirmation(p: &ToConfirm, tried: bool) {
     println!("  Se for igual, repete com: --confirm \"{number}\"");
 }
 
-/// Resolves the destination and says what it is doing: `net` does not write
-/// to the terminal. Also returns the announced short fingerprint (none for a
-/// literal address).
 fn resolve_reporting(destination: &str, me: &str) -> Result<(std::net::SocketAddr, Option<String>)> {
     if let Some(a) = discovery::literal(destination, PORT) {
         return Ok((a, None));
@@ -254,8 +224,6 @@ fn resolve_reporting(destination: &str, me: &str) -> Result<(std::net::SocketAdd
     Ok((address, fingerprint))
 }
 
-/// Reads the family list; if the file exists and cannot be read, it says so,
-/// because the revocations in it stop counting.
 fn load_family(data_dir: &std::path::Path) -> Family {
     let family = Family::load(DataDir::new(data_dir).family());
     if let Some(problem) = family.problem() {
@@ -285,14 +253,12 @@ async fn main() -> Result<()> {
             println!("  A guardar em {}", dirs.received().display());
 
             let family = Arc::new(load_family(&data_dir));
-            // An admin device says it is here on starting.
             let _ = family.presence(&dirs.admin_key());
             let trusted = Arc::new(Trusted::load(dirs.trusted()).with_family(family.clone()));
             for number in &accept {
                 trusted.accept_number(number);
             }
             let listener = join_by_invitation(listener, join, family.clone());
-            // Revocations reach whoever is connected without waiting for a transfer.
             tokio::spawn(exchange::exchange_periodically(
                 me.clone(),
                 family.clone(),
@@ -316,8 +282,6 @@ async fn main() -> Result<()> {
             let (address, _) = resolve_reporting(&destination, &fp)?;
             println!("A preparar {}...", file.display());
             let metrics = Metrics::in_dir(&data_dir);
-            // Port 0: the CLI sending runs no server, so the receiver cannot notify it
-            // of a cancellation; but Ctrl+C is enough.
             let family = Arc::new(load_family(&data_dir));
             let destinations = Destinations::load(dirs.destinations()).with_family(family.clone());
             let seen: std::sync::Mutex<Option<PublicIdentity>> = Default::default();
@@ -344,11 +308,8 @@ async fn main() -> Result<()> {
                 std::process::exit(4);
             }
             let outcome = outgoing?;
-            // The message already went out through the event; the exit code is still
-            // missing, for scripts.
             match outcome {
                 Outcome::Sent => {
-                    // After each send, the family list is exchanged.
                     let who = seen.lock().unwrap().clone();
                     if let Some(who) = who {
                         match exchange::exchange(&me, &family, &dirs.admin_key(), address, &who).await {

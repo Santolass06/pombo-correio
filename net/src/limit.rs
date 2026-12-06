@@ -1,19 +1,10 @@
-//! Per-address limit for requests that do not end in accepted work (see
-//! plan/sprints/s07/tidying.md and tidying-review.md): one bucket per
-//! address. Each request **reserves** a token on entry, before reading the
-//! body; it refunds it if it ends in accepted work. A concurrent burst does
-//! not all get through.
-
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// How many rejected requests in a row an address has.
 const CAPACITY: f64 = 10.0;
-/// How often one comes back.
 const REFILL: Duration = Duration::from_secs(6);
-/// How many addresses are remembered.
 const MAX: usize = 1024;
 
 #[derive(Clone, Copy)]
@@ -44,8 +35,6 @@ impl AcceptedWork {
     }
 }
 
-/// The address that counts: on IPv6, the /64 network (changing address
-/// inside it is free for an attacker).
 fn key(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
@@ -60,8 +49,6 @@ fn key(ip: IpAddr) -> IpAddr {
 }
 
 impl Limit {
-    /// Takes a token from this address, if there is one: `false` is rejected at
-    /// once.
     pub fn reserve(&self, ip: IpAddr) -> bool {
         self.reserve_at(ip, Instant::now())
     }
@@ -73,8 +60,6 @@ impl Limit {
         }
     }
 
-    /// Check and spend under the same lock: two requests at once do not both see
-    /// the last token.
     fn reserve_at(&self, ip: IpAddr, now: Instant) -> bool {
         let mut buckets = self.0.lock().unwrap();
         if buckets.get(&key(ip)).is_some_and(|b| b.now(now) < 1.0) {
@@ -97,7 +82,6 @@ impl Limit {
     fn spend_with(buckets: &mut HashMap<IpAddr, Bucket>, ip: IpAddr, now: Instant) {
         let k = key(ip);
         if !buckets.contains_key(&k) && buckets.len() >= MAX {
-            // Full ones first, which hold nothing; otherwise, the oldest.
             buckets.retain(|_, b| b.now(now) < CAPACITY);
             if buckets.len() >= MAX
                 && let Some(old) = buckets.iter().min_by_key(|(_, b)| b.when).map(|(k, _)| *k)
@@ -135,7 +119,6 @@ mod tests {
         assert!(l.may_at(ip, t0 + REFILL));
     }
 
-    /// A burst of 64 requests at once: 10 get through. Refunding restores one.
     #[test]
     fn a_concurrent_burst_lets_only_ten_through() {
         let l = std::sync::Arc::new(Limit::default());
@@ -174,7 +157,6 @@ mod tests {
         let l = Limit::default();
         let t0 = Instant::now();
         let ip = |i: u32| IpAddr::V4(std::net::Ipv4Addr::from(0x0a00_0000 + i));
-        // The first runs out; the others spend one, and go back to full.
         for _ in 0..10 {
             l.spend_at(ip(0), t0);
         }

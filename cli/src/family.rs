@@ -1,8 +1,3 @@
-//! `pombo family …`: create the family, use the root and see the state.
-//!
-//! The root and passwords are read from input, never from arguments (they
-//! would stay in the shell history and in the process list).
-
 use std::{
     io::{BufRead, IsTerminal, Write},
     path::{Path, PathBuf},
@@ -25,55 +20,35 @@ use pombo_correio_net::{
 };
 use zeroize::Zeroizing;
 
-
 #[derive(Subcommand)]
 pub enum FamilyAction {
-    /// Cria uma família com este aparelho como administrador. Mostra o código
-    /// da raiz para passar a papel.
-    #[command(name = "create")]
+    #[command(name = "create", about = "Cria uma família com este aparelho como administrador. Mostra o código da raiz para passar a papel")]
     Create {
-        /// Grava também a raiz num ficheiro cifrado com uma palavra-passe.
-        #[arg(long = "file", value_name = "FILE")]
+        #[arg(long = "file", value_name = "FILE", help = "Grava também a raiz num ficheiro cifrado com uma palavra-passe")]
         file: Option<PathBuf>,
     },
-    /// Confere a raiz, do papel (escrita na entrada) ou de um ficheiro, e pode
-    /// gravá-la noutro ficheiro cifrado.
-    #[command(name = "root")]
+    #[command(name = "root", about = "Confere a raiz, do papel (escrita na entrada) ou de um ficheiro, e pode gravá-la noutro ficheiro cifrado")]
     Root {
-        /// Lê a raiz deste ficheiro cifrado em vez do código em papel.
-        #[arg(long = "file", value_name = "FILE")]
+        #[arg(long = "file", value_name = "FILE", help = "Lê a raiz deste ficheiro cifrado em vez do código em papel")]
         file: Option<PathBuf>,
-        /// Grava a raiz neste ficheiro novo, cifrado com uma palavra-passe.
-        #[arg(long = "export", value_name = "FILE")]
+        #[arg(long = "export", value_name = "FILE", help = "Grava a raiz neste ficheiro novo, cifrado com uma palavra-passe")]
         export: Option<PathBuf>,
     },
-    /// Nomeia este aparelho administrador, com a raiz (do papel, escrita na
-    /// entrada, ou de um ficheiro). Serve para substituir um aparelho de
-    /// administração perdido.
-    #[command(name = "appoint")]
+    #[command(name = "appoint", about = "Nomeia este aparelho administrador, com a raiz (do papel, escrita na entrada, ou de um ficheiro). Serve para substituir um aparelho de administração perdido")]
     Appoint {
-        /// Lê a raiz deste ficheiro cifrado em vez do código em papel.
-        #[arg(long = "file", value_name = "FILE")]
+        #[arg(long = "file", value_name = "FILE", help = "Lê a raiz deste ficheiro cifrado em vez do código em papel")]
         file: Option<PathBuf>,
     },
-    /// Retira um administrador. Com a chave deste aparelho é um pedido, que
-    /// vale 48 h depois de cada aparelho o ver se o visado não o cancelar; com
-    /// a raiz vale na hora.
-    #[command(name = "remove")]
+    #[command(name = "remove", about = "Retira um administrador. Com a chave deste aparelho é um pedido, que vale 48 h depois de cada aparelho o ver se o visado não o cancelar; com a raiz vale na hora")]
     Remove {
-        /// O nome do administrador, ou o início da chave que o `estado` mostra.
-        #[arg(value_name = "NAME")]
+        #[arg(value_name = "NAME", help = "O nome do administrador, ou o início da chave que o `estado` mostra")]
         name: String,
-        /// Assina com a raiz (do papel, escrita na entrada).
-        #[arg(long = "root", value_name = "FILE")]
+        #[arg(long = "root", value_name = "FILE", help = "Assina com a raiz (do papel, escrita na entrada)")]
         root: bool,
-        /// Assina com a raiz, lida deste ficheiro cifrado.
-        #[arg(long = "file", value_name = "FILE")]
+        #[arg(long = "file", value_name = "FILE", help = "Assina com a raiz, lida deste ficheiro cifrado")]
         file: Option<PathBuf>,
     },
-    /// Cancela os pedidos para retirar este aparelho de administrador. Com a
-    /// raiz, os pedidos contra NOME.
-    #[command(name = "cancel")]
+    #[command(name = "cancel", about = "Cancela os pedidos para retirar este aparelho de administrador. Com a raiz, os pedidos contra NOME")]
     Cancel {
         #[arg(value_name = "NAME")]
         name: Option<String>,
@@ -82,46 +57,30 @@ pub enum FamilyAction {
         #[arg(long = "file", value_name = "FILE")]
         file: Option<PathBuf>,
     },
-    /// Revoga um membro, para sempre (um aparelho perdido ou de quem saiu).
-    #[command(name = "revoke")]
+    #[command(name = "revoke", about = "Revoga um membro, para sempre (um aparelho perdido ou de quem saiu)")]
     Revoke {
-        /// O nome do membro, ou o início da impressão digital.
-        #[arg(value_name = "NAME")]
+        #[arg(value_name = "NAME", help = "O nome do membro, ou o início da impressão digital")]
         name: String,
     },
-    /// Muda a validade da lista: 30, 90, 365 dias, ou «never» (sem fim).
-    #[command(name = "validity")]
+    #[command(name = "validity", about = "Muda a validade da lista: 30, 90, 365 dias, ou «never» (sem fim)")]
     Validity { #[arg(value_name = "DAYS")] days: String },
-    /// Inscreve um aparelho na família e manda-lhe o convite. Do outro lado
-    /// tem de estar `pombo receive --join "<número deste aparelho>"`.
-    #[command(name = "enroll")]
+    #[command(name = "enroll", about = "Inscreve um aparelho na família e manda-lhe o convite. Do outro lado tem de estar `pombo receive --join \"<número deste aparelho>\"`")]
     Enroll {
-        /// Nome do dispositivo na rede local, ou endereço (`192.168.1.50:53318`).
-        #[arg(value_name = "DESTINATION")]
+        #[arg(value_name = "DESTINATION", help = "Nome do dispositivo na rede local, ou endereço (`192.168.1.50:53318`)")]
         destination: String,
-        /// Número de segurança do aparelho, depois de o comparar com o que ele
-        /// mostra.
-        #[arg(long = "confirm", value_name = "NUMBER")]
+        #[arg(long = "confirm", value_name = "NUMBER", help = "Número de segurança do aparelho, depois de o comparar com o que ele mostra")]
         confirm: Option<String>,
     },
-    /// Mostra a família que este aparelho segue.
-    #[command(name = "status")]
+    #[command(name = "status", about = "Mostra a família que este aparelho segue")]
     State,
-    /// Mostra o registo de ações da família, do mais recente.
-    #[command(name = "log")]
+    #[command(name = "log", about = "Mostra o registo de ações da família, do mais recente")]
     Log,
-    /// Repara um family.json com atos que não valem: guarda-o ao lado, tal
-    /// como está, e grava só o que vale.
-    #[command(name = "repair")]
+    #[command(name = "repair", about = "Repara um family.json com atos que não valem: guarda-o ao lado, tal como está, e grava só o que vale")]
     Repair,
-    /// Sai da família (por exemplo, uma em que nenhum membro reconhece este
-    /// aparelho). O family.json fica guardado ao lado; não se apaga nada.
-    /// Um aparelho de administração não sai.
-    #[command(name = "leave")]
+    #[command(name = "leave", about = "Sai da família (por exemplo, uma em que nenhum membro reconhece este aparelho). O family.json fica guardado ao lado; não se apaga nada. Um aparelho de administração não sai")]
     Leave,
 }
 
-/// `resolver` finds a destination's address (only `inscrever` uses it).
 pub async fn run(
     action: FamilyAction,
     me: &Identity,
@@ -169,8 +128,6 @@ pub async fn run(
     }
 }
 
-/// Enrolls whoever is at `address`, if the confirmed number is theirs, and
-/// sends them the invitation.
 async fn enroll(
     me: &Identity,
     data_dir: &Path,
@@ -180,8 +137,6 @@ async fn enroll(
     confirm: Option<&str>,
 ) -> Result<()> {
     let who = exchange::identity_at(address).await?;
-    // Whoever answers must be who announced itself: otherwise, the number shown
-    // would be another device's with the same name (as in the app).
     if announced.is_some_and(|a| a != pombo_correio_net::discovery::short_fingerprint(&who)) {
         bail!(
             "quem respondeu nesse endereço não é o aparelho que se anunciou; tenta outra vez, ou escreve o endereço"
@@ -216,7 +171,6 @@ async fn enroll(
     }
 }
 
-/// A line of input, without the line ending. `None` at the end of input.
 fn read_line_from(question: &str) -> Result<Option<Zeroizing<String>>> {
     print!("{question}");
     std::io::stdout().flush()?;
@@ -229,7 +183,6 @@ fn read_line_from(question: &str) -> Result<Option<Zeroizing<String>>> {
     Ok(Some(line))
 }
 
-/// Turns the terminal echo back on when leaving, even on error.
 struct Echo;
 
 impl Drop for Echo {
@@ -239,13 +192,8 @@ impl Drop for Echo {
     }
 }
 
-/// A password, without echo when possible. Where echo cannot be turned off,
-/// it says so before asking.
 fn read_password(question: &str) -> Result<Zeroizing<String>> {
     let terminal = std::io::stdin().is_terminal();
-    // A Ctrl+C midway must not leave the terminal without echo. The handler is
-    // in place before echo goes off: registered inside the spawned task (on
-    // its first poll), a Ctrl+C in between killed the program with echo off.
     #[cfg(unix)]
     if terminal
         && let Ok(mut interrupt) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
@@ -257,8 +205,6 @@ fn read_password(question: &str) -> Result<Zeroizing<String>> {
             }
         });
     }
-    // With `if`, not `then_some(Echo)`: that one always builds the `Echo`, and
-    // dropping it ran `stty echo` even without a terminal.
     let hidden = terminal
         && cfg!(unix)
         && std::process::Command::new("stty").arg("-echo").status().is_ok_and(|s| s.success());
@@ -271,9 +217,6 @@ fn read_password(question: &str) -> Result<Zeroizing<String>> {
     line.context("a entrada acabou")
 }
 
-/// The password for a new file: the suggested one (Enter) or another that
-/// passes [`root::acceptable`]; either way typed twice, which proves it was
-/// written down.
 fn choose_password() -> Result<Zeroizing<String>> {
     let suggested = root::suggest();
     println!("Palavra-passe para o ficheiro. Sugestão (anota-a, longe do ficheiro):");
@@ -304,8 +247,6 @@ fn show_code(groups: &[String]) {
 }
 
 fn create(me: &Identity, data_dir: &Path, family: &Family, file: Option<&Path>) -> Result<()> {
-    // Before showing the code: a root of a family that never comes to exist is
-    // worse than none.
     if let Some(problem) = family.problem() {
         bail!("{problem}");
     }
@@ -341,8 +282,6 @@ fn create(me: &Identity, data_dir: &Path, family: &Family, file: Option<&Path>) 
             println!("Não confere com o grupo {index}. Confirma o que escreveste no papel.");
         }
     }
-    // The password before creating (giving up here still leaves nothing); the
-    // file only afterwards, so the root of a failed family is never left behind.
     let password = file.map(|_| choose_password()).transpose()?;
     let root = FamilyKey::from_bytes(founding.root().bytes());
     family.create(founding, &DataDir::new(data_dir).admin_key())?;
@@ -355,8 +294,6 @@ fn create(me: &Identity, data_dir: &Path, family: &Family, file: Option<&Path>) 
     Ok(())
 }
 
-/// The root of this device's family, from paper (through input) or from a
-/// file.
 fn read_root(family: &Family, file: Option<&Path>) -> Result<FamilyKey> {
     if family.list().is_none() {
         bail!("este aparelho não está em nenhuma família");
@@ -364,7 +301,6 @@ fn read_root(family: &Family, file: Option<&Path>) -> Result<FamilyKey> {
     match file {
         Some(f) => {
             let bytes = read_root_file(f)?;
-            // The family is visible without a password: none is asked for anything.
             family.verify_root_file(&bytes)?;
             let password = read_password("Palavra-passe do ficheiro: ")?;
             println!("A abrir (demora um pouco, de propósito)...");
@@ -398,8 +334,6 @@ fn panel(me: &Identity, data_dir: &Path, family: &Family) -> Result<Panel> {
     family.panel(&DataDir::new(data_dir).admin_key(), &me.public()).context("este aparelho não está em nenhuma família")
 }
 
-/// [`pombo_correio_net::panel::choose`], with the hint of the command that
-/// shows the keys.
 fn choose<'a>(candidates: impl Iterator<Item = (&'a str, &'a str)>, name: &str, what: &str) -> Result<String> {
     pombo_correio_net::panel::choose(candidates, name, what).map_err(|e| anyhow::anyhow!("{e}; vê `pombo family status`"))
 }
@@ -418,11 +352,8 @@ fn appoint(me: &Identity, data_dir: &Path, family: &Family, file: Option<&Path>)
     Ok(())
 }
 
-/// `root`: `None` signs with this device's key; `Some(file)` with the root,
-/// from paper (`None`) or from the file.
 fn remove(me: &Identity, data_dir: &Path, family: &Family, name: &str, root: Option<Option<&Path>>) -> Result<()> {
     let p = panel(me, data_dir, family)?;
-    // With the root, also whoever is on standby.
     let candidates: Vec<_> = p.admins.iter().chain(p.standby.iter().filter(|_| root.is_some())).collect();
     let key = choose(candidates.iter().map(|a| (a.key.as_str(), a.name.as_str())), name, "nenhum administrador")?;
     let name = &candidates.iter().find(|a| a.key == key).expect("picked from the list").name;
@@ -481,8 +412,6 @@ fn validity(data_dir: &Path, family: &Family, days: &str) -> Result<()> {
     Ok(())
 }
 
-/// The date (UTC) of an instant in seconds since 1970, without a dependency:
-/// Howard Hinnant's civil-days algorithm.
 pub(crate) fn data(seconds: u64) -> String {
     let days = (seconds / 86_400) as i64 + 719_468;
     let era = days.div_euclid(146_097);
@@ -496,7 +425,6 @@ pub(crate) fn data(seconds: u64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-/// The sentence of a log line.
 fn sentence(l: &LogLine) -> String {
     let who = l.author.as_deref().unwrap_or("a raiz");
     let target = &l.target;

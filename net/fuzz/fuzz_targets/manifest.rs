@@ -1,6 +1,3 @@
-//! A manifest from a malicious sender, already decrypted: whatever passes
-//! validation does not crash or contradict itself in any of the sums derived
-//! from it.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
@@ -8,8 +5,6 @@ use pombo_correio_core::chunk::{CHUNK_SIZE, Manifest, merkle_root};
 
 fuzz_target!(|bytes: &[u8]| {
     let Ok(mut m) = serde_json::from_slice::<Manifest>(bytes) else { return };
-    // The sender computes whatever root it wants; without this the fuzzer would
-    // almost never get past validation.
     m.root = merkle_root(&m.chunks);
     if m.validate().is_err() {
         return;

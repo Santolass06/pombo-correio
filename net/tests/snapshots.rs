@@ -1,12 +1,3 @@
-//! Snapshots of everything this crate puts on the wire or on disk (S7b).
-//!
-//! The renaming sprint changes names inside the code without changing a byte
-//! outside it, then changes the outside on purpose. These snapshots prove the
-//! first part, and in the second their diff is the exact list of what
-//! changed outside. Regenerate on purpose with
-//! `POMBO_UPDATE_SNAPSHOTS=1 cargo test -p pombo-correio-net --test snapshots`.
-//!
-//! Keys are test keys with known bytes and protect nothing.
 #![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
 
 mod common;
@@ -24,7 +15,6 @@ use pombo_correio_net::{
 };
 use serde_json::{Value, json};
 
-/// Compares `value` with `snapshots/<name>.json`, or writes it when updating.
 fn check(name: &str, value: &Value) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots").join(format!("{name}.json"));
     let text = serde_json::to_string_pretty(value).unwrap() + "\n";
@@ -36,8 +26,6 @@ fn check(name: &str, value: &Value) {
     assert_eq!(saved, text, "snapshot {name} changed");
 }
 
-/// The keys and value types of `value`, without the values: for messages
-/// that carry random bytes.
 fn shape(value: &Value) -> Value {
     match value {
         Value::Object(m) => Value::Object(m.iter().map(|(k, v)| (k.clone(), shape(v))).collect()),
@@ -57,7 +45,6 @@ fn receiver() -> Identity {
     Identity::from_secret_bytes([6; 32], [7; 32], "Receiver")
 }
 
-/// A list with one entry of each action, signed by fixed keys at fixed times.
 fn every_action() -> (List, FamilyKey) {
     let root = FamilyKey::from_bytes([8; 32]);
     let admin = FamilyKey::from_bytes([9; 32]);
@@ -115,8 +102,6 @@ fn cancellation() {
     check("cancellation", &serde_json::to_value(&body).unwrap());
 }
 
-/// The names a family leaves on disk, and the panel's shape (it goes to the
-/// interface as JSON).
 #[test]
 fn family_on_disk_and_panel() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("snapshots-disk-{}", std::process::id()));
@@ -145,7 +130,6 @@ fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
     out
 }
 
-/// The routes the receiver serves: each answers something other than 404.
 #[tokio::test(flavor = "multi_thread")]
 async fn routes() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("snapshots-routes-{}", std::process::id()));
@@ -185,8 +169,6 @@ async fn routes() {
     let r = client.get(format!("http://{address}/does-not-exist")).send().await.unwrap();
     assert_eq!(r.status(), 404);
     check("routes", &json!(routes.iter().map(|(m, p)| format!("{m} {p}")).collect::<Vec<_>>()));
-    // The version is the first field of the contract: lowering it by mistake
-    // must not pass silently.
     check("version", &json!(pombo_correio_net::protocol::VERSION));
     let _ = std::fs::remove_dir_all(&dir);
 }

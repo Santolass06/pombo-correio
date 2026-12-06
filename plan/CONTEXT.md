@@ -19,8 +19,8 @@ depois os vetores fixos e a reinstalação única ([roadmap.md](roadmap.md)).
 Um sprint novo é uma cópia de [_templates/sprint.md](_templates/sprint.md). O
 índice dos sprints gera-se, não se edita: `python3 -I plan/_tools/index.py plan/sprints`.
 `python3 -I plan/_tools/links.py . --skip target` confere que todos os links
-resolvem e `plan/_tools/code_refs.py` que o código só cita ficheiros de `plan/`
-que existem (correm os dois no `scripts/test.sh`).
+resolvem (corre no `scripts/test.sh`). O código não cita o plano: não tem
+comentários ([rules.md](rules.md), regra 14).
 
 Até 2026-12-06 tudo isto era um só `PLANO.md`; os títulos antigos levam ao
 ficheiro novo pela tabela que lá ficou.

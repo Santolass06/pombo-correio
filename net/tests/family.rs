@@ -1,5 +1,3 @@
-//! The family list at both doors: a member passes without a question, a
-//! revoked device never, even if accepted or confirmed by hand. On loopback.
 #![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
 
 mod common;
@@ -21,7 +19,6 @@ use pombo_correio_net::{
     receive, no_cancellation,
 };
 
-/// A family with one admin.
 struct Home {
     admin: FamilyKey,
     list: List,
@@ -135,14 +132,11 @@ async fn a_member_passes_without_question_or_comparison() {
     home.enroll(&tablet.public());
 
     let r = Receiver::new("membro", tablet, Trusted::in_memory().with_family(home.family())).await;
-    // The sender did not confirm the tablet by hand; the receiver did not accept
-    // the phone.
     let destinations = Destinations::in_memory().with_family(home.family());
     assert_eq!(send_from(&phone, &r, &destinations, None).await.unwrap(), send::Outcome::Sent);
     assert!(!r.was_requested());
     assert_eq!(r.received(), 1);
 
-    // Whoever is not in the list is still asked.
     let visit = Identity::generate("Visita");
     let error = send_from(&visit, &r, &Destinations::in_memory(), Some(&r.me.safety_number())).await.unwrap_err();
     assert!(error.downcast_ref::<NotYetAccepted>().is_some(), "{error:#}");
@@ -163,7 +157,6 @@ async fn a_revoked_device_does_not_deliver_even_if_accepted_by_hand() {
         .await
         .expect_err("o revogado entregou");
     assert!(error.to_string().contains("revogado pela família"), "{error:#}");
-    // No card for the receiver, and nothing on disk.
     assert!(!r.was_requested());
     assert_eq!(r.received(), 0);
 }
@@ -171,8 +164,6 @@ async fn a_revoked_device_does_not_deliver_even_if_accepted_by_hand() {
 #[tokio::test(flavor = "multi_thread")]
 async fn no_encryption_for_a_revoked_destination_even_if_confirmed() {
     let mut home = Home::new();
-    // The revoked device picks its own name: a direction mark that would make it
-    // look like something else.
     let (phone, stolen) = (Identity::generate("Telemóvel"), Identity::generate("Roubado\u{202e}gnp.exe"));
     home.revoke(&stolen.public());
     let r = Receiver::new("destino-revogado", stolen, Trusted::in_memory()).await;
@@ -181,7 +172,6 @@ async fn no_encryption_for_a_revoked_destination_even_if_confirmed() {
     let error = send_from(&phone, &r, &destinations, Some(&r.me.safety_number())).await.unwrap_err();
     assert!(error.downcast_ref::<Revoked>().is_some(), "{error:#}");
     assert!(error.to_string().contains("«Roubado?gnp.exe»"), "the name arrived raw: {error}");
-    // The destination never saw any offer.
     assert!(!r.events.any(|e| matches!(e, Event::NotYetAccepted { .. } | Event::Offer { .. })));
     assert_eq!(r.received(), 0);
 }

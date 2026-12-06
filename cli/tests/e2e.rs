@@ -1,12 +1,7 @@
-//! A real round trip: two processes, a socket, a file.
-//!
-//! Covers what unit tests cannot reach: the stream framing on the receiver,
-//! which is the part of the protocol easiest to break without noticing.
 #![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
 
 use std::io::{BufRead, BufReader, Write};
 
-/// Temporary directory that cleans itself up.
 struct Temp(std::path::PathBuf);
 
 impl Temp {
@@ -27,7 +22,6 @@ impl Drop for Temp {
     }
 }
 
-/// Kills the process when the test ends, even if it fails midway.
 struct Process(std::process::Child);
 
 impl Drop for Process {
@@ -37,16 +31,10 @@ impl Drop for Process {
     }
 }
 
-/// Starts the receiver and waits until it knows which port it got.
-///
-/// Asking for port 0 lets the system pick a free one; guessing a fixed number
-/// would make the test depend on whatever else was running on the machine.
-/// `accept`: the folders of the devices it accepts in advance.
 fn start_receiver(data_dir: &std::path::Path, accept: &[&std::path::Path]) -> (Process, u16) {
     start(std::process::Command::new(env!("CARGO_BIN_EXE_pombo")), data_dir, accept)
 }
 
-/// `command` is what runs the program; the receiver's arguments are appended.
 fn start(mut command: std::process::Command, data_dir: &std::path::Path, accept: &[&std::path::Path]) -> (Process, u16) {
     command.args(["--data", data_dir.to_str().unwrap(), "receive", "--port", "0"]);
     for who in accept {
@@ -60,9 +48,6 @@ fn start(mut command: std::process::Command, data_dir: &std::path::Path, accept:
     let output = BufReader::new(child.stdout.take().unwrap());
     let (sends, receives) = std::sync::mpsc::channel();
 
-    // The pipe must keep being drained after the port is found. If the reader
-    // were dropped here, the receiver's next `println!` would hit EPIPE and
-    // crash the process midway through the transfer.
     std::thread::spawn(move || {
         let mut announced = false;
         for line in output.lines().map_while(Result::ok) {
@@ -80,7 +65,6 @@ fn start(mut command: std::process::Command, data_dir: &std::path::Path, accept:
     (Process(child), port)
 }
 
-/// The safety number the device with this data shows.
 fn number_of(data_dir: &std::path::Path) -> String {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_pombo"))
         .args(["--data", data_dir.to_str().unwrap(), "identity"])
@@ -91,7 +75,6 @@ fn number_of(data_dir: &std::path::Path) -> String {
     number.trim().to_string()
 }
 
-/// Sends as someone who already compared the receiver's number.
 fn send(data_dir: &std::path::Path, file: &std::path::Path, port: u16, receiver: &std::path::Path) -> std::process::Output {
     send_with(data_dir, file, port, &["--confirm", &number_of(receiver)])
 }
@@ -117,7 +100,6 @@ fn a_sender_not_accepted_does_not_deliver_and_the_exit_code_says_why() {
     let source_path = sender.join("nota.txt");
     std::fs::write(&source_path, b"ola").unwrap();
 
-    // Accepting nobody: rejected.
     let guard = start_receiver(&receiver.0, &[]);
     let output = send(&sender.0, &source_path, guard.1, &receiver.0);
     assert_eq!(output.status.code(), Some(4), "{}", String::from_utf8_lossy(&output.stdout));
@@ -126,7 +108,6 @@ fn a_sender_not_accepted_does_not_deliver_and_the_exit_code_says_why() {
     assert!(!receiver.join("received/nota.txt").exists());
     drop(guard);
 
-    // Started accepting it, it passes; and stays accepted for next time.
     let guard = start_receiver(&receiver.0, &[&sender.0]);
     assert!(send(&sender.0, &source_path, guard.1, &receiver.0).status.success());
     drop(guard);
@@ -153,7 +134,6 @@ fn unconfirmed_destination_receives_nothing_and_the_exit_code_says_why() {
     assert!(!receiver.join("received/nota.txt").exists());
 
     assert!(send(&sender.0, &source_path, port, &receiver.0).status.success());
-    // It stays confirmed: next time it is not needed.
     assert!(send_with(&sender.0, &source_path, port, &[]).status.success());
     assert_eq!(std::fs::read(receiver.join("received/nota.txt")).unwrap(), b"segredo");
 }
@@ -163,8 +143,6 @@ fn file_crosses_the_network_byte_for_byte() {
     let sender = Temp::new("emissor");
     let receiver = Temp::new("recetor");
 
-    // Size chosen to give several chunks and an incomplete last chunk: that is
-    // where the stream framing breaks.
     let size = pombo_correio_core::chunk::CHUNK_SIZE * 3 + 12_345;
     let content: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
 
@@ -189,8 +167,6 @@ fn file_crosses_the_network_byte_for_byte() {
 
 #[test]
 fn resending_the_same_file_does_not_duplicate_it() {
-    // The second attempt finds the transfer already complete and writes nothing
-    // new: the degenerate case of resuming.
     let sender = Temp::new("emissor2");
     let receiver = Temp::new("recetor2");
 
@@ -207,8 +183,6 @@ fn resending_the_same_file_does_not_duplicate_it() {
     );
 }
 
-/// Linux only: the receiver runs with a file size limit, which fails the
-/// write midway like a disk with no space.
 #[cfg(target_os = "linux")]
 #[test]
 fn full_disk_at_destination_exits_with_error_code() {
@@ -219,9 +193,6 @@ fn full_disk_at_destination_exits_with_error_code() {
     let source_path = sender.join("a.bin");
     std::fs::write(&source_path, vec![5u8; 3 * CHUNK_SIZE]).unwrap();
 
-    // Blocks of 512 or 1024 bytes, depending on `sh`: 1 or 2 MiB, less than the
-    // file. Without the `trap`, the system would kill the process instead of
-    // failing.
     let mut limited = std::process::Command::new("sh");
     limited.args(["-c", r#"ulimit -f 2048; trap '' XFSZ; exec "$0" "$@""#, env!("CARGO_BIN_EXE_pombo")]);
     let (_guard, port) = start(limited, &receiver.0, &[&sender.0]);
@@ -232,8 +203,6 @@ fn full_disk_at_destination_exits_with_error_code() {
     assert_eq!(output.status.code(), Some(1), "a script would take the send as good");
 }
 
-/// Compares `text` with `snapshots/<name>`, or writes it when
-/// `POMBO_UPDATE_SNAPSHOTS` is set (see `net/tests/snapshots.rs`, S7b).
 fn check_snapshot(name: &str, text: &str) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots").join(name);
     if std::env::var_os("POMBO_UPDATE_SNAPSHOTS").is_some() {
@@ -244,8 +213,6 @@ fn check_snapshot(name: &str, text: &str) {
     assert_eq!(saved, text, "snapshot {name} changed");
 }
 
-/// The help of every command: the command and flag names, and the text a
-/// person reads (which stays in Portuguese until S16).
 #[test]
 fn help_snapshot() {
     let help = |args: &[&str]| {
@@ -275,7 +242,6 @@ fn help_snapshot() {
     check_snapshot("help.txt", &all);
 }
 
-/// The names both data folders end up with after a transfer.
 #[test]
 fn data_dir_snapshot() {
     let sender = Temp::new("snap-sender");
@@ -288,7 +254,6 @@ fn data_dir_snapshot() {
     fn names(root: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) {
         for e in std::fs::read_dir(dir).unwrap().flatten() {
             let p = e.path();
-            // `/` on every system: Windows would write `received\file.bin`.
             let rel = p.strip_prefix(root).unwrap();
             out.push(rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"));
             if p.is_dir() {

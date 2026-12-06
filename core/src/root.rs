@@ -1,15 +1,3 @@
-//! The root key outside the device: on paper, or in a file encrypted with a
-//! password.
-//!
-//! **Paper.** The 32 bytes in Crockford base32 (52 letters), in 13 groups of
-//! 4, each with a fifth check letter, and a 14th group that checks the whole
-//! key. A miscopied letter is reported with the group it is in.
-//!
-//! **File.** JSON with the public key (to know which family it belongs to
-//! without the password), the Argon2id parameters, the salt, the nonce and the
-//! key encrypted with XChaCha20-Poly1305; the header goes in as associated
-//! data.
-
 use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
     aead::{Aead, KeyInit, Payload},
@@ -19,29 +7,21 @@ use zeroize::Zeroizing;
 
 use crate::family::{Key, FamilyKey};
 
-/// Crockford base32: no I, L, O or U.
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-/// Groups of the code: 13 for the key and 1 overall check.
 pub const GROUPS: usize = 14;
 const KEY_LETTERS: usize = 52;
 
-/// What is wrong with a hand-written code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeError {
-    /// A letter that does not exist in the code.
     Letter(char),
-    /// Too many or too few letters (counted without spaces or hyphens).
     Size { letters: usize },
-    /// This group (1 to 14) does not check: one letter swapped in it.
     Group(usize),
-    /// The groups check one by one, but the key does not: more than one error.
     Overall,
 }
 
 impl std::fmt::Display for CodeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            // Escaped: a pasted control character does not reach the terminal raw.
             CodeError::Letter(c) => write!(f, "«{}» não faz parte do código", c.escape_default()),
             CodeError::Size { letters } => {
                 write!(f, "o código tem {letters} letras e devia ter {}", GROUPS * 5)
@@ -73,7 +53,6 @@ fn overall_check(key: &[u8; 32]) -> [u8; 5] {
     std::array::from_fn(|i| ALPHABET[((bits >> (20 - 5 * i)) & 31) as usize])
 }
 
-/// The code to write down or print: 14 groups of 5 letters.
 pub fn to_paper(key: &FamilyKey) -> Zeroizing<Vec<String>> {
     let bytes = Zeroizing::new(key.bytes());
     let mut letters = Zeroizing::new(Vec::with_capacity(KEY_LETTERS));
@@ -86,8 +65,6 @@ pub fn to_paper(key: &FamilyKey) -> Zeroizing<Vec<String>> {
             letters.push(ALPHABET[((accumulated >> bits) & 31) as usize]);
         }
     }
-    // 256 bits are not a multiple of 5: the last letter carries 1 bit and four
-    // zeros.
     letters.push(ALPHABET[((accumulated << (5 - bits)) & 31) as usize]);
     let mut groups: Zeroizing<Vec<String>> = Zeroizing::new(Vec::with_capacity(GROUPS));
     for (i, four) in letters.chunks(4).enumerate() {
@@ -99,8 +76,6 @@ pub fn to_paper(key: &FamilyKey) -> Zeroizing<Vec<String>> {
     groups
 }
 
-/// The letters that count, as written in the code: uppercase, `I`/`L` as 1,
-/// `O` as 0, no spaces or hyphens.
 fn normalize(text: &str) -> Result<Zeroizing<Vec<u8>>, CodeError> {
     let mut letters = Zeroizing::new(Vec::with_capacity(GROUPS * 5));
     for c in text.chars() {
@@ -122,7 +97,6 @@ fn value_of(letter: u8) -> u32 {
     ALPHABET.iter().position(|&a| a == letter).expect("já normalizada") as u32
 }
 
-/// Reads a hand-written code.
 pub fn from_paper(text: &str) -> Result<FamilyKey, CodeError> {
     let letters = normalize(text)?;
     if letters.len() != GROUPS * 5 {
@@ -146,26 +120,20 @@ pub fn from_paper(text: &str) -> Result<FamilyKey, CodeError> {
             n += 1;
         }
     }
-    // The four leftover bits must be zero, and the overall check must match.
     if accumulated & ((1 << bits) - 1) != 0 || overall_check(&bytes)[..] != letters[13 * 5..] {
         return Err(CodeError::Overall);
     }
     Ok(FamilyKey::from_bytes(*bytes))
 }
 
-/// Whether `written` is group `index` (counting from 1) of the code: to
-/// confirm it was copied correctly.
 pub fn group_matches(groups: &[String], index: usize, written: &str) -> bool {
     let Ok(written) = normalize(written) else { return false };
     groups.get(index.wrapping_sub(1)).is_some_and(|g| g.as_bytes() == &written[..])
 }
 
-/// Two different groups, at random (counting from 1), for whoever copied the
-/// code to prove they have it.
 pub fn groups_to_confirm() -> [usize; 2] {
     let draw = |n: u8| loop {
         let [b] = at_random::<1>();
-        // 252 is a multiple of 14: no bias.
         if b < 252 {
             break usize::from(b % n);
         }
@@ -175,20 +143,12 @@ pub fn groups_to_confirm() -> [usize; 2] {
     [first + 1, second + 1]
 }
 
-// --- Encrypted file -----------------------------------------------------------
-
 const FORMAT: &str = "pombo-root-v1";
-/// What is used when saving: 64 MiB, 3 passes, 1 lane.
 const KDF: Kdf = Kdf { memory_kib: 64 * 1024, steps: 3, lanes: 1 };
-/// The most accepted when reading: a hostile file does not hang the device.
-/// At most 4 times the memory and work of what is saved: a phone with little
-/// memory still copes, and a hostile file does not hang it.
 const MAX_MEMORY_KIB: u32 = 4 * KDF.memory_kib;
 const MAX_WORK: u64 = 4 * KDF.memory_kib as u64 * KDF.steps as u64;
 const MAX_LANES: u32 = 4;
-/// Largest root file that is read: the real one has a few hundred bytes.
 pub const MAX_FILE: usize = 64 * 1024;
-/// The encrypted key with the tag, in hexadecimal: 32 + 16 bytes.
 const ENCRYPTED_HEX: usize = 2 * (32 + 16);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,7 +158,6 @@ struct Kdf {
     lanes: u32,
 }
 
-/// What stays visible, and the cipher protects as associated data.
 #[derive(Serialize, Deserialize)]
 struct Header {
     format: String,
@@ -215,21 +174,14 @@ struct File {
     header: Header,
     #[serde(with = "crate::family::hexa")]
     nonce: [u8; 24],
-    /// The encrypted key, with the tag, in hexadecimal.
     encrypted: String,
 }
 
-/// What went wrong opening a root file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileError {
-    /// Not a root file, or from a version this one does not know.
     Format,
-    /// Asks for more memory or time than is accepted.
     Excessive,
-    /// This device does not have the memory to open the file right now.
     OutOfMemory,
-    /// Not this password, or the file was tampered with: the cipher cannot tell
-    /// them apart.
     Password,
 }
 
@@ -262,8 +214,6 @@ fn derive(password: &str, salt: &[u8; 16], kdf: Kdf) -> Result<Zeroizing<[u8; 32
     Ok(key)
 }
 
-/// The encrypted root file, ready to save. The caller first checks that the
-/// password is [`acceptable`].
 pub fn encrypt(root: &FamilyKey, password: &str) -> Vec<u8> {
     let header = Header { format: FORMAT.into(), root: root.public(), kdf: KDF, salt: at_random() };
     let key = derive(password, &header.salt, KDF).expect("the fixed parameters are valid");
@@ -277,8 +227,6 @@ pub fn encrypt(root: &FamilyKey, password: &str) -> Vec<u8> {
     serde_json::to_vec_pretty(&file).expect("always serializes")
 }
 
-/// Reads and checks everything that can be checked without a password, before
-/// spending memory or time.
 fn read(bytes: &[u8]) -> Result<File, FileError> {
     if bytes.len() > MAX_FILE {
         return Err(FileError::Format);
@@ -297,12 +245,10 @@ fn read(bytes: &[u8]) -> Result<File, FileError> {
     Ok(f)
 }
 
-/// Which family the file belongs to: the root public key, without a password.
 pub fn root_from_file(bytes: &[u8]) -> Result<Key, FileError> {
     Ok(read(bytes)?.header.root)
 }
 
-/// Opens the file with the password.
 pub fn decrypt(bytes: &[u8], password: &str) -> Result<FamilyKey, FileError> {
     let f = read(bytes)?;
     let key = derive(password, &f.header.salt, f.header.kdf)?;
@@ -315,37 +261,26 @@ pub fn decrypt(bytes: &[u8], password: &str) -> Result<FamilyKey, FileError> {
     );
     let bytes: [u8; 32] = secret_value[..].try_into().map_err(|_| FileError::Format)?;
     let root = FamilyKey::from_bytes(bytes);
-    // The visible public key must be this key's; otherwise the file lies about
-    // the family it belongs to.
     if root.public() != f.header.root {
         return Err(FileError::Password);
     }
     Ok(root)
 }
 
-// --- Passwords ----------------------------------------------------------------
-
 const WORDS: &str = include_str!("words/eff_large.txt");
-/// How many words the suggestion has.
 pub const SUGGESTED_WORDS: usize = 6;
-/// Minimum characters of a hand-picked password.
 pub const MIN_CHARACTERS: usize = 16;
-/// Minimum of the estimate, in bits.
 pub const MIN_BITS: f64 = 60.0;
 
 fn list() -> impl Iterator<Item = &'static str> {
     WORDS.lines()
 }
 
-/// Everybody's passwords: inside one, they count as one character.
 const COMMON: &[&str] = &[
     "password", "passw0rd", "qwerty", "azerty", "letmein", "welcome", "iloveyou", "admin", "senha",
     "palavrapasse", "segredo", "pombo", "correio", "familia",
 ];
 
-/// The characters that count in a hand-picked password: common words count as
-/// one, a whole repetition counts as the repeated part, and in a sequence
-/// ("1234", "abc", "aaaa") only the first counts.
 fn effective(password: &str) -> usize {
     let mut reduced = password.to_lowercase();
     for common in COMMON {
@@ -361,14 +296,9 @@ fn effective(password: &str) -> usize {
     counted.min(2 * distinct.len())
 }
 
-/// A password of [`SUGGESTED_WORDS`] random words from the EFF list,
-/// separated by hyphens (about 77 bits).
 pub fn suggest() -> Zeroizing<String> {
-    // Without the four with a hyphen ("t-shirt"): they would split the phrase
-    // into more words.
     let words: Vec<&str> = list().filter(|p| !p.contains('-')).collect();
     let n = words.len() as u32;
-    // No bias: only draws below the largest multiple of `n` are accepted.
     let limit = (u32::from(u16::MAX) + 1) / n * n;
     let mut chosen = Vec::with_capacity(SUGGESTED_WORDS);
     while chosen.len() < SUGGESTED_WORDS {
@@ -380,10 +310,6 @@ pub fn suggest() -> Zeroizing<String> {
     Zeroizing::new(chosen.join("-"))
 }
 
-/// Rough strength estimate, in bits. A phrase made only of list words counts
-/// 12.9 bits per word; the rest counts by the character set it uses, and
-/// repetitions, sequences and common words are discounted. Stops the obvious
-/// weak ones; it is not a meter.
 pub fn estimated_bits(password: &str) -> f64 {
     let by_word = (list().count() as f64).log2();
     let parts: Vec<&str> = password.split([' ', '-']).filter(|p| !p.is_empty()).collect();
@@ -409,7 +335,6 @@ pub fn estimated_bits(password: &str) -> f64 {
     effective(password) as f64 * f64::from(set.max(1)).log2()
 }
 
-/// Whether a hand-picked password works for the root file; if not, why.
 pub fn acceptable(password: &str) -> Result<(), String> {
     if password.chars().count() < MIN_CHARACTERS {
         return Err(format!("tem de ter pelo menos {MIN_CHARACTERS} caracteres"));
@@ -433,7 +358,6 @@ mod tests {
             assert!(groups.iter().all(|g| g.len() == 5));
             let written = groups.join(" ");
             assert_eq!(from_paper(&written).unwrap().public(), root.public());
-            // Lowercase, hyphens, O for 0 and L for 1.
             let loose = written.to_lowercase().replace(' ', "-").replace('0', "o").replace('1', "l");
             assert_eq!(from_paper(&loose).unwrap().public(), root.public());
         }
@@ -460,12 +384,10 @@ mod tests {
                 }
             }
         }
-        // With 31 in 32 per group, almost all name the group.
         assert!(caught_in_group >= 55, "só {caught_in_group} de 65 disseram o grupo");
         assert_eq!(from_paper("ABCDE").err(), Some(CodeError::Size { letters: 5 }));
         assert_eq!(CodeError::Size { letters: 5 }.to_string(), "o código tem 5 letras e devia ter 70");
         assert!(!CodeError::Letter('\u{1b}').to_string().contains('\u{1b}'));
-        // A swapped letter in the overall check group is always caught.
         let mut last: Vec<String> = groups.to_vec();
         let mut letters = last[13].clone().into_bytes();
         letters[2] = if letters[2] == b'A' { b'B' } else { b'A' };
@@ -504,7 +426,6 @@ mod tests {
         assert_eq!(root_from_file(&file).unwrap(), root.public());
         assert_eq!(decrypt(&file, "uma-frase-qualquer-de-teste").unwrap().public(), root.public());
         assert_eq!(decrypt(&file, "outra").err(), Some(FileError::Password));
-        // The secret key does not appear in the clear in the file.
         assert!(!String::from_utf8_lossy(&file).contains(&hex::encode(root.bytes())));
     }
 
@@ -513,26 +434,20 @@ mod tests {
         let root = FamilyKey::generate();
         let file = encrypt(&root, "uma-frase-qualquer-de-teste");
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
-        // Lowering the passes (to guess faster) breaks decryption.
         f["kdf"]["steps"] = 2.into();
         let touched = serde_json::to_vec(&f).unwrap();
         assert_eq!(decrypt(&touched, "uma-frase-qualquer-de-teste").err(), Some(FileError::Password));
-        // So does swapping the visible family.
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
         f["root"] = hex::encode(FamilyKey::generate().public()).into();
         let touched = serde_json::to_vec(&f).unwrap();
         assert_eq!(decrypt(&touched, "uma-frase-qualquer-de-teste").err(), Some(FileError::Password));
-        // Asking for 4 GiB never gets to run.
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
         f["kdf"]["memory_kib"] = (4u64 * 1024 * 1024).into();
         let excessive = serde_json::to_vec(&f).unwrap();
         assert_eq!(decrypt(&excessive, "x").err(), Some(FileError::Excessive));
-        // More passes with the same memory is also too much work.
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
         f["kdf"]["steps"] = (4 * KDF.steps + 1).into();
         assert_eq!(decrypt(&serde_json::to_vec(&f).unwrap(), "x").err(), Some(FileError::Excessive));
-        // An `encrypted` of the wrong size never reaches Argon2; a file that is too
-        // large is not even read.
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
         f["encrypted"] = "00".repeat(100).into();
         assert_eq!(decrypt(&serde_json::to_vec(&f).unwrap(), "x").err(), Some(FileError::Format));
@@ -544,7 +459,6 @@ mod tests {
     fn the_suggestion_has_six_words_from_the_list_and_passes() {
         assert_eq!(list().count(), 7776);
         let words: std::collections::HashSet<&str> = list().collect();
-        // Many times: a word with a hyphen came out 1 time in 324.
         for _ in 0..3000 {
             let p = suggest();
             let parts: Vec<&str> = p.split('-').collect();

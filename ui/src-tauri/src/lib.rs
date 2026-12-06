@@ -1,11 +1,3 @@
-//! Bridge between the interface and the network layer.
-//!
-//! **File bytes never pass through here.** The Tauri IPC serializes
-//! everything to JSON and collapses with large payloads; a 4 GB file crossing
-//! this boundary would be 4 GB of text. Rust owns the file from start to
-//! finish, and only events go to the WebView: names, sizes, counts.
-//!
-//! This rule is architectural, not an optimization.
 #![cfg_attr(test, allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram"))]
 
 use std::sync::Arc;
@@ -24,54 +16,29 @@ use pombo_correio_net::{
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
 
-/// Name of the event in the WebView. A single channel: the interface puts
-/// sends and receptions in the same panel.
 const CHANNEL: &str = "pombo";
 
 use pombo_correio_net::DEFAULT_PORT as PORT;
 
 struct State {
     me: Identity,
-    /// What the move from the names before S7b left to say (pt-PT): the
-    /// window shows it, since on Android there is no terminal.
     notices: Vec<String>,
-    /// Cancellation signals of everything running. Shared with the reception
-    /// server, which is who hears the other side's notices.
     cancellables: Cancellables,
-    /// The signal of each running send, by card key.
     sends: std::sync::Mutex<std::collections::HashMap<String, Cancel>>,
-    /// Metrics log, shared with the server and with each send.
     metrics: Metrics,
     reception: ReceptionState,
-    /// Who has already had their safety number confirmed.
     destinations: Arc<Destinations>,
-    /// Sends stopped waiting for a person.
     waits: std::sync::Mutex<Waits>,
-    /// Who this device receives from.
     trusted: Arc<Trusted>,
-    /// Devices that wanted to send and wait for the person to decide.
     requests: Requests,
 }
 
-/// More acceptance requests waiting than this, and the next ones are ignored
-/// until the person decides some: a strange device on the network does not
-/// fill the window.
 const MAX_REQUESTS: usize = 32;
 
-/// By fingerprint in hexadecimal: one request per device, however much it
-/// insists. The notice given to the window is kept, to repeat it if the
-/// window reloads.
 type Requests = Arc<std::sync::Mutex<std::collections::HashMap<String, (PublicIdentity, ToInterface)>>>;
 
-/// Sends stopped waiting for a person (for the sender to compare the
-/// destination's number, or for the destination to accept this device),
-/// **one per destination**: two sends to the same unknown destination give a
-/// single card, and confirming it resumes both. They keep the files already
-/// chosen (on Android the picker is not opened again) and the notice given
-/// to the window, to repeat it if the window reloads.
 #[derive(Default)]
 struct Waits {
-    /// Destination fingerprint → wait.
     per_destination: std::collections::HashMap<String, Wait>,
 }
 
@@ -82,7 +49,6 @@ struct Wait {
     notice: ToInterface,
 }
 
-/// Why a send stopped to wait for a person.
 enum Reason<'a> {
     Confirm(&'a ToConfirm),
     Acceptance(&'a NotYetAccepted),
@@ -120,10 +86,6 @@ impl Reason<'_> {
 }
 
 impl Waits {
-    /// Puts `sources` on hold, joined with those already waiting for the same
-    /// destination. Returns the notice to give the window: the reason may have
-    /// changed (number compared, now it needs to be accepted), but the key stays
-    /// the same.
     fn keep(
         &mut self,
         reason: &Reason,
@@ -144,7 +106,6 @@ impl Waits {
         wait.notice.clone()
     }
 
-    /// Takes out this key's wait, with all its files.
     fn take_out(&mut self, key: &str) -> Option<Wait> {
         let fingerprint = self.per_destination.iter().find(|(_, e)| e.key == key)?.0.clone();
         self.per_destination.remove(&fingerprint)
@@ -155,8 +116,6 @@ impl Waits {
     }
 }
 
-/// How the reception is doing. It is stored, not just announced: the server
-/// starts with the application, often before the window is listening.
 #[derive(Serialize, Clone, Default, Debug, PartialEq)]
 #[serde(tag = "state", rename_all = "snake_case")]
 enum Reception {
@@ -168,7 +127,6 @@ enum Reception {
 
 type ReceptionState = Arc<std::sync::Mutex<Reception>>;
 
-/// Stores the new state and returns the notice to give the window.
 fn record(saved: &ReceptionState, new: Reception) -> ToInterface {
     *saved.lock().unwrap() = new.clone();
     ToInterface::Reception(new)
@@ -179,19 +137,13 @@ fn reception_state(state: tauri::State<'_, State>) -> Reception {
     state.reception.lock().unwrap().clone()
 }
 
-/// How the interface sees this device.
 #[derive(Serialize)]
 struct Me {
     name: String,
     safety_number: String,
-    /// See [`State::notices`].
     notices: Vec<String>,
 }
 
-/// How the interface sees a device found on the network.
-///
-/// It also comes back here as is when sending: that is what lets the already
-/// discovered address be used instead of looking for it again.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Neighbor {
     name: String,
@@ -199,7 +151,6 @@ pub(crate) struct Neighbor {
     fingerprint: Option<String>,
 }
 
-/// Copy of the identity, to take into a background task.
 #[tauri::command]
 fn identity(state: tauri::State<'_, State>) -> Me {
     Me {
@@ -209,12 +160,8 @@ fn identity(state: tauri::State<'_, State>) -> Me {
     }
 }
 
-/// Searches the local network. Takes a few seconds, so it leaves the
-/// interface thread; otherwise the window would freeze while searching.
 #[tauri::command]
 async fn devices(state: tauri::State<'_, State>) -> Result<Vec<Neighbor>, String> {
-    // Without its own fingerprint the device cannot filter itself out, and it
-    // also announces itself on the network.
     let fp = discovery::short_fingerprint(&state.me.public());
     tokio::task::spawn_blocking(move || {
         discovery::search(std::time::Duration::from_secs(3), Some(&fp))
@@ -233,12 +180,6 @@ async fn devices(state: tauri::State<'_, State>) -> Result<Vec<Neighbor>, String
         .map_err(|e| e.to_string())
 }
 
-/// Where to send, starting from what the interface already had in the list.
-///
-/// The address comes as a hint and is confirmed in an instant; only if it
-/// does not work is there a search. Without this, the whole discovery window
-/// was paid before each send (and on Android before the file picker even
-/// opened).
 pub(crate) async fn address_of(app: &tauri::AppHandle, destination: &Neighbor) -> Result<std::net::SocketAddr, String> {
     let fp = discovery::short_fingerprint(&app.state::<State>().me.public());
     discovery::resolve_with_hint(
@@ -252,12 +193,6 @@ pub(crate) async fn address_of(app: &tauri::AppHandle, destination: &Neighbor) -
     .map_err(|e| e.to_string())
 }
 
-/// What to say when Android is going to alter one of these files: without
-/// the media location permission, it strips the coordinates from the photos
-/// and videos the app reads.
-///
-/// Compiled everywhere so the rule has a test where running it is
-/// convenient.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn location_alert(no_permission: bool, names: &[String]) -> Option<String> {
     const MULTIMEDIA: &[&str] = &[
@@ -278,17 +213,6 @@ fn location_alert(no_permission: bool, names: &[String]) -> Option<String> {
     })
 }
 
-/// Puts files on their way to the destination and returns at once; the rest
-/// is told through events, so the interface does not sit waiting.
-///
-/// **One at a time, on purpose:** in parallel they would share the same
-/// network and all finish later. Each one has its own cancellation signal, so
-/// one's button does not stop the others.
-///
-/// If the destination has not been confirmed yet, nothing goes out: the send
-/// stays pending and the window receives the number to compare. `confirm` is
-/// the number the person said matches; it is checked inside the send, against
-/// the identity the destination presents then.
 fn dispatch(
     app: &tauri::AppHandle,
     sources: Vec<Box<dyn pombo_correio_net::Source>>,
@@ -328,8 +252,6 @@ fn dispatch(
             let listener = state
                 .cancellables
                 .follow_send(cancel.clone(), send_listener(app.clone(), key.clone()));
-            // The app runs a server on PORT, so the receiver can notify it of a
-            // cancellation at that address.
             let outgoing = send::send_source(
                 &me,
                 source.as_ref(),
@@ -344,21 +266,16 @@ fn dispatch(
             app.state::<State>().sends.lock().unwrap().remove(&key);
             match &outgoing {
                 Err(e) if let Some(reason) = Reason::from(e.as_ref()) => {
-                    // This one and the ones after it wait for the person.
                     let sources = std::iter::once(source).chain(queue).collect();
                     let state = app.state::<State>();
                     let notice = state.waits.lock().unwrap().keep(&reason, &me.public(), sources, address);
                     let _ = app.emit(CHANNEL, notice);
                     return;
                 }
-                // Only an error from before the send proper gets here (connecting or
-                // opening the source). From the acceptance on, `send` itself closes the
-                // transfer through an event.
                 Err(e) => listener(Event::Failed { id: String::new(), error: e.to_string() }),
                 Ok(d) => sent |= *d == send::Outcome::Sent,
             }
         }
-        // After the sends, the family list is exchanged (once per batch).
         let who = seen.lock().unwrap().clone();
         if sent && let Some(who) = who {
             let state = app.state::<family::FamilyState>();
@@ -369,7 +286,6 @@ fn dispatch(
     });
 }
 
-/// Sends a file chosen through the desktop dialog.
 #[tauri::command]
 async fn send_file(
     app: tauri::AppHandle,
@@ -381,9 +297,6 @@ async fn send_file(
     Ok(())
 }
 
-/// Everything waiting for a person: sends and acceptance requests. The window
-/// asks on starting, because the notices given before it was listening (or
-/// before reloading) were lost.
 #[tauri::command]
 fn pending(state: tauri::State<'_, State>) -> Vec<ToInterface> {
     all_pending(&state.waits.lock().unwrap(), &state.requests)
@@ -395,10 +308,6 @@ fn all_pending(waits: &Waits, requests: &Requests) -> Vec<ToInterface> {
     all_of
 }
 
-/// Resumes a send that was waiting. `number`: the destination's, which the
-/// person said matches what it shows; it is checked against the identity the
-/// destination presents now, not the earlier one. Without a number, it just
-/// retries (the destination has meanwhile accepted this device, hopefully).
 #[tauri::command]
 fn resume_send(app: tauri::AppHandle, key: String, number: Option<String>) -> Result<(), String> {
     let wait = app.state::<State>().waits.lock().unwrap().take_out(&key);
@@ -409,15 +318,11 @@ fn resume_send(app: tauri::AppHandle, key: String, number: Option<String>) -> Re
     Ok(())
 }
 
-/// The person compared the number and accepts the device that wanted to
-/// send. The sender has to retry.
 #[tauri::command]
 fn accept_device(state: tauri::State<'_, State>, fingerprint: String) -> Result<(), String> {
     accept_request(&state.requests, &state.trusted, &fingerprint)
 }
 
-/// The request only goes away after the acceptance is saved: if saving
-/// fails, it keeps waiting, and the window can try again.
 fn accept_request(requests: &Requests, trusted: &Trusted, fingerprint: &str) -> Result<(), String> {
     let Some((who, _)) = requests.lock().unwrap().get(fingerprint).cloned() else {
         return Err("este pedido já não está à espera".into());
@@ -427,39 +332,29 @@ fn accept_request(requests: &Requests, trusted: &Trusted, fingerprint: &str) -> 
     Ok(())
 }
 
-/// Does not accept, for now. If the device tries again, it asks again.
 #[tauri::command]
 fn reject_device(state: tauri::State<'_, State>, fingerprint: String) {
     state.requests.lock().unwrap().remove(&fingerprint);
 }
 
-/// Gives up a send that was waiting for a person, with all its files.
 #[tauri::command]
 fn give_up_send(state: tauri::State<'_, State>, key: String) {
     state.waits.lock().unwrap().take_out(&key);
 }
 
-/// Card key of a send. Each has its own: the transfer identifier does not
-/// tell apart the same file going to two destinations.
 fn send_key() -> String {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     format!("envio-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
 
-/// There is at most one reception per identifier, so it is enough for the
-/// key.
 const RECEPTION_PREFIX: &str = "rececao-";
 
-/// Listener of a send: forwards to the WebView, with its key.
 fn send_listener(app: tauri::AppHandle, key: String) -> pombo_correio_net::Listener {
     Arc::new(move |e: Event| {
         let _ = app.emit(CHANNEL, to_interface(e, Some(&key)));
     })
 }
 
-/// Source of a file chosen on Android: a `content://` URI the plugin resolves
-/// into a `std::fs::File`. Reopens on every call (`send` reads the source
-/// twice: manifest and streaming).
 #[cfg(target_os = "android")]
 struct AndroidSource {
     app: tauri::AppHandle,
@@ -481,9 +376,6 @@ impl pombo_correio_net::Source for AndroidSource {
     }
 }
 
-/// Sending from Android: opens the system file picker (which returns a
-/// `content://`), and sends. A command separate from `send_file` because
-/// Android does not work with paths.
 #[tauri::command]
 async fn send_android(app: tauri::AppHandle, destination: Neighbor) -> Result<(), String> {
     #[cfg(not(target_os = "android"))]
@@ -495,13 +387,8 @@ async fn send_android(app: tauri::AppHandle, destination: Neighbor) -> Result<()
     {
         use tauri_plugin_android_fs::AndroidFsExt;
 
-        // Before the picker, on purpose: if the destination is no longer there,
-        // better say so than let a file be chosen for nothing. It costs milliseconds
-        // while the hint works.
         let address = address_of(&app, &destination).await?;
 
-        // The picker blocks (it opens an activity and waits), so it runs off the
-        // interface thread.
         let app_sel = app.clone();
         let choice = tokio::task::spawn_blocking(move || {
             let afs = app_sel.android_fs();
@@ -514,14 +401,14 @@ async fn send_android(app: tauri::AppHandle, destination: Neighbor) -> Result<()
                     let name = afs.get_name(&uri).unwrap_or_else(|_| "ficheiro".into());
                     Ok::<_, String>(Some((uri, name)))
                 }
-                None => Ok(None), // the user cancelled the picker
+                None => Ok(None),
             }
         })
         .await
         .map_err(|e| e.to_string())??;
 
         let Some((uri, name)) = choice else {
-            return Ok(()); // cancelled, no error
+            return Ok(());
         };
 
         dispatch(&app, vec![Box::new(AndroidSource { app: app.clone(), uri, name })], address, None);
@@ -529,30 +416,17 @@ async fn send_android(app: tauri::AppHandle, destination: Neighbor) -> Result<()
     }
 }
 
-/// A file another app shared here, waiting for a destination.
 #[derive(Serialize, Deserialize, Clone)]
 struct SharedItem {
     uri: String,
     name: String,
 }
 
-/// Only `content://`: a `file://` would be opened with this app's
-/// permissions, and there is one that leads to the identity.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn shareable(uri: &str) -> bool {
     uri.starts_with("content://")
 }
 
-/// Reads and **deletes** the list of URIs the `MainActivity` left on disk.
-///
-/// Deleting is not cleanup, it is correctness: the read permission of a
-/// shared `content://` dies with the activity that received it, so handing
-/// out the same URI a second time would hand out something that no longer
-/// opens.
-///
-/// Outside Android only the test touches it (there is no share sheet
-/// anywhere else) but it stays compiled everywhere so the "consumed once"
-/// rule has a test where running it is convenient.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn take_pending(path: &std::path::Path) -> Vec<String> {
     let Ok(text) = pombo_correio_core::regular::read_text(path, 1 << 20) else {
@@ -567,15 +441,10 @@ fn take_pending(path: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
-/// What another app shared here since the last time it was asked.
-///
-/// The interface asks on mounting and whenever the window becomes visible
-/// again: that is how a share comes in with the app already open.
 #[tauri::command]
 fn pending_share(app: tauri::AppHandle) -> Vec<SharedItem> {
     #[cfg(not(target_os = "android"))]
     {
-        // Only Android has a share sheet; on desktop nothing is waiting.
         let _ = app;
         Vec::new()
     }
@@ -599,10 +468,6 @@ fn pending_share(app: tauri::AppHandle) -> Vec<SharedItem> {
     }
 }
 
-/// Sends what another app shared here.
-///
-/// The URIs come from the interface, not from disk: the file was already
-/// consumed in `pending_share`, on purpose.
 #[tauri::command]
 async fn send_shared(
     app: tauri::AppHandle,
@@ -638,8 +503,6 @@ async fn send_shared(
     }
 }
 
-/// Stops a running send. Silent if it already ended: the interface may press
-/// cancel at the very instant the transfer finishes.
 #[tauri::command]
 fn cancel(state: tauri::State<'_, State>, key: String) {
     if let Some(signal_value) = state.sends.lock().unwrap().get(&key) {
@@ -649,9 +512,6 @@ fn cancel(state: tauri::State<'_, State>, key: String) {
     }
 }
 
-/// The reception server's events, ready for the window. The state is stored
-/// before going on, for whoever asks later.
-/// The notice to give the window; `None` if the event does not deserve one.
 fn of_receiver(
     saved: &ReceptionState,
     requests: &Requests,
@@ -682,11 +542,6 @@ fn of_receiver(
 
 use pombo_correio_net::displayable;
 
-/// The events, in the form the interface consumes.
-///
-/// A type of its own instead of serializing [`Event`] directly: the `tipo`
-/// key gives the interface a simple `switch`, and the boundary is documented
-/// in one place instead of spread across the TypeScript.
 #[derive(Serialize, Clone)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum ToInterface {
@@ -705,26 +560,19 @@ enum ToInterface {
         total: u32,
     },
 
-    /// A send stopped before going out: the destination's number still has to be
-    /// compared.
     ToConfirm {
         key: String,
         name: String,
         safety_number: String,
-        /// A device with this name was already confirmed, but with another key.
         changed: bool,
     },
 
-    /// A send stopped before going out: the destination has not accepted this
-    /// device yet.
     AwaitingAcceptance {
         key: String,
         name: String,
-        /// For the other side to compare with what shows up in the request.
         my_number: String,
     },
 
-    /// A device not yet accepted wanted to send here.
     Request {
         fingerprint: String,
         name: String,
@@ -754,16 +602,12 @@ enum ToInterface {
 
     Failed { key: String, error: String },
 
-    /// A family invitation arrived: the Family tab shows it.
     Invitation { name: String },
 
-    /// Stays visible until the person closes it. Only Android emits it.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     Alert { text: String },
 }
 
-/// `outgoing` is the card key when the event belongs to a send; the others
-/// come from the reception server.
 fn to_interface(e: Event, outgoing: Option<&str>) -> ToInterface {
     let key = |id: &str| match outgoing {
         Some(key) => key.to_string(),
@@ -824,11 +668,6 @@ fn to_interface(e: Event, outgoing: Option<&str>) -> ToInterface {
 }
 
 fn device_name_of(data_dir: &std::path::Path) -> String {
-    // On Android the name the person recognizes is the one in Settings
-    // (`Settings.Global.device_name`, e.g. "Living room tablet"), not the model.
-    // It is only reachable from Android code, so the MainActivity (Kotlin) reads
-    // it and writes it to this file before Rust starts. Falls back to the model
-    // if it is not there yet.
     #[cfg(target_os = "android")]
     if let Ok(name) = pombo_correio_core::regular::read_text(&data_dir.join("device-name"), 4096)
         && !name.trim().is_empty()
@@ -836,7 +675,6 @@ fn device_name_of(data_dir: &std::path::Path) -> String {
         return pombo_correio_net::device_name::limit_to(&name);
     }
 
-    // Only Android reads the name from the data folder.
     #[cfg(not(target_os = "android"))]
     let _ = data_dir;
 
@@ -845,20 +683,12 @@ fn device_name_of(data_dir: &std::path::Path) -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // On Android, the foreground service that keeps the app receiving in the
-    // background is a native Kotlin service (ReceiverService), started by the
-    // MainActivity, not a plugin. The attempt with the background plugin is
-    // recorded in plan/sprints/s06-android.md: its headless architecture requires JNI symbols we do
-    // not have, and it crashed the process. The native service is simple and
-    // reliable. The reception server keeps running in the process (in `setup`).
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_android_fs::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let dirs = DataDir::new(&data_dir);
-            // Only devices that had a version from before S7b have something to
-            // move; whoever runs the app from the terminal sees what happened.
             let mut notices = dirs.migrate();
             let (me, more) = dirs.open_identity(device_name_of(&data_dir))?;
             notices.extend(more);
@@ -866,18 +696,11 @@ pub fn run() {
                 eprintln!("Atenção: {notice}.");
             }
 
-            // The server starts with the application: having the window open is what
-            // being available to receive means. Asking for something to be switched on
-            // separately would be the first thing anyone forgets.
-            // Created before the server starts, and not read from `State`, which is only
-            // registered afterwards.
             let reception: ReceptionState = Default::default();
             let requests: Requests = Default::default();
             let invitations: family::Invitations = Default::default();
             let (saved, window, recorded, arrived) =
                 (reception.clone(), app.handle().clone(), requests.clone(), invitations.clone());
-            // Losing an event must not bring down a transfer: if the window already
-            // closed, there is nowhere to send it, and that is normal.
             let listener: pombo_correio_net::Listener = Arc::new(move |e| {
                 if let Some(notice) = of_receiver(&saved, &recorded, &arrived, e) {
                     let _ = window.emit(CHANNEL, notice);
@@ -887,16 +710,12 @@ pub fn run() {
             let receiver = me.clone();
             let destination = dirs.received();
             let family = Arc::new(pombo_correio_net::family::Family::load(dirs.family()));
-            // The window shows it at the top (`family_view`); here it is for whoever
-            // runs the app from the terminal.
             if let Some(problem) = family.problem() {
                 eprintln!("Atenção: {problem}.");
             }
-            // An admin device says it is here on starting.
             let _ = family.presence(&dirs.admin_key());
             app.manage(family::FamilyState::new(family.clone(), data_dir.clone(), invitations));
             let receiver_family = family.clone();
-            // Revocations reach whoever is connected without waiting for a transfer.
             tauri::async_runtime::spawn(pombo_correio_net::exchange::exchange_periodically(
                 me.clone(),
                 family.clone(),
@@ -906,8 +725,6 @@ pub fn run() {
                 Trusted::load(dirs.trusted()).with_family(family.clone()),
             );
             let decide = trusted.clone();
-            // The same registry serves receptions and sends, so the cancel button works
-            // on both sides.
             let cancellables: Cancellables = Default::default();
             let receiver_cancellables = cancellables.clone();
             let metrics = Metrics::in_dir(&data_dir);
@@ -984,19 +801,13 @@ pub fn run() {
         .expect("the application did not start");
 }
 
-/// Writes (with `POMBO_UPDATE_SNAPSHOTS`) or checks a TypeScript file with
-/// one example of each structure that crosses into the WebView, typed with the
-/// types in `api.ts`: `npm run check` then proves the two sides agree, field by
-/// field (S7b). `items`: (constant, TypeScript type, value).
 #[cfg(test)]
 pub(crate) fn check_ts_fixture(file: &str, items: &[(&str, &str, serde_json::Value)]) {
     let mut types: Vec<&str> = items.iter().map(|(_, t, _)| t.trim_end_matches("[]")).collect();
     types.sort();
     types.dedup();
     let mut text = format!(
-        "// Generated by the Rust tests (`POMBO_UPDATE_SNAPSHOTS=1 cargo test -p pombo-correio-app`).\n\
-         // Do not edit: it proves that api.ts matches what Rust sends.\n\
-         import type {{ {} }} from \"./api\";\n",
+        "import type {{ {} }} from \"./api\";\n",
         types.join(", ")
     );
     for (name, ty, value) in items {
@@ -1051,9 +862,6 @@ mod ipc_contract {
         );
     }
 
-    /// Each command `api.ts` invokes exists in Rust, with the same argument
-    /// names (Tauri turns `snake_case` into `camelCase`), and the other way
-    /// round; and the event channel is the same.
     #[test]
     fn commands_match_api_ts() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1073,10 +881,8 @@ mod ipc_contract {
             }
             out
         };
-        // Rust: name → argument names (without the injected ones).
         let mut from_rust = std::collections::BTreeMap::new();
         for chunk in rust.split("#[tauri::command]").skip(1) {
-            // Only the attribute itself, not this test's mention of it.
             if !chunk.starts_with('\n') {
                 continue;
             }
@@ -1121,7 +927,6 @@ mod ipc_contract {
             names.sort();
             from_rust.insert(name.to_string(), names);
         }
-        // TypeScript: invoke<…>("name", { a, b: c }).
         let mut from_ts = std::collections::BTreeMap::new();
         for chunk in ts.split("invoke<").skip(1) {
             let at = chunk.find(">(\"").expect("invoke<T>(\"name\"") + 3;
@@ -1145,12 +950,8 @@ mod ipc_contract {
 mod tests {
     use super::*;
 
-    /// An error like the one the send returns.
     type Error = Box<dyn std::error::Error + Send + Sync>;
 
-    /// Tauri's template brought a FileProvider with all external storage and the
-    /// cache (`path="."`), unused (android-4). If it is needed again, it should
-    /// be with a folder of its own and never the root.
     #[test]
     fn android_does_not_share_whole_folders() {
         let android = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("gen/android/app/src/main");
@@ -1178,8 +979,6 @@ mod tests {
         let (one, other) = (send_key(), send_key());
         assert_ne!(one, other);
         assert_eq!(key(to_interface(end(), Some(&one))), one.as_str());
-        // The reception of the same content is not mistaken for a send, and the
-        // button knows it is one.
         assert_eq!(key(to_interface(end(), None)), format!("{RECEPTION_PREFIX}abc").as_str());
         assert!(!one.starts_with(RECEPTION_PREFIX));
     }
@@ -1189,17 +988,14 @@ mod tests {
         let saved: ReceptionState = Default::default();
         assert_eq!(*saved.lock().unwrap(), Reception::Starting);
 
-        // Nobody listening: the notice is lost, the state is not.
         drop(of_receiver(&saved, &Default::default(), &Default::default(), Event::Listening { port: 1, announced: false }));
         let listening = Reception::Listening { port: 1, announced: false };
         assert_eq!(*saved.lock().unwrap(), listening);
 
-        // A transfer's failure is not the reception's failure.
         let failure = Event::Failed { id: "abc".into(), error: "x".into() };
         drop(of_receiver(&saved, &Default::default(), &Default::default(), failure));
         assert_eq!(*saved.lock().unwrap(), listening);
 
-        // This is the shape the window reads.
         let notice = record(&saved, Reception::Failed { error: "porta ocupada".into() });
         assert_eq!(
             serde_json::to_value(notice).unwrap(),
@@ -1221,8 +1017,6 @@ mod tests {
         let who = Identity::generate("Tablet").public();
         let error: Error = Box::new(ToConfirm { who: who.clone(), changed: true });
         let reason = Reason::from(error.as_ref()).unwrap();
-        // This is the shape the window reads, and the number it returns on
-        // confirming.
         assert_eq!(
             serde_json::to_value(reason.notice("espera-x", &me)).unwrap(),
             serde_json::json!({
@@ -1233,8 +1027,6 @@ mod tests {
                 "changed": true,
             })
         );
-        // Waiting to be accepted: **this** device's number is shown, which is what
-        // the other side has in front of it to compare.
         let error: Error = Box::new(NotYetAccepted { destination: who });
         assert_eq!(
             serde_json::to_value(Reason::from(error.as_ref()).unwrap().notice("espera-x", &me)).unwrap(),
@@ -1262,20 +1054,16 @@ mod tests {
         assert_eq!(key(&one), key(&two), "the same destination gave two cards");
         assert_eq!(waits.notices().count(), 1);
 
-        // Another destination is another wait.
         let pc = ToConfirm { who: Identity::generate("PC").public(), changed: false };
         let other = waits.keep(&Reason::Confirm(&pc), &me, files(&["d"]), address());
         assert_ne!(key(&other), key(&one));
         assert_eq!(waits.notices().count(), 2);
 
-        // Number compared, it still needs to be accepted: the same card changes
-        // reason.
         let accept = NotYetAccepted { destination: tablet };
         let three = waits.keep(&Reason::Acceptance(&accept), &me, Vec::new(), address());
         assert_eq!(key(&three), key(&one));
         assert_eq!(serde_json::to_value(&three).unwrap()["kind"], "awaiting_acceptance");
 
-        // Resuming takes all the files for that destination, and only once.
         let wait = waits.take_out(&key(&one)).unwrap();
         let names: Vec<String> = wait.sources.iter().map(|f| f.name()).collect();
         assert_eq!(names, ["a", "b", "c"]);
@@ -1294,8 +1082,6 @@ mod tests {
         let fingerprint = pombo_correio_net::trusted::fingerprint(&who);
         let (saved, repeat_it) = requests.lock().unwrap().get(&fingerprint).cloned().unwrap();
         assert_eq!(saved, who);
-        // The stored notice is the one that was given, to repeat it if the window
-        // reloads.
         assert_eq!(serde_json::to_value(&repeat_it).unwrap(), serde_json::to_value(&notice).unwrap());
         assert_eq!(serde_json::to_value(notice).unwrap()["fingerprint"], fingerprint.as_str());
     }
@@ -1316,7 +1102,6 @@ mod tests {
         let one_more = Identity::generate("a mais").public();
         assert!(of_receiver(&Default::default(), &requests, &Default::default(), request_of(&one_more)).is_none());
         assert_eq!(requests.lock().unwrap().len(), MAX_REQUESTS);
-        // Whoever already asked shows up again (the window may have reloaded).
         assert!(of_receiver(&Default::default(), &requests, &Default::default(), request_of(&first)).is_some());
     }
 
@@ -1324,7 +1109,6 @@ mod tests {
     fn if_acceptance_is_not_saved_the_request_keeps_waiting() {
         let dir = std::env::temp_dir().join(format!("pombo-aceitar-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        // A folder in place of the file: saving fails.
         let path = dir.join("trusted.json");
         std::fs::create_dir_all(path.join("dentro")).unwrap();
         let requests: Requests = Default::default();
@@ -1360,13 +1144,11 @@ mod tests {
 
     #[test]
     fn network_names_show_clean_and_capped() {
-        // A direction mark would make "exe.png" look like "gnp.exe".
         assert_eq!(displayable("foto\u{202e}gnp.exe"), "foto?gnp.exe");
         assert_eq!(displayable("a\nb"), "a?b");
         let long = displayable(&"x".repeat(10_000));
         assert_eq!(long.chars().count(), pombo_correio_net::MAX_NAME);
         assert!(long.ends_with('…'));
-        // What reaches the acceptance card already comes cleaned.
         let mut who = Identity::generate("x").public();
         who.label = "PC\u{1b}[2J".into();
         let notice = of_receiver(&Default::default(), &Default::default(), &Default::default(), request_of(&who)).unwrap();
@@ -1378,13 +1160,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pombo-partilha-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("pending-share");
-        // The `file://` to the identity is dropped along the way.
         std::fs::write(&f, "content://a\n\nfile:///data/data/x/identidade\ncontent://b\n").unwrap();
 
         assert_eq!(take_pending(&f), ["content://a", "content://b"]);
-        // The second read must come back empty. A share URI is not valid outside
-        // the session that received it; resurrecting it would give a permission
-        // error nobody could read.
         assert!(take_pending(&f).is_empty());
 
         std::fs::remove_dir_all(&dir).unwrap();

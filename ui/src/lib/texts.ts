@@ -1,8 +1,3 @@
-// The texts of the trust screens, in one place.
-//
-// Those of the older screens are still in the component; new ones are born
-// here, so translating (in S16) means adding a language to this file.
-
 export const texts = {
   confirm: {
     title: (name: string) => `Confirmar «${name}»`,

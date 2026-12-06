@@ -1,5 +1,3 @@
-//! Confirmed destination: the sender only encrypts for a destination whose
-//! safety number was compared. On loopback.
 #![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
 
 mod common;
@@ -15,7 +13,6 @@ use pombo_correio_net::{
     send, receive, no_cancellation,
 };
 
-/// Transfer tests are not about acceptance: everyone is accepted.
 fn accept_all() -> receive::Gatekeeper {
     Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::Acceptance { previous_name: None }))
 }
@@ -55,7 +52,6 @@ impl Receiver {
         Self { root, port, public, events }
     }
 
-    /// It saw no offer and stored nothing.
     fn untouched(&self) -> bool {
         !self.events.any(|e| matches!(e, Event::Offer { .. }))
             && std::fs::read_dir(self.root.join("received")).unwrap().next().is_none()
@@ -92,12 +88,10 @@ async fn unknown_destination_receives_nothing_until_confirmed() {
     assert!(!p.changed);
     assert!(r.untouched(), "the unconfirmed destination received an offer");
 
-    // With another device's number it stays stopped.
     let other = Identity::generate("Outro").public().safety_number();
     to_confirm(send_to(&r, &source_path, &destinations, Some(&other)).await);
     assert!(r.untouched());
 
-    // With its number, it sends; from then on it no longer asks.
     let number = r.public.safety_number();
     assert_eq!(send_to(&r, &source_path, &destinations, Some(&number)).await.unwrap(), send::Outcome::Sent);
     assert_eq!(send_to(&r, &source_path, &destinations, None).await.unwrap(), send::Outcome::Sent);
@@ -112,19 +106,14 @@ async fn another_device_with_the_same_name_does_not_inherit_the_confirmation() {
     let number = genuine.public.safety_number();
     send_to(&genuine, &source_path, &destinations, Some(&number)).await.unwrap();
 
-    // An impostor with the same name, or the app reinstalled: a warning, and
-    // nothing goes out.
     let impostor = Receiver::new("impostor", "PC").await;
     let p = to_confirm(send_to(&impostor, &source_path, &destinations, None).await);
     assert!(p.changed);
     assert!(impostor.untouched(), "the impostor received an offer");
-    // Not even with the genuine one's number, which is what someone distracted
-    // would repeat.
     to_confirm(send_to(&impostor, &source_path, &destinations, Some(&number)).await);
     assert!(impostor.untouched());
 }
 
-/// Counts how many times the file was opened.
 struct Counted(PathBuf, Arc<std::sync::atomic::AtomicUsize>);
 
 impl pombo_correio_net::Source for Counted {
@@ -156,6 +145,5 @@ async fn the_file_is_only_read_after_the_destination_passes() {
     )
     .await;
     to_confirm(outgoing);
-    // For a large file, reading it first delayed the confirmation card.
     assert_eq!(openings.load(std::sync::atomic::Ordering::Relaxed), 0);
 }

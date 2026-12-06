@@ -35,21 +35,14 @@
   let reception = $state<Reception>({ state: "starting" });
   let transfers = $state<Transfer[]>([]);
   let tab = $state<"devices" | "transfers" | "family" | "settings">("devices");
-  /** The `family.json` cannot be read or followed: it stays visible on every tab. */
   let familyProblem = $state<string | null>(null);
-  /** Goes up with each invitation that arrives, so the Family tab refreshes. */
   let invitations = $state(0);
   let theme = $state<"auto" | "light" | "dark">("auto");
   let notice = $state("");
-  /** Stays until the person closes it: passing notices do not cover it. */
   let alert = $state("");
-  /** Sends stopped until the destination's safety number is compared. */
   let toConfirm = $state<Extract<Event, { kind: "to_confirm" }>[]>([]);
-  /** Sends stopped until the destination accepts this device. */
   let waiting = $state<Extract<Event, { kind: "awaiting_acceptance" }>[]>([]);
-  /** Devices not yet accepted that wanted to send here; one per device. */
   let requests = $state<Extract<Event, { kind: "request" }>[]>([]);
-  /** Files another app shared here that have no destination yet. */
   let share = $state<SharedItem[]>([]);
 
   const inProgress = $derived(transfers.filter((t) => t.status === "running"));
@@ -59,32 +52,21 @@
     const stop = { fn: () => {} };
 
     (async () => {
-      // Listen first, then ask: the other way round, whatever happened between the
-      // two would be lost.
       const off = await onEvent(handle);
       if (!alive) return off();
       stop.fn = off;
       const now = await receptionState();
       reception = merge(reception, now);
-      // Cards waiting for a person survive reloading the window.
       for (const p of await pending()) handle(p);
       me = await identity();
-      // What the move from an older version left to say.
       if (me.notices.length) alert = me.notices.join(" ");
       familyProblem = (await familyView()).problem;
       search();
       checkShare();
     })().catch((error) => (notice = String(error)));
 
-    // A share with the app already open remounts nothing: Android brings the
-    // activity to the front and the WebView becomes visible again. It is the
-    // only sign we get that something new is waiting.
     document.addEventListener("visibilitychange", onReturn);
 
-    // Periodic re-search: mDNS discovery is not instant, and a device that only
-    // opens the app after us would not show up until "Procurar" was pressed.
-    // While on the devices screen, it refreshes silently so the list fills in on
-    // its own.
     const timer = setInterval(() => {
       if (tab === "devices" && !searching) search(true);
     }, 4000);
@@ -101,13 +83,11 @@
     if (document.visibilityState === "visible") checkShare();
   }
 
-  /** Asks Rust whether another app shared files here. */
   async function checkShare() {
     try {
       const fresh = await pendingShare();
       if (fresh.length === 0) return;
       share = fresh;
-      // Whoever shared already chose *what*; what is missing is *where to*.
       tab = "devices";
       search(true);
     } catch (error) {
@@ -132,9 +112,6 @@
       return;
     }
 
-    // A waiting send has a single card, per destination; the reason may change
-    // (number compared, now it needs to be accepted), and the new card replaces
-    // the old one.
     if (e.kind === "to_confirm" || e.kind === "awaiting_acceptance") {
       toConfirm = toConfirm.filter((p) => p.key !== e.key);
       waiting = waiting.filter((p) => p.key !== e.key);
@@ -160,8 +137,6 @@
   }
 
   async function search(quiet = false) {
-    // A silent refresh does not light up "À procura...", so the list does not
-    // flicker every 4 seconds; only the user's explicit request does.
     if (!quiet) searching = true;
     try {
       neighbors = await devices();
@@ -175,15 +150,11 @@
   async function sendTo(destination: Neighbor) {
     try {
       if (share.length > 0) {
-        // The share is only dropped after acceptance: if the destination is not
-        // available, the files keep waiting so another can be tried.
         await sendShared(destination, share);
         share = [];
         return;
       }
       if (isAndroid()) {
-        // The picker opens on the Rust side; it returns at once, the send goes on
-        // through events.
         await sendAndroid(destination);
         return;
       }
@@ -217,8 +188,6 @@
     }
   }
 
-  // The card only goes away after the decision is made: if the acceptance does
-  // not save, it stays visible to try again.
   async function answer(fingerprint: string, accepts: boolean) {
     try {
       if (accepts) {
@@ -359,7 +328,6 @@
 
     <div class="row" style="margin-bottom: var(--space-4)">
       <h2 class="grow" style="margin:0">Os teus dispositivos</h2>
-      <!-- Wrapped on purpose: passed directly, `onclick` hands the mouse event over as `quiet`, which being an object counts as true; the button never lit up "À procura..." and errors died silently. -->
       <button class="btn btn-secondary" onclick={() => search()} disabled={searching}>
         {searching ? "À procura..." : "Procurar"}
       </button>

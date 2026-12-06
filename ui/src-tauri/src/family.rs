@@ -1,8 +1,3 @@
-//! The Family tab: the bridge between the window and `net::panel`.
-//!
-//! The root code and passwords go through the bridge (small text); files do
-//! not: the pickers open from here, and Rust reads and writes.
-
 use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
 
 use anyhow::{Context, Result, bail};
@@ -26,14 +21,10 @@ use zeroize::Zeroizing;
 
 use crate::{State, Neighbor, address_of};
 
-/// The invitations that arrived and wait for the person, by inviter (one
-/// each: the most recent). Shared with the server's listener.
 pub(crate) type Invitations = Arc<Mutex<BTreeMap<String, Invitation>>>;
 
-/// More than this, from different devices, is abuse: new ones are ignored.
 const MAX_INVITATIONS: usize = 8;
 
-/// Stores an invitation that arrived. Returns whether it was kept.
 pub(crate) fn keep_invitation(invitations: &Invitations, invitation: Invitation) -> bool {
     let mut c = invitations.lock().unwrap();
     let key = hex::encode(invitation.from.fingerprint());
@@ -44,38 +35,28 @@ pub(crate) fn keep_invitation(invitations: &Invitations, invitation: Invitation)
     true
 }
 
-/// A pending invitation, as the tab shows it.
 #[derive(Serialize)]
 pub(crate) struct InvitationView {
     fingerprint: String,
     name: String,
     safety_number: String,
-    /// The admin (in the list) whose key signed the invitation.
     admin: String,
-    /// The start of the family root, as the panel shows it.
     family: String,
-    /// The `when` of the most recent entry of the list it carries: an old date
-    /// may be an earlier copy.
     updated: u64,
 }
 
-/// Who is at a destination, to compare the number before enrolling it.
 #[derive(Serialize)]
 pub(crate) struct Who {
     name: String,
     safety_number: String,
 }
 
-/// The name the picker suggests for the root file.
 const FILE_NAME: &str = "raiz.pombo";
 
 pub(crate) struct FamilyState {
     pub(crate) family: Arc<Family>,
     data_dir: PathBuf,
-    /// The family being born, between showing the code and creating it, with
-    /// the groups to confirm. Memory only: closing the app drops it.
     founding: Mutex<Option<(Founding, [usize; 2])>>,
-    /// The chosen root file, waiting for the password.
     file: Mutex<Option<Vec<u8>>>,
     invitations: Invitations,
 }
@@ -90,7 +71,6 @@ impl FamilyState {
     }
 
     fn view(&self, me: &PublicIdentity) -> View {
-        // Already in a family, invitations are useless: they are dropped.
         if self.family.list().is_some() {
             self.invitations.lock().unwrap().clear();
         }
@@ -127,40 +107,29 @@ impl FamilyState {
     }
 }
 
-/// What the tab shows.
 #[derive(Serialize)]
 pub(crate) struct View {
-    /// The `family.json` cannot be read or followed: a warning for the top of
-    /// the app.
     problem: Option<String>,
-    /// `None` without a family.
     panel: Option<Panel>,
-    /// Pending invitations (only without a family).
     invitations: Vec<InvitationView>,
 }
 
-/// Where the root comes from, for the entries that need it.
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Root {
-    /// The 14 paper groups.
     Paper { code: String },
-    /// The file chosen earlier with `family_open_file`.
     File { password: String },
 }
 
-/// The code to put on paper, and the two groups to ask back.
 #[derive(Serialize)]
 pub(crate) struct Code {
     groups: Vec<String>,
     ask: [usize; 2],
 }
 
-/// What came out of creating.
 #[derive(Serialize)]
 pub(crate) struct Created {
     view: View,
-    /// The family exists, but the file was not saved.
     notice: Option<String>,
 }
 
@@ -172,8 +141,6 @@ fn key(hex: &str) -> Result<[u8; 32]> {
     hex::decode(hex).ok().and_then(|v| v.try_into().ok()).context("chave inválida")
 }
 
-/// Runs `f` off the interface thread (the root's Argon2 is slow, on purpose)
-/// and returns the new view.
 async fn act(
     app: AppHandle,
     f: impl FnOnce(&FamilyState) -> Result<()> + Send + 'static,
@@ -181,7 +148,6 @@ async fn act(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<FamilyState>();
         f(&state).map_err(text)?;
-        // The file's root has been used: it does not wait around for another time.
         *state.file.lock().unwrap() = None;
         Ok(state.view(&app.state::<State>().me.public()))
     })
@@ -191,14 +157,11 @@ async fn act(
 
 #[tauri::command]
 pub(crate) async fn family_view(app: AppHandle) -> Result<View, String> {
-    // Off the window thread: the view reads the disk and walks the whole list.
     tauri::async_runtime::spawn_blocking(move || app.state::<FamilyState>().view(&app.state::<State>().me.public()))
         .await
         .map_err(|e| e.to_string())
 }
 
-/// Repairs the `family.json` with invalid entries (see [`Family::repair`])
-/// and returns the new view and where the copy went.
 #[tauri::command]
 pub(crate) async fn family_repair(app: AppHandle) -> Result<(View, String), String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -210,7 +173,6 @@ pub(crate) async fn family_repair(app: AppHandle) -> Result<(View, String), Stri
     .map_err(|e| e.to_string())?
 }
 
-/// Generates the family being born and returns the code. Saves nothing yet.
 #[tauri::command]
 pub(crate) fn family_begin(app: AppHandle) -> Result<Code, String> {
     let state = app.state::<FamilyState>();
@@ -227,7 +189,6 @@ pub(crate) fn family_begin(app: AppHandle) -> Result<Code, String> {
     Ok(Code { groups, ask })
 }
 
-/// Checks the two groups that were asked for, in the order of `ask`.
 #[tauri::command]
 pub(crate) fn family_confirm(app: AppHandle, typed: [String; 2]) -> Result<(), String> {
     let state = app.state::<FamilyState>();
@@ -247,13 +208,11 @@ pub(crate) fn family_suggest() -> String {
     root::suggest().to_string()
 }
 
-/// Why the password will not do, or `None` if it will.
 #[tauri::command]
 pub(crate) fn family_rate_password(password: String) -> Option<String> {
     root::acceptable(&Zeroizing::new(password)).err()
 }
 
-/// Drops the family being born and the chosen file.
 #[tauri::command]
 pub(crate) fn family_give_up(app: AppHandle) {
     let state = app.state::<FamilyState>();
@@ -261,7 +220,6 @@ pub(crate) fn family_give_up(app: AppHandle) {
     *state.file.lock().unwrap() = None;
 }
 
-/// Where to save the root file, chosen before creating.
 enum Destination {
     #[cfg(not(target_os = "android"))]
     Path(PathBuf),
@@ -269,7 +227,6 @@ enum Destination {
     Document(tauri_plugin_android_fs::FsUri),
 }
 
-/// Opens the save picker. `None` if the person gave up.
 fn choose_destination(app: &AppHandle) -> Result<Option<Destination>> {
     #[cfg(not(target_os = "android"))]
     {
@@ -278,8 +235,6 @@ fn choose_destination(app: &AppHandle) -> Result<Option<Destination>> {
             return Ok(None);
         };
         let path = chosen.into_path().context("o seletor não deu um caminho")?;
-        // The dialog may have asked whether to replace; the root is never saved
-        // over anything (it could be the only copy of another).
         if std::fs::symlink_metadata(&path).is_ok() {
             bail!("{} já existe; escolhe outro nome", path.display());
         }
@@ -298,9 +253,6 @@ fn save(app: &AppHandle, destination: &Destination, root: &FamilyKey, password: 
     match destination {
         #[cfg(not(target_os = "android"))]
         Destination::Path(path) => pombo_correio_net::family::save_encrypted_root(path, root, password),
-        // SAF does not rename atomically: it writes to the final document and reads
-        // it back to check. If it does not check out, the caller deletes it (no
-        // empty or partial backup is left looking good).
         #[cfg(target_os = "android")]
         Destination::Document(uri) => {
             use tauri_plugin_android_fs::AndroidFsExt;
@@ -316,8 +268,6 @@ fn save(app: &AppHandle, destination: &Destination, root: &FamilyKey, password: 
     }
 }
 
-/// Drops the destination that ended up unused. On Android the picker already
-/// created an empty document; on desktop there is nothing.
 fn release(app: &AppHandle, destination: Destination) {
     let _ = app;
     match destination {
@@ -331,10 +281,6 @@ fn release(app: &AppHandle, destination: Destination) {
     }
 }
 
-/// Creates the family being born. With `password`, first picks where to save
-/// the encrypted file and only saves it after the family exists. `None` if
-/// the person gave up on the picker: nothing changed, and the family being
-/// born carries on.
 #[tauri::command]
 pub(crate) async fn family_create(app: AppHandle, password: Option<String>) -> Result<Option<Created>, String> {
     let password = password.map(Zeroizing::new);
@@ -378,9 +324,6 @@ pub(crate) async fn family_create(app: AppHandle, password: Option<String>) -> R
     .map_err(|e| e.to_string())?
 }
 
-/// Opens the picker, reads the root file and checks it belongs to this
-/// family, without a password. It is kept until the entry that needs it.
-/// `false` if the person gave up on the picker.
 #[tauri::command]
 pub(crate) async fn family_open_file(app: AppHandle) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -410,7 +353,6 @@ pub(crate) async fn family_open_file(app: AppHandle) -> Result<bool, String> {
     .map_err(text)
 }
 
-/// With the root, this device becomes an admin.
 #[tauri::command]
 pub(crate) async fn family_appoint_this(app: AppHandle, root: Root) -> Result<View, String> {
     let me = app.state::<State>().me.public();
@@ -420,7 +362,6 @@ pub(crate) async fn family_appoint_this(app: AppHandle, root: Root) -> Result<Vi
     .await
 }
 
-/// Removes an admin: with the root immediately, without it a request.
 #[tauri::command]
 pub(crate) async fn family_remove(app: AppHandle, admin: String, root: Option<Root>) -> Result<View, String> {
     act(app, move |e| {
@@ -430,8 +371,6 @@ pub(crate) async fn family_remove(app: AppHandle, admin: String, root: Option<Ro
     .await
 }
 
-/// Cancels the requests against `target_admin` (with the root) or against
-/// this device.
 #[tauri::command]
 pub(crate) async fn family_cancel(app: AppHandle, target_admin: Option<String>, root: Option<Root>) -> Result<View, String> {
     act(app, move |e| {
@@ -454,26 +393,19 @@ pub(crate) async fn family_revoke(app: AppHandle, fingerprint: String) -> Result
     act(app, move |e| e.family.revoke(&key(&fingerprint)?, &e.admin())).await
 }
 
-/// Revokes by name or by the start of the fingerprint, in the whole list:
-/// useful when the panel shows only part of the members.
 #[tauri::command]
 pub(crate) async fn family_revoke_by_name(app: AppHandle, name: String) -> Result<View, String> {
     act(app, move |e| e.family.revoke_by_name(&name, &e.admin())).await
 }
 
-/// Leaves the family; the `family.json` is kept alongside.
 #[tauri::command]
 pub(crate) async fn family_leave(app: AppHandle) -> Result<View, String> {
     act(app, move |e| e.family.leave(&e.admin())).await
 }
 
-/// Accepts the invitation from whoever has this fingerprint: the person
-/// compared the number.
 #[tauri::command]
 pub(crate) async fn family_accept_invitation(app: AppHandle, fingerprint: String) -> Result<View, String> {
     act(app, move |e| {
-        // The card only goes away if it joins: if that fails (the disk, for
-        // instance), it stays to try again.
         let invitation = e
             .invitations
             .lock()
@@ -495,8 +427,6 @@ pub(crate) fn family_reject_invitation(app: AppHandle, fingerprint: String) -> V
     state.view(&app.state::<State>().me.public())
 }
 
-/// Who is at `destination`, for the person to compare the number before
-/// enrolling.
 #[tauri::command]
 pub(crate) async fn family_who_is(app: AppHandle, destination: Neighbor) -> Result<Who, String> {
     let address = address_of(&app, &destination).await?;
@@ -504,9 +434,6 @@ pub(crate) async fn family_who_is(app: AppHandle, destination: Neighbor) -> Resu
     Ok(Who { name: displayable(&who.label), safety_number: who.safety_number() })
 }
 
-/// Enrolls whoever is at `destination` and sends them the invitation.
-/// `number` is what the person said matches; it is checked against the
-/// identity the destination presents now.
 #[tauri::command]
 pub(crate) async fn family_enroll(app: AppHandle, destination: Neighbor, number: String) -> Result<View, String> {
     let address = address_of(&app, &destination).await?;
@@ -545,7 +472,6 @@ mod ipc_contract {
         let family = Family::load(DataDir::new(&dir).family());
         family.create(Founding::new(&me.public()).unwrap(), &DataDir::new(&dir).admin_key()).unwrap();
         let mut panel = family.panel(&DataDir::new(&dir).admin_key(), &me.public()).unwrap();
-        // Fill the lists, so their element types are checked too.
         panel.revoked = panel.members.clone();
         panel.standby = panel.admins.clone();
         let s = |t: &str| t.to_string();
@@ -555,8 +481,6 @@ mod ipc_contract {
         let view = View { problem: Some(s("p")), panel: Some(panel), invitations: vec![invitation] };
         let mut view = json(view).unwrap();
         check_view_has_requests(&view);
-        // The root is random and the log has today's dates: fixed values,
-        // since only the shape matters here.
         fn fix(v: &mut serde_json::Value) {
             match v {
                 serde_json::Value::Object(m) => {
@@ -585,8 +509,6 @@ mod ipc_contract {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The panel's request list is empty in a new family: its element type is
-    /// only checked by the core snapshots, not here.
     fn check_view_has_requests(view: &serde_json::Value) {
         assert!(view["panel"]["requests"].is_array());
     }

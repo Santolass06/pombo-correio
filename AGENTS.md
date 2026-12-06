@@ -46,8 +46,8 @@ scripts/test.sh               # tudo o que se prova nesta máquina
 - Desenhar antes de implementar o que tem duas pontas; pré-mortem para mudanças
   de protocolo; dizer onde algo foi provado (loopback não é entre máquinas).
 - Cada lógica não-trivial deixa um teste que falha se ela partir.
-- Um erro que já aconteceu trava-se com uma verificação (`scripts/guards.py`,
-  um teste), não com prosa ([regra 14](plan/rules.md)).
+- Um erro que já aconteceu trava-se com uma API, uma lint ou um teste, não com
+  prosa; o código não tem comentários ([regra 14](plan/rules.md)).
 - Código em inglês; o que uma pessoa lê, commits e `plan/` em pt-PT
   ([regras](plan/rules.md)).
 - Sem subagentes; push e merge só depois de perguntar.

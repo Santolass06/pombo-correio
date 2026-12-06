@@ -1,5 +1,3 @@
-//! Acceptance on reception: a device only delivers files after the receiver
-//! accepts it. On loopback.
 #![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
 
 mod common;
@@ -96,19 +94,15 @@ async fn unknown_is_rejected_until_accepted() {
 
     let error = send_from(&phone, &r, &source_path).await.expect_err("devia ser recusado");
     assert!(error.downcast_ref::<NotYetAccepted>().is_some(), "was not rejected as awaiting acceptance: {error:#}");
-    // The receiver sees the request, with the file, and nothing was left on
-    // disk.
     assert_eq!(r.requests(), [(phone.public(), "foto.jpg".to_string(), 1234)]);
     assert!(r.offers().is_empty());
     assert!(!r.root.join("received/foto.jpg").exists());
     assert!(std::fs::read_dir(r.root.join("received")).unwrap().next().is_none(), "a partial file was left");
 
-    // Accepted, the retry passes.
     r.trusted.accept(&phone.public()).unwrap();
     assert_eq!(send_from(&phone, &r, &source_path).await.unwrap(), send::Outcome::Sent);
     assert_eq!(std::fs::read(r.root.join("received/foto.jpg")).unwrap(), [3u8; 1234]);
 
-    // Another device with the same name does not inherit the acceptance.
     let impostor = Identity::generate("Telemóvel");
     let error = send_from(&impostor, &r, &source_path).await.expect_err("o impostor passou");
     assert!(error.downcast_ref::<NotYetAccepted>().is_some());
@@ -132,8 +126,6 @@ async fn trusted_device_that_renames_passes_and_tells_its_old_name() {
     assert_eq!(r.offers(), [None, Some("Portátil".to_string())]);
 }
 
-/// Per-address limit: ten rejections in a row and the next request gets
-/// "full" on entry, without a new card; an accepted offer spends nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn too_many_rejections_from_one_address_wait() {
     let r = Receiver::new("limite").await;

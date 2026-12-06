@@ -1,18 +1,12 @@
-//! The names inside the data folder, in one place, and the move from the
-//! names before S7b (see plan/sprints/s07b-english-code.md). The terminal
-//! and the app both go through here.
-
 use std::path::{Path, PathBuf};
 
 use pombo_correio_core::identity::Identity;
 
-/// The data folder of a device.
 #[derive(Debug, Clone)]
 pub struct DataDir {
     root: PathBuf,
 }
 
-/// The suffix the family files from before S7b get when set aside.
 pub const SET_ASIDE: &str = ".pre-s7b";
 
 impl DataDir {
@@ -48,9 +42,6 @@ impl DataDir {
         self.root.join(crate::family::ADMIN_KEY_FILE)
     }
 
-    /// Moves what an older version left under the old names. Never deletes an
-    /// identity without the new one read back with the same keys. Returns
-    /// what a person should know (pt-PT), one sentence each.
     pub fn migrate(&self) -> Vec<String> {
         let mut notices = Vec::new();
         for (old, new) in [
@@ -60,7 +51,6 @@ impl DataDir {
         ] {
             let old = self.root.join(old);
             let Ok(meta) = std::fs::symlink_metadata(&old) else { continue };
-            // `received` is where files land: only a real folder moves there.
             if new == self.received() && !meta.is_dir() {
                 notices.push(format!("{} não é uma pasta e ficou onde estava", old.display()));
                 continue;
@@ -71,11 +61,6 @@ impl DataDir {
                 notices.push(format!("não consegui mudar {} para {}: {e}", old.display(), new.display()));
             }
         }
-        // The family entries are signed over the old names: they cannot be
-        // moved, only set aside (only the keys' owners could sign again).
-        // So are its copies (`.estragado-…`, `.saida-…`, `.novo`): they hold an
-        // old family too, which repairs nothing here. The old lock goes with
-        // them instead of being deleted, in case an old process still has it.
         let mut aside = Vec::new();
         let mut olds: Vec<PathBuf> = std::fs::read_dir(&self.root)
             .into_iter()
@@ -106,15 +91,6 @@ impl DataDir {
         notices
     }
 
-    /// The device's identity, moving `identidade` → `identity` on the way, and
-    /// what a person should know about it (pt-PT). Call after [`Self::migrate`].
-    ///
-    /// Never makes a new identity while an old one is there and cannot be
-    /// read: that would change the device's number behind its back, and
-    /// everyone who knows it would stop recognizing it. The old one is only
-    /// deleted once the new one, a regular file, reads back with the same
-    /// keys. If the new one cannot be written (read-only folder, full disk),
-    /// the old one is used as it is.
     pub fn open_identity(&self, label: impl Into<String>) -> anyhow::Result<(Identity, Vec<String>)> {
         let label = label.into();
         let old = self.root.join("identidade");
@@ -125,7 +101,6 @@ impl DataDir {
         let old_id = match Identity::load(&old) {
             Ok(id) => id,
             Err(e) if std::fs::symlink_metadata(&new).is_ok() => {
-                // A new one exists: it is the identity; the old one is only kept.
                 let id = Identity::load_or_create(&new, label)?;
                 return Ok((id, vec![format!("a identidade antiga ({}) não se lê: {e}; ficou onde estava", old.display())]));
             }
@@ -197,7 +172,6 @@ mod tests {
         assert!(d.join("familia.trava.pre-s7b").exists());
         assert!(!data.family().exists());
         assert_eq!(notices.len(), 1, "{notices:?}");
-        // A second start finds nothing to do.
         assert!(data.migrate().is_empty());
         assert!(data.open_identity("Portátil").unwrap().1.is_empty());
         let _ = std::fs::remove_dir_all(&d);
@@ -216,8 +190,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A damaged old identity is an error, never a reason to make a new one:
-    /// the device's number would change behind its back.
     #[test]
     fn a_damaged_old_identity_stops_the_start_and_no_new_one_is_made() {
         let d = dir("damaged");
@@ -227,7 +199,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A link in the new name must not make the move delete the old one.
     #[cfg(unix)]
     #[test]
     fn a_link_in_the_new_name_keeps_the_old_identity() {
@@ -240,7 +211,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// The new one cannot be written: the old one, valid, is used as it is.
     #[cfg(unix)]
     #[test]
     fn a_read_only_folder_starts_with_the_old_identity() {
@@ -249,7 +219,7 @@ mod tests {
         let me = Identity::generate("A");
         me.save(&d.join("identidade")).unwrap();
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let probe = std::fs::write(d.join("probe"), b"").is_ok(); // root ignores permissions
+        let probe = std::fs::write(d.join("probe"), b"").is_ok();
         let got = DataDir::new(&d).open_identity("A");
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
         if !probe {

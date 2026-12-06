@@ -1,9 +1,3 @@
-//! The same content in several transfers at once: the identifier is the same
-//! in all of them, and cancelling one must not touch the others.
-//!
-//! All on loopback. The fake destinations only answer the send when the test
-//! releases them, so the transfers really are running at the same time.
-
 mod common;
 use std::{
     path::{Path, PathBuf},
@@ -28,14 +22,12 @@ use pombo_correio_net::{
 };
 use tokio::{sync::Notify, task::JoinHandle};
 
-/// Transfer tests are not about acceptance: everyone is accepted.
 fn accept_all() -> receive::Gatekeeper {
     Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::Acceptance { previous_name: None }))
 }
 
 const DATA_DIR: &[u8] = &[5u8; 4096];
 
-/// An app: reception server and registry shared with the sends.
 struct App {
     root: PathBuf,
     port: u16,
@@ -51,7 +43,6 @@ impl Drop for App {
 }
 
 impl App {
-    /// `rejection`: presses cancel as soon as an offer reaches it.
     async fn new(name: &str, rejection: bool) -> Self {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("mesmo-{name}-{}", std::process::id()));
@@ -82,8 +73,6 @@ impl App {
         Self { root, port, public, log, events }
     }
 
-    /// Sends the file the way the app does: with the listener tracked by the
-    /// registry.
     fn send_to(&self, port: u16) -> Sending {
         let signal_value: Cancel = Default::default();
         let events = common::Events::new();
@@ -106,7 +95,6 @@ impl App {
         Sending { signal_value, events, task }
     }
 
-    /// A cancellation notice to this app, signed by `who`, from its `side`.
     async fn notify(&self, who: &Identity, side: Side, id: &str, session: &str) {
         let state = reqwest::Client::new()
             .post(format!("http://127.0.0.1:{}/cancel/{id}?session={session}", self.port))
@@ -131,8 +119,6 @@ impl Sending {
     }
 }
 
-/// A destination that accepts the offer and keeps the send hanging until
-/// released.
 async fn stuck_destination(session: &'static str) -> (u16, Arc<Notify>, Identity) {
     let me = Identity::generate("preso");
     let public = me.public();
@@ -174,7 +160,6 @@ async fn cancel_to_one_destination_does_not_stop_the_send_to_another() {
 
     let to_c = a.send_to(port_c);
     to_c.events.until_any("the offer", offered_offer).await;
-    // B rejects as soon as the offer reaches it, and notifies A.
     let to_b = a.send_to(b.port);
     assert_eq!(to_b.ends().await, send::Outcome::Cancelled);
 
@@ -194,8 +179,6 @@ async fn the_notice_reaches_the_right_send() {
     to_c.events.until_any("the offer", offered_offer).await;
 
     let id = hex::encode(Manifest::from_bytes("origem.bin", DATA_DIR).root);
-    // Whoever saw the identifier and the session in the traffic does not stop
-    // the send.
     let fake = reqwest::Client::new()
         .post(format!("http://127.0.0.1:{}/cancel/{id}?session=5e55b0", a.port))
         .json(&sign_cancellation(&Identity::generate("intruso"), Side::Reception, &id, "5e55b0"))
@@ -212,8 +195,6 @@ async fn the_notice_reaches_the_right_send() {
     assert_eq!(to_c.ends().await, send::Outcome::Sent);
 }
 
-/// A hand-made offer to `app`: returns the reply, the sealed chunks and who
-/// made it.
 async fn make_offer(app: &App) -> (Acceptance, Vec<u8>, Identity) {
     let me = Identity::generate("terceiro");
     let manifest = Manifest::from_bytes("origem.bin", DATA_DIR);
@@ -255,7 +236,6 @@ async fn send_it(app: &App, accepted: &Acceptance, chunks: Vec<u8>) -> u16 {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sending_and_receiving_the_same_content_cancel_separately() {
-    // Cancelling the reception does not stop the send.
     let a = App::new("a-botao", false).await;
     let (port_c, release_c, _) = stuck_destination("5e55c0").await;
     let (accepted, chunks, _) = make_offer(&a).await;
@@ -267,15 +247,11 @@ async fn sending_and_receiving_the_same_content_cancel_separately() {
     release_c.notify_one();
     assert_eq!(to_c.ends().await, send::Outcome::Sent);
 
-    // Stopping the send does not stop the reception, and finishing the send
-    // does not take it out of the registry.
     let b = App::new("a-aviso2", false).await;
     let (port_c, _release, c) = stuck_destination("5e55c0").await;
     let (accepted, chunks, _) = make_offer(&b).await;
     let to_c = b.send_to(port_c);
     to_c.events.until_any("the offer", offered_offer).await;
-    // The notice counts for the send and reaches `close_pending`; it is its
-    // session guard that leaves the pending reception (another session) alone.
     b.notify(&c, Side::Reception, &accepted.id, "5e55c0").await;
     assert_eq!(to_c.ends().await, send::Outcome::Cancelled);
     assert_eq!(send_it(&b, &accepted, chunks).await, 200);
