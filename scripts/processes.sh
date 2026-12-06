@@ -57,10 +57,10 @@ pass() { echo "  ok: $1"; }
 fail() { echo "  FAILED: $1"; failures=$((failures + 1)); }
 
 # The receiver accepts the sender by the number it shows.
-SENDER_NUM=$("$BINARY" --dados "$D/e" identidade | sed -n 's/^Número de segurança: //p')
+SENDER_NUM=$("$BINARY" --data "$D/e" identity | sed -n 's/^Número de segurança: //p')
 start() {
   there "mkdir -p '$R'
-      nohup '$PR' --dados '$R/dados' receber --porta $PORT --aceitar '$SENDER_NUM' >>'$R/log' 2>&1 </dev/null &
+      nohup '$PR' --data '$R/dados' receive --port $PORT --accept '$SENDER_NUM' >>'$R/log' 2>&1 </dev/null &
       echo \$! >'$R/pid'
       # Up to 30 s: on a new receiver, saving the identity waits for the disk,
       # and right after building (hundreds of MB still to write) 5 s has been seen.
@@ -79,12 +79,12 @@ compare() {
   [ "$here" = "$there_" ] && pass "identical: $1" || fail "different or missing: $1"
 }
 
-send() { "$BINARY" --dados "$D/e" enviar "$D/$1" "$ADDRESS:$PORT" ${CONFIRM:+--confirmar "$CONFIRM"} >"$D/send.log" 2>&1; }
+send() { "$BINARY" --data "$D/e" send "$D/$1" "$ADDRESS:$PORT" ${CONFIRM:+--confirm "$CONFIRM"} >"$D/send.log" 2>&1; }
 
 # Sends in the background and waits until the partial passes $2 bytes. `SPID`
 # is the sender itself (not a subshell), so `kill -9` hits it.
 send_until() {
-  "$BINARY" --dados "$D/e" enviar "$D/$1" "$ADDRESS:$PORT" ${CONFIRM:+--confirmar "$CONFIRM"} >"$D/send.log" 2>&1 &
+  "$BINARY" --data "$D/e" send "$D/$1" "$ADDRESS:$PORT" ${CONFIRM:+--confirm "$CONFIRM"} >"$D/send.log" 2>&1 &
   SPID=$!
   while kill -0 $SPID 2>/dev/null && [ "$(partial)" -lt "$2" ]; do sleep 0.01; done
 }
@@ -93,7 +93,7 @@ LARGE=$((MIB * 1048576))
 head -c $LARGE /dev/urandom >"$D/grande.bin"
 start
 # The number the receiver shows: the one a person would compare.
-CONFIRM=$(there "'$PR' --dados '$R/dados' identidade" | sed -n 's/^Número de segurança: //p')
+CONFIRM=$(there "'$PR' --data '$R/dados' identity" | sed -n 's/^Número de segurança: //p')
 
 echo "== simple send ($MIB MiB)"
 t0=$(date +%s.%N)
@@ -152,16 +152,16 @@ send "um ficheiro.bin"
   && pass "the second became «(1)» and the first stayed intact" || fail "same name"
 
 echo "== exit codes"
-"$BINARY" --dados "$D/e" enviar "$D/grande.bin" "$ADDRESS:1" ${CONFIRM:+--confirmar "$CONFIRM"} >/dev/null 2>&1; rc=$?
+"$BINARY" --data "$D/e" send "$D/grande.bin" "$ADDRESS:1" ${CONFIRM:+--confirm "$CONFIRM"} >/dev/null 2>&1; rc=$?
 [ $rc = 1 ] && pass "closed port: 1" || fail "closed port: $rc"
 
 if [ -z "${NO_DISCOVERY:-}" ]; then
   echo "== local network discovery and send by name"
   NAME=$(there 'cat /etc/hostname')
   head -c 1000000 /dev/urandom >"$D/por-nome.bin"
-  "$BINARY" --dados "$D/e" enviar "$D/por-nome.bin" "$NAME" ${CONFIRM:+--confirmar "$CONFIRM"} >"$D/send.log" 2>&1; rc=$?
+  "$BINARY" --data "$D/e" send "$D/por-nome.bin" "$NAME" ${CONFIRM:+--confirm "$CONFIRM"} >"$D/send.log" 2>&1; rc=$?
   [ $rc = 0 ] && compare por-nome.bin || fail "send by name: $(tail -n1 "$D/send.log")"
-  there "'$PR' --dados '$R/dados' dispositivos" | grep -q ":$PORT" && fail "it listed itself" || pass "it does not list itself"
+  there "'$PR' --data '$R/dados' devices" | grep -q ":$PORT" && fail "it listed itself" || pass "it does not list itself"
 fi
 
 echo

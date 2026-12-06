@@ -11,7 +11,7 @@ const line = (action: string, target: string, author: string | null = "Portátil
 test("cada ato do registo tem a sua frase", () => {
   assert.equal(sentence(line("appoint", "Tablet", null)), "a raiz nomeou Tablet administrador");
   assert.equal(sentence(line("validity", "365")), "Portátil mudou a validade para 365 dias");
-  assert.equal(sentence(line("validity", "nunca")), "Portátil pôs a lista a não expirar");
+  assert.equal(sentence(line("validity", "never")), "Portátil pôs a lista a não expirar");
   assert.equal(sentence(line("cancel_removal", "Tablet")), "Portátil cancelou o pedido contra Tablet");
   assert.match(sentence(line("algo_novo", "")), /não conhece/);
 });

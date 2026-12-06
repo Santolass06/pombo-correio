@@ -54,7 +54,7 @@ start() {
 }
 
 create() { head -c "$2" /dev/urandom >"$D/$1"; sent+=("$1"); }
-send() { "$BINARY" --dados "$D/e" enviar "$D/$1" "$IP:53318" ${CONFIRM:+--confirmar "$CONFIRM"} >"$D/send.log" 2>&1; }
+send() { "$BINARY" --data "$D/e" send "$D/$1" "$IP:53318" ${CONFIRM:+--confirm "$CONFIRM"} >"$D/send.log" 2>&1; }
 compare() {
   local here there
   here=$(sha256sum <"$D/$1" | cut -d' ' -f1)
@@ -63,7 +63,7 @@ compare() {
 }
 partial() { local n; n=$(in_app 'stat -c %s received/*.partial 2>/dev/null'); echo "${n:-0}"; }
 send_until() {
-  "$BINARY" --dados "$D/e" enviar "$D/$1" "$IP:53318" ${CONFIRM:+--confirmar "$CONFIRM"} >"$D/send.log" 2>&1 &
+  "$BINARY" --data "$D/e" send "$D/$1" "$IP:53318" ${CONFIRM:+--confirm "$CONFIRM"} >"$D/send.log" 2>&1 &
   SPID=$!
   while kill -0 $SPID 2>/dev/null && [ "$(partial)" -lt "$2" ]; do sleep 0.05; done
   kill -0 $SPID 2>/dev/null || fail "the send finished before the cut: nothing was tested"
@@ -76,7 +76,7 @@ start
 # The app shows the number in Settings, out of the script's reach. A send
 # without it sends nothing and says which it is; the script accepts it,
 # because what is tested here is the transfer, not the comparison.
-CONFIRM=$("$BINARY" --dados "$D/e" enviar "$0" "$IP:53318" | sed -n 's/.*--confirmar "\(.*\)"/\1/p')
+CONFIRM=$("$BINARY" --data "$D/e" send "$0" "$IP:53318" | sed -n 's/.*--confirm "\(.*\)"/\1/p')
 [ -n "$CONFIRM" ] || { echo "the app did not give the safety number"; exit 2; }
 # Evaluates JavaScript in the app's WebView (only the test variant allows it).
 dom() {
@@ -96,8 +96,8 @@ dom() {
 echo "== acceptance in the app"
 # The first send is refused and the app asks; it is accepted only if the card
 # shows the number this computer shows.
-SENDER_NUM=$("$BINARY" --dados "$D/e" identidade | sed -n 's/^Número de segurança: //p')
-"$BINARY" --dados "$D/e" enviar "$0" "$IP:53318" --confirmar "$CONFIRM" >"$D/send.log" 2>&1; rc=$?
+SENDER_NUM=$("$BINARY" --data "$D/e" identity | sed -n 's/^Número de segurança: //p')
+"$BINARY" --data "$D/e" send "$0" "$IP:53318" --confirm "$CONFIRM" >"$D/send.log" 2>&1; rc=$?
 [ $rc = 4 ] && pass "refused until accepted (4)" || fail "a stranger's send exited with $rc"
 r=$(dom "(async()=>{ for(let i=0;i<20;i++){ const c=[...document.querySelectorAll('[role=alert]')].find(c=>c.innerText.includes('Aceitar este aparelho')); if(c){ if(!c.innerText.includes('$SENDER_NUM')) return 'another number'; [...c.querySelectorAll('button')].find(b=>b.textContent.trim()==='Aceitar').click(); return 'accepted' } await new Promise(r=>setTimeout(r,500)) } return 'no request' })()")
 [ "$r" = accepted ] && pass "the app showed the request with this computer's number, and it was accepted" || { fail "acceptance in the app: $r"; exit 1; }
@@ -105,7 +105,7 @@ sleep 1
 LARGE=$((MIB * 1048576))
 
 echo "== discovery"
-"$BINARY" --dados "$D/e" dispositivos >"$D/list" 2>&1
+"$BINARY" --data "$D/e" devices >"$D/list" 2>&1
 grep -q "$IP:53318" "$D/list" && pass "$(grep "$IP:53318" "$D/list" | sed 's/^ *//')" || fail "the device did not show up on the network"
 
 echo "== simple send ($MIB MiB)"

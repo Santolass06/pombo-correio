@@ -64,51 +64,51 @@ This one is built with `cargo`:
 ```sh
 cargo build --release -p pombo-correio
 
-./target/release/pombo receber                              # wait for files
-./target/release/pombo dispositivos                         # list devices waiting
-./target/release/pombo enviar photo.jpg "Laptop"            # send by name
-./target/release/pombo enviar photo.jpg 100.64.0.5:53318    # outside the local network
-./target/release/pombo identidade                           # this device's name and safety number
+./target/release/pombo receive                              # wait for files
+./target/release/pombo devices                         # list devices waiting
+./target/release/pombo send photo.jpg "Laptop"            # send by name
+./target/release/pombo send photo.jpg 100.64.0.5:53318    # outside the local network
+./target/release/pombo identity                           # this device's name and safety number
 ```
 
 The first send to a device sends nothing: it prints the destination's safety
 number. Compare it with what that device shows and repeat with
-`--confirmar "<number>"`; from then on it is remembered.
+`--confirm "<number>"`; from then on it is remembered.
 
 The receiver refuses devices it has not accepted and prints their safety number.
 Compare it with what that device shows and start it again with
-`pombo receber --aceitar "<number>"` (it can be repeated); from then on it is
+`pombo receive --accept "<number>"` (it can be repeated); from then on it is
 remembered. In the app both sides get a card with the number instead.
 
-`enviar` exits with 0 if the file arrived, 1 if it failed, 2 if it was
+`send` exits with 0 if the file arrived, 1 if it failed, 2 if it was
 cancelled, 3 if the destination still has to be confirmed and 4 if the
 destination has not accepted this device yet.
 
 ### Family
 
 ```sh
-./target/release/pombo familia criar                        # create a family, this device as administrator
-./target/release/pombo familia criar --ficheiro root.pombo  # also save the root key, password-encrypted
-./target/release/pombo familia raiz                         # check a root key typed from paper
-./target/release/pombo familia raiz --ficheiro root.pombo --exportar new.pombo
-./target/release/pombo familia estado                       # the family this device follows
-./target/release/pombo familia nomear                       # make this device an administrator (needs the root)
-./target/release/pombo familia retirar NAME                 # request removing an administrator (48 h wait)
-./target/release/pombo familia retirar NAME --raiz          # remove an administrator now, with the root
-./target/release/pombo familia cancelar                     # cancel requests to remove this device
-./target/release/pombo familia revogar NAME                 # revoke a member, for good (name or start of fingerprint)
-./target/release/pombo familia validade 365                 # how long the list stays valid: 30, 90, 365 or nunca
-./target/release/pombo familia registo                      # the family's log of actions
-./target/release/pombo familia reparar                      # keep a copy of a damaged family.json and rewrite the valid part
-./target/release/pombo familia sair                         # leave the family (family.json is kept beside, as family.json.left-…)
-./target/release/pombo familia inscrever NAME --confirmar "NUMBER"  # enrol a device and send it an invitation
-./target/release/pombo receber --entrar "NUMBER"            # accept the invitation from the administrator with this number
+./target/release/pombo family create                        # create a family, this device as administrator
+./target/release/pombo family create --file root.pombo  # also save the root key, password-encrypted
+./target/release/pombo family root                         # check a root key typed from paper
+./target/release/pombo family root --file root.pombo --export new.pombo
+./target/release/pombo family status                       # the family this device follows
+./target/release/pombo family appoint                       # make this device an administrator (needs the root)
+./target/release/pombo family remove NAME                 # request removing an administrator (48 h wait)
+./target/release/pombo family remove NAME --root          # remove an administrator now, with the root
+./target/release/pombo family cancel                     # cancel requests to remove this device
+./target/release/pombo family revoke NAME                 # revoke a member, for good (name or start of fingerprint)
+./target/release/pombo family validity 365                 # how long the list stays valid: 30, 90, 365 or never
+./target/release/pombo family log                      # the family's log of actions
+./target/release/pombo family repair                      # keep a copy of a damaged family.json and rewrite the valid part
+./target/release/pombo family leave                         # leave the family (family.json is kept beside, as family.json.left-…)
+./target/release/pombo family enroll NAME --confirm "NUMBER"  # enrol a device and send it an invitation
+./target/release/pombo receive --join "NUMBER"            # accept the invitation from the administrator with this number
 ```
 
-**Joining a family.** On the new device, run `pombo receber --entrar` with the
-administrator device's safety number (`pombo identidade` there). On the
-administrator device, run `pombo familia inscrever` with the new device's name
-or address; without `--confirmar` it shows the new device's number to compare
+**Joining a family.** On the new device, run `pombo receive --join` with the
+administrator device's safety number (`pombo identity` there). On the
+administrator device, run `pombo family enroll` with the new device's name
+or address; without `--confirm` it shows the new device's number to compare
 and changes nothing. The new device is added to the list only once it says
 yes to the invitation; if it is already in a family, or does not answer,
 nothing changes. The invitation is accepted only if it comes from the device
@@ -118,8 +118,8 @@ when the list names it); the card (and the terminal) shows that
 administrator's name, the start of the family's root and the date of the
 list's latest action. An administrator that was removed but kept an old copy
 of the list cannot be caught offline: an old date is the hint, and once in,
-if no member recognises the device, the Family tab (and `pombo familia
-estado`) says so and offers to leave (`pombo familia sair`). An administrator
+if no member recognises the device, the Family tab (and `pombo family
+status`) says so and offers to leave (`pombo family leave`). An administrator
 device cannot leave; it is removed with the root. The app does the
 same from the Family tab («Inscrever um aparelho» on one side, the invitation
 card on the other).
@@ -129,14 +129,14 @@ changes (revocations, new members, validity) spread with use. The list travels
 encrypted to the receiving device's key, like a transfer; an invitation too.
 If the administrator never got the new device's "yes", the new device's next
 swap completes the enrolment. The app and
-`pombo receber` also swap with the members they see on the local network, 30 s
+`pombo receive` also swap with the members they see on the local network, 30 s
 after starting and then every 10 minutes (only announcements that carry a
 member's fingerprint, at most 16 per round, 30 s per round). Only members swap; a revoked device
 gets nothing, and is told so. The list's validity restarts only when a
 new action from the root or an administrator arrives; administrator devices
 sign a small "presence" action once a week (when started, and before a swap),
-so a family stays valid while an administrator device is used. `pombo familia …`
-can run while `pombo receber` or the app uses the same data folder: each one
+so a family stays valid while an administrator device is used. `pombo family …`
+can run while `pombo receive` or the app uses the same data folder: each one
 merges the other's changes from disk before writing.
 
 `criar` shows the family's root key as 14 groups of 5 characters, to write down
@@ -202,7 +202,7 @@ scripts/test.sh --fuzz 120  # needs cargo-fuzz and Rust nightly
 | properties that hold for any input | `core/tests/propriedades.rs` |
 | interface logic | `cd ui && npm test` |
 | real processes, `kill -9`, resuming | `scripts/processes.sh` (or `--remote HOST IP`) |
-| `pombo familia`: paper code, confirmation, encrypted file, invitation and list swap between two local processes | `scripts/family.sh` |
+| `pombo family`: paper code, confirmation, encrypted file, invitation and list swap between two local processes | `scripts/family.sh` |
 | hidden password, echo restored, Ctrl+C (in a pseudo-terminal) | `python3 -I scripts/terminal.py` |
 | the app's Family tab, including accepting an invitation from `pombo`, driven through WebDriver (Linux desktop; needs `tauri-driver` and `WebKitWebDriver`) | `python3 -I scripts/drive.py` |
 | delay, loss and silent cuts (Linux only, simulated) | `scripts/simulated-network.sh` |
@@ -289,9 +289,9 @@ tail -n 5 ~/.local/share/pombo/metrics/events.jsonl                   # command 
 | macOS | `~/.local/share/pombo` (command line) · `~/Library/Application Support/pt.pombo.correio` (app) |
 | Android | `/data/data/pt.pombo.correio/` (private; only the test variant can be inspected, with `adb shell run-as`) |
 
-On the command line, `--dados FOLDER` picks another one.
+On the command line, `--data FOLDER` picks another one.
 
-Inside: `identidade` (private keys, `0600` on Unix), `trusted.json` (devices
+Inside: `identity` (private keys, `0600` on Unix), `trusted.json` (devices
 accepted to send here), `destinations.json` (destinations whose safety number was
 confirmed), `family.json` (the family list, once the device belongs to one),
 `admin-key` (this device's administrator key, if it created the family;
@@ -301,7 +301,7 @@ from another family is not followed) and `recebidos/` (received files). If
 does not write over it. A `conhecidos.json` left by an older version is no
 longer used.
 
-Deleting `identidade` creates a new device as far as the others are concerned, and
+Deleting `identity` creates a new device as far as the others are concerned, and
 the safety number changes: it has to be accepted again before it can send, and
 whoever sends to it has to confirm it again. The sender is warned that it
 *changed* only if it kept the same name; under a new name it looks like any new

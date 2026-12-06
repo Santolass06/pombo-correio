@@ -1,4 +1,4 @@
-//! `pombo familia …`: create the family, use the root and see the state.
+//! `pombo family …`: create the family, use the root and see the state.
 //!
 //! The root and passwords are read from input, never from arguments (they
 //! would stay in the shell history and in the process list).
@@ -20,7 +20,7 @@ use pombo_correio_net::{
     data_dir::DataDir,
     family::{Family, Founding, save_encrypted_root},
     displayable,
-    panel::{LogLine, Panel, read_root_file},
+    panel::{LogAction, LogLine, Panel, read_root_file},
     exchange::{self, InviteOutcome},
 };
 use zeroize::Zeroizing;
@@ -30,94 +30,94 @@ use zeroize::Zeroizing;
 pub enum FamilyAction {
     /// Cria uma família com este aparelho como administrador. Mostra o código
     /// da raiz para passar a papel.
-    #[command(name = "criar")]
+    #[command(name = "create")]
     Create {
         /// Grava também a raiz num ficheiro cifrado com uma palavra-passe.
-        #[arg(long = "ficheiro", value_name = "FICHEIRO")]
+        #[arg(long = "file", value_name = "FILE")]
         file: Option<PathBuf>,
     },
     /// Confere a raiz, do papel (escrita na entrada) ou de um ficheiro, e pode
     /// gravá-la noutro ficheiro cifrado.
-    #[command(name = "raiz")]
+    #[command(name = "root")]
     Root {
         /// Lê a raiz deste ficheiro cifrado em vez do código em papel.
-        #[arg(long = "ficheiro", value_name = "FICHEIRO")]
+        #[arg(long = "file", value_name = "FILE")]
         file: Option<PathBuf>,
         /// Grava a raiz neste ficheiro novo, cifrado com uma palavra-passe.
-        #[arg(long = "exportar", value_name = "EXPORTAR")]
+        #[arg(long = "export", value_name = "FILE")]
         export: Option<PathBuf>,
     },
     /// Nomeia este aparelho administrador, com a raiz (do papel, escrita na
     /// entrada, ou de um ficheiro). Serve para substituir um aparelho de
     /// administração perdido.
-    #[command(name = "nomear")]
+    #[command(name = "appoint")]
     Appoint {
         /// Lê a raiz deste ficheiro cifrado em vez do código em papel.
-        #[arg(long = "ficheiro", value_name = "FICHEIRO")]
+        #[arg(long = "file", value_name = "FILE")]
         file: Option<PathBuf>,
     },
     /// Retira um administrador. Com a chave deste aparelho é um pedido, que
     /// vale 48 h depois de cada aparelho o ver se o visado não o cancelar; com
     /// a raiz vale na hora.
-    #[command(name = "retirar")]
+    #[command(name = "remove")]
     Remove {
         /// O nome do administrador, ou o início da chave que o `estado` mostra.
-        #[arg(value_name = "NOME")]
+        #[arg(value_name = "NAME")]
         name: String,
         /// Assina com a raiz (do papel, escrita na entrada).
-        #[arg(long = "raiz", value_name = "RAIZ")]
+        #[arg(long = "root", value_name = "FILE")]
         root: bool,
         /// Assina com a raiz, lida deste ficheiro cifrado.
-        #[arg(long = "ficheiro", value_name = "FICHEIRO")]
+        #[arg(long = "file", value_name = "FILE")]
         file: Option<PathBuf>,
     },
     /// Cancela os pedidos para retirar este aparelho de administrador. Com a
     /// raiz, os pedidos contra NOME.
-    #[command(name = "cancelar")]
+    #[command(name = "cancel")]
     Cancel {
-        #[arg(value_name = "NOME")]
+        #[arg(value_name = "NAME")]
         name: Option<String>,
-        #[arg(long = "raiz", value_name = "RAIZ")]
+        #[arg(long = "root", value_name = "FILE")]
         root: bool,
-        #[arg(long = "ficheiro", value_name = "FICHEIRO")]
+        #[arg(long = "file", value_name = "FILE")]
         file: Option<PathBuf>,
     },
     /// Revoga um membro, para sempre (um aparelho perdido ou de quem saiu).
-    #[command(name = "revogar")]
+    #[command(name = "revoke")]
     Revoke {
         /// O nome do membro, ou o início da impressão digital.
-        #[arg(value_name = "NOME")]
+        #[arg(value_name = "NAME")]
         name: String,
     },
-    /// Muda a validade da lista: 30, 90, 365 dias, ou «nunca».
-    #[command(name = "validade")]
-    Validity { #[arg(value_name = "DIAS")] days: String },
+    /// Muda a validade da lista: 30, 90, 365 dias, ou «never».
+    #[command(name = "validity")]
+    Validity { #[arg(value_name = "DAYS")] days: String },
     /// Inscreve um aparelho na família e manda-lhe o convite. Do outro lado
-    /// tem de estar `pombo receber --entrar "<número deste aparelho>"`.
-    #[command(name = "inscrever")]
+    /// tem de estar `pombo receive --join "<número deste aparelho>"`.
+    #[command(name = "enroll")]
     Enroll {
         /// Nome do dispositivo na rede local, ou endereço (`192.168.1.50:53318`).
-        #[arg(value_name = "DESTINO")]
+        #[arg(value_name = "DESTINATION")]
         destination: String,
         /// Número de segurança do aparelho, depois de o comparar com o que ele
         /// mostra.
-        #[arg(long = "confirmar", value_name = "CONFIRMAR")]
+        #[arg(long = "confirm", value_name = "NUMBER")]
         confirm: Option<String>,
     },
     /// Mostra a família que este aparelho segue.
-    #[command(name = "estado")]
+    #[command(name = "status")]
     State,
     /// Mostra o registo de ações da família, do mais recente.
-    #[command(name = "registo")]
+    #[command(name = "log")]
     Log,
     /// Repara um family.json com atos que não valem: guarda-o ao lado, tal
     /// como está, e grava só o que vale.
-    #[command(name = "reparar")]
+    #[command(name = "repair")]
     Repair,
     /// Sai da família (por exemplo, uma em que nenhum membro reconhece este
     /// aparelho). O family.json fica guardado ao lado; não se apaga nada.
     /// Um aparelho de administração não sai.
-    #[command(name = "sair")]
+    #[command(name = "leave")]
     Leave,
 }
 
@@ -195,16 +195,16 @@ async fn enroll(
         } else {
             println!("\"{name}\" ainda não foi inscrito. Nada mudou.");
         }
-        println!("  Compara este número com o que esse aparelho mostra (pombo identidade):");
+        println!("  Compara este número com o que esse aparelho mostra (pombo identity):");
         println!("    {number}");
-        println!("  Se for igual, repete com: --confirmar \"{number}\"");
-        println!("  Do outro lado, para aceitar o convite: pombo receber --entrar \"{}\"", me.public().safety_number());
+        println!("  Se for igual, repete com: --confirm \"{number}\"");
+        println!("  Do outro lado, para aceitar o convite: pombo receive --join \"{}\"", me.public().safety_number());
         std::process::exit(3);
     }
     match exchange::invite(me, family, &DataDir::new(data_dir).admin_key(), address, &who).await? {
         InviteOutcome::Delivered => {
             println!("\"{name}\" ficou inscrito e o convite foi entregue.");
-            println!("  Entra na família se lá estiver `pombo receber --entrar` com o número deste aparelho.");
+            println!("  Entra na família se lá estiver `pombo receive --join` com o número deste aparelho.");
             Ok(())
         }
         InviteOutcome::AlreadyInFamily => {
@@ -396,7 +396,7 @@ fn panel(me: &Identity, data_dir: &Path, family: &Family) -> Result<Panel> {
 /// [`pombo_correio_net::panel::choose`], with the hint of the command that
 /// shows the keys.
 fn choose<'a>(candidates: impl Iterator<Item = (&'a str, &'a str)>, name: &str, what: &str) -> Result<String> {
-    pombo_correio_net::panel::choose(candidates, name, what).map_err(|e| anyhow::anyhow!("{e}; vê `pombo familia estado`"))
+    pombo_correio_net::panel::choose(candidates, name, what).map_err(|e| anyhow::anyhow!("{e}; vê `pombo family status`"))
 }
 
 fn from_hex<const N: usize>(hex: &str) -> [u8; N] {
@@ -428,7 +428,7 @@ fn remove(me: &Identity, data_dir: &Path, family: &Family, name: &str, root: Opt
     } else {
         println!("Pedido para retirar «{name}».");
         println!("Vale em cada aparelho 48 h depois de o ver, se «{name}» não o cancelar (pode fazê-lo em qualquer altura).");
-        println!("Contra a vontade dele, ou na hora (um aparelho roubado), só com a raiz: --raiz.");
+        println!("Contra a vontade dele, ou na hora (um aparelho roubado), só com a raiz: --root.");
     }
     Ok(())
 }
@@ -438,11 +438,11 @@ fn cancel(me: &Identity, data_dir: &Path, family: &Family, name: Option<&str>, r
     let open_ones = || p.requests.iter().filter(|x| !x.cancelled);
     let (target_admin, root) = match root {
         Some(file) => {
-            let name = name.context("com a raiz, diz contra quem: pombo familia cancelar NOME --raiz")?;
+            let name = name.context("com a raiz, diz contra quem: pombo family cancel NOME --root")?;
             let target_admin = choose(open_ones().map(|x| (x.target_admin.as_str(), x.name.as_str())), name, "nenhum pedido contra")?;
             (from_hex(&target_admin), Some(read_root(family, file)?))
         }
-        None if name.is_some() => bail!("só se cancelam os pedidos contra este aparelho; para outro, usa --raiz"),
+        None if name.is_some() => bail!("só se cancelam os pedidos contra este aparelho; para outro, usa --root"),
         None => ([0; 32], None),
     };
     match family.cancel_requests(&target_admin, root.as_ref(), &DataDir::new(data_dir).admin_key())? {
@@ -461,10 +461,10 @@ fn revoke(me: &Identity, data_dir: &Path, family: &Family, name: &str) -> Result
 
 fn validity(data_dir: &Path, family: &Family, days: &str) -> Result<()> {
     let days = match days {
-        "nunca" => None,
+        "never" => None,
         d => match d.parse::<u32>() {
             Ok(d) if VALIDITIES.contains(&d) => Some(d),
-            _ => bail!("a validade é {} ou «nunca»", VALIDITIES.map(|d| d.to_string()).join(", ")),
+            _ => bail!("a validade é {} ou «never»", VALIDITIES.map(|d| d.to_string()).join(", ")),
         },
     };
     family.change_validity(days, &DataDir::new(data_dir).admin_key())?;
@@ -496,15 +496,15 @@ fn sentence(l: &LogLine) -> String {
     let who = l.author.as_deref().unwrap_or("a raiz");
     let target = &l.target;
     match l.action {
-        "nomear" => format!("{who} nomeou {target} administrador"),
-        "inscrever" => format!("{who} inscreveu {target}"),
-        "revogar" => format!("{who} revogou {target}"),
-        "validade" if target == "nunca" => format!("{who} pôs a lista a não expirar"),
-        "validade" => format!("{who} mudou a validade para {target} dias"),
-        "retirar" => format!("{who} retirou {target} de administrador"),
-        "pedir_retirada" => format!("{who} pediu para retirar {target}"),
-        "cancelar_retirada" => format!("{who} cancelou o pedido contra {target}"),
-        _ => format!("{who} assinou um ato que esta versão não conhece"),
+        LogAction::Appoint => format!("{who} nomeou {target} administrador"),
+        LogAction::Enroll => format!("{who} inscreveu {target}"),
+        LogAction::Revoke => format!("{who} revogou {target}"),
+        LogAction::Validity if target == "never" => format!("{who} pôs a lista a não expirar"),
+        LogAction::Validity => format!("{who} mudou a validade para {target} dias"),
+        LogAction::Remove => format!("{who} retirou {target} de administrador"),
+        LogAction::RequestRemoval => format!("{who} pediu para retirar {target}"),
+        LogAction::CancelRemoval => format!("{who} cancelou o pedido contra {target}"),
+        LogAction::Presence | LogAction::Unknown => format!("{who} assinou um ato que esta versão não conhece"),
     }
 }
 
@@ -554,7 +554,7 @@ fn state(me: &Identity, data_dir: &Path, family: &Family) -> Result<()> {
         };
         println!("  Pedido de {} para retirar {}: {status}.", x.author, x.name);
         if x.against_me {
-            println!("    É contra este aparelho. Para o cancelar: pombo familia cancelar");
+            println!("    É contra este aparelho. Para o cancelar: pombo family cancel");
         }
     }
     println!("  Membros:");
@@ -582,11 +582,11 @@ fn state(me: &Identity, data_dir: &Path, family: &Family) -> Result<()> {
     }
     if p.unknown {
         println!("  Atenção: nenhum membro reconhece este aparelho. Pode ser um convite de uma cópia velha da lista.");
-        println!("  Pede um convite novo a um administrador, ou sai com: pombo familia sair");
+        println!("  Pede um convite novo a um administrador, ou sai com: pombo family leave");
     }
     for r in p.revoked.iter().filter(|r| r.admin_of.is_some()) {
         println!(
-            "  Atenção: {} foi revogado mas guarda a chave de \"{}\": retira-a com pombo familia retirar.",
+            "  Atenção: {} foi revogado mas guarda a chave de \"{}\": retira-a com pombo family remove.",
             r.name,
             r.admin_of.as_deref().unwrap_or_default()
         );

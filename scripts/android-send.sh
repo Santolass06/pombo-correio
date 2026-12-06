@@ -246,12 +246,12 @@ APP_NUM=$(app_number)
 if [ -n "$REMOTE" ]; then
   R=$(there 'mktemp -d /var/tmp/pombo-envia.XXXXXX') || { echo "no SSH to $REMOTE"; exit 2; }
   scp -q "${SSH[@]}" "$BINARY" "$REMOTE:$R/pombo" || { echo "could not copy the binary"; exit 2; }
-  RECEIVER_NUM=$(there "'$R/pombo' --dados '$R/dados' identidade" | sed -n 's/^Número de segurança: //p')
-  there "nohup '$R/pombo' --dados '$R/dados' receber --porta $PORT --aceitar '$APP_NUM' >'$R/log' 2>&1 </dev/null &
+  RECEIVER_NUM=$(there "'$R/pombo' --data '$R/dados' identity" | sed -n 's/^Número de segurança: //p')
+  there "nohup '$R/pombo' --data '$R/dados' receive --port $PORT --accept '$APP_NUM' >'$R/log' 2>&1 </dev/null &
       echo \$! >'$R/pid'"
 else
-  RECEIVER_NUM=$("$BINARY" --dados "$D/r" identidade | sed -n 's/^Número de segurança: //p')
-  "$BINARY" --dados "$D/r" receber --porta "$PORT" --aceitar "$APP_NUM" >"$D/r.log" 2>&1 &
+  RECEIVER_NUM=$("$BINARY" --data "$D/r" identity | sed -n 's/^Número de segurança: //p')
+  "$BINARY" --data "$D/r" receive --port "$PORT" --accept "$APP_NUM" >"$D/r.log" 2>&1 &
   RPID=$!
 fi
 FIRST=1

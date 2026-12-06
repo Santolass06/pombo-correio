@@ -1,7 +1,7 @@
 //! Discovery on the local network, through mDNS.
 //!
 //! Does away with hand-typed addresses. Each waiting device announces itself,
-//! and the sender looks it up by name (`pombo enviar foto.jpg "Portátil"`
+//! and the sender looks it up by name (`pombo send foto.jpg "Portátil"`
 //! instead of memorizing `192.168.1.50:53318`).
 //!
 //! It only covers the local network, by design: mDNS is multicast and does
@@ -225,7 +225,7 @@ pub fn find(
         [] if found.is_empty() => {
             anyhow::bail!(
                 "não encontrei \"{destination}\" nem nenhum outro dispositivo.\n\
-                 Confirma que o outro lado tem `pombo receber` a correr e que estão na mesma rede.\n\
+                 Confirma que o outro lado tem `pombo receive` a correr e que estão na mesma rede.\n\
                  Fora da rede local (Tailscale, internet) escreve o endereço."
             )
         }

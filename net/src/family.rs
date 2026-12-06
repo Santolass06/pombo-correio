@@ -238,7 +238,7 @@ fn interpret(path: &Path, exists: bool, bytes: Option<Vec<u8>>) -> State {
                 if discarded > 0 {
                     problem = Some(format!(
                         "{} tem atos que não valem ({discarded}): segue-se o resto, sem escrever por cima \
-                         (repara-se na aba Família, ou com pombo familia reparar)",
+                         (repara-se na aba Família, ou com pombo family repair)",
                         path.display()
                     ));
                 }

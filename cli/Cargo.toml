@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# Short binary name on purpose: `pombo enviar ...` instead of the full name.
+# Short binary name on purpose: `pombo send ...` instead of the full name.
 [[bin]]
 name = "pombo"
 path = "src/main.rs"

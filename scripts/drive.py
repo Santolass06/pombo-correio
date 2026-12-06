@@ -284,7 +284,7 @@ def family_run():
 def family_in_cli(data):
     """Creates a family with `pombo` in `data`, answering the groups it asks
     for (without a root file)."""
-    p = subprocess.Popen([CLI, "--dados", data, "familia", "criar"], stdin=subprocess.PIPE,
+    p = subprocess.Popen([CLI, "--data", data, "family", "create"], stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     output = ""
 
@@ -332,11 +332,11 @@ def invitation_run():
             app_number = wait_for(lambda: re.search(r"\d{5}(?: \d{5}){5}", app.text()), 10, "the app's number").group(0)
             wait_for(lambda: listening(APP_PORT), 20, "the app's receiver")
             target = f"127.0.0.1:{APP_PORT}"
-            r = subprocess.run([CLI, "--dados", admin, "familia", "inscrever", target, "--confirmar", app_number],
+            r = subprocess.run([CLI, "--data", admin, "family", "enroll", target, "--confirm", app_number],
                                capture_output=True, text=True, timeout=60)
             check("convite foi entregue" in r.stdout, "pombo enrolled and invited the app")
             app.wait_text("convidou este aparelho para a família")
-            admin_number = subprocess.run([CLI, "--dados", admin, "identidade"], capture_output=True,
+            admin_number = subprocess.run([CLI, "--data", admin, "identity"], capture_output=True,
                                           text=True).stdout.split(": ")[-1].strip()
             check(admin_number in app.text(), "the card shows the inviter's number")
             check(re.search(r"Família [0-9a-f]{16}, convite do administrador «", app.text()) is not None,

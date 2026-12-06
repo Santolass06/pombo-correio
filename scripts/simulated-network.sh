@@ -51,14 +51,14 @@ cut_link() { qdisc loss 100%; }
 restore_link() { qdisc "${CONDITIONS[@]}"; }
 
 # The receiver accepts the sender by the number it shows.
-SENDER_NUM=$("$BINARY" --dados "$D/e" identidade | sed -n 's/^Número de segurança: //p')
-ip netns exec other "$BINARY" --dados "$D/r" receber --porta 53911 --aceitar "$SENDER_NUM" >"$D/r.log" 2>&1 &
+SENDER_NUM=$("$BINARY" --data "$D/e" identity | sed -n 's/^Número de segurança: //p')
+ip netns exec other "$BINARY" --data "$D/r" receive --port 53911 --accept "$SENDER_NUM" >"$D/r.log" 2>&1 &
 RPID=$!
 for _ in $(seq 100); do ip netns exec other ss -ltn | grep -q ':53911 ' && break; sleep 0.1; done
 # The number the receiver shows: the one a person would compare.
-CONFIRM=$("$BINARY" --dados "$D/r" identidade | sed -n 's/^Número de segurança: //p')
+CONFIRM=$("$BINARY" --data "$D/r" identity | sed -n 's/^Número de segurança: //p')
 
-send() { "$BINARY" --dados "$D/e" enviar "$D/$1" 10.9.9.2:53911 ${CONFIRM:+--confirmar "$CONFIRM"} >"$D/send.log" 2>&1; }
+send() { "$BINARY" --data "$D/e" send "$D/$1" 10.9.9.2:53911 ${CONFIRM:+--confirm "$CONFIRM"} >"$D/send.log" 2>&1; }
 partial() { stat -c %s "$D"/r/received/*.partial 2>/dev/null || echo 0; }
 compare() { cmp -s "$D/$1" "$D/r/received/$1" && pass "identical: $1" || fail "different or missing: $1"; }
 receiver_failures() { grep -c 'Falhou' "$D/r.log"; }
@@ -91,7 +91,7 @@ compare curto.bin
 echo "== long, silent cut: both sides give up, and resume"
 head -c 150000000 /dev/urandom >"$D/longo.bin"
 before=$(receiver_failures)
-"$BINARY" --dados "$D/e" enviar "$D/longo.bin" 10.9.9.2:53911 ${CONFIRM:+--confirmar "$CONFIRM"} >"$D/send.log" 2>&1 &
+"$BINARY" --data "$D/e" send "$D/longo.bin" 10.9.9.2:53911 ${CONFIRM:+--confirm "$CONFIRM"} >"$D/send.log" 2>&1 &
 SPID=$!
 wait_partial 50000000
 cut_link

@@ -69,11 +69,9 @@ pub struct LogLine {
     pub when: u64,
     /// Who signed: the admin's name, or `None` if it was the root.
     pub author: Option<String>,
-    /// `nomear`, `inscrever`, `revogar`, `validade`, `retirar`,
-    /// `pedir_retirada`, `cancelar_retirada` or `desconhecida` (presences do not
-    /// appear).
-    pub action: &'static str,
-    /// About whom: a name; for validity, the days or `nunca`.
+    /// What was signed (presences do not appear).
+    pub action: LogAction,
+    /// About whom: a name; for validity, the days or `never`.
     pub target: String,
 }
 
@@ -150,17 +148,34 @@ pub fn read_root_file(path: &Path) -> Result<Vec<u8>> {
     read_root_from(file).with_context(|| path.display().to_string())
 }
 
-fn action_name(action: &Action) -> &'static str {
+/// The kind of a log line. An enum, not text: whoever shows the log (the
+/// terminal, the window) cannot miss one without the compiler or the
+/// fixtures saying so.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LogAction {
+    Appoint,
+    Enroll,
+    Revoke,
+    Validity,
+    Remove,
+    RequestRemoval,
+    CancelRemoval,
+    Presence,
+    Unknown,
+}
+
+fn action_name(action: &Action) -> LogAction {
     match action {
-        Action::Appoint { .. } => "appoint",
-        Action::Enroll { .. } => "enroll",
-        Action::Revoke { .. } => "revoke",
-        Action::Validity { .. } => "validity",
-        Action::Remove { .. } => "remove",
-        Action::RequestRemoval { .. } => "request_removal",
-        Action::CancelRemoval { .. } => "cancel_removal",
-        Action::Presence => "presence",
-        Action::Unknown => "unknown",
+        Action::Appoint { .. } => LogAction::Appoint,
+        Action::Enroll { .. } => LogAction::Enroll,
+        Action::Revoke { .. } => LogAction::Revoke,
+        Action::Validity { .. } => LogAction::Validity,
+        Action::Remove { .. } => LogAction::Remove,
+        Action::RequestRemoval { .. } => LogAction::RequestRemoval,
+        Action::CancelRemoval { .. } => LogAction::CancelRemoval,
+        Action::Presence => LogAction::Presence,
+        Action::Unknown => LogAction::Unknown,
     }
 }
 
@@ -274,7 +289,7 @@ impl Family {
                     | Action::Revoke { name, .. }
                     | Action::Remove { name, .. }
                     | Action::RequestRemoval { name, .. } => displayable(name),
-                    Action::Validity { days } => days.map_or_else(|| "nunca".into(), |d| d.to_string()),
+                    Action::Validity { days } => days.map_or_else(|| "never".into(), |d| d.to_string()),
                     Action::CancelRemoval { request } => request_name.get(request).cloned().unwrap_or_default(),
                     Action::Presence | Action::Unknown => String::new(),
                 };
@@ -659,7 +674,7 @@ mod tests {
         // The log, most recent first: enrolling this device, appointment by the
         // root.
         let actions: Vec<_> = p.log.iter().map(|l| (l.action, l.author.is_none())).collect();
-        assert_eq!(actions, [("enroll", false), ("appoint", true)]);
+        assert_eq!(actions, [(LogAction::Enroll, false), (LogAction::Appoint, true)]);
     }
 
     #[test]
@@ -681,9 +696,9 @@ mod tests {
         // The name comes out cleaned, without the character that flips the text.
         assert!(!p.revoked[0].name.contains('\u{202e}'));
         assert_eq!(p.validity, Some(365));
-        assert_eq!(p.log[0].action, "validity");
+        assert_eq!(p.log[0].action, LogAction::Validity);
         assert_eq!(p.log[0].target, "365");
-        assert_eq!(p.log[1].action, "revoke");
+        assert_eq!(p.log[1].action, LogAction::Revoke);
     }
 
     #[test]
@@ -729,7 +744,7 @@ mod tests {
         // With the root, immediately.
         c.family.remove(&target_admin, Some(&c.root), &c.admin()).unwrap();
         assert_eq!(c.panel().admins.len(), 1);
-        assert_eq!(c.panel().log[0].action, "remove");
+        assert_eq!(c.panel().log[0].action, LogAction::Remove);
     }
 
     #[test]

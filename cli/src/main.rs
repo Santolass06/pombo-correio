@@ -24,7 +24,7 @@ use pombo_correio_net::DEFAULT_PORT as PORT;
 #[command(name = "pombo", about = "Envia ficheiros entre os dispositivos de casa")]
 struct Cli {
     /// Pasta com a identidade e os ficheiros recebidos.
-    #[arg(long = "dados", value_name = "DADOS", global = true)]
+    #[arg(long = "data", value_name = "DATA", global = true)]
     data_dir: Option<std::path::PathBuf>,
 
     #[command(subcommand)]
@@ -34,41 +34,41 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Fica à espera de ficheiros.
-    #[command(name = "receber")]
+    #[command(name = "receive")]
     Receive {
-        #[arg(long = "porta", value_name = "PORTA", default_value_t = PORT)]
+        #[arg(long = "port", value_name = "PORT", default_value_t = PORT)]
         port: u16,
         /// Aceita o aparelho com este número de segurança, depois de o comparar
         /// com o que ele mostra. Pode repetir-se.
-        #[arg(long = "aceitar", value_name = "ACEITAR")]
+        #[arg(long = "accept", value_name = "NUMBER")]
         accept: Vec<String>,
         /// Aceita o convite para a família do administrador com este número de
         /// segurança, depois de o comparar com o que ele mostra.
-        #[arg(long = "entrar", value_name = "ENTRAR")]
+        #[arg(long = "join", value_name = "NUMBER")]
         join: Option<String>,
     },
     /// Envia um ficheiro para outro dispositivo.
-    #[command(name = "enviar")]
+    #[command(name = "send")]
     Send {
-        #[arg(value_name = "FICHEIRO")]
+        #[arg(value_name = "FILE")]
         file: std::path::PathBuf,
         /// Nome do dispositivo na rede local, ou endereço como
         /// `192.168.1.50:53318` para fora dela.
-        #[arg(value_name = "DESTINO")]
+        #[arg(value_name = "DESTINATION")]
         destination: String,
         /// Número de segurança do destino, depois de o comparar com o que o
         /// outro aparelho mostra. Só é preciso da primeira vez.
-        #[arg(long = "confirmar", value_name = "CONFIRMAR")]
+        #[arg(long = "confirm", value_name = "NUMBER")]
         confirm: Option<String>,
     },
     /// Lista os dispositivos à espera na rede local.
-    #[command(name = "dispositivos")]
+    #[command(name = "devices")]
     Devices,
     /// Mostra a identidade deste dispositivo.
-    #[command(name = "identidade")]
+    #[command(name = "identity")]
     Identity,
     /// A família: criar, usar a raiz, ver o estado.
-    #[command(name = "familia")]
+    #[command(name = "family")]
     Family {
         #[command(subcommand)]
         action: family::FamilyAction,
@@ -125,7 +125,7 @@ fn terminal_listener() -> Listener {
             );
             println!("  Compara este número com o que esse aparelho mostra:");
             println!("    {number}");
-            println!("  Se for igual, arranca de novo com: --aceitar \"{number}\"");
+            println!("  Se for igual, arranca de novo com: --accept \"{number}\"");
         }
 
         Event::Destination { who } => {
@@ -195,12 +195,12 @@ fn terminal_listener() -> Listener {
             );
             println!("  Compara este número com o que esse aparelho mostra:");
             println!("    {number}");
-            println!("  Se for igual, arranca de novo com --entrar \"{number}\" e pede-lhe que reenvie o convite.");
+            println!("  Se for igual, arranca de novo com --join \"{number}\" e pede-lhe que reenvie o convite.");
         }
     })
 }
 
-/// With `--entrar`, accepts the invitation from whoever has that number; the
+/// With `--join`, accepts the invitation from whoever has that number; the
 /// other events go on to `base`.
 fn join_by_invitation(base: Listener, join: Option<String>, family: Arc<Family>) -> Listener {
     let Some(number) = join.map(|n| digits(&n)) else { return base };
@@ -235,9 +235,9 @@ fn explain_confirmation(p: &ToConfirm, tried: bool) {
     } else {
         println!("Ainda não confirmaste \"{name}\". Nada foi enviado.");
     }
-    println!("  Compara este número com o que o destino mostra (pombo identidade, ou Definições na app):");
+    println!("  Compara este número com o que o destino mostra (pombo identity, ou Definições na app):");
     println!("    {number}");
-    println!("  Se for igual, repete com: --confirmar \"{number}\"");
+    println!("  Se for igual, repete com: --confirm \"{number}\"");
 }
 
 /// Resolves the destination and says what it is doing: `net` does not write
@@ -369,7 +369,7 @@ async fn main() -> Result<()> {
             if found.is_empty() {
                 println!(
                     "Nenhum dispositivo à espera.\n\
-                     Do outro lado tem de estar `pombo receber` a correr, na mesma rede."
+                     Do outro lado tem de estar `pombo receive` a correr, na mesma rede."
                 );
                 return Ok(());
             }

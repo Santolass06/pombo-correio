@@ -63,10 +63,10 @@ else
 fi
 
 # Each receiver accepts the sender by the number it shows.
-SENDER_NUM=$("$BINARY" --dados "$D/e" identidade | sed -n 's/^Número de segurança: //p')
+SENDER_NUM=$("$BINARY" --data "$D/e" identity | sed -n 's/^Número de segurança: //p')
 start() {
   ssh "${SSH[@]}" -o ControlPath=none "$WIN" \
-    "powershell -NoProfile -NonInteractive -Command \"& $PROGRAM --dados (Join-Path $BASE '$FOLDER\\r') receber --porta $PORT --aceitar '$SENDER_NUM'\"" >>"$D/r.log" 2>&1 &
+    "powershell -NoProfile -NonInteractive -Command \"& $PROGRAM --data (Join-Path $BASE '$FOLDER\\r') receive --port $PORT --accept '$SENDER_NUM'\"" >>"$D/r.log" 2>&1 &
   RPID=$!
   for _ in $(seq 60); do curl -sf -m 1 -o /dev/null "http://$IP:$PORT/identity" && return; sleep 0.5; done
   fail "cannot reach $IP:$PORT (did the app start? is there another firewall, from an antivirus?)"
@@ -75,7 +75,7 @@ start() {
   return 1
 }
 kill_receiver() { ps_ "$stop" >/dev/null; wait $RPID 2>/dev/null; sleep 1; }
-send() { "$BINARY" --dados "$D/e" enviar "$D/$1" "$IP:$PORT" ${CONFIRM:+--confirmar "$CONFIRM"} >"$D/send.log" 2>&1; }
+send() { "$BINARY" --data "$D/e" send "$D/$1" "$IP:$PORT" ${CONFIRM:+--confirm "$CONFIRM"} >"$D/send.log" 2>&1; }
 remote_hash() { ps_ "(Get-FileHash -LiteralPath \"\$p\\r\\received\\$1\" -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash" | tr 'A-F' 'a-f'; }
 compare() {
   local here
@@ -94,8 +94,8 @@ LARGE=$((MIB * 1048576))
 linux_to_windows() {
 start || return
 # The number the receiver shows: the one a person would compare.
-CONFIRM=$(ps_ "& $PROGRAM --dados (Join-Path $BASE '$FOLDER\\r') identidade" | sed -n 's/^N.*mero de seguran.*: //p')
-"$BINARY" --dados "$D/e" dispositivos >"$D/list" 2>&1
+CONFIRM=$(ps_ "& $PROGRAM --data (Join-Path $BASE '$FOLDER\\r') identity" | sed -n 's/^N.*mero de seguran.*: //p')
+"$BINARY" --data "$D/e" devices >"$D/list" 2>&1
 grep -q "$IP:$PORT" "$D/list" && pass "discovered: $(grep "$IP:$PORT" "$D/list" | sed 's/^ *//')" || fail "Windows did not show up in discovery"
 create grande.bin $LARGE
 t0=$(date +%s.%N); send grande.bin; rc=$?; t1=$(date +%s.%N)
@@ -124,7 +124,7 @@ compare grande.bin
 ps_ "Remove-Item \"\$p\\r\\received\\grande.bin\"" >/dev/null
 
 echo "== sender killed halfway"
-"$BINARY" --dados "$D/e" enviar "$D/grande.bin" "$IP:$PORT" ${CONFIRM:+--confirmar "$CONFIRM"} >"$D/send.log" 2>&1 & SPID=$!
+"$BINARY" --data "$D/e" send "$D/grande.bin" "$IP:$PORT" ${CONFIRM:+--confirm "$CONFIRM"} >"$D/send.log" 2>&1 & SPID=$!
 wait_remote $((LARGE / 4)) "\$null" || fail "did not get halfway"
 kill -9 $SPID 2>/dev/null; wait $SPID 2>/dev/null; rc=$?
 [ $rc = 137 ] || fail "the sender had already finished ($rc)"
@@ -138,17 +138,17 @@ echo "== Linux → Windows"
 linux_to_windows
 
 echo "== Windows → Linux"
-WIN_NUM=$(ps_ "& $PROGRAM --dados \"\$p\\e\" identidade" | sed -n 's/^N.*mero de seguran.*: //p')
-"$BINARY" --dados "$D/here" receber --porta "$PORT" --aceitar "$WIN_NUM" >"$D/here.log" 2>&1 & LPID=$!
+WIN_NUM=$(ps_ "& $PROGRAM --data \"\$p\\e\" identity" | sed -n 's/^N.*mero de seguran.*: //p')
+"$BINARY" --data "$D/here" receive --port "$PORT" --accept "$WIN_NUM" >"$D/here.log" 2>&1 & LPID=$!
 for _ in $(seq 50); do ss -ltn | grep -q ":$PORT " && break; sleep 0.1; done
-HERE_NUM=$("$BINARY" --dados "$D/here" identidade | sed -n 's/^Número de segurança: //p')
+HERE_NUM=$("$BINARY" --data "$D/here" identity | sed -n 's/^Número de segurança: //p')
 sum=$(ps_ "\$b=New-Object byte[] (200MB); (New-Object Random).NextBytes(\$b); [IO.File]::WriteAllBytes(\"\$p\\do-windows.bin\",\$b); (Get-FileHash \"\$p\\do-windows.bin\" -Algorithm SHA256).Hash" | tr 'A-F' 'a-f')
-rc=$(ps_ "\$t=Measure-Command { & $PROGRAM --dados \"\$p\\e\" enviar \"\$p\\do-windows.bin\" $MY_IP:$PORT --confirmar '$HERE_NUM' | Out-Null }; \"\$LASTEXITCODE \$([math]::Round(200MB/1e6/\$t.TotalSeconds))\"")
+rc=$(ps_ "\$t=Measure-Command { & $PROGRAM --data \"\$p\\e\" send \"\$p\\do-windows.bin\" $MY_IP:$PORT --confirm '$HERE_NUM' | Out-Null }; \"\$LASTEXITCODE \$([math]::Round(200MB/1e6/\$t.TotalSeconds))\"")
 [ "${rc%% *}" = 0 ] && pass "200 MiB sent at ${rc##* } MB/s" || fail "Windows exited with ${rc%% *}"
 [ "$sum" = "$(sha256sum <"$D/here/received/do-windows.bin" 2>/dev/null | cut -d' ' -f1)" ] && pass "identical: do-windows.bin" || fail "different or missing: do-windows.bin"
-ps_ "& $PROGRAM --dados \"\$p\\e\" dispositivos" >"$D/remote-list"
+ps_ "& $PROGRAM --data \"\$p\\e\" devices" >"$D/remote-list"
 grep -aq "$MY_IP:$PORT" "$D/remote-list" && pass "Windows discovers this computer" || fail "Windows does not discover this computer: $(tail -n2 "$D/remote-list" | tr '\n' ' ')"
-rc=$(ps_ "& $PROGRAM --dados \"\$p\\e\" enviar \"\$p\\do-windows.bin\" ${MY_IP}:1 *>\$null; \$LASTEXITCODE")
+rc=$(ps_ "& $PROGRAM --data \"\$p\\e\" send \"\$p\\do-windows.bin\" ${MY_IP}:1 *>\$null; \$LASTEXITCODE")
 [ "$rc" = 1 ] && pass "closed port: Windows exits with 1" || fail "closed port: $rc"
 
 echo

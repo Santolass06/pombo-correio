@@ -41,7 +41,7 @@ pub struct Trusted {
     path: Option<PathBuf>,
     /// Fingerprint in hexadecimal → name it was accepted under.
     map: Mutex<crate::disk::Log>,
-    /// Numbers accepted in advance (in the terminal, `--aceitar`), still without
+    /// Numbers accepted in advance (in the terminal, `--accept`), still without
     /// an identity: they count for the first one with that number, and stay there.
     numbers: Mutex<Vec<String>>,
     /// The family list: members get in without a question, revoked devices never.

@@ -47,9 +47,9 @@ fn start_receiver(data_dir: &std::path::Path, accept: &[&std::path::Path]) -> (P
 
 /// `command` is what runs the program; the receiver's arguments are appended.
 fn start(mut command: std::process::Command, data_dir: &std::path::Path, accept: &[&std::path::Path]) -> (Process, u16) {
-    command.args(["--dados", data_dir.to_str().unwrap(), "receber", "--porta", "0"]);
+    command.args(["--data", data_dir.to_str().unwrap(), "receive", "--port", "0"]);
     for who in accept {
-        command.args(["--aceitar", &number_of(who)]);
+        command.args(["--accept", &number_of(who)]);
     }
     let mut child = command
         .stdout(std::process::Stdio::piped())
@@ -82,9 +82,9 @@ fn start(mut command: std::process::Command, data_dir: &std::path::Path, accept:
 /// The safety number the device with this data shows.
 fn number_of(data_dir: &std::path::Path) -> String {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_pombo"))
-        .args(["--dados", data_dir.to_str().unwrap(), "identidade"])
+        .args(["--data", data_dir.to_str().unwrap(), "identity"])
         .output()
-        .expect("correr pombo identidade");
+        .expect("correr pombo identity");
     let text = String::from_utf8(output.stdout).unwrap();
     let (_, number) = text.split_once("Número de segurança: ").expect("no number");
     number.trim().to_string()
@@ -92,15 +92,15 @@ fn number_of(data_dir: &std::path::Path) -> String {
 
 /// Sends as someone who already compared the receiver's number.
 fn send(data_dir: &std::path::Path, file: &std::path::Path, port: u16, receiver: &std::path::Path) -> std::process::Output {
-    send_with(data_dir, file, port, &["--confirmar", &number_of(receiver)])
+    send_with(data_dir, file, port, &["--confirm", &number_of(receiver)])
 }
 
 fn send_with(data_dir: &std::path::Path, file: &std::path::Path, port: u16, extra: &[&str]) -> std::process::Output {
     std::process::Command::new(env!("CARGO_BIN_EXE_pombo"))
         .args([
-            "--dados",
+            "--data",
             data_dir.to_str().unwrap(),
-            "enviar",
+            "send",
             file.to_str().unwrap(),
             &format!("127.0.0.1:{port}"),
         ])
@@ -148,7 +148,7 @@ fn unconfirmed_destination_receives_nothing_and_the_exit_code_says_why() {
     let output = send_with(&sender.0, &source_path, port, &[]);
     assert_eq!(output.status.code(), Some(3));
     let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.contains(&format!("--confirmar \"{number}\"")), "did not show how to confirm: {text}");
+    assert!(text.contains(&format!("--confirm \"{number}\"")), "did not show how to confirm: {text}");
     assert!(!receiver.join("received/nota.txt").exists());
 
     assert!(send(&sender.0, &source_path, port, &receiver.0).status.success());

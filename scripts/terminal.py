@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`pombo familia` in a real terminal (a pseudo-terminal), which the pipes in
+"""`pombo family` in a real terminal (a pseudo-terminal), which the pipes in
 `family.sh` do not prove: the password does not show on screen, echo comes
 back at the end, and a Ctrl+C halfway exits with 130, restores echo and saves
 nothing.
@@ -74,10 +74,10 @@ def confirm_groups(t):
 
 def main():
     d = tempfile.mkdtemp(prefix="pombo-terminal.", dir="/var/tmp")
-    pombo = lambda data: f"{BINARY} --dados {d}/{data}"
+    pombo = lambda data: f"{BINARY} --data {d}/{data}"
 
     print("== create with a file: the password does not show and echo comes back")
-    t = Terminal(f"{pombo('a')} familia criar --ficheiro {d}/raiz.pombo")
+    t = Terminal(f"{pombo('a')} family create --file {d}/raiz.pombo")
     confirm_groups(t)
     suggested = t.expect(rb"ficheiro\):\r?\n +([a-z-]+)\r?\n").group(1)
     t.expect(rb"sugerida\): $")
@@ -91,7 +91,7 @@ def main():
     check(echo, "echo came back at the end")
 
     print("== Ctrl+C halfway through the password")
-    t = Terminal(f"{pombo('b')} familia criar --ficheiro {d}/b.pombo")
+    t = Terminal(f"{pombo('b')} family create --file {d}/b.pombo")
     confirm_groups(t)
     t.expect(rb"sugerida\): $")
     t.write(b"\x03")

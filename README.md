@@ -103,17 +103,17 @@ the `recebidos` folder inside the app's data directory
 ```sh
 cargo build --release -p pombo-correio
 
-./target/release/pombo receber                         # receive, on one device
-./target/release/pombo dispositivos                    # on the other: list who is waiting
-./target/release/pombo enviar photo.jpg "Laptop"       # send by name
-./target/release/pombo enviar photo.jpg 192.168.0.20:53318   # or by address
+./target/release/pombo receive                         # receive, on one device
+./target/release/pombo devices                    # on the other: list who is waiting
+./target/release/pombo send photo.jpg "Laptop"       # send by name
+./target/release/pombo send photo.jpg 192.168.0.20:53318   # or by address
 ```
 
 The first send to a device stops and prints its safety number. Compare it with
-the one that device shows (`pombo identidade`, or Settings in the app) and, if it
-matches, repeat with `--confirmar "<number>"`. On the receiving side, a device
+the one that device shows (`pombo identity`, or Settings in the app) and, if it
+matches, repeat with `--confirm "<number>"`. On the receiving side, a device
 that has not been accepted is refused and its number printed; restart with
-`pombo receber --aceitar "<number>"` to accept it.
+`pombo receive --accept "<number>"` to accept it.
 
 It sends one file at a time; folders are not supported.
 
@@ -148,7 +148,7 @@ people without the app (iPhone included), remote help tools and, last, visual
 polish. Of trust, local acceptance already works (each side compares the other's
 safety number); the family managed by administrators who enrol and revoke
 devices has its signed list and checks in place, and a family can be created
-from the command line (`pombo familia criar`), with its root key on paper or in
+from the command line (`pombo family create`), with its root key on paper or in
 a password-encrypted file, and its administrators managed there; lists do not
 travel between devices yet, and enrolling other devices does not exist yet. The rest
 does not exist yet.
