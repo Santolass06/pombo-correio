@@ -9,7 +9,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { Reception } from "./reception";
 export type { Reception };
 
-export type Me = { name: string; safety_number: string };
+export type Me = { name: string; safety_number: string; notices: string[] };
 
 export type Neighbor = {
   name: string;

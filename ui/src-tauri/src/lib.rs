@@ -31,6 +31,9 @@ use pombo_correio_net::DEFAULT_PORT as PORT;
 
 struct State {
     me: Identity,
+    /// What the move from the names before S7b left to say (pt-PT): the
+    /// window shows it, since on Android there is no terminal.
+    notices: Vec<String>,
     /// Cancellation signals of everything running. Shared with the reception
     /// server, which is who hears the other side's notices.
     cancellables: Cancellables,
@@ -180,6 +183,8 @@ fn reception_state(state: tauri::State<'_, State>) -> Reception {
 struct Me {
     name: String,
     safety_number: String,
+    /// See [`State::notices`].
+    notices: Vec<String>,
 }
 
 /// How the interface sees a device found on the network.
@@ -199,6 +204,7 @@ fn identity(state: tauri::State<'_, State>) -> Me {
     Me {
         name: state.me.label.clone(),
         safety_number: state.me.public().safety_number(),
+        notices: state.notices.clone(),
     }
 }
 
@@ -926,6 +932,7 @@ pub fn run() {
 
             app.manage(State {
                 me,
+                notices,
                 cancellables,
                 sends: Default::default(),
                 metrics,
@@ -1032,7 +1039,7 @@ mod ipc_contract {
         check_ts_fixture(
             "ipc_transfer.fixture.ts",
             &[
-                ("me", "Me", json(Me { name: s("n"), safety_number: s("1") }).unwrap()),
+                ("me", "Me", json(Me { name: s("n"), safety_number: s("1"), notices: vec![s("a")] }).unwrap()),
                 ("neighbor", "Neighbor", json(Neighbor { name: s("n"), address: s("e"), fingerprint: Some(s("p")) }).unwrap()),
                 ("shared", "SharedItem", json(SharedItem { uri: s("content://x"), name: s("n") }).unwrap()),
                 ("starting", "Reception", json(Reception::Starting).unwrap()),

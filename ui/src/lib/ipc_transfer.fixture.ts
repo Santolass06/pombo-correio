@@ -4,6 +4,9 @@ import type { Event, Me, Neighbor, Reception, SharedItem } from "./api";
 
 export const me: Me = {
   "name": "n",
+  "notices": [
+    "a"
+  ],
   "safety_number": "1"
 };
 

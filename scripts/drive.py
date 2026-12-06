@@ -353,8 +353,24 @@ def invitation_run():
         shutil.rmtree(admin, ignore_errors=True)
 
 
+def migration_run():
+    """A family from before S7b is set aside on start; the window has to say
+    so (on Android there is no terminal to read it from)."""
+    print("== a family from an older version: the window says it was set aside")
+    data = tempfile.mkdtemp(prefix="pombo-app.", dir="/var/tmp")
+    old = os.path.join(data, "pt.pombo.correio")
+    os.makedirs(old)
+    with open(os.path.join(old, "familia.json"), "w") as f:
+        f.write("{}")
+    with App(data) as app:
+        app.wait_text("versão anterior", 30)
+        check(True, "the notice about the old family is on screen")
+        check(os.path.exists(os.path.join(old, "familia.json.pre-s7b")), "the old family was set aside")
+
+
 if __name__ == "__main__":
     family_run()
+    migration_run()
     invitation_run()
     print("\nALL GOOD" if failures == 0 else f"\n{failures} checks failed")
     sys.exit(1 if failures else 0)

@@ -69,6 +69,8 @@
       // Cards waiting for a person survive reloading the window.
       for (const p of await pending()) handle(p);
       me = await identity();
+      // What the move from an older version left to say.
+      if (me.notices.length) alert = me.notices.join(" ");
       familyProblem = (await familyView()).problem;
       search();
       checkShare();
