@@ -10,7 +10,7 @@ use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, bail};
 use pombo_correio_core::{
-    family::{List, Transport, Membership, Rigor},
+    family::{List, Matured, Transport, Membership, Rigor},
     identity::{Identity, PublicIdentity},
 };
 
@@ -55,7 +55,7 @@ impl Invitation {
     /// (from an admin already removed, which cannot be caught offline). Capped
     /// like the panel's dates: it comes signed by others.
     pub fn updated(&self) -> u64 {
-        self.list.latest().min(crate::panel::MAX_WHEN)
+        self.list.latest(&Default::default()).min(crate::panel::MAX_WHEN)
     }
 }
 
@@ -121,19 +121,36 @@ pub(crate) fn serve_exchange(me: &Identity, family: &Family, delivered: &Deliver
         Membership::Revoked => return Err(Rejection::Revoked),
         Membership::Outsider => {
             let mut merged = mine.clone();
-            if merged.merge(&theirs).is_err()
-                || !matches!(merged.membership(&delivered.from.fingerprint(), &matured), Membership::Member { .. })
-            {
+            if merged.merge(&theirs).is_err() || !vouched_for(&merged, &delivered.from, &matured) {
                 return Ok(None);
             }
+            // Entering is what this reply says: only once it is saved. If saving
+            // fails, the other side counts nothing and tries again.
+            family.merge(&theirs).map_err(|_| Rejection::Internal)?;
         }
     }
-    // Saving may fail (a `family.json` with a problem): the reply goes out
-    // anyway, which is what the other side needs.
+    // Between members, saving may fail (a `family.json` with a problem): the
+    // reply goes out anyway; the other side is a member here either way.
     let _ = family.merge(&theirs);
     let mine = family.list().unwrap_or(mine);
     let list = export(&mine).map_err(|_| Rejection::Internal)?;
     Ok(Some(DeliveredList::sign(me, Purpose::Exchange, list, &delivered.from)))
+}
+
+/// Whether `who` is a member of `list` by an enrollment that may admit through
+/// the exchange: signed by the root, or by an admin key whose device (if the
+/// appointment names it) was not revoked. A revoked admin device whose key the
+/// root has not removed yet still holds a key in office; through the
+/// invitation it is stopped (the deliverer must be the key's device), and here
+/// it is stopped too. The same rule as `List::renews`.
+fn vouched_for(list: &List, who: &PublicIdentity, matured: &Matured) -> bool {
+    if !matches!(list.membership(&who.fingerprint(), matured), Membership::Member { .. }) {
+        return false;
+    }
+    let revoked = list.revoked(matured);
+    list.enrolled_by(&who.fingerprint(), matured)
+        .iter()
+        .any(|k| *k == list.root() || list.device_of(k).is_none_or(|d| !revoked.contains(&d)))
 }
 
 fn client_with(deadline: Duration) -> Result<reqwest::Client> {
@@ -282,14 +299,21 @@ pub async fn exchange(
         .await?;
     match reply.status().as_u16() {
         200 => {}
-        // A member that does not recognize this device: it may be a removed
-        // admin's stale copy (the panel warns).
-        204 => {
-            family.does_not_recognize_me(destination);
+        403 => {
+            let answer = reply.bytes().await.unwrap_or_default();
+            // A member that does not recognize this device (it may be a removed
+            // admin's stale copy; the panel warns). Only if the refusal is
+            // signed by that destination, over what was just sent.
+            if let Ok(refusal) = serde_json::from_slice::<crate::protocol::ExchangeRefusal>(&answer)
+                && refusal.verify(destination, &me.public(), &body.sealed)
+            {
+                family.does_not_recognize_me(destination);
+                return Ok(0);
+            }
+            if serde_json::from_slice::<RejectionBody>(&answer).is_ok_and(|r| r.code == Rejection::Revoked) {
+                bail!("{}", crate::texts::for_sender(Rejection::Revoked));
+            }
             return Ok(0);
-        }
-        403 if rejection_of(reply).await == Some(Rejection::Revoked) => {
-            bail!("{}", crate::texts::for_sender(Rejection::Revoked))
         }
         // Another version: the routes changed in S7b.
         404 => bail!("{}", crate::texts::for_sender(Rejection::DifferentVersion)),

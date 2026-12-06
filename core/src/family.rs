@@ -630,6 +630,16 @@ impl List {
             .collect()
     }
 
+    /// Who signed the enrollments of `fingerprint` that count: the root or
+    /// admin keys in office.
+    pub fn enrolled_by(&self, fingerprint: &Fingerprint, matured: &Matured) -> Vec<Key> {
+        let view = self.view(matured);
+        self.count(&view)
+            .filter(|(_, e)| matches!(&e.action, Action::Enroll { fingerprint: f, .. } if f == fingerprint))
+            .map(|(_, e)| e.author)
+            .collect()
+    }
+
     pub fn membership(&self, fingerprint: &Fingerprint, matured: &Matured) -> Membership {
         if self.revoked(matured).contains(fingerprint) {
             return Membership::Revoked;
@@ -698,10 +708,13 @@ impl List {
         })
     }
 
-    /// The `when` of the most recent entry (by its signer's clock): a list with
-    /// an old date may be an earlier copy.
-    pub fn latest(&self) -> u64 {
-        self.entries.values().map(|(_, e)| e.when).max().unwrap_or(0)
+    /// The `when` of the most recent entry that counts (by its signer's clock):
+    /// a list with an old date may be an earlier copy. Only what counts: a
+    /// removed key can still sign a `Presence`, and it must not freshen the
+    /// date. A hint, not a proof.
+    pub fn latest(&self, matured: &Matured) -> u64 {
+        let view = self.view(matured);
+        self.count(&view).map(|(_, e)| e.when).max().unwrap_or(0)
     }
 
     /// The device that holds the `admin` key, if the appointment said so (the

@@ -47,7 +47,9 @@ type Rejected = (StatusCode, Json<RejectionBody>);
 fn rejection(code: Rejection) -> Rejected {
     let state = match code {
         Rejection::DifferentVersion => StatusCode::UPGRADE_REQUIRED,
-        Rejection::InvalidSignature | Rejection::NotForMe | Rejection::Revoked => StatusCode::FORBIDDEN,
+        Rejection::InvalidSignature | Rejection::NotForMe | Rejection::Revoked | Rejection::NotMember => {
+            StatusCode::FORBIDDEN
+        }
         Rejection::NotYetAccepted => StatusCode::FORBIDDEN,
         Rejection::Busy => StatusCode::LOCKED,
         Rejection::Full => StatusCode::SERVICE_UNAVAILABLE,
@@ -887,23 +889,27 @@ async fn exchange(
     // Decrypts, merges, saves to disk and encrypts the reply: off the executor.
     let e = state.clone();
     let reply = tokio::task::spawn_blocking(move || {
-        let body = body.open(&e.me).ok_or(Rejection::NotForMe)?;
-        let from = body.from.clone();
-        match crate::exchange::serve_exchange(&e.me, &e.family, &body)? {
-            Some(list) => list.encrypt(&from).map(Some).map_err(|_| Rejection::Internal),
-            None => Ok(None),
+        let sealed = body.sealed.clone();
+        let opened = body.open(&e.me).ok_or(Rejection::NotForMe)?;
+        let from = opened.from.clone();
+        match crate::exchange::serve_exchange(&e.me, &e.family, &opened)? {
+            Some(list) => list.encrypt(&from).map(Ok).map_err(|_| Rejection::Internal),
+            // "Not a member in my view", signed over what was just sent (see
+            // `ExchangeRefusal`): an unsigned refusal could be faked by anyone
+            // on the network.
+            None => Ok(Err(crate::protocol::ExchangeRefusal::sign(&e.me, &from, &sealed))),
         }
     })
     .await
     .map_err(|_| rejection(Rejection::Internal))?;
     // Only an exchange between members (or one that ends between members)
     // returns the token.
-    if matches!(reply, Ok(Some(_))) {
+    if matches!(reply, Ok(Ok(_))) {
         state.limit.refund(who.ip());
     }
     Ok(match reply.map_err(rejection)? {
-        Some(list) => Json(list).into_response(),
-        None => StatusCode::NO_CONTENT.into_response(),
+        Ok(list) => Json(list).into_response(),
+        Err(refusal) => (StatusCode::FORBIDDEN, Json(refusal)).into_response(),
     })
 }
 
@@ -1269,6 +1275,7 @@ mod tests {
             (Rejection::Full, 503),
             (Rejection::Cancelled, 409),
             (Rejection::AlreadyInFamily, 409),
+            (Rejection::NotMember, 403),
             (Rejection::NotSaved, 500),
             (Rejection::Internal, 500),
             (Rejection::InvalidManifest, 400),

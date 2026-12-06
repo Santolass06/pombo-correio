@@ -27,6 +27,7 @@ pub fn for_receiver(r: Rejection) -> &'static str {
         Rejection::Internal => "falhou do lado deste aparelho",
         Rejection::Revoked => "um aparelho revogado pela família quis enviar",
         Rejection::AlreadyInFamily => "chegou um convite, mas este aparelho já está numa família",
+        Rejection::NotMember => "um aparelho que não é da família quis trocar a lista",
         Rejection::UnknownCode => "recusado",
     }
 }
@@ -53,6 +54,7 @@ pub fn for_sender(r: Rejection) -> &'static str {
         Rejection::Internal => "falhou do lado do destino",
         Rejection::Revoked => "este aparelho foi revogado pela família do destino",
         Rejection::AlreadyInFamily => "esse aparelho já está numa família",
+        Rejection::NotMember => "esse aparelho não reconhece este como membro da família",
         Rejection::UnknownCode => "o destino recusou por um motivo que esta versão não conhece — atualiza a app",
     }
 }
@@ -100,6 +102,7 @@ mod tests {
             (Rejection::Internal, "internal"),
             (Rejection::Revoked, "revoked"),
             (Rejection::AlreadyInFamily, "already_in_family"),
+            (Rejection::NotMember, "not_member"),
         ];
         for (r, name) in everyone {
             assert_eq!(serde_json::to_value(r).unwrap(), name);

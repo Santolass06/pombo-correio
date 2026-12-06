@@ -18,6 +18,7 @@ O S7 é grande: aqui ficam a visão geral, a transição e as peças; cada bloco
 - [Arrumações](tidying.md)
 - [Revisão de `arrumacoes`](tidying-review.md)
 - [Correções do core antes dos vetores](core-fixes.md)
+- [Revisão do `nucleo`: o que muda](core-review.md)
 - [Achados da auditoria: onde ficam](audit-findings.md)
 - [Aceitação na receção](reception-acceptance.md)
 - O código em inglês (S7b): [../s07b-english-code.md](../s07b-english-code.md)

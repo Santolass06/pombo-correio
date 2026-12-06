@@ -113,6 +113,9 @@ pub enum Rejection {
     Revoked,
     /// A family invitation to a device that is already in one.
     AlreadyInFamily,
+    /// A family exchange from a device that is not a member in the
+    /// receiver's view. Goes signed ([`ExchangeRefusal`]).
+    NotMember,
     /// A code this version does not know: it came from a newer one.
     #[serde(other)]
     UnknownCode,
@@ -124,6 +127,37 @@ pub enum Rejection {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct RejectionBody {
     pub code: Rejection,
+}
+
+/// The refusal of `POST /family/exchange` (403): "you are not a member in my
+/// view". Signed by whoever refuses over the `sealed` the requester just sent:
+/// the envelope carries a fresh ephemeral key each time, so a refusal cannot
+/// be replayed, and nobody who merely copied a member's public identity can
+/// make one. Only a verified refusal counts towards "no member recognizes this
+/// device".
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ExchangeRefusal {
+    pub code: Rejection,
+    #[serde(with = "sig")]
+    pub signature: [u8; 64],
+}
+
+fn refusal_message(to: &PublicIdentity, sealed: &[u8]) -> Vec<u8> {
+    let mut m = b"pombo-exchange-refusal-v1\0".to_vec();
+    m.extend_from_slice(&to.fingerprint());
+    m.extend_from_slice(sealed);
+    m
+}
+
+impl ExchangeRefusal {
+    pub fn sign(me: &pombo_correio_core::identity::Identity, to: &PublicIdentity, sealed: &[u8]) -> Self {
+        Self { code: Rejection::NotMember, signature: me.sign(&refusal_message(to, sealed)) }
+    }
+
+    /// Whether `from` refused `me`'s request whose list went as `sealed`.
+    pub fn verify(&self, from: &PublicIdentity, me: &PublicIdentity, sealed: &[u8]) -> bool {
+        self.code == Rejection::NotMember && from.verify(&refusal_message(me, sealed), &self.signature).is_ok()
+    }
 }
 
 /// `serde` does not handle large arrays by default: hexadecimal at the

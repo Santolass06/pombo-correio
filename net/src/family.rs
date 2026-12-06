@@ -501,7 +501,11 @@ impl Family {
     /// on a device without an admin key of this family (that one is removed
     /// through the root).
     pub fn leave(&self, admin_path: &Path) -> Result<()> {
-        if self.my_key(admin_path).is_some() {
+        // Only a key in office holds the device in: a removed one leaves like
+        // any member (its file stays, harmless).
+        if let (Some(key), Some(list)) = (self.my_key(admin_path), self.list())
+            && list.admins(&self.matured()).contains_key(&key.public())
+        {
             bail!("este aparelho administra a família: retira-se com a raiz, não sai");
         }
         let mut state = self.state();

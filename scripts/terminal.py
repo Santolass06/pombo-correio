@@ -33,8 +33,11 @@ class Terminal:
     def __init__(self, command):
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
-            # After the program, the terminal state: `echo` or `-echo`.
-            os.execv("/bin/sh", ["sh", "-c", f'{command}; echo "rc=$?"; stty -a'])
+            # After the program, the terminal state: `echo` or `-echo`. A Ctrl+C
+            # that arrives before the program turns echo off is a SIGINT to the
+            # whole group: the shell traps it (a handler, unlike ignoring it, is
+            # not inherited), so it lives on to print the program's rc.
+            os.execv("/bin/sh", ["sh", "-c", f'trap true INT; {command}; echo "rc=$?"; stty -a'])
         self.output = b""
 
     def expect(self, pattern):

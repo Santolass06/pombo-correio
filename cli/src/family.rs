@@ -243,6 +243,20 @@ impl Drop for Echo {
 /// it says so before asking.
 fn read_password(question: &str) -> Result<Zeroizing<String>> {
     let terminal = std::io::stdin().is_terminal();
+    // A Ctrl+C midway must not leave the terminal without echo. The handler is
+    // in place before echo goes off: registered inside the spawned task (on
+    // its first poll), a Ctrl+C in between killed the program with echo off.
+    #[cfg(unix)]
+    if terminal
+        && let Ok(mut interrupt) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
+    {
+        tokio::spawn(async move {
+            if interrupt.recv().await.is_some() {
+                let _ = std::process::Command::new("stty").arg("echo").status();
+                std::process::exit(130);
+            }
+        });
+    }
     // With `if`, not `then_some(Echo)`: that one always builds the `Echo`, and
     // dropping it ran `stty echo` even without a terminal.
     let hidden = terminal
@@ -251,15 +265,6 @@ fn read_password(question: &str) -> Result<Zeroizing<String>> {
     let echo = if hidden { Some(Echo) } else { None };
     if terminal && echo.is_none() {
         println!("(Atenção: este terminal mostra o que escreveres.)");
-    }
-    if echo.is_some() {
-        // A Ctrl+C midway must not leave the terminal without echo.
-        tokio::spawn(async {
-            if tokio::signal::ctrl_c().await.is_ok() {
-                let _ = std::process::Command::new("stty").arg("echo").status();
-                std::process::exit(130);
-            }
-        });
     }
     let line = read_line_from(question)?;
     drop(echo);
