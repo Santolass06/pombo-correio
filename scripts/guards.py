@@ -91,6 +91,16 @@ def comments(path, text):
     return problems
 
 
+def freed_ports_in_tests(path, text):
+    """A port freed to be "closed" is taken by the next test that binds port 0
+    in parallel; reserve it with a TcpSocket bound and not listening."""
+    problems = []
+    for i, line in enumerate(text.splitlines(), 1):
+        if re.search(r"drop\(\w*listener\w*\)", line) or re.search(r"let port = \{", line):
+            problems.append(f"{i}: a port freed for reuse")
+    return problems
+
+
 def tmp_in_memory(path, text):
     """`/tmp` is tmpfs (memory): temporary folders go to `/var/tmp`."""
     problems = []
@@ -136,6 +146,7 @@ GUARDS = [
     (tmp_in_memory, RUST + ["scripts"], (".rs", ".sh", ".py")),
     (fixed_sleeps_in_tests, ["net/tests", "cli/tests", "core/tests"], (".rs",)),
     (comments, RUST + ["core/tests", "net/tests", "cli/tests"], (".rs",)),
+    (freed_ports_in_tests, ["net/tests", "cli/tests", "core/tests"], (".rs",)),
     (comments, ["ui/src", "ui/tests"], (".ts", ".svelte")),
 ]
 
@@ -161,6 +172,8 @@ def self_test():
     assert not comments("x.rs", "        // SAFETY: before any thread")
     assert not comments("x.rs", 'let url = "http://x"; let y = 2;')
     assert comments("x.svelte", "<!-- a note -->")
+    assert freed_ports_in_tests("x.rs", "    drop(tcp_listener);")
+    assert not freed_ports_in_tests("x.rs", "    reserved.bind(addr).unwrap();")
     good = "| a | `lan_beats_tailscale` em `net/src/discovery.rs` |"
     assert not named_checks_exist(good)
     assert named_checks_exist("| a | `gone_test` em `net/src/discovery.rs` |")

@@ -11,7 +11,7 @@ use pombo_correio_net::{
     Metrics,
     family::{Family, Founding},
     protocol::{Side, DeliveredList, Purpose, Rejection, RejectionBody, sign_cancellation},
-    receive,
+    receive, texts,
 };
 use serde_json::{Value, json};
 
@@ -68,14 +68,13 @@ fn every_action() -> (List, FamilyKey) {
 
 #[test]
 fn rejection_codes() {
-    use Rejection::*;
-    let all = [
-        DifferentVersion, InvalidSignature, NotForMe, InvalidManifest, NotYetAccepted, Busy, Full,
-        Unknown, Cancelled, NotSaved, Changed, Mismatch, OutOfOrder, Dropped, WentSilent, Internal, Revoked,
-        AlreadyInFamily,
-    ];
-    let bodies: Vec<Value> = all.iter().map(|c| serde_json::to_value(RejectionBody { code: *c }).unwrap()).collect();
+    let bodies: Vec<Value> = Rejection::ALL.iter().map(|c| serde_json::to_value(RejectionBody { code: *c }).unwrap()).collect();
     check("rejections", &Value::Array(bodies));
+    let texts: Vec<Value> = Rejection::ALL
+        .iter()
+        .map(|c| json!({ "code": c, "receiver": texts::for_receiver(*c), "sender": texts::for_sender(*c) }))
+        .collect();
+    check("rejection_texts", &Value::Array(texts));
 }
 
 #[test]

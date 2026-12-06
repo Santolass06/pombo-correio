@@ -786,6 +786,8 @@ mod tests {
             let mut dice = Seeded(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
             let (a, b, c) = (replica(&f, &mut dice), replica(&f, &mut dice), replica(&f, &mut dice));
             let ab = merged(&a, &b);
+            let added = a.clone().merge(&b).unwrap();
+            assert_eq!(added, b.ids().difference(&a.ids()).count(), "seed {seed}: merge miscounts what it added");
             assert_eq!(ab, merged(&b, &a), "seed {seed}: the order of the merge decides");
             assert_eq!(merged(&ab, &c), merged(&a, &merged(&b, &c)), "seed {seed}: the grouping decides");
             assert_eq!(merged(&ab, &ab), ab, "seed {seed}: merging again changes the list");

@@ -14,7 +14,7 @@ cd "$ROOT/plan/tla" || exit 2
 failures=0
 for cfg in *.cfg; do
   name=${cfg%.cfg} module=${name%Agree}
-  out=$("$JAVA" -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -workers auto -deadlock -metadir /var/tmp/pombo-tlc \
+  out=$("$JAVA" -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -workers auto -deadlock -noGenerateSpecTE -metadir /var/tmp/pombo-tlc \
         -config "$cfg" "$module.tla" 2>&1)
   if grep -q "Model checking completed. No error has been found" <<<"$out"; then
     held=1

@@ -87,9 +87,9 @@ async fn hint_to_the_wrong_device_is_rejected() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dead_hint_does_not_hang() {
-    let tcp_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let dead: std::net::SocketAddr = tcp_listener.local_addr().unwrap();
-    drop(tcp_listener);
+    let reserved = tokio::net::TcpSocket::new_v4().unwrap();
+    reserved.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let dead: std::net::SocketAddr = reserved.local_addr().unwrap();
 
     let clock = Instant::now();
     let _ = discovery::resolve_with_hint(

@@ -65,6 +65,35 @@ pub enum Rejection {
     UnknownCode,
 }
 
+impl Rejection {
+    pub const ALL: [Rejection; 19] = [Rejection::DifferentVersion, Rejection::InvalidSignature, Rejection::NotForMe, Rejection::InvalidManifest, Rejection::NotYetAccepted, Rejection::Busy, Rejection::Full, Rejection::Unknown, Rejection::Cancelled, Rejection::NotSaved, Rejection::Changed, Rejection::Mismatch, Rejection::OutOfOrder, Rejection::Dropped, Rejection::WentSilent, Rejection::Internal, Rejection::Revoked, Rejection::AlreadyInFamily, Rejection::NotMember];
+
+    pub const fn position(self) -> Option<usize> {
+        Some(match self {
+            Rejection::DifferentVersion => 0,
+            Rejection::InvalidSignature => 1,
+            Rejection::NotForMe => 2,
+            Rejection::InvalidManifest => 3,
+            Rejection::NotYetAccepted => 4,
+            Rejection::Busy => 5,
+            Rejection::Full => 6,
+            Rejection::Unknown => 7,
+            Rejection::Cancelled => 8,
+            Rejection::NotSaved => 9,
+            Rejection::Changed => 10,
+            Rejection::Mismatch => 11,
+            Rejection::OutOfOrder => 12,
+            Rejection::Dropped => 13,
+            Rejection::WentSilent => 14,
+            Rejection::Internal => 15,
+            Rejection::Revoked => 16,
+            Rejection::AlreadyInFamily => 17,
+            Rejection::NotMember => 18,
+            Rejection::UnknownCode => return None,
+        })
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct RejectionBody {
     pub code: Rejection,
@@ -384,6 +413,38 @@ mod cancellation_tests {
         let together = sign_cancellation(&me, Side::Sending, "ab", "c");
         assert!(!together.verify(&me.public(), Side::Sending, "a", "bc"));
         assert!(!Cancellation { signature: "zz".into() }.verify(&me.public(), Side::Sending, "raiz", "5e55"));
+    }
+}
+
+#[cfg(test)]
+mod rejection_tests {
+    use super::*;
+
+    #[test]
+    fn all_holds_every_code_once_in_its_place() {
+        for (i, r) in Rejection::ALL.iter().enumerate() {
+            assert_eq!(r.position(), Some(i), "{r:?} out of place in Rejection::ALL");
+        }
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+    use pombo_correio_core::identity::Identity;
+
+    #[test]
+    fn a_refusal_counts_only_for_its_recipient_and_its_request() {
+        let (member, me, other) = (Identity::generate("membro"), Identity::generate("eu"), Identity::generate("outro"));
+        let refusal = ExchangeRefusal::sign(&member, &me.public(), b"pedido");
+        assert!(refusal.verify(&member.public(), &me.public(), b"pedido"));
+        assert!(!refusal.verify(&other.public(), &me.public(), b"pedido"), "another signer");
+        assert!(!refusal.verify(&member.public(), &other.public(), b"pedido"), "replayed to another device");
+        assert!(!refusal.verify(&member.public(), &me.public(), b"outro pedido"), "replayed to another request");
+        let mut bare = me.public().fingerprint().to_vec();
+        bare.extend_from_slice(b"pedido");
+        let without_domain = ExchangeRefusal { code: Rejection::NotMember, signature: member.sign(&bare) };
+        assert!(!without_domain.verify(&member.public(), &me.public(), b"pedido"), "a signature made for something else");
     }
 }
 

@@ -1,0 +1,7 @@
+# Mutants no test can tell apart, each with why:
+# - sync_dir: the directory fsync only shows when the power fails.
+# - Identity::read 64 * 1024 -> 64 + 1024: a real identity fits under both limits.
+exclude_re = [
+  "replace sync_dir with \\(\\)",
+  "replace \\* with \\+ in Identity::read",
+]

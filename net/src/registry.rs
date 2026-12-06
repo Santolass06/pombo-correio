@@ -124,6 +124,22 @@ mod tests {
     use crate::protocol::sign_cancellation;
 
     #[test]
+    fn a_finished_transfer_leaves_the_registry_and_only_it() {
+        let receiver = Identity::generate("B");
+        let reg = Cancellables::default();
+        let (done, running) = (Cancel::default(), Cancel::default());
+        reg.enroll(Side::Sending, "a", "s", &receiver.public(), &done);
+        reg.enroll(Side::Sending, "b", "s", &receiver.public(), &running);
+        reg.remove(&done);
+        let late = sign_cancellation(&receiver, Side::Reception, "a", "s");
+        assert_eq!(reg.warned("a", "s", &late), Warned::Nobody, "a finished transfer was still registered");
+        assert!(!done.is_cancelled());
+        let notice = sign_cancellation(&receiver, Side::Reception, "b", "s");
+        assert_eq!(reg.warned("b", "s", &notice), Warned::Stopped, "removing one took the other");
+        assert!(running.is_cancelled());
+    }
+
+    #[test]
     fn a_notice_before_the_send_is_registered_still_stops_it() {
         let receiver = Identity::generate("B");
         let stranger = Identity::generate("C");

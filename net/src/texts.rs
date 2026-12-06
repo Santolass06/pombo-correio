@@ -92,6 +92,7 @@ mod tests {
             (Rejection::AlreadyInFamily, "already_in_family"),
             (Rejection::NotMember, "not_member"),
         ];
+        assert_eq!(everyone.len(), Rejection::ALL.len(), "a code without its wire name here");
         for (r, name) in everyone {
             assert_eq!(serde_json::to_value(r).unwrap(), name);
             assert_eq!(serde_json::from_value::<Rejection>(name.into()).unwrap(), r);

@@ -648,12 +648,10 @@ async fn cancel_by_the_receiver_arrives_as_cancellation_not_failure() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn closed_port_is_explained_in_portuguese() {
-    let port = {
-        let s = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        s.local_addr().unwrap().port()
-    };
+    let reserved = tokio::net::TcpSocket::new_v4().unwrap();
+    reserved.bind(([127, 0, 0, 1], 0).into()).unwrap();
     let mut r = Receiver::new("fechada").await;
-    r.port = port;
+    r.port = reserved.local_addr().unwrap().port();
     let error = r.outcome("f.bin").await.unwrap_err();
     assert!(error.to_string().contains("não consegui falar com o destino"), "{error}");
 }

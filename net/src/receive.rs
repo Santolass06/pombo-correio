@@ -1032,6 +1032,7 @@ mod tests {
             (Rejection::Dropped, 400),
             (Rejection::WentSilent, 400),
         ];
+        assert_eq!(table.len(), Rejection::ALL.len(), "a code without its status here");
         for (code, state) in table {
             let (s, Json(body)) = rejection(code);
             assert_eq!(s.as_u16(), state, "{code:?}");

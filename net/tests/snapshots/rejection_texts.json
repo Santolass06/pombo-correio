@@ -1,0 +1,97 @@
+[
+  {
+    "code": "different_version",
+    "receiver": "as duas apps são de versões diferentes — atualiza a mais antiga",
+    "sender": "o destino tem uma versão diferente da app — atualiza a mais antiga"
+  },
+  {
+    "code": "invalid_signature",
+    "receiver": "a assinatura da oferta não confere",
+    "sender": "o destino não reconheceu a assinatura deste aparelho"
+  },
+  {
+    "code": "not_for_me",
+    "receiver": "a oferta não era para este aparelho",
+    "sender": "o destino diz que a oferta não era para ele — confirma o endereço"
+  },
+  {
+    "code": "invalid_manifest",
+    "receiver": "a descrição do ficheiro chegou estragada",
+    "sender": "o destino não conseguiu ler a descrição do ficheiro"
+  },
+  {
+    "code": "not_yet_accepted",
+    "receiver": "um aparelho ainda por aceitar quis enviar",
+    "sender": "o destino ainda não aceitou este aparelho"
+  },
+  {
+    "code": "busy",
+    "receiver": "este ficheiro já está a ser recebido noutra ligação — tenta daqui a pouco",
+    "sender": "o destino já está a receber este ficheiro noutra ligação — tenta daqui a pouco"
+  },
+  {
+    "code": "full",
+    "receiver": "há demasiadas transferências a decorrer — tenta daqui a pouco",
+    "sender": "o destino está ocupado (transferências ou pedidos a mais) — tenta daqui a pouco"
+  },
+  {
+    "code": "unknown",
+    "receiver": "chegaram blocos de uma transferência que já não estava à espera",
+    "sender": "o destino já não estava à espera — envia de novo"
+  },
+  {
+    "code": "cancelled",
+    "receiver": "cancelado",
+    "sender": "cancelado no destino"
+  },
+  {
+    "code": "not_saved",
+    "receiver": "não consegui gravar o ficheiro",
+    "sender": "o destino não conseguiu gravar o ficheiro — tem espaço?"
+  },
+  {
+    "code": "changed",
+    "receiver": "o que já tinha chegado foi alterado ou apagado — envia de novo",
+    "sender": "o que já tinha chegado ao destino mudou — envia de novo"
+  },
+  {
+    "code": "mismatch",
+    "receiver": "chegou um bloco que não confere — tenta enviar de novo",
+    "sender": "um bloco chegou estragado ao destino — envia de novo"
+  },
+  {
+    "code": "out_of_order",
+    "receiver": "os blocos não começaram onde deviam — tenta enviar de novo",
+    "sender": "o destino esperava outro bloco — envia de novo"
+  },
+  {
+    "code": "dropped",
+    "receiver": "a ligação a quem enviava caiu — podes pedir de novo",
+    "sender": "a ligação ao destino caiu — podes tentar enviar de novo"
+  },
+  {
+    "code": "went_silent",
+    "receiver": "quem enviava deixou de responder — podes pedir de novo",
+    "sender": "o destino deu o envio por parado — podes tentar enviar de novo"
+  },
+  {
+    "code": "internal",
+    "receiver": "falhou do lado deste aparelho",
+    "sender": "falhou do lado do destino"
+  },
+  {
+    "code": "revoked",
+    "receiver": "um aparelho revogado pela família quis enviar",
+    "sender": "este aparelho foi revogado pela família do destino"
+  },
+  {
+    "code": "already_in_family",
+    "receiver": "chegou um convite, mas este aparelho já está numa família",
+    "sender": "esse aparelho já está numa família"
+  },
+  {
+    "code": "not_member",
+    "receiver": "um aparelho que não é da família quis trocar a lista",
+    "sender": "esse aparelho não reconhece este como membro da família"
+  }
+]
