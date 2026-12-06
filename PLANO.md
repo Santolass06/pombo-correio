@@ -2616,6 +2616,8 @@ Na reinstalação sai a compatibilidade que só servia os aparelhos de agora: o
 401 sem código para «por aceitar» (o RFC 9110 guarda o 401 para credenciais;
 passa a 403 com o código). Um teste-arame
 (`o_401_antigo_sai_na_reinstalacao`) falha quando a versão do protocolo mudar.
+*Feito no S7b:* a versão passou a 3, o arame disparou e o 401 saiu; quem envia
+decide só pelo código.
 
 #### Revisão de `arrumacoes`: o que muda (desenho, 2026-12-04, ramo `nucleo`)
 
@@ -2923,6 +2925,29 @@ serializam, o nome que sai passa a ser o do campo em Rust (já em inglês, em
   Cada um recebe 404, de corpo vazio, à primeira rota, e mostra «o destino
   recusou por um motivo que esta versão não conhece — atualiza a app». Nada
   fica a meio de nenhum lado: a recusa vem antes de qualquer parcial.
+
+*Como ficou (2026-12-06).* Fase 1 (nomes internos, com fotografias, vetores e
+ajuda iguais byte a byte) e fase 2 (o que muda para fora, como na lista
+acima), em commits por unidade no ramo `english-code`.
+- **Pasta de dados num só sítio:** `DataDir` (`net/src/data_dir.rs`) tem os
+  nomes e faz a mudança no arranque, para o terminal e para a app. A
+  identidade só se apaga depois de a nova se reler com as mesmas chaves; com
+  duas diferentes ficam as duas, com aviso. A família de antes fica posta de
+  parte (`.pre-s7b`), porque os atos estão assinados sobre os nomes antigos.
+- **Identidade no formato 3** (contexto da soma `pombo-identity-v3`); o 2 lê-se
+  e regrava-se. Vetor `identity-v3`; o número de segurança não muda
+  (ensaiado no binário com o vetor `identity-v2`).
+- **Registo do painel com um enum** (`LogAction`) em vez de texto: no passo
+  da ponte, o terminal ficou a comparar os nomes antigos sem nada falhar.
+- **Verificado em loopback, numa máquina:** testes do workspace, clippy,
+  `npm run check`, `npm test`, `scripts/test.sh` completo (processos,
+  família, terminal, app por WebDriver, rede simulada), mutações no código
+  novo da identidade e da pasta de dados. Comparadas as cadeias com a árvore
+  de antes do sprint: nenhum texto visível se perdeu além das menções aos
+  comandos. APK de teste compilado e assinado.
+- **Por validar em aparelhos:** `windows.sh`, `android.sh`, `android-send.sh`
+  (só sintaxe), a mudança dos ficheiros e do canal de notificação no Android,
+  e a migração de uma pasta real de uma versão anterior entre máquinas.
 
 #### Correções do core antes dos vetores (desenho, 2026-12-03, ramo `nucleo`)
 

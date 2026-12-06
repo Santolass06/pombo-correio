@@ -578,6 +578,38 @@ mod tests {
         assert_eq!(Identity::load(&path).unwrap().public(), id.public());
     }
 
+    /// Version 2 (until S7b, with the Portuguese checksum context) is read
+    /// and `load_or_create` saves it again as 3; a 2 with the context of 3
+    /// is a damaged file.
+    #[test]
+    fn version_2_is_read_and_moves_to_3() {
+        let dir = Temp::new("v2");
+        let path = dir.join("id");
+        let id = Identity::generate("Portátil");
+        let (s, e) = id.secret_bytes();
+        let mut body = MAGIC.to_vec();
+        body.push(2);
+        body.extend_from_slice(&*s);
+        body.extend_from_slice(&*e);
+        body.extend_from_slice("Portátil".as_bytes());
+        let mut v2 = body.clone();
+        v2.extend_from_slice(&checksum(2, &body));
+        std::fs::write(&path, &v2).unwrap();
+        assert_eq!(Identity::load(&path).unwrap().public(), id.public());
+        Identity::load_or_create(&path, "Portátil").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap()[MAGIC.len()], FILE_VERSION, "did not move to version 3");
+        assert_eq!(Identity::load(&path).unwrap().public(), id.public());
+
+        let mut wrong = body.clone();
+        wrong.extend_from_slice(&checksum(FILE_VERSION, &body));
+        std::fs::write(&path, &wrong).unwrap();
+        assert!(Identity::load(&path).is_err(), "a 2 with the context of 3 was accepted");
+
+        // The contexts are forever: stated here apart from `checksum`.
+        assert_eq!(checksum(2, b"x"), blake3::derive_key("pombo-identidade-v2", b"x"));
+        assert_eq!(checksum(3, b"x"), blake3::derive_key("pombo-identity-v3", b"x"));
+    }
+
     /// A low-order X25519 key gives no secret (CORE-7).
     #[test]
     fn a_low_order_key_gives_no_secret() {

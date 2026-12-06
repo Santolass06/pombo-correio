@@ -198,8 +198,8 @@ scripts/test.sh --fuzz 120  # needs cargo-fuzz and Rust nightly
 | What | Where |
 |---|---|
 | Rust unit and integration tests, including failures halfway | `cargo test --workspace` |
-| compatibility with what has already been written and sent | `net/tests/compatibilidade.rs` |
-| properties that hold for any input | `core/tests/propriedades.rs` |
+| compatibility with what has already been written and sent | `net/tests/compatibility.rs` |
+| properties that hold for any input | `core/tests/properties.rs` |
 | interface logic | `cd ui && npm test` |
 | real processes, `kill -9`, resuming | `scripts/processes.sh` (or `--remote HOST IP`) |
 | `pombo family`: paper code, confirmation, encrypted file, invitation and list swap between two local processes | `scripts/family.sh` |

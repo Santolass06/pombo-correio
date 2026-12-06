@@ -13,12 +13,12 @@ nenhum segredo entra nele. Ordem de trabalho em «Rumo», no PLANO.md.
 
 ```
 core/          Rust puro. Protocolo, identidade, cifra, blocos Merkle. Compila nativo; wasm32 fica para o S9 (hoje falha).
-net/          Descoberta (mDNS), envio, receção. NÃO escreve no terminal — comunica por Evento.
+net/          Descoberta (mDNS), envio, receção. NÃO escreve no terminal — comunica por `Event`.
 cli/           Binário `pombo`. Um ouvinte que imprime os eventos.
 ui/            Tauri v2 + Svelte 5. A app. src-tauri/ é a ponte para a rede.
 ```
 
-O CLI e a app só diferem no que fazem aos `Evento`s — a lógica é a mesma, em `net/`.
+O CLI e a app só diferem no que fazem aos `Event`s — a lógica é a mesma, em `net/`.
 
 ## Comandos
 
@@ -73,12 +73,12 @@ verificar e corrigir cada achado. Push só depois de perguntar.
   vezes mais lenta. Para uso real, release nos dois lados. (O perfil dev já
   otimiza as dependências, mas não iguala.)
 - **Verificar a app = provar que a interface carregou**, não só que o processo
-  não rebentou. O `identidade` só é chamado pelo frontend — serve de prova.
+  não rebentou. O comando `identity` só é chamado pelo frontend — serve de prova.
 - **Os bytes dos ficheiros nunca atravessam o IPC do Tauri** (serializa para
   JSON e colapsa). O Rust é dono do ficheiro; à WebView só vão eventos.
 - **Escolha de IP: LAN antes do Tailscale.** A gama CGNAT (100.64/10) fica abaixo
   de qualquer LAN, senão o tráfego passa pelo relay do Tailscale a ~2 MB/s.
-- **Cancelamento vai por canal à parte** (`POST /cancelar/{id}`), não pela ligação
+- **Cancelamento vai por canal à parte** (`POST /cancel/{id}`), não pela ligação
   da transferência, que está a ser cortada.
 - **`/tmp` é tmpfs (RAM).** Testes com ficheiros grandes vão para `/var/tmp`.
 - **Testes com timing usam `#[tokio::test(flavor = "multi_thread")]`**, senão a
@@ -91,13 +91,13 @@ verificar e corrigir cada achado. Push só depois de perguntar.
   (algumas versões de fabricante): ping passa, porta da app dá timeout. Precisa de foreground
   service. Para testar à mão: `adb shell dumpsys deviceidle whitelist +<pkg>`.
 - **Android `app_data_dir()` é a raiz `/data/data/<pkg>/`**, não `files/`. Os
-  recebidos ficam em `<raiz>/recebidos/`. Inspeciona com `adb shell run-as <pkg>`.
+  recebidos ficam em `<raiz>/received/`. Inspeciona com `adb shell run-as <pkg>`.
 - **mDNS no Android precisa de `MulticastLock`**; sem ele não há descoberta, só
   IP direto.
 - **A lista de dispositivos já traz o endereço — não o redescubras.** A janela
   do mDNS é de 3 s fixos (não sai mais cedo ao encontrar), e pagá-la antes de
   cada envio adiava tudo, no Android até o seletor de ficheiros abrir. Usa
-  `resolver_com_dica`. Guardar endereços obriga a confirmar a impressão digital
+  `resolve_with_hint`. Guardar endereços obriga a confirmar a impressão digital
   de quem lá está: um IP pode ter mudado de dono desde a listagem.
 - **Lentidão sentida: mede de que lado está antes de mexer.** No Android o
   logcat dá o corte exato — o toque (`input_interaction`), o disparo do
@@ -126,7 +126,10 @@ rede, endereços nem nomes de máquinas. Isso anota-se fora do repositório.
 
 ## Idioma
 
-Tudo em português de Portugal — código, comentários, mensagens, interface,
-commits e documentos de desenvolvimento (este, o PLANO.md). **Exceção:** a
-documentação para quem chega de fora — `README.md`, `COMO_CORRER.md`,
-`SECURITY.md` e `ui/README.md` — é em inglês.
+**Código em inglês** (desde o S7b): identificadores, comentários, nomes de
+ficheiros, o protocolo no fio, os nomes em disco, a ponte (IPC) e os comandos
+e opções do terminal. **Em português de Portugal:** tudo o que uma pessoa lê
+— interface, mensagens de erro, ajuda e saída do terminal —, os commits e os
+documentos de desenvolvimento (este, o PLANO.md). A documentação para quem
+chega de fora — `README.md`, `COMO_CORRER.md`, `SECURITY.md` e
+`ui/README.md` — é em inglês.
