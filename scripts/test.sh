@@ -43,6 +43,10 @@ cargo test --workspace
 step "clippy, without a single warning"
 cargo clippy --workspace --all-targets -- -D warnings
 
+step "plan: every link and every citation from the code resolves"
+python3 -I plan/_tools/links.py . --skip target
+python3 -I plan/_tools/code_refs.py
+
 if [ "${1:-}" != --quick ]; then
   step "real processes"
   cargo build --release -p pombo-correio

@@ -1,6 +1,6 @@
 //! Family invitations and list exchanges between members.
 //!
-//! The design is in PLANO («Inscrição, troca de listas e renovação»). The
+//! The design is in plan/sprints/s07/enrollment-and-exchange.md. The
 //! list stands on its own (each entry is signed); the delivery's signature
 //! says **who** delivers it, and only what comes from a non-revoked member is
 //! answered or merged; otherwise a revoked device would ask for fresh lists,
@@ -65,8 +65,8 @@ impl Invitation {
 /// The invitation must come signed by the deliverer's identity **and** by an
 /// admin key in office in the list it carries; the deliverer must be a member
 /// of that list and, if the appointment names the key's device, that device.
-/// A copy from before a removal is not caught here (see «Revisão de
-/// `arrumacoes`» in PLANO).
+/// A copy from before a removal is not caught here (see
+/// plan/sprints/s07/tidying-review.md).
 pub(crate) fn verify_invitation(
     me: &PublicIdentity,
     family: &Family,
@@ -322,8 +322,8 @@ pub const FIRST_EXCHANGE: Duration = Duration::from_secs(30);
 pub const EXCHANGE_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
 /// How many announcements are considered per round, how many at once, how
-/// long to wait for each identity, and for the whole round (see «Revisão de
-/// `arrumacoes`» in PLANO): one silent announcement, or many, do not delay
+/// long to wait for each identity, and for the whole round (see
+/// plan/sprints/s07/tidying-review.md): one silent announcement, or many, do not delay
 /// the round.
 const MAX_ANNOUNCEMENTS: usize = 16;
 const AT_ONCE: usize = 4;
@@ -332,8 +332,8 @@ const ROUND_DEADLINE: Duration = Duration::from_secs(30);
 
 /// One round of the periodic exchange: searches the local network, checks
 /// each announced device's identity against the announcement's fingerprint
-/// and exchanges with those that are members (see «Revisão da inscrição» in
-/// PLANO). Returns how many new entries arrived. No failure stops the round:
+/// and exchanges with those that are members (see
+/// plan/sprints/s07/enrollment-review.md). Returns how many new entries arrived. No failure stops the round:
 /// that device is skipped.
 pub async fn exchange_on_network(me: &Identity, family: &Arc<Family>, admin_path: &Path) -> usize {
     if family.list().is_none() {

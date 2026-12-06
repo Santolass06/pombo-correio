@@ -35,7 +35,7 @@ address in the command-line tool.
 
 "Validated" means tried between real machines; building or passing the automated
 tests is not enough. The details of each trial, with dates, are in
-[PLANO.md](PLANO.md) (in Portuguese).
+[plan/](plan/CONTEXT.md) (in Portuguese).
 
 | System | Status |
 |---|---|
@@ -142,7 +142,7 @@ software may block the program, which is not signed yet.
 
 ## Roadmap
 
-In the order set out in [PLANO.md](PLANO.md): trust between devices, a
+In the order set out in [plan/roadmap.md](plan/roadmap.md): trust between devices, a
 self-hosted relay so it works away from home, sending by link or QR code to
 people without the app (iPhone included), remote help tools and, last, visual
 polish. Of trust, local acceptance already works (each side compares the other's

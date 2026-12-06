@@ -123,7 +123,7 @@ struct ServerState {
     listener: Listener,
     deadlines: Deadlines,
     family: Arc<crate::family::Family>,
-    /// Rejected requests per address (see «Arrumações» in PLANO).
+    /// Rejected requests per address (see plan/sprints/s07/tidying.md).
     limit: crate::limit::Limit,
 }
 

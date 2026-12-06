@@ -1,6 +1,6 @@
 # Only official GitHub actions; the rest is what the runners already have.
 #
-# "Passes here" is not "validated on that platform": see rule 11 in PLANO.md.
+# "Passes here" is not "validated on that platform": see rule 11 in plan/rules.md.
 #
 # Runs only on request, once at the end of each sprint, before the tag:
 #   gh workflow run tests --ref main

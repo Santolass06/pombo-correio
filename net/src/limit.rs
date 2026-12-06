@@ -1,5 +1,5 @@
 //! Per-address limit for requests that do not end in accepted work (see
-//! «Arrumações» and «Revisão de `arrumacoes`» in PLANO): one bucket per
+//! plan/sprints/s07/tidying.md and tidying-review.md): one bucket per
 //! address. Each request **reserves** a token on entry, before reading the
 //! body; it refunds it if it ends in accepted work. A concurrent burst does
 //! not all get through.

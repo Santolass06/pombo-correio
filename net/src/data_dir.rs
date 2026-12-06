@@ -1,5 +1,5 @@
 //! The names inside the data folder, in one place, and the move from the
-//! names before S7b (see «S7b: o código em inglês» in PLANO). The terminal
+//! names before S7b (see plan/sprints/s07b-english-code.md). The terminal
 //! and the app both go through here.
 
 use std::path::{Path, PathBuf};

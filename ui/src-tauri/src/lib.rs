@@ -841,7 +841,7 @@ pub fn run() {
     // On Android, the foreground service that keeps the app receiving in the
     // background is a native Kotlin service (ReceiverService), started by the
     // MainActivity, not a plugin. The attempt with the background plugin is
-    // recorded in PLANO.md: its headless architecture requires JNI symbols we do
+    // recorded in plan/sprints/s06-android.md: its headless architecture requires JNI symbols we do
     // not have, and it crashed the process. The native service is simple and
     // reliable. The reception server keeps running in the process (in `setup`).
     tauri::Builder::default()

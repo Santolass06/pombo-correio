@@ -488,7 +488,7 @@ impl Family {
 
     /// No member recognizes this device: two already said so (one, if there is
     /// only one other), and none exchanged. It may be a removed admin's stale
-    /// copy (see «Revisão de `arrumacoes`» in PLANO).
+    /// copy (see plan/sprints/s07/tidying-review.md).
     pub fn unknown(&self, me: &PublicIdentity) -> bool {
         let Some(list) = self.list() else { return false };
         let others = list.members(&self.matured()).keys().filter(|i| **i != me.fingerprint()).count();

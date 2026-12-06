@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 use crate::{Error, Result};
 
 /// The start of the identity file in the format with a checksum (see
-/// «Correções do core antes dos vetores» in PLANO). Without it, it is the old
+/// plan/sprints/s07/core-fixes.md). Without it, it is the old
 /// format.
 const MAGIC: &[u8; 8] = b"POMBO-ID";
 const FILE_VERSION: u8 = 3;
