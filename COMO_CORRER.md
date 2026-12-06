@@ -206,6 +206,7 @@ scripts/test.sh --fuzz 120  # needs cargo-fuzz and Rust nightly
 | `pombo family`: paper code, confirmation, encrypted file, invitation and list swap between two local processes | `scripts/family.sh` |
 | hidden password, echo restored, Ctrl+C (in a pseudo-terminal) | `python3 -I scripts/terminal.py` |
 | the app's Family tab, including accepting an invitation from `pombo`, driven through WebDriver (Linux desktop; needs `tauri-driver` and `WebKitWebDriver`) | `python3 -I scripts/drive.py` |
+| the app one step at a time, ending in proof (what is on screen, a screenshot); the features and how to reach them are in [plan/features.md](plan/features.md) | `python3 -I scripts/app.py start`, then `press`, `snapshot`, `screenshot FILE`, `stop` |
 | delay, loss and silent cuts (Linux only, simulated) | `scripts/simulated-network.sh` |
 | fuzzing of what arrives from the network | `net/fuzz/` |
 | Linux x64 and ARM64, Windows, macOS, Android build | `.github/workflows/tests.yml`, run on demand: `gh workflow run tests` |

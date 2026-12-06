@@ -182,12 +182,13 @@ def main():
             for problem in guard(path, text):
                 failures += 1
                 print(f"{os.path.relpath(path, ROOT)}:{problem}  ({guard.__doc__.split(':')[0].strip()})")
-    with open(os.path.join(ROOT, "plan/pitfalls.md"), encoding="utf-8") as f:
-        for problem in named_checks_exist(f.read()):
-            failures += 1
-            print(f"plan/pitfalls.md:{problem}  (a named check is missing)")
+    for table in ("plan/pitfalls.md", "plan/features.md"):
+        with open(os.path.join(ROOT, table), encoding="utf-8") as f:
+            for problem in named_checks_exist(f.read()):
+                failures += 1
+                print(f"{table}:{problem}  (a named check is missing)")
     if failures:
-        print(f"\n{failures} pitfalls repeated (plan/pitfalls.md)")
+        print(f"\n{failures} guards failed (plan/pitfalls.md, plan/features.md)")
         sys.exit(1)
     print("guards: no pitfall repeated")
 
