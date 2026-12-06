@@ -166,7 +166,7 @@ grep -q 'a raiz retirou' <<<"$LOG" && grep -q 'cancelou o pedido contra' <<<"$LO
 grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}  ' <<<"$LOG" && pass "each line has the date" || fail "log without dates"
 
 echo "== FIFO as family.json, and repair"
-mkdir -p "$D/f" && mkfifo "$D/f/family.json"
+mkdir -p "$D/f" && "$BINARY" --data "$D/f" identity >/dev/null && mkfifo "$D/f/family.json"
 timeout 5 "$BINARY" --data "$D/f" family status >/dev/null 2>&1; rc=$?
 [ $rc != 124 ] && pass "a FIFO as family.json does not hang" || fail "stuck on the FIFO"
 copy a r

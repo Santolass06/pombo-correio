@@ -5,6 +5,7 @@
 #                                  # simulated network (the latter where the system allows)
 #   scripts/test.sh --quick      # without the real processes or the network
 #   scripts/test.sh --mutation   # mutation only (slow; needs cargo-mutants)
+#   scripts/test.sh --mutation main   # only what this branch changed since main
 #   scripts/test.sh --fuzz [s]   # fuzz only, s seconds per target (needs
 #                                  # cargo-fuzz and nightly Rust)
 set -euo pipefail
@@ -13,8 +14,13 @@ cd "$(dirname "$0")/.."
 step() { printf '\n== %s\n' "$*"; }
 
 if [ "${1:-}" = --mutation ]; then
-  # `/tmp` is usually memory, and each copy builds the whole tree.
-  TMPDIR=${TMPDIR:-/var/tmp} exec cargo mutants \
+  diff=()
+  if [ -n "${2:-}" ]; then
+    git diff "$2"...HEAD -- '*.rs' ':!**/tests/**' >target/branch.diff
+    [ -s target/branch.diff ] || { echo "nothing changed in Rust since $2"; exit 0; }
+    diff=(--in-diff target/branch.diff)
+  fi
+  TMPDIR=${TMPDIR:-/var/tmp} exec cargo mutants "${diff[@]}" \
     -p pombo-correio-core -p pombo-correio-net \
     --test-package pombo-correio-core,pombo-correio-net,pombo-correio \
     --jobs "${JOBS:-4}" --timeout 120 -o target/mutation
