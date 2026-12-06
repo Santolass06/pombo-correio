@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use pombo_correio_core::identity::{Identity, PublicIdentity};
+use pombo_correio_core::identity::PublicIdentity;
 use pombo_correio_net::{
     Event, Metrics, Listener, digits, discovery, send, readable, displayable, device_name, exchange,
     trusted::Trusted,
@@ -268,10 +268,12 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     let data_dir = data_folder(cli.data_dir)?;
     let dirs = DataDir::new(&data_dir);
-    for notice in dirs.migrate() {
+    let mut notices = dirs.migrate();
+    let (me, more) = dirs.open_identity(device_name::from_system())?;
+    notices.extend(more);
+    for notice in notices {
         eprintln!("Atenção: {notice}.");
     }
-    let me = Identity::load_or_create(&dirs.identity(), device_name::from_system())?;
     let listener = terminal_listener();
 
     match cli.command {

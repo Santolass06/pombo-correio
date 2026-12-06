@@ -852,10 +852,12 @@ pub fn run() {
             let dirs = DataDir::new(&data_dir);
             // Only devices that had a version from before S7b have something to
             // move; whoever runs the app from the terminal sees what happened.
-            for notice in dirs.migrate() {
+            let mut notices = dirs.migrate();
+            let (me, more) = dirs.open_identity(device_name_of(&data_dir))?;
+            notices.extend(more);
+            for notice in &notices {
                 eprintln!("Atenção: {notice}.");
             }
-            let me = Identity::load_or_create(&dirs.identity(), device_name_of(&data_dir))?;
 
             // The server starts with the application: having the window open is what
             // being available to receive means. Asking for something to be switched on

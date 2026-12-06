@@ -53,16 +53,16 @@ impl DataDir {
     /// what a person should know (pt-PT), one sentence each.
     pub fn migrate(&self) -> Vec<String> {
         let mut notices = Vec::new();
-        if let Some(n) = self.migrate_identity() {
-            notices.push(n);
-        }
         for (old, new) in [
             ("aceites.json", self.trusted()),
             ("destinos.json", self.destinations()),
             ("recebidos", self.received()),
         ] {
             let old = self.root.join(old);
-            if std::fs::symlink_metadata(&old).is_err() {
+            let Ok(meta) = std::fs::symlink_metadata(&old) else { continue };
+            // `received` is where files land: only a real folder moves there.
+            if new == self.received() && !meta.is_dir() {
+                notices.push(format!("{} não é uma pasta e ficou onde estava", old.display()));
                 continue;
             }
             if std::fs::symlink_metadata(&new).is_ok() {
@@ -95,36 +95,55 @@ impl DataDir {
         notices
     }
 
-    /// `identidade` → `identity`: read, saved in full under the new name,
-    /// read back and compared; only then is the old one deleted.
-    fn migrate_identity(&self) -> Option<String> {
+    /// The device's identity, moving `identidade` → `identity` on the way, and
+    /// what a person should know about it (pt-PT). Call after [`Self::migrate`].
+    ///
+    /// Never makes a new identity while an old one is there and cannot be
+    /// read: that would change the device's number behind its back, and
+    /// everyone who knows it would stop recognizing it. The old one is only
+    /// deleted once the new one, a regular file, reads back with the same
+    /// keys. If the new one cannot be written (read-only folder, full disk),
+    /// the old one is used as it is.
+    pub fn open_identity(&self, label: impl Into<String>) -> anyhow::Result<(Identity, Vec<String>)> {
+        let label = label.into();
         let old = self.root.join("identidade");
         let new = self.identity();
         if std::fs::symlink_metadata(&old).is_err() {
-            return None;
+            return Ok((Identity::load_or_create(&new, label)?, Vec::new()));
         }
         let old_id = match Identity::load(&old) {
             Ok(id) => id,
-            Err(e) => return Some(format!("a identidade antiga ({}) não se lê: {e}; ficou onde estava", old.display())),
+            Err(e) if std::fs::symlink_metadata(&new).is_ok() => {
+                // A new one exists: it is the identity; the old one is only kept.
+                let id = Identity::load_or_create(&new, label)?;
+                return Ok((id, vec![format!("a identidade antiga ({}) não se lê: {e}; ficou onde estava", old.display())]));
+            }
+            Err(e) => anyhow::bail!(
+                "a identidade deste aparelho ({}) não se lê: {e}. Não crio outra, porque o número de segurança mudaria; repõe-na de uma cópia ou apaga-a para começar de novo",
+                old.display()
+            ),
         };
+        let mut notices = Vec::new();
         if std::fs::symlink_metadata(&new).is_err()
             && let Err(e) = old_id.save(&new)
         {
-            return Some(format!("não consegui gravar {}: {e}; a antiga ficou", new.display()));
+            let _ = std::fs::remove_file(&new);
+            notices.push(format!("não consegui gravar {}: {e}; continuo com a antiga, {}", new.display(), old.display()));
+            return Ok((old_id, notices));
         }
         match Identity::load(&new) {
             Ok(id) if id.public() == old_id.public() => {
                 let _ = std::fs::remove_file(&old);
                 let _ = std::fs::remove_file(self.root.join("identidade.trinco"));
-                None
             }
-            Ok(_) => Some(format!(
+            Ok(_) => notices.push(format!(
                 "há duas identidades diferentes, {} e {}; vale a nova, e a antiga ficou onde estava",
                 new.display(),
                 old.display()
             )),
-            Err(e) => Some(format!("{} não se lê: {e}; a antiga ficou", new.display())),
+            Err(e) => anyhow::bail!("{} não se lê: {e}; a antiga, {}, ficou como estava", new.display(), old.display()),
         }
+        Ok((Identity::load_or_create(&new, label)?, notices))
     }
 }
 
@@ -153,6 +172,9 @@ mod tests {
 
         let data = DataDir::new(&d);
         let notices = data.migrate();
+        let (id, more) = data.open_identity("Portátil").unwrap();
+        assert_eq!(id.public(), me.public());
+        assert!(more.is_empty(), "{more:?}");
         assert_eq!(Identity::load(&data.identity()).unwrap().public(), me.public());
         assert!(!d.join("identidade").exists());
         assert!(data.trusted().exists() && data.destinations().exists());
@@ -162,6 +184,7 @@ mod tests {
         assert_eq!(notices.len(), 1, "{notices:?}");
         // A second start finds nothing to do.
         assert!(data.migrate().is_empty());
+        assert!(data.open_identity("Portátil").unwrap().1.is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -171,20 +194,66 @@ mod tests {
         Identity::generate("A").save(&d.join("identidade")).unwrap();
         let new = Identity::generate("B");
         new.save(&d.join("identity")).unwrap();
-        let notices = DataDir::new(&d).migrate();
+        let (id, notices) = DataDir::new(&d).open_identity("B").unwrap();
         assert!(d.join("identidade").exists(), "deleted an identity");
-        assert_eq!(Identity::load(&d.join("identity")).unwrap().public(), new.public());
+        assert_eq!(id.public(), new.public());
         assert_eq!(notices.len(), 1);
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// A damaged old identity is an error, never a reason to make a new one:
+    /// the device's number would change behind its back.
     #[test]
-    fn a_damaged_old_identity_is_left_alone() {
+    fn a_damaged_old_identity_stops_the_start_and_no_new_one_is_made() {
         let d = dir("damaged");
         std::fs::write(d.join("identidade"), b"curta").unwrap();
-        let notices = DataDir::new(&d).migrate();
+        assert!(DataDir::new(&d).open_identity("x").is_err());
         assert!(d.join("identidade").exists() && !d.join("identity").exists());
-        assert_eq!(notices.len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A link in the new name must not make the move delete the old one.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_new_name_keeps_the_old_identity() {
+        let d = dir("link");
+        let me = Identity::generate("A");
+        me.save(&d.join("identidade")).unwrap();
+        std::os::unix::fs::symlink(d.join("identidade"), d.join("identity")).unwrap();
+        assert!(DataDir::new(&d).open_identity("A").is_err());
+        assert_eq!(Identity::load(&d.join("identidade")).unwrap().public(), me.public());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The new one cannot be written: the old one, valid, is used as it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_folder_starts_with_the_old_identity() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("readonly");
+        let me = Identity::generate("A");
+        me.save(&d.join("identidade")).unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let probe = std::fs::write(d.join("probe"), b"").is_ok(); // root ignores permissions
+        let got = DataDir::new(&d).open_identity("A");
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
+        if !probe {
+            let (id, notices) = got.unwrap();
+            assert_eq!(id.public(), me.public());
+            assert_eq!(notices.len(), 1, "{notices:?}");
+            assert!(d.join("identidade").exists());
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_file_where_received_was_stays_and_is_said() {
+        let d = dir("received-file");
+        std::fs::write(d.join("recebidos"), b"x").unwrap();
+        let data = DataDir::new(&d);
+        let notices = data.migrate();
+        assert!(!data.received().exists() && d.join("recebidos").is_file());
+        assert_eq!(notices.len(), 1, "{notices:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

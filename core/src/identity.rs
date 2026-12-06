@@ -233,6 +233,14 @@ impl Identity {
 
     /// The identity, and whether it came in the old format (to save it again).
     fn read(path: &std::path::Path) -> Result<(Self, bool)> {
+        // Only a regular file: a link would let a move read the keys through
+        // it and delete the original, and reading a FIFO hangs the start.
+        let meta = std::fs::symlink_metadata(path)?;
+        if !meta.is_file() {
+            return Err(Error::Io(std::io::Error::other(
+                "o ficheiro de identidade não é um ficheiro normal (ligação, pasta ou FIFO)",
+            )));
+        }
         let bytes = Zeroizing::new(std::fs::read(path)?);
         let (keys, name, old) = if let Some(rest) = bytes.strip_prefix(MAGIC.as_slice()) {
             if bytes.len() < HEADER + CHECKSUM {
@@ -498,6 +506,25 @@ mod tests {
 
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "secret material readable by others");
+    }
+
+    /// Only a regular file is read: through a link a move would read the keys
+    /// and delete the original; a FIFO would hang the start.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_or_a_fifo_is_not_read() {
+        let dir = std::env::temp_dir().join(format!("pombo-id-kind-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let real = dir.join("real");
+        Identity::generate("A").save(&real).unwrap();
+        std::os::unix::fs::symlink(&real, dir.join("link")).unwrap();
+        assert!(Identity::load(&dir.join("link")).is_err(), "read through a link");
+        let fifo = dir.join("fifo");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        assert!(Identity::load(&fifo).is_err(), "tried to read a FIFO");
+        assert!(Identity::load(&real).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
