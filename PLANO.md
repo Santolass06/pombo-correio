@@ -2945,9 +2945,18 @@ acima), em commits por unidade no ramo `english-code`.
   novo da identidade e da pasta de dados. Comparadas as cadeias com a árvore
   de antes do sprint: nenhum texto visível se perdeu além das menções aos
   comandos. APK de teste compilado e assinado.
-- **Por validar em aparelhos:** `windows.sh`, `android.sh`, `android-send.sh`
-  (só sintaxe), a mudança dos ficheiros e do canal de notificação no Android,
-  e a migração de uma pasta real de uma versão anterior entre máquinas.
+- **Validado entre máquinas reais (2026-12-06), na LAN de casa:**
+  - *Migração no Android 16 (tablet, ARM64):* a versão nova instalada por
+    cima da variante de teste antiga, com a mesma chave. `identidade` →
+    `identity` (formato 3), `nome-dispositivo` → `device-name`, `recebidos/`
+    → `received/`; o canal antigo de notificação ficou apagado. O número de
+    segurança é o mesmo antes e depois.
+  - `android.sh` (PC x86-64 → tablet), sem o corte de Wi-Fi porque o `adb`
+    ia por Wi-Fi; `android-send.sh` (tablet → servidor de casa, x86-64),
+    pelo seletor e pela partilha da app Ficheiros, que usa `pending-share`;
+    `processes.sh --remote` (PC → servidor, x86-64↔x86-64), com `kill -9`
+    dos dois lados, retoma e descoberta por nome.
+- **Por validar:** `windows.sh` (o Windows está desligado) e macOS.
 
 #### Correções do core antes dos vetores (desenho, 2026-12-03, ramo `nucleo`)
 
