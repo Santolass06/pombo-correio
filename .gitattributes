@@ -1,0 +1,7 @@
+# LF on every checkout. Tests compare snapshots, fixtures and source text
+# byte for byte; Windows' CRLF checkout made all of them fail in CI.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+*.jks binary
