@@ -208,6 +208,7 @@ scripts/test.sh --fuzz 120  # needs cargo-fuzz and Rust nightly
 | the app's Family tab, including accepting an invitation from `pombo`, driven through WebDriver (Linux desktop; needs `tauri-driver` and `WebKitWebDriver`) | `python3 -I scripts/drive.py` |
 | the app one step at a time, ending in proof (what is on screen, a screenshot); the features and how to reach them are in [plan/features.md](plan/features.md) | `python3 -I scripts/app.py start`, then `press`, `snapshot`, `screenshot FILE`, `stop` |
 | what a person feels, in numbers (receiver ready, a small file by name and by address, MB/s, resend), compared with the previous run on this machine; `--app` adds the window's startup | `python3 -I scripts/metrics.py` |
+| the TLA+ models in `plan/tla` (every order of the steps of cancelling); needs java and `tla2tools.jar` in `~/.local/share/tla2tools/` | `scripts/tla.sh` |
 | delay, loss and silent cuts (Linux only, simulated) | `scripts/simulated-network.sh` |
 | fuzzing of what arrives from the network | `net/fuzz/` |
 | Linux x64 and ARM64, Windows, macOS, Android build | `.github/workflows/tests.yml`, run on demand: `gh workflow run tests` |

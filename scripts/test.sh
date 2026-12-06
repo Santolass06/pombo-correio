@@ -53,6 +53,9 @@ python3 -I scripts/guards.py
 step "plan: every link resolves"
 python3 -I plan/_tools/links.py . --skip target
 
+step "models: TLC over plan/tla"
+scripts/tla.sh
+
 if [ "${1:-}" != --quick ]; then
   step "real processes"
   cargo build --release -p pombo-correio

@@ -11,7 +11,8 @@ contrário também.
 Um envio novo do mesmo ficheiro substitui o cartão que acabou. Um cartão
 acabado não volta atrás com um evento atrasado (a rede pode mandar dois finais
 numa corrida entre cancelar e acabar): o que chegou fica chegado, e cancelado
-ou falhado só cedem a «chegou», porque o ficheiro está lá.
+ou falhado só cedem a «chegou», porque o ficheiro está lá. A corrida que o
+explica está no modelo TLA+ ([tla/README.md](tla/README.md)).
 
 ```mermaid
 stateDiagram-v2
