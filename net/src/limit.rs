@@ -32,6 +32,18 @@ impl Bucket {
 #[derive(Default)]
 pub struct Limit(Mutex<HashMap<IpAddr, Bucket>>);
 
+pub(crate) struct AcceptedWork(());
+
+impl AcceptedWork {
+    pub(crate) fn offer(_reserved: &crate::receive::Standby) -> Self {
+        Self(())
+    }
+
+    pub(crate) fn exchange(_reply: &crate::protocol::EncryptedList) -> Self {
+        Self(())
+    }
+}
+
 /// The address that counts: on IPv6, the /64 network (changing address
 /// inside it is free for an attacker).
 fn key(ip: IpAddr) -> IpAddr {
@@ -54,8 +66,7 @@ impl Limit {
         self.reserve_at(ip, Instant::now())
     }
 
-    /// The request ended in accepted work: the token comes back.
-    pub fn refund(&self, ip: IpAddr) {
+    pub(crate) fn refund(&self, ip: IpAddr, _proof: AcceptedWork) {
         let now = Instant::now();
         if let Some(b) = self.0.lock().unwrap().get_mut(&key(ip)) {
             *b = Bucket { tokens: (b.now(now) + 1.0).min(CAPACITY), when: now };
@@ -139,7 +150,7 @@ mod tests {
             .map(|t| t.join().unwrap())
             .sum();
         assert_eq!(passed, 10);
-        l.refund(ip);
+        l.refund(ip, AcceptedWork(()));
         assert!(l.reserve(ip));
         assert!(!l.reserve(ip));
     }

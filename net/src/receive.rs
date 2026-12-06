@@ -1,5 +1,6 @@
 //! The receiver's side: HTTP server.
 
+use crate::limit::AcceptedWork;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -135,7 +136,7 @@ struct ServerState {
 /// It belongs to the **task** doing the work, not to the HTTP request: if the
 /// request is dropped midway, nobody starts a second job on the same partial
 /// file.
-struct Standby {
+pub(crate) struct Standby {
     state: Arc<ServerState>,
     id: String,
     /// The signal registered for this transfer, once there is one.
@@ -713,13 +714,10 @@ async fn propose(
     ConnectInfo(sender): ConnectInfo<std::net::SocketAddr>,
     Json(offer): Json<Offer>,
 ) -> Result<Json<Acceptance>, Rejected> {
-    // The token reserved on entry (`per_address`) comes back once the offer is
-    // accepted work: the sender passed the gate and the identifier was
-    // reserved. A rejection, `ocupado` and `cheio` included, spends it.
     let (manifest, key, previous_name) = open_offer(&state, &offer)?;
     let id = hex::encode(manifest.root);
     let standby = Standby::for_offer(&state, &id)?;
-    state.limit.refund(sender.ip());
+    state.limit.refund(sender.ip(), AcceptedWork::offer(&standby));
 
     // In its own task: verifying a large partial file takes time, and if the
     // sender gives up meanwhile, the reservation is only released when the work
@@ -902,10 +900,8 @@ async fn exchange(
     })
     .await
     .map_err(|_| rejection(Rejection::Internal))?;
-    // Only an exchange between members (or one that ends between members)
-    // returns the token.
-    if matches!(reply, Ok(Ok(_))) {
-        state.limit.refund(who.ip());
+    if let Ok(Ok(list)) = &reply {
+        state.limit.refund(who.ip(), AcceptedWork::exchange(list));
     }
     Ok(match reply.map_err(rejection)? {
         Ok(list) => Json(list).into_response(),

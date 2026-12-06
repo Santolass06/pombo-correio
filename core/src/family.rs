@@ -629,16 +629,6 @@ impl List {
             .collect()
     }
 
-    /// Who signed the enrollments of `fingerprint` that count: the root or
-    /// admin keys in office.
-    pub fn enrolled_by(&self, fingerprint: &Fingerprint, matured: &Matured) -> Vec<Key> {
-        let view = self.view(matured);
-        self.count(&view)
-            .filter(|(_, e)| matches!(&e.action, Action::Enroll { fingerprint: f, .. } if f == fingerprint))
-            .map(|(_, e)| e.author)
-            .collect()
-    }
-
     pub fn membership(&self, fingerprint: &Fingerprint, matured: &Matured) -> Membership {
         if self.revoked(matured).contains(fingerprint) {
             return Membership::Revoked;
@@ -696,15 +686,32 @@ impl List {
     /// the panel warns).
     pub fn renews(&self, new_ones: &BTreeSet<EntryId>, matured: &Matured) -> bool {
         let view = self.view(matured);
-        let revoked = self.revoked(matured);
-        let revoked_device =
-            |k: &Key| self.device_of(k).is_some_and(|i| revoked.contains(&i));
-        self.count(&view).any(|(id, e)| {
-            new_ones.contains(id)
-                && (e.author == self.root
-                    || (view.admins.iter().any(|(a, _)| *a == e.author)
-                        && !revoked_device(&e.author)))
+        let stands = self.standing_authors(&view, matured);
+        self.count(&view).any(|(id, e)| new_ones.contains(id) && stands(&e.author))
+    }
+
+    /// Whether `fingerprint` is a member by an enrollment whose author stands
+    /// (see [`List::renews`]): what lets the exchange admit someone this device
+    /// did not enroll.
+    pub fn vouches_for(&self, fingerprint: &Fingerprint, matured: &Matured) -> bool {
+        if !matches!(self.membership(fingerprint, matured), Membership::Member { .. }) {
+            return false;
+        }
+        let view = self.view(matured);
+        let stands = self.standing_authors(&view, matured);
+        self.count(&view).any(|(_, e)| {
+            matches!(&e.action, Action::Enroll { fingerprint: f, .. } if f == fingerprint) && stands(&e.author)
         })
+    }
+
+    /// The root, or an admin key in office whose device (if the appointment
+    /// names one) was not revoked.
+    fn standing_authors<'a>(&'a self, view: &'a View, matured: &Matured) -> impl Fn(&Key) -> bool + 'a {
+        let revoked = self.revoked(matured);
+        move |k: &Key| {
+            *k == self.root
+                || (view.admins.iter().any(|(a, _)| a == k) && self.device_of(k).is_none_or(|d| !revoked.contains(&d)))
+        }
     }
 
     /// The `when` of the most recent entry that counts (by its signer's clock):

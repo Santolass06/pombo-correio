@@ -10,7 +10,7 @@ use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, bail};
 use pombo_correio_core::{
-    family::{List, Matured, Transport, Membership, Rigor},
+    family::{List, Transport, Membership, Rigor},
     identity::{Identity, PublicIdentity},
 };
 
@@ -125,7 +125,7 @@ pub(crate) fn serve_exchange(me: &Identity, family: &Family, delivered: &Deliver
     }
     if membership == Membership::Outsider {
         let mut merged = mine.clone();
-        if merged.merge(&theirs).is_err() || !vouched_for(&merged, &delivered.from, &matured) {
+        if merged.merge(&theirs).is_err() || !merged.vouches_for(&delivered.from.fingerprint(), &matured) {
             return Ok(None);
         }
         // Entering is what this reply says: only once it is saved. If saving
@@ -139,22 +139,6 @@ pub(crate) fn serve_exchange(me: &Identity, family: &Family, delivered: &Deliver
     let mine = family.list().unwrap_or(mine);
     let list = export(&mine).map_err(|_| Rejection::Internal)?;
     Ok(Some(DeliveredList::sign(me, Purpose::Exchange, list, &delivered.from)))
-}
-
-/// Whether `who` is a member of `list` by an enrollment that may admit through
-/// the exchange: signed by the root, or by an admin key whose device (if the
-/// appointment names it) was not revoked. A revoked admin device whose key the
-/// root has not removed yet still holds a key in office; through the
-/// invitation it is stopped (the deliverer must be the key's device), and here
-/// it is stopped too. The same rule as `List::renews`.
-fn vouched_for(list: &List, who: &PublicIdentity, matured: &Matured) -> bool {
-    if !matches!(list.membership(&who.fingerprint(), matured), Membership::Member { .. }) {
-        return false;
-    }
-    let revoked = list.revoked(matured);
-    list.enrolled_by(&who.fingerprint(), matured)
-        .iter()
-        .any(|k| *k == list.root() || list.device_of(k).is_none_or(|d| !revoked.contains(&d)))
 }
 
 fn client_with(deadline: Duration) -> Result<reqwest::Client> {
