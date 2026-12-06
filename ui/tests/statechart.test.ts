@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { merge, type Reception } from "../src/lib/reception.ts";
+import { apply, type Transfer, type TransferEvent } from "../src/lib/transfers.ts";
+
+const plan = readFileSync(new URL("../../plan/statechart.md", import.meta.url), "utf8");
+
+function diagram(heading: string): [string, string, string][] {
+  const section = plan.split(/^## /m).find((s) => s.startsWith(heading));
+  assert.ok(section, `no section «${heading}» in plan/statechart.md`);
+  const body = section.split("```mermaid")[1].split("```")[0];
+  return [...body.matchAll(/^\s*(\S+) --> (\S+)(?:: (\S+))?\s*$/gm)].map((m) => [m[1], m[2], m[3] ?? ""]);
+}
+
+const transferEvents: Record<string, TransferEvent> = {
+  offer: { kind: "offer", key: "k", id: "f", outgoing: false, from: "Portátil", safety_number: "1", file: "f.bin", size: 10, previous_name: null, resume: 0, total: 4 },
+  progress: { kind: "progress", key: "k", done: 2, total: 4, bytes: 5, bytes_per_sec: 1 },
+  received: { kind: "received", key: "k", path: "/x" },
+  sent: { kind: "sent", key: "k" },
+  cancelled: { kind: "cancelled", key: "k" },
+  failed: { kind: "failed", key: "k", error: "caiu" },
+};
+
+function card(status: Transfer["status"]): Transfer[] {
+  return [{ key: "k", id: "f", outgoing: false, file: "f.bin", size: 10, done: 0, total: 4, status, speed: 0 }];
+}
+
+test("o cartão de transferência faz o que o desenho diz, e nada mais", () => {
+  const edges = diagram("Um cartão de transferência");
+  assert.ok(edges.length > 5);
+  for (const [from, to, event] of edges) {
+    const before = from === "[*]" ? [] : card(from as Transfer["status"]);
+    const after = apply(before, transferEvents[event]).transfers.find((t) => t.key === "k");
+    assert.equal(after?.status, to, `${from} --${event}--> ${to}`);
+  }
+  const states = new Set(edges.flatMap(([a, b]) => [a, b]).filter((s) => s !== "[*]"));
+  for (const state of states) {
+    for (const event of Object.keys(transferEvents)) {
+      if (edges.some(([a, , e]) => a === state && e === event)) continue;
+      const after = apply(card(state as Transfer["status"]), transferEvents[event]).transfers[0];
+      assert.equal(after.status, state, `${state} --${event}--> changed, and the drawing has no arrow`);
+    }
+  }
+});
+
+const receptions: Record<string, Reception> = {
+  starting: { state: "starting" },
+  listening: { state: "listening", port: 53318, announced: true },
+  failed: { state: "failed", error: "porta ocupada" },
+};
+
+test("a receção faz o que o desenho diz, e nada mais", () => {
+  const edges = diagram("A receção");
+  for (const [from, to, event] of edges) {
+    if (from === "[*]") continue;
+    assert.equal(merge(receptions[from], receptions[event]).state, to, `${from} --${event}--> ${to}`);
+  }
+  for (const from of Object.keys(receptions)) {
+    for (const event of Object.keys(receptions)) {
+      if (edges.some(([a, , e]) => a === from && e === event)) continue;
+      assert.equal(merge(receptions[from], receptions[event]).state, from, `${from} --${event}--> changed, and the drawing has no arrow`);
+    }
+  }
+});

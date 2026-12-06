@@ -136,7 +136,7 @@ GUARDS = [
     (tmp_in_memory, RUST + ["scripts"], (".rs", ".sh", ".py")),
     (fixed_sleeps_in_tests, ["net/tests", "cli/tests", "core/tests"], (".rs",)),
     (comments, RUST + ["core/tests", "net/tests", "cli/tests"], (".rs",)),
-    (comments, ["ui/src"], (".ts", ".svelte")),
+    (comments, ["ui/src", "ui/tests"], (".ts", ".svelte")),
 ]
 
 

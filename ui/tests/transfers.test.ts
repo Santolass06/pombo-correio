@@ -1,5 +1,3 @@
-// `npm test`: Node runs the TypeScript directly, with no dependencies.
-
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -8,7 +6,6 @@ import {
   type Transfer,
 } from "../src/lib/transfers.ts";
 
-// By default each identifier is a card: the case of a reception.
 const offer = (id: string, resume = 0, key = id, outgoing = false): TransferEvent => ({
   kind: "offer", key: key, id, outgoing: outgoing, from: "Portátil", safety_number: "1 2 3", file: `${id}.bin`,
   size: 10, previous_name: null, resume: resume, total: 4,
@@ -96,7 +93,6 @@ test("em sequências ao acaso, nenhum cartão fica aberto depois do seu fim", ()
   const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
   for (let round = 0; round < 2000; round++) {
     const events: TransferEvent[] = [];
-    // For each identifier: will it be open at the end of this sequence?
     const open = new Map<string, boolean>();
     for (let i = 0; i < 12; i++) {
       const id = "abc"[random(3)];

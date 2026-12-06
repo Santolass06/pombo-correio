@@ -53,6 +53,8 @@ export function apply(
 
   const transfers = list.map((t): Transfer => {
     if (t.key !== e.key) return t;
+    const arrived = e.kind === "received" || e.kind === "sent";
+    if (t.status === "done" || (t.status !== "running" && !arrived)) return t;
     switch (e.kind) {
       case "progress":
         return { ...t, done: e.done, speed: e.bytes_per_sec };

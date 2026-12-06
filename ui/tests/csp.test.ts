@@ -1,6 +1,3 @@
-// Without a content policy, text injected into the window could run and,
-// through the bridge, read and send files.
-
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";

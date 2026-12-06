@@ -27,6 +27,7 @@ Cada prova nomeada existe no ficheiro indicado; `scripts/guards.py` confere-o.
 | o mesmo ficheiro não se duplica | enviar duas vezes | `resending_the_same_file_does_not_duplicate_it` em `cli/tests/e2e.rs` |
 | cancelar, de qualquer dos lados | separador Transferências → Cancelar | `cancel_reaches_both_sides_through_the_channel` em `net/tests/cancel.rs` |
 | o progresso chega ao fim do ficheiro | separador Transferências | `the_last_progress_covers_the_whole_file` em `net/tests/failures.rs` |
+| um cartão acabado não volta atrás ([os estados](statechart.md)) | separador Transferências | `ui/tests/statechart.test.ts` |
 | disco cheio no destino diz-se | enviar para um destino sem espaço | `full_disk_at_destination_exits_with_error_code` em `cli/tests/e2e.rs` |
 
 ## Família
