@@ -59,6 +59,8 @@ com o domínio `pombo-lista-v1`.
   consegue abrir o envelope (`nao_e_para_mim`).
 - `LIMITE_DA_ENTREGA` passa a 34 MiB: 16 MiB de lista, em hexadecimal.
 - *Transição:* uma app de antes manda a lista em claro e a nova não a lê (400).
+  *(Era 422, não 400. Desde o S7b as rotas mudaram de nome: outra versão
+  recebe 404, que se diz «versão diferente»; ver [core-review.md](core-review.md), P9.)*
   Nenhuma família real existe antes da reinstalação única.
 
 *A volta periódica com orçamento (P4).*

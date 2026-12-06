@@ -328,6 +328,19 @@ mod tests {
         assert!(m.validate().is_err(), "accepted 4 PiB with a single chunk");
     }
 
+    /// The size guard on its own: 2³² chunks' worth of bytes wraps the 32-bit
+    /// count to zero, so an empty chunk list with the empty root would agree
+    /// with it. Only `fits` stops it (review P10).
+    #[test]
+    fn a_size_whose_count_wraps_to_zero_is_invalid() {
+        let mut m = Manifest::from_bytes("f", b"");
+        m.size = (1u64 << 32) * CHUNK_SIZE as u64;
+        m.chunks = vec![];
+        m.root = merkle_root(&[]);
+        assert_eq!(m.expected_chunks(), 0, "the count no longer wraps: the test lost its point");
+        assert!(m.validate().is_err(), "accepted 4 PiB with no chunks");
+    }
+
     /// Above [`MAX_CHUNKS`]: the manifest is invalid, and whoever reads the file
     /// stops right after the limit, without reading the rest (CORE-9).
     #[test]

@@ -713,13 +713,13 @@ async fn propose(
     ConnectInfo(sender): ConnectInfo<std::net::SocketAddr>,
     Json(offer): Json<Offer>,
 ) -> Result<Json<Acceptance>, Rejected> {
-    // The token reserved on entry (`per_address`) comes back if the sender was
-    // accepted: only rejections empty the bucket.
+    // The token reserved on entry (`per_address`) comes back once the offer is
+    // accepted work: the sender passed the gate and the identifier was
+    // reserved. A rejection, `ocupado` and `cheio` included, spends it.
     let (manifest, key, previous_name) = open_offer(&state, &offer)?;
-    state.limit.refund(sender.ip());
-
     let id = hex::encode(manifest.root);
     let standby = Standby::for_offer(&state, &id)?;
+    state.limit.refund(sender.ip());
 
     // In its own task: verifying a large partial file takes time, and if the
     // sender gives up meanwhile, the reservation is only released when the work

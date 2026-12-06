@@ -301,10 +301,14 @@ impl Identity {
                     use std::os::unix::fs::PermissionsExt;
                     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
                 }
-                // The old format moves to the current one (with a checksum).
+                // The old format moves to the current one (with a checksum). If
+                // saving fails (a full disk, a read-only folder), the identity
+                // read is valid all the same: it is used, and the next start
+                // tries again (review P11). The atomic save leaves the old file
+                // whole.
                 if id.label != label || old {
                     id.label = label;
-                    id.save(path)?;
+                    let _ = id.save(path);
                 }
                 Ok(id)
             }
@@ -603,6 +607,31 @@ mod tests {
         assert_eq!(opened.public(), id.public());
         assert!(std::fs::read(&path).unwrap().starts_with(MAGIC), "did not move to the new format");
         assert_eq!(Identity::load(&path).unwrap().public(), id.public());
+    }
+
+    /// An old-format identity in a folder that cannot be written is used as
+    /// it is, and left whole: the app still starts (review P11).
+    #[cfg(unix)]
+    #[test]
+    fn an_old_identity_that_cannot_be_saved_again_is_still_used() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Temp::new("antigo-ro");
+        let path = dir.join("id");
+        let id = Identity::generate("Telemóvel");
+        let (s, e) = id.secret_bytes();
+        let mut old = s.to_vec();
+        old.extend_from_slice(&*e);
+        old.extend_from_slice("Telemóvel".as_bytes());
+        std::fs::write(&path, &old).unwrap();
+        drop(lock_file(&beside(&path, ".lock")).unwrap()); // an installation already has it
+        std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let writable = std::fs::write(dir.join("probe"), b"").is_ok(); // root ignores permissions
+        let opened = Identity::load_or_create(&path, "Telemóvel");
+        std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(0o700)).unwrap();
+        if !writable {
+            assert_eq!(opened.unwrap().public(), id.public());
+            assert_eq!(std::fs::read(&path).unwrap(), old, "the old file was touched");
+        }
     }
 
     /// Version 2 (until S7b, with the Portuguese checksum context) is read

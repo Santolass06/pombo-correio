@@ -259,3 +259,27 @@ async fn a_real_members_signed_refusal_counts() {
     exchange::exchange_with_seen(&n.me, &n.family, &n.admin(), seen).await;
     assert!(n.family.unknown(&n.me.public()), "a real member's signed refusal did not count");
 }
+
+/// P6: a revoked device is refused (403 `revoked`) before its list is read:
+/// a list that does not even parse gets the same answer, without A spending
+/// a verification on it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_device_is_refused_before_its_list_is_read() {
+    let a = Device::new("p6-a").await;
+    a.family.create(Founding::new(&a.me.public()).unwrap(), &a.admin()).unwrap();
+    let key = a.family.my_key(&a.admin()).unwrap();
+    let r = Identity::generate("r");
+    a.family.sign(&key, Action::Enroll { fingerprint: r.public().fingerprint(), name: "r".into() }).unwrap();
+    a.family.sign(&key, Action::Revoke { fingerprint: r.public().fingerprint(), name: "r".into() }).unwrap();
+    let body: EncryptedList = DeliveredList::sign(&r, Purpose::Exchange, "not a list".into(), &a.me.public())
+        .encrypt(&a.me.public())
+        .unwrap();
+    let reply = reqwest::Client::new()
+        .post(format!("http://{}/family/exchange", a.address))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), 403);
+    assert!(reply.text().await.unwrap().contains("revoked"), "a revoked device's unreadable list was not refused as revoked");
+}

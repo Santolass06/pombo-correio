@@ -427,16 +427,15 @@ impl List {
         if other.root != self.root {
             return Err(error("lista de outra família"));
         }
-        // Nothing new (almost every exchange): nothing to verify.
-        if other.entries.keys().all(|id| self.entries.contains_key(id)) {
-            return Ok(0);
+        // Both lists were verified when built (`import`, `sign`), and an entry
+        // valid in one stays valid in the union: who may sign depends only on
+        // the root's appointments, which a union only adds to (`may`). So
+        // nothing is verified again; a large list costs one pass, on arrival.
+        let before = self.entries.len();
+        for (id, entry) in &other.entries {
+            self.entries.entry(*id).or_insert_with(|| entry.clone());
         }
-        let mut union = self.export();
-        union.entries.extend(other.entries.values().map(|(a, _)| a.clone()));
-        let merged = Self::import(union, Rigor::All)?;
-        let new_ones = merged.entries.len() - self.entries.len();
-        *self = merged;
-        Ok(new_ones)
+        Ok(self.entries.len() - before)
     }
 
     /// Signs and appends an entry. `when`: seconds since 1970, display only.
@@ -868,6 +867,27 @@ mod tests {
         let mut j = a.clone();
         j.merge(b).unwrap();
         j
+    }
+
+    /// Merging gives what importing the union would, without verifying again:
+    /// both lists were verified when built (review P6). The second half
+    /// proves the "without": an entry whose stored signature no longer checks
+    /// still goes in, because it was checked when its list was built.
+    #[test]
+    fn merging_agrees_with_importing_the_union_and_does_not_verify_again() {
+        let f = family();
+        let (mut a, mut b) = (f.list.clone(), f.list.clone());
+        a.sign(&f.ana, enroll(1), 10).unwrap();
+        b.sign(&f.rui, enroll(2), 10).unwrap();
+        let mut union = a.export();
+        union.entries.extend(b.export().entries);
+        assert_eq!(merged(&a, &b), List::import(union, Rigor::All).unwrap());
+
+        let new_one = b.entries.keys().find(|id| !a.entries.contains_key(*id)).copied().unwrap();
+        b.entries.get_mut(&new_one).unwrap().0.signature = [0; 64];
+        let mut j = a.clone();
+        assert_eq!(j.merge(&b).unwrap(), 1);
+        assert!(j.entries.contains_key(&new_one));
     }
 
     #[test]

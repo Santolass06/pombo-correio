@@ -322,6 +322,37 @@ async fn offer_of_a_20_gib_file_is_accepted() {
     assert_eq!(reply.status(), 200, "{}", reply.text().await.unwrap());
 }
 
+/// An offer that passes the gate but finds no room (`cheio`: 32 in progress)
+/// did not end in accepted work: it spends its token, so repeating it runs
+/// into the per-address limit (503 with `Retry-After`) instead of going on
+/// forever (review P8).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_offer_without_room_spends_its_token() {
+    let r = Receiver::new("sem-lugar").await;
+    let me = Identity::generate("emissor");
+    let make = |i: u32| {
+        let key = TransferKey::generate();
+        let manifest = Manifest::from_bytes(format!("f{i}"), &i.to_le_bytes());
+        let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
+        offer(&me, &key, &r.public, sealed)
+    };
+    // 32 accepted offers, left pending: they fill the table and give their
+    // tokens back.
+    for i in 0..32 {
+        assert_eq!(r.make_offer(&make(i)).await.status(), 200);
+    }
+    let mut limited = false;
+    for i in 32..44 {
+        let reply = r.make_offer(&make(i)).await;
+        assert_eq!(reply.status(), 503);
+        if reply.headers().get("retry-after").is_some() {
+            limited = true;
+            break;
+        }
+    }
+    assert!(limited, "offers without room kept their tokens");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn offer_from_another_version_is_rejected_without_a_card() {
     let r = Receiver::new("versao").await;

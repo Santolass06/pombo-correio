@@ -111,27 +111,31 @@ pub(crate) fn serve_exchange(me: &Identity, family: &Family, delivered: &Deliver
         return Err(Rejection::InvalidSignature);
     }
     let Some(mine) = family.list() else { return Ok(None) };
+    let matured = family.matured();
+    // Who it is comes from the signature, not the list: a revoked device is
+    // refused before its list is even read.
+    let membership = mine.membership(&delivered.from.fingerprint(), &matured);
+    if membership == Membership::Revoked {
+        return Err(Rejection::Revoked);
+    }
+    // Read (and verified) once; merging does not verify again.
     let Some(theirs) = read_list(delivered) else { return Ok(None) };
     if theirs.root() != mine.root() {
         return Ok(None);
     }
-    let matured = family.matured();
-    match mine.membership(&delivered.from.fingerprint(), &matured) {
-        Membership::Member { .. } => {}
-        Membership::Revoked => return Err(Rejection::Revoked),
-        Membership::Outsider => {
-            let mut merged = mine.clone();
-            if merged.merge(&theirs).is_err() || !vouched_for(&merged, &delivered.from, &matured) {
-                return Ok(None);
-            }
-            // Entering is what this reply says: only once it is saved. If saving
-            // fails, the other side counts nothing and tries again.
-            family.merge(&theirs).map_err(|_| Rejection::Internal)?;
+    if membership == Membership::Outsider {
+        let mut merged = mine.clone();
+        if merged.merge(&theirs).is_err() || !vouched_for(&merged, &delivered.from, &matured) {
+            return Ok(None);
         }
+        // Entering is what this reply says: only once it is saved. If saving
+        // fails, the other side counts nothing and tries again.
+        family.merge(&theirs).map_err(|_| Rejection::Internal)?;
+    } else {
+        // Between members, saving may fail (a `family.json` with a problem):
+        // the reply goes out anyway; the other side is a member here either way.
+        let _ = family.merge(&theirs);
     }
-    // Between members, saving may fail (a `family.json` with a problem): the
-    // reply goes out anyway; the other side is a member here either way.
-    let _ = family.merge(&theirs);
     let mine = family.list().unwrap_or(mine);
     let list = export(&mine).map_err(|_| Rejection::Internal)?;
     Ok(Some(DeliveredList::sign(me, Purpose::Exchange, list, &delivered.from)))
@@ -412,7 +416,11 @@ pub async fn exchange_with_seen(
     }
     let mut new_ones = 0;
     // Whatever does not finish within the round's deadline is dropped (the
-    // `JoinSet` aborts it).
+    // `JoinSet` aborts it). The deadline is the network's: an aborted exchange
+    // starts no further step, but a step already off the executor
+    // (`spawn_blocking`: decrypting and verifying the list once, merging,
+    // saving) runs to its end. At most `AT_ONCE` of them, each bounded by the
+    // 16 MiB list, and the next round is ten minutes away (review P7).
     let _ = tokio::time::timeout(ROUND_DEADLINE, async {
         while let Some(done) = tasks.join_next().await {
             new_ones += done.ok().flatten().unwrap_or(0);

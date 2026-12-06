@@ -1,13 +1,13 @@
 ---
-status: em curso
+status: feito
 ---
 
 # Revisão do `nucleo`: o que muda (desenho, 2026-12-06, ramo `s7b-review`)
 
 Parte do [S7](CONTEXT.md). A revisão externa de 2026-12-04 deixou doze
 achados (P1–P12) que ficaram por tratar quando se passou ao S7b; a revisão do
-S7b confirmou que continuam. Aqui os P1–P5, os que impediam juntar. Os P6–P12
-ficam para a seguir, nesta mesma página.
+S7b confirmou que continuam. Os P1–P5 impediam juntar e foram primeiro; os P6–P12
+vieram a seguir.
 
 ## P1 — um aparelho de administração revogado ainda inscreve pela troca
 
@@ -85,3 +85,59 @@ fica, inofensivo.
 Cada um tem um teste em `net/tests/family_rules.rs`, com servidores reais em
 loopback, e falha se a correção se desfizer (as cinco mutações foram
 apanhadas). Provado só em loopback, numa máquina.
+
+## P6 — a troca de um `Fora` verificava a lista três vezes
+
+**Decisão.** `List::merge` deixa de verificar outra vez. As duas listas já
+foram verificadas quando se construíram (`import`, `sign`), e um ato válido
+numa continua válido na união: quem pode assinar o quê depende só das
+nomeações da raiz, e uma união só as acrescenta (`may`). A lista que chega
+verifica-se uma vez, ao ler. E quem está revogado é recusado (403 `revoked`)
+antes de a lista ser lida: quem é vem da assinatura, não da lista.
+
+## P7 — a volta periódica não corta o trabalho fora do executor
+
+**Decisão.** Aceitar e dizê-lo (no código, junto ao prazo). O prazo de 30 s é o
+da rede: uma troca abortada não começa outro passo, mas um passo que já está
+num `spawn_blocking` (abrir e verificar a lista uma vez, juntar, gravar) vai
+até ao fim. São no máximo quatro ao mesmo tempo, cada um limitado pela lista
+de 16 MiB, e com o P6 o passo mais caro é uma única verificação. A volta
+seguinte é dez minutos depois.
+
+## P8 — a oferta devolvia a ficha antes da reserva
+
+**Decisão.** A ficha volta só depois de `Standby::for_offer` reservar o
+identificador. Uma oferta que dá `ocupado` ou `cheio` gasta-a, e repeti-la
+esbarra no limite por endereço (503 com `Retry-After`).
+
+## P9 — outra versão: 422, não 400
+
+**Já fechado pelo S7b.** As rotas mudaram de nome, outra versão recebe 404, e
+quem envia ou convida lê «versão diferente» (`another_version_404_says_so`).
+Corrigido o 400 do desenho antigo ([tidying-review.md](tidying-review.md)).
+
+## P10 — a guarda do tamanho não tinha teste próprio
+
+**Decisão.** Um teste com `size = 2³² × CHUNK_SIZE`, sem blocos e com a raiz
+vazia: a contagem dá a volta a zero e só o `fits` o trava.
+
+## P11 — uma identidade antiga numa pasta sem escrita
+
+**Decisão.** Se regravar no formato novo (ou com o nome novo) falhar, o
+`load_or_create` usa a identidade lida e tenta outra vez no arranque seguinte.
+A escrita atómica deixa o ficheiro antigo inteiro. A mudança de nome do
+ficheiro já fazia o mesmo (revisão do S7b, `open_identity`).
+
+## P12 — apagar `family.json` e o pino leva a família
+
+**Decisão.** Documentar, sem cópia de segurança. Se só o `family.json`
+desaparecer com o programa a correr, a lista em memória volta a gravar-se;
+apagar os dois é sair, e voltar pede um convite novo. Uma cópia periódica
+seria mais um ficheiro com a lista da família, e o problema é raro e
+reparável. Escrito no `COMO_CORRER`.
+
+## Como ficou (P6–P12)
+
+Cada correção de código tem um teste que falha quando a correção se desfaz
+(P6, P8, P10 e P11, todos confirmados por mutação). P7 e P12 ficam escritos,
+e P9 já estava fechado. Provado só em loopback, numa máquina.

@@ -119,8 +119,9 @@ administrator's name, the start of the family's root and the date of the
 list's latest action. An administrator that was removed but kept an old copy
 of the list cannot be caught offline: an old date is the hint, and once in,
 if no member recognises the device, the Family tab (and `pombo family
-status`) says so and offers to leave (`pombo family leave`). An administrator
-device cannot leave; it is removed with the root. The app does the
+status`) says so and offers to leave (`pombo family leave`). A device whose
+administrator key is in office cannot leave; it is removed with the root. One
+whose key was removed leaves like any member. The app does the
 same from the Family tab («Inscrever um aparelho» on one side, the invitation
 card on the other).
 
@@ -298,7 +299,9 @@ confirmed), `family.json` (the family list, once the device belongs to one),
 `0600`), `family-root` (the family root this device joined; a `family.json`
 from another family is not followed) and `received/` (received files). If
 `family.json` exists but cannot be read, the program says so at startup and
-does not write over it. A `conhecidos.json` left by an older version is no
+does not write over it. If only `family.json` disappears while the program
+runs, the list it holds in memory is saved again; deleting both `family.json` and `family-root` is leaving the
+family, without a copy beside (coming back takes a new invitation). A `conhecidos.json` left by an older version is no
 longer used.
 
 A folder from a version before the rename to English is moved on the first
