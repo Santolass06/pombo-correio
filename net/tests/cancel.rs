@@ -297,7 +297,7 @@ async fn cancel_reaches_both_sides_through_the_channel() {
     assert!(!reg_a.saw("enviado"), "the sender reported done despite being cancelled");
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn cancel_before_start_does_not_crash() {
     // Cancelling with the signal already set must not blow up or send anything.
     let dir = Temp::new("cedo");

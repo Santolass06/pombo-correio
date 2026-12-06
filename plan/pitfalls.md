@@ -1,21 +1,27 @@
 # Armadilhas já pagas (não repetir)
 
-Cada uma custou uma sessão. Antes de acrescentar outra, vê se pode ser antes um teste ou uma verificação ([rules.md](rules.md)).
+Cada uma custou uma sessão. Uma armadilha nova vira primeiro uma verificação
+(um teste, uma guarda em `scripts/guards.py`, um passo de um ensaio). Só fica
+aqui em prosa se pedir juízo que nenhuma verificação dá ([rules.md](rules.md)).
+
+## Travadas por uma verificação
+
+Quem repete uma destas vê falhar o `scripts/test.sh`, a CI ou o ensaio.
+
+| Armadilha | Trava-a |
+|---|---|
+| verificar a app é provar que a interface carregou, não só que o processo não rebentou | `scripts/drive.py` (espera pelos separadores) |
+| os bytes dos ficheiros nunca atravessam o IPC do Tauri (serializa para JSON e colapsa) | `scripts/guards.py`, `bytes_over_ipc` |
+| escolher a LAN antes do Tailscale (100.64/10 passa pelo relay a ~2 MB/s) | `lan_beats_tailscale` em `net/src/discovery.rs` |
+| o cancelamento vai por canal à parte, não pela ligação que se está a cortar | `cancel_reaches_both_sides_through_the_channel` em `net/tests/cancel.rs` |
+| `/tmp` é tmpfs (memória): pastas temporárias em `/var/tmp` | `scripts/guards.py`, `tmp_in_memory` |
+| testes tokio em `multi_thread`, senão a tarefa do cancelamento fica esfomeada | `scripts/guards.py`, `tokio_flavor` |
+
+## Ainda em prosa (pedem juízo)
 
 - **Velocidade a 2 MB/s = build debug.** A cripto sem otimizações é dezenas de
   vezes mais lenta. Para uso real, release nos dois lados. (O perfil dev já
   otimiza as dependências, mas não iguala.)
-- **Verificar a app = provar que a interface carregou**, não só que o processo
-  não rebentou. O comando `identity` só é chamado pelo frontend — serve de prova.
-- **Os bytes dos ficheiros nunca atravessam o IPC do Tauri** (serializa para
-  JSON e colapsa). O Rust é dono do ficheiro; à WebView só vão eventos.
-- **Escolha de IP: LAN antes do Tailscale.** A gama CGNAT (100.64/10) fica abaixo
-  de qualquer LAN, senão o tráfego passa pelo relay do Tailscale a ~2 MB/s.
-- **Cancelamento vai por canal à parte** (`POST /cancel/{id}`), não pela ligação
-  da transferência, que está a ser cortada.
-- **`/tmp` é tmpfs (RAM).** Testes com ficheiros grandes vão para `/var/tmp`.
-- **Testes com timing usam `#[tokio::test(flavor = "multi_thread")]`**, senão a
-  tarefa que dispara o cancelamento fica esfomeada e o teste fica flaky.
 - **Android: `screencap` mostra a WebView a preto** (camada de hardware não
   capturável). Para ver o que está renderizado, inspeciona o DOM pelo DevTools
   (`adb forward` ao socket `webview_devtools_remote_<pid>`, depois DevTools

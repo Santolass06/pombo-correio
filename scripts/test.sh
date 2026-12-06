@@ -46,6 +46,10 @@ cargo test --workspace
 step "clippy, without a single warning"
 cargo clippy --workspace --all-targets -- -D warnings
 
+step "guards: the pitfalls already paid for (plan/pitfalls.md)"
+python3 -I scripts/guards.py --self-test
+python3 -I scripts/guards.py
+
 step "plan: every link and every citation from the code resolves"
 python3 -I plan/_tools/links.py . --skip target
 python3 -I plan/_tools/code_refs.py

@@ -15,7 +15,7 @@ export JAVA_HOME
 
 MANAGER=$SDK/cmdline-tools/latest/bin/sdkmanager
 if [ ! -x "$MANAGER" ]; then
-  tmp=$(mktemp -d)
+  tmp=$(mktemp -d /var/tmp/pombo-sdk.XXXXXX)
   trap 'rm -rf "$tmp"' EXIT
   curl -fsSL "$REPOSITORY/repository2-3.xml" -o "$tmp/list.xml"
   # The name and SHA-1 of the latest command-line tools.

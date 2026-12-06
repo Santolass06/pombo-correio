@@ -71,6 +71,18 @@ As regras de cada sessão, com a fundamentação. O resumo operacional está em 
     elementos com nome para o leitor de ecrã, utilizáveis por teclado, letra que
     aceita ser aumentada.
 
+14. **Corrigir com uma verificação, não com prosa** (experiência de 2026-12-06,
+    a partir da talk «All Code Is Slop (Except Mine)» de Lauren Tan). Um erro que
+    já aconteceu, apanhado por quem trabalha ou apontado numa revisão, trava-se
+    primeiro no código (uma API que não o deixa escrever), depois numa
+    verificação (um teste, uma guarda em `scripts/guards.py`, um passo de um
+    ensaio). Prosa ([pitfalls.md](pitfalls.md), memórias, comentários) só para o
+    que pede juízo. Com agentes, o código é a memória: um remendo no repositório
+    copia-se como padrão, e a prosa não trava a alteração seguinte. Na primeira
+    passagem, seis das quinze armadilhas passaram a verificações e as guardas
+    acharam logo duas repetições: um teste tokio de uma só thread e uma
+    descarga do SDK do Android para `/tmp`.
+
 ---
 
 ## Nada pessoal no repositório
