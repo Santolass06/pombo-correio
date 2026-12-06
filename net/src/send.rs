@@ -9,7 +9,7 @@ use pombo_correio_core::{
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use std::{
-    sync::{Arc, Mutex, atomic::Ordering::Relaxed},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -128,7 +128,7 @@ struct CancellableReader<R> {
 
 impl<R: std::io::Read> std::io::Read for CancellableReader<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if self.cancel.load(Relaxed) {
+        if self.cancel.is_cancelled() {
             return Err(std::io::Error::other("cancelado"));
         }
         self.inside.read(buf)
@@ -171,22 +171,26 @@ async fn no_progress(
     at_end: Duration,
     after_cancel: Duration,
 ) {
-    let slice = Duration::from_millis(100).min(sending / 4);
-    let mut cancelled_since = None;
-    loop {
-        tokio::time::sleep(slice).await;
-        {
-            let p = pulse.lock().unwrap();
-            let limit = if p.all_left { at_end } else { sending };
-            if p.last.elapsed() >= limit {
+    let stalled = async {
+        loop {
+            let deadline = {
+                let p = pulse.lock().unwrap();
+                p.last + if p.all_left { at_end } else { sending }
+            };
+            if Instant::now() >= deadline {
                 return;
             }
+            tokio::time::sleep_until(deadline.into()).await;
         }
-        if cancel.load(Relaxed)
-            && cancelled_since.get_or_insert_with(Instant::now).elapsed() >= after_cancel
-        {
-            return;
-        }
+    };
+    let stuck_after_cancel = async {
+        cancel.cancelled().await;
+        #[expect(clippy::disallowed_methods, reason = "o prazo que um pedido preso tem depois de cancelado")]
+        tokio::time::sleep(after_cancel).await;
+    };
+    tokio::select! {
+        _ = stalled => {}
+        _ = stuck_after_cancel => {}
     }
 }
 
@@ -302,7 +306,7 @@ pub async fn send_source_with_deadlines(
     let reader = CancellableReader { inside: opened, cancel: cancel.clone() };
     let n = name.clone();
     let summary = tokio::task::spawn_blocking(move || Manifest::from_reader(&n, reader)).await?;
-    if cancel.load(Relaxed) {
+    if cancel.is_cancelled() {
         listener(Event::Cancelled { id: String::new() });
         return Ok(Outcome::Cancelled);
     }
@@ -388,13 +392,8 @@ pub async fn send_source_with_deadlines(
         // Signed now: the identity does not go into the task.
         let notice = crate::protocol::sign_cancellation(me, crate::protocol::Side::Sending, &id, &session);
         tokio::spawn(async move {
-            loop {
-                if cancel.load(Relaxed) {
-                    crate::notify_cancellation(&base, &id, &session, &notice).await;
-                    return;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
+            cancel.cancelled().await;
+            crate::notify_cancellation(&base, &id, &session, &notice).await;
         })
     };
 
@@ -422,7 +421,7 @@ pub async fn send_source_with_deadlines(
             pulse_stream.lock().unwrap().last = Instant::now();
             // Stop before reading the next chunk: what already went out stays on disk
             // on the other side, so cancelling does not throw away the work done.
-            if cancel_stream.load(Relaxed) {
+            if cancel_stream.is_cancelled() {
                 // Stops sending. The receiver is notified by a separate watcher task (see
                 // below), so it does not depend on this stream's timing.
                 break;
@@ -481,7 +480,7 @@ pub async fn send_source_with_deadlines(
     // Cancellation comes first: interrupting the stream leaves the server
     // receiving less than it expected, which it reports as an error; but that is
     // the consequence of the cancellation, not a failure to show as such.
-    if cancel.load(Relaxed) {
+    if cancel.is_cancelled() {
         metrics.register_it("send_cancelled", serde_json::json!({ "id": accepted.id }));
         // The receiver was notified by the watcher, the moment it was cancelled.
         listener(Event::Cancelled { id: accepted.id });

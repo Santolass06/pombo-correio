@@ -2,7 +2,8 @@
 //! (plan/sprints/s07/core-review.md). Each test fails if its rule breaks
 //! again.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+mod common;
+use std::{path::PathBuf, sync::Arc};
 
 use pombo_correio_core::{
     family::{Action, FamilyKey, List, Membership},
@@ -97,24 +98,18 @@ impl Device {
         let dir = dir(name);
         let me = Identity::generate(name);
         let family = Arc::new(Family::load(dir.join("family.json")));
-        let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        let events = common::Events::new();
         tokio::spawn(receive::serve_in_family(
             me.clone(),
             dir.join("received"),
             Arc::new(|_| Ok(Admission::Acceptance { previous_name: None })),
-            port,
-            Arc::new(|_| {}),
+            0,
+            events.listener(),
             Default::default(),
             Metrics::in_dir(&dir),
             family.clone(),
         ));
-        let address: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
-        for _ in 0..100 {
-            if tokio::net::TcpStream::connect(address).await.is_ok() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        let address: std::net::SocketAddr = ([127, 0, 0, 1], events.port().await).into();
         Self { dir, me, family, address }
     }
 

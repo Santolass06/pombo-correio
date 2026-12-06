@@ -4,9 +4,10 @@
 //! All on loopback. The fake destinations only answer the send when the test
 //! releases them, so the transfers really are running at the same time.
 
+mod common;
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, atomic::Ordering::Relaxed},
+    sync::Arc,
     time::Duration,
 };
 
@@ -25,7 +26,7 @@ use pombo_correio_net::{
     Cancellables, Cancel, Event, Metrics, send, receive,
     protocol::{Acceptance, Side, Offer, VERSION, sign_cancellation},
 };
-use tokio::{sync::Notify, task::JoinHandle, time::sleep};
+use tokio::{sync::Notify, task::JoinHandle};
 
 /// Transfer tests are not about acceptance: everyone is accepted.
 fn accept_all() -> receive::Gatekeeper {
@@ -40,7 +41,7 @@ struct App {
     port: u16,
     public: PublicIdentity,
     log: Cancellables,
-    events: Arc<Mutex<Vec<Event>>>,
+    events: Arc<common::Events>,
 }
 
 impl Drop for App {
@@ -61,37 +62,32 @@ impl App {
         let me = Identity::generate(name);
         let public = me.public();
         let log = Cancellables::default();
-        let events: Arc<Mutex<Vec<Event>>> = Default::default();
-        let (guard, button) = (events.clone(), log.clone());
-        let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        let events = common::Events::new();
+        let (record, button) = (events.listener(), log.clone());
         tokio::spawn(receive::serve(
             me,
             root.join("received"),
             accept_all(),
-            port,
+            0,
             Arc::new(move |e| {
                 if rejection && let Event::Offer { id, .. } = &e {
                     button.cancel_reception(id);
                 }
-                guard.lock().unwrap().push(e)
+                record(e)
             }),
             log.clone(),
             Metrics::off(),
         ));
-        let app = Self { root, port, public, log, events };
-        assert!(wait(&app.events, |e| matches!(e, Event::Listening { .. })).await);
-        app
+        let port = events.port().await;
+        Self { root, port, public, log, events }
     }
 
     /// Sends the file the way the app does: with the listener tracked by the
     /// registry.
     fn send_to(&self, port: u16) -> Sending {
         let signal_value: Cancel = Default::default();
-        let events: Arc<Mutex<Vec<Event>>> = Default::default();
-        let guard = events.clone();
-        let listener = self
-            .log
-            .follow_send(signal_value.clone(), Arc::new(move |e| guard.lock().unwrap().push(e)));
+        let events = common::Events::new();
+        let listener = self.log.follow_send(signal_value.clone(), events.listener());
         let (source_path, reply_port, s) = (self.root.join("origem.bin"), self.port, signal_value.clone());
         let task = tokio::spawn(async move {
             send::send(
@@ -125,7 +121,7 @@ impl App {
 
 struct Sending {
     signal_value: Cancel,
-    events: Arc<Mutex<Vec<Event>>>,
+    events: Arc<common::Events>,
     task: JoinHandle<send::Outcome>,
 }
 
@@ -133,16 +129,6 @@ impl Sending {
     async fn ends(self) -> send::Outcome {
         tokio::time::timeout(Duration::from_secs(15), self.task).await.expect("the send got stuck").unwrap()
     }
-}
-
-async fn wait(events: &Mutex<Vec<Event>>, wants: impl Fn(&Event) -> bool) -> bool {
-    for _ in 0..200 {
-        if events.lock().unwrap().iter().any(&wants) {
-            return true;
-        }
-        sleep(Duration::from_millis(25)).await;
-    }
-    false
 }
 
 /// A destination that accepts the offer and keeps the send hanging until
@@ -187,13 +173,12 @@ async fn cancel_to_one_destination_does_not_stop_the_send_to_another() {
     let (port_c, release_c, _) = stuck_destination("5e55c0").await;
 
     let to_c = a.send_to(port_c);
-    assert!(wait(&to_c.events, offered_offer).await);
+    to_c.events.until_any("the offer", offered_offer).await;
     // B rejects as soon as the offer reaches it, and notifies A.
     let to_b = a.send_to(b.port);
     assert_eq!(to_b.ends().await, send::Outcome::Cancelled);
 
-    sleep(Duration::from_millis(200)).await;
-    assert!(!to_c.signal_value.load(Relaxed), "B's cancellation stopped the send to C");
+    assert!(!to_c.signal_value.is_cancelled(), "B's cancellation stopped the send to C");
     release_c.notify_one();
     assert_eq!(to_c.ends().await, send::Outcome::Sent);
 }
@@ -204,9 +189,9 @@ async fn the_notice_reaches_the_right_send() {
     let (port_b, _release_b, b) = stuck_destination("5e55b0").await;
     let (port_c, release_c, _) = stuck_destination("5e55c0").await;
     let to_b = a.send_to(port_b);
-    assert!(wait(&to_b.events, offered_offer).await);
+    to_b.events.until_any("the offer", offered_offer).await;
     let to_c = a.send_to(port_c);
-    assert!(wait(&to_c.events, offered_offer).await);
+    to_c.events.until_any("the offer", offered_offer).await;
 
     let id = hex::encode(Manifest::from_bytes("origem.bin", DATA_DIR).root);
     // Whoever saw the identifier and the session in the traffic does not stop
@@ -218,12 +203,11 @@ async fn the_notice_reaches_the_right_send() {
         .await
         .unwrap();
     assert_eq!(fake.status().as_u16(), 403);
-    sleep(Duration::from_millis(100)).await;
-    assert!(!to_b.signal_value.load(Relaxed), "an intruder's notice stopped the send");
+    assert!(!to_b.signal_value.is_cancelled(), "an intruder's notice stopped the send");
 
     a.notify(&b, Side::Reception, &id, "5e55b0").await;
     assert_eq!(to_b.ends().await, send::Outcome::Cancelled);
-    assert!(!to_c.signal_value.load(Relaxed));
+    assert!(!to_c.signal_value.is_cancelled());
     release_c.notify_one();
     assert_eq!(to_c.ends().await, send::Outcome::Sent);
 }
@@ -276,9 +260,9 @@ async fn sending_and_receiving_the_same_content_cancel_separately() {
     let (port_c, release_c, _) = stuck_destination("5e55c0").await;
     let (accepted, chunks, _) = make_offer(&a).await;
     let to_c = a.send_to(port_c);
-    assert!(wait(&to_c.events, offered_offer).await);
+    to_c.events.until_any("the offer", offered_offer).await;
     a.log.cancel_reception(&accepted.id);
-    assert!(!to_c.signal_value.load(Relaxed), "the reception's button stopped the send");
+    assert!(!to_c.signal_value.is_cancelled(), "the reception's button stopped the send");
     assert_eq!(send_it(&a, &accepted, chunks).await, 409);
     release_c.notify_one();
     assert_eq!(to_c.ends().await, send::Outcome::Sent);
@@ -289,13 +273,13 @@ async fn sending_and_receiving_the_same_content_cancel_separately() {
     let (port_c, _release, c) = stuck_destination("5e55c0").await;
     let (accepted, chunks, _) = make_offer(&b).await;
     let to_c = b.send_to(port_c);
-    assert!(wait(&to_c.events, offered_offer).await);
+    to_c.events.until_any("the offer", offered_offer).await;
     // The notice counts for the send and reaches `close_pending`; it is its
     // session guard that leaves the pending reception (another session) alone.
     b.notify(&c, Side::Reception, &accepted.id, "5e55c0").await;
     assert_eq!(to_c.ends().await, send::Outcome::Cancelled);
     assert_eq!(send_it(&b, &accepted, chunks).await, 200);
-    assert!(wait(&b.events, |e| matches!(e, Event::Received { .. })).await);
+    b.events.until_any("the file received", |e| matches!(e, Event::Received { .. })).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -307,5 +291,5 @@ async fn the_notice_of_a_replaced_offer_does_not_close_the_new_one() {
 
     a.notify(&who_old, Side::Sending, &old.id, &old.session).await;
     assert_eq!(send_it(&a, &new, chunks).await, 200);
-    assert!(wait(&a.events, |e| matches!(e, Event::Received { .. })).await);
+    a.events.until_any("the file received", |e| matches!(e, Event::Received { .. })).await;
 }

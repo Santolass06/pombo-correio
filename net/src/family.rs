@@ -1019,8 +1019,9 @@ mod tests {
         let before = std::fs::read(&path).unwrap();
         app.sign_at(&m.admin, Action::Revoke { fingerprint: m.tablet.fingerprint(), name: "Tablet".into() }, T0 + 1)
             .unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(&path, before).unwrap();
+        let an_hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_modified(an_hour_ago).unwrap();
         assert_eq!(app.membership_at(&m.tablet, T0 + 2), Membership::Revoked);
         assert_eq!(Family::load(path.clone()).membership_at(&m.tablet, T0 + 3), Membership::Revoked);
         let _ = std::fs::remove_dir_all(&d);

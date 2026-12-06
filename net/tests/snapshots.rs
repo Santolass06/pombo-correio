@@ -7,9 +7,10 @@
 //! `POMBO_UPDATE_SNAPSHOTS=1 cargo test -p pombo-correio-net --test snapshots`.
 //!
 //! Keys are test keys with known bytes and protect nothing.
-#![allow(clippy::disallowed_methods)]
+#![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
 
-use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+mod common;
+use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
 use pombo_correio_core::{
     family::{Action, FamilyKey, List},
@@ -150,24 +151,18 @@ async fn routes() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("snapshots-routes-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+    let events = common::Events::new();
     tokio::spawn(receive::serve_in_family(
         receiver(),
         dir.join("received"),
         Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::NotYetAccepted)),
-        port,
-        Arc::new(|_| {}),
+        0,
+        events.listener(),
         Default::default(),
         Metrics::in_dir(&dir),
         Arc::new(Family::none()),
     ));
-    let address: SocketAddr = ([127, 0, 0, 1], port).into();
-    for _ in 0..100 {
-        if tokio::net::TcpStream::connect(address).await.is_ok() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    let address: SocketAddr = ([127, 0, 0, 1], events.port().await).into();
     let routes = [
         ("GET", "/identity"),
         ("POST", "/transfer"),

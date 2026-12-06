@@ -6,7 +6,7 @@
 //! finish, and only events go to the WebView: names, sizes, counts.
 //!
 //! This rule is architectural, not an optimization.
-#![cfg_attr(test, allow(clippy::disallowed_methods))]
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram"))]
 
 use std::sync::Arc;
 
@@ -643,7 +643,7 @@ async fn send_shared(
 #[tauri::command]
 fn cancel(state: tauri::State<'_, State>, key: String) {
     if let Some(signal_value) = state.sends.lock().unwrap().get(&key) {
-        signal_value.store(true, std::sync::atomic::Ordering::Relaxed);
+        signal_value.cancel();
     } else if let Some(id) = key.strip_prefix(RECEPTION_PREFIX) {
         state.cancellables.cancel_reception(id);
     }

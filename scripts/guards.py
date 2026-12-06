@@ -54,6 +54,19 @@ def tokio_flavor(path, text):
     ]
 
 
+def fixed_sleeps_in_tests(path, text):
+    """Tests wait for what happens, not for a fixed time: a fixed sleep is
+    the timer workaround that gets copied (common::Events::until for an event,
+    common::eventually for a condition)."""
+    if os.sep + "common" + os.sep in path:
+        return []
+    return [
+        f"{i}: a fixed sleep in a test"
+        for i, line in enumerate(text.splitlines(), 1)
+        if re.search(r"\bsleep\(", line) and not line.lstrip().startswith("//")
+    ]
+
+
 def tmp_in_memory(path, text):
     """`/tmp` is tmpfs (memory): temporary folders go to `/var/tmp`."""
     problems = []
@@ -96,6 +109,7 @@ GUARDS = [
     (bytes_over_ipc, ["ui/src"], (".ts", ".svelte")),
     (tokio_flavor, RUST, (".rs",)),
     (tmp_in_memory, RUST + ["scripts"], (".rs", ".sh", ".py")),
+    (fixed_sleeps_in_tests, ["net/tests", "cli/tests", "core/tests"], (".rs",)),
 ]
 
 
@@ -113,6 +127,8 @@ def self_test():
     assert tmp_in_memory("x.py", 'd = tempfile.mkdtemp(prefix="p.")')
     assert not tmp_in_memory("x.py", 'd = tempfile.mkdtemp(prefix="p.", dir="/var/tmp")')
     assert not tmp_in_memory("x.sh", "# /tmp is tmpfs")
+    assert fixed_sleeps_in_tests("net/tests/x.rs", "    sleep(Duration::from_millis(200)).await;")
+    assert not fixed_sleeps_in_tests("net/tests/common/mod.rs", "    tokio::time::sleep(window).await;")
     good = "| a | `lan_beats_tailscale` em `net/src/discovery.rs` |"
     assert not named_checks_exist(good)
     assert named_checks_exist("| a | `gone_test` em `net/src/discovery.rs` |")

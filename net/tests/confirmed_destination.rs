@@ -1,11 +1,11 @@
 //! Confirmed destination: the sender only encrypts for a destination whose
 //! safety number was compared. On loopback.
-#![allow(clippy::disallowed_methods)]
+#![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
 
+mod common;
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    time::Duration,
+    sync::Arc,
 };
 
 use pombo_correio_core::identity::{Identity, PublicIdentity};
@@ -24,7 +24,7 @@ struct Receiver {
     root: PathBuf,
     port: u16,
     public: PublicIdentity,
-    events: Arc<Mutex<Vec<Event>>>,
+    events: Arc<common::Events>,
 }
 
 impl Drop for Receiver {
@@ -41,30 +41,23 @@ impl Receiver {
         std::fs::create_dir_all(root.join("received")).unwrap();
         let me = Identity::generate(label);
         let public = me.public();
-        let events: Arc<Mutex<Vec<Event>>> = Default::default();
-        let guard = events.clone();
-        let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        let events = common::Events::new();
         tokio::spawn(receive::serve(
             me,
             root.join("received"),
             accept_all(),
-            port,
-            Arc::new(move |e| guard.lock().unwrap().push(e)),
+            0,
+            events.listener(),
             Default::default(),
             Metrics::off(),
         ));
-        for _ in 0..100 {
-            if events.lock().unwrap().iter().any(|e| matches!(e, Event::Listening { .. })) {
-                return Self { root, port, public, events };
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        panic!("the receiver did not start");
+        let port = events.port().await;
+        Self { root, port, public, events }
     }
 
     /// It saw no offer and stored nothing.
     fn untouched(&self) -> bool {
-        !self.events.lock().unwrap().iter().any(|e| matches!(e, Event::Offer { .. }))
+        !self.events.any(|e| matches!(e, Event::Offer { .. }))
             && std::fs::read_dir(self.root.join("received")).unwrap().next().is_none()
     }
 }

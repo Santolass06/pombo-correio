@@ -6,7 +6,7 @@
 //!
 //! That is why this layer **does not write to the terminal**. It communicates
 //! through [`Event`], delivered to a closure the caller provides.
-#![cfg_attr(test, allow(clippy::disallowed_methods))]
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram"))]
 
 pub mod trusted;
 pub mod discovery;
@@ -194,8 +194,43 @@ impl Source for PathSource {
     }
 }
 
-/// Cancellation signal shared between the sender and whoever says stop.
-pub type Cancel = std::sync::Arc<std::sync::atomic::AtomicBool>;
+/// Cancellation signal shared between the transfer and whoever says stop.
+/// It can be awaited: nobody polls it with a timer.
+#[derive(Clone, Default)]
+pub struct Cancel(std::sync::Arc<CancelState>);
+
+#[derive(Default)]
+struct CancelState {
+    set: std::sync::atomic::AtomicBool,
+    woken: tokio::sync::Notify,
+}
+
+impl Cancel {
+    pub fn cancel(&self) {
+        self.0.set.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.0.woken.notify_waiters();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.set.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub async fn cancelled(&self) {
+        loop {
+            let woken = self.0.woken.notified();
+            tokio::pin!(woken);
+            woken.as_mut().enable();
+            if self.is_cancelled() {
+                return;
+            }
+            woken.await;
+        }
+    }
+
+    pub(crate) fn same(&self, other: &Cancel) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 /// A signal that never fires, for those who do not need to cancel: the CLI
 /// is interrupted with Ctrl+C, which kills the process.
@@ -254,6 +289,7 @@ pub(crate) async fn notify_cancellation(base: &str, id: &str, session: &str, not
         {
             return;
         }
+        #[expect(clippy::disallowed_methods, reason = "intervalo entre tentativas de avisar o outro lado")]
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
 }

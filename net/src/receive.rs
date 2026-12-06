@@ -210,14 +210,7 @@ impl Standby {
         self.delivered = true;
         tokio::spawn(async move {
             let end = tokio::time::Instant::now() + state.deadlines.pending_offer;
-            while !signal_value.load(std::sync::atomic::Ordering::Relaxed) {
-                let missing = end.saturating_duration_since(tokio::time::Instant::now());
-                if missing.is_zero() {
-                    break;
-                }
-                tokio::time::sleep(missing.min(std::time::Duration::from_millis(100))).await;
-            }
-            if signal_value.load(std::sync::atomic::Ordering::Relaxed) {
+            if tokio::time::timeout_at(end, signal_value.cancelled()).await.is_ok() {
                 announce_cancellation(&state, &id, &session).await;
                 tokio::time::sleep_until(end).await;
             }
@@ -286,7 +279,7 @@ fn close_pending(state: &ServerState, id: &str, session: Option<&str>) {
         signal_value
     };
     state.cancellables.remove(&signal_value);
-    let cancelled = signal_value.load(std::sync::atomic::Ordering::Relaxed);
+    let cancelled = signal_value.is_cancelled();
     let id = id.to_string();
     (state.listener)(if cancelled {
         Event::Cancelled { id }
@@ -923,7 +916,7 @@ async fn chunks(
     // its signal is set and it concludes "cancelled" instead of "failed".
     let to_announce = matches!(
         state.in_progress.lock().unwrap().get(&id),
-        Some(Phase::Pending(p)) if p.session == session && !p.announced && p.cancel.load(std::sync::atomic::Ordering::Relaxed)
+        Some(Phase::Pending(p)) if p.session == session && !p.announced && p.cancel.is_cancelled()
     );
     if to_announce {
         announce_cancellation(&state, &id, &session).await;
@@ -1039,11 +1032,10 @@ async fn receive_chunks(
         serde_json::json!({ "id": id, "file": manifest.name, "size": manifest.size, "from_chunk": from, "total_chunks": total }),
     );
 
-    let cancelled = std::sync::atomic::Ordering::Relaxed;
     'blocos: while index < total {
         // Cancelled locally (the interface pressed cancel) or by the sender's notice
         // (the /cancel endpoint fired the same signal).
-        if cancel.load(cancelled) {
+        if cancel.is_cancelled() {
             break 'blocos;
         }
 
@@ -1057,7 +1049,7 @@ async fn receive_chunks(
         let t_network = std::time::Instant::now();
         let mut last_piece = Instant::now();
         while leftover.len() < expected {
-            if cancel.load(cancelled) {
+            if cancel.is_cancelled() {
                 break 'blocos;
             }
             // In short slices, so the cancellation does not wait for the deadline.
@@ -1074,11 +1066,8 @@ async fn receive_chunks(
                     // notice is still on its way: some slack is given to see if the signal
                     // arrives. 2 s covers a notice delayed by load; in a real cancellation it
                     // arrives in milliseconds.
-                    for _ in 0..20 {
-                        if cancel.load(cancelled) {
-                            break 'blocos;
-                        }
-                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    if tokio::time::timeout(Duration::from_secs(2), cancel.cancelled()).await.is_ok() {
+                        break 'blocos;
                     }
                     bail!(Rejection::Dropped);
                 }

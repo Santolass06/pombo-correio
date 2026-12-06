@@ -1,11 +1,11 @@
 //! Acceptance on reception: a device only delivers files after the receiver
 //! accepts it. On loopback.
-#![allow(clippy::disallowed_methods)]
+#![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
 
+mod common;
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    time::Duration,
+    sync::Arc,
 };
 
 use pombo_correio_core::identity::{Identity, PublicIdentity};
@@ -20,7 +20,7 @@ struct Receiver {
     root: PathBuf,
     port: u16,
     trusted: Arc<Trusted>,
-    events: Arc<Mutex<Vec<Event>>>,
+    events: Arc<common::Events>,
 }
 
 impl Drop for Receiver {
@@ -35,44 +35,37 @@ impl Receiver {
         let _ = std::fs::remove_dir_all(&root);
         let trusted = Arc::new(Trusted::load(root.join("trusted.json")));
         let decide = trusted.clone();
-        let events: Arc<Mutex<Vec<Event>>> = Default::default();
-        let guard = events.clone();
-        let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        let events = common::Events::new();
         tokio::spawn(receive::serve(
             Identity::generate("recetor"),
             root.join("received"),
             Arc::new(move |who| decide.item(who)),
-            port,
-            Arc::new(move |e| guard.lock().unwrap().push(e)),
+            0,
+            events.listener(),
             Default::default(),
             Metrics::off(),
         ));
-        for _ in 0..100 {
-            if events.lock().unwrap().iter().any(|e| matches!(e, Event::Listening { .. })) {
-                return Self { root, port, trusted, events };
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        panic!("the receiver did not start");
+        let port = events.port().await;
+        Self { root, port, trusted, events }
     }
 
     fn requests(&self) -> Vec<(PublicIdentity, String, u64)> {
-        let events = self.events.lock().unwrap();
-        events
-            .iter()
+        self.events
+            .all()
+            .into_iter()
             .filter_map(|e| match e {
-                Event::NotYetAccepted { from, file, size } => Some((from.clone(), file.clone(), *size)),
+                Event::NotYetAccepted { from, file, size } => Some((from, file, size)),
                 _ => None,
             })
             .collect()
     }
 
     fn offers(&self) -> Vec<Option<String>> {
-        let events = self.events.lock().unwrap();
-        events
-            .iter()
+        self.events
+            .all()
+            .into_iter()
             .filter_map(|e| match e {
-                Event::Offer { previous_name, .. } => Some(previous_name.clone()),
+                Event::Offer { previous_name, .. } => Some(previous_name),
                 _ => None,
             })
             .collect()

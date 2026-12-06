@@ -8,7 +8,7 @@
 //! if signed by them (see [`crate::protocol::Cancellation`]).
 
 use std::{
-    sync::{Arc, Mutex, atomic::Ordering::Relaxed},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -80,7 +80,7 @@ impl Cancellables {
             e.id == id && e.session == session && e.notice.verify(par, side.other(), id, session)
         }) {
             inner.early.remove(at);
-            signal_value.store(true, Relaxed);
+            signal_value.cancel();
         }
         inner.running.push(Registered {
             side,
@@ -93,7 +93,7 @@ impl Cancellables {
 
     /// Removes the transfer this signal belongs to, and no other.
     pub(crate) fn remove(&self, signal_value: &Cancel) {
-        self.0.lock().unwrap().running.retain(|i| !Arc::ptr_eq(&i.signal_value, signal_value));
+        self.0.lock().unwrap().running.retain(|i| !i.signal_value.same(signal_value));
     }
 
     /// Notice from the other side: stops this session's transfer if signed by
@@ -103,7 +103,7 @@ impl Cancellables {
         let mut inner = self.0.lock().unwrap();
         for i in inner.running.iter().filter(|i| i.id == id && i.session == session) {
             if notice.verify(&i.par, i.side.other(), id, session) {
-                i.signal_value.store(true, Relaxed);
+                i.signal_value.cancel();
                 seen = Warned::Stopped;
             } else if seen == Warned::Nobody {
                 seen = Warned::Mismatch;
@@ -123,7 +123,7 @@ impl Cancellables {
     pub fn cancel_reception(&self, id: &str) {
         for i in self.0.lock().unwrap().running.iter() {
             if i.id == id && i.side == Side::Reception {
-                i.signal_value.store(true, Relaxed);
+                i.signal_value.cancel();
             }
         }
     }
@@ -155,7 +155,6 @@ impl Cancellables {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicBool;
 
     use pombo_correio_core::identity::Identity;
 
@@ -175,17 +174,17 @@ mod tests {
         let forged = sign_cancellation(&stranger, Side::Reception, "id", "s2");
         assert_eq!(reg.warned("id", "s2", &forged), Warned::Nobody);
 
-        let send: Cancel = Arc::new(AtomicBool::new(false));
+        let send: Cancel = Cancel::default();
         reg.enroll(Side::Sending, "id", "s1", &receiver.public(), &send);
-        assert!(send.load(Relaxed), "the early notice was lost");
+        assert!(send.is_cancelled(), "the early notice was lost");
 
-        let other: Cancel = Arc::new(AtomicBool::new(false));
+        let other: Cancel = Cancel::default();
         reg.enroll(Side::Sending, "id", "s2", &receiver.public(), &other);
-        assert!(!other.load(Relaxed), "an early notice from someone else stopped a send");
+        assert!(!other.is_cancelled(), "an early notice from someone else stopped a send");
 
         // Used once: the same session registered again does not stop.
-        let again: Cancel = Arc::new(AtomicBool::new(false));
+        let again: Cancel = Cancel::default();
         reg.enroll(Side::Sending, "id", "s1", &receiver.public(), &again);
-        assert!(!again.load(Relaxed));
+        assert!(!again.is_cancelled());
     }
 }

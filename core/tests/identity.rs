@@ -1,6 +1,6 @@
 //! The identity on disk: permissions, symbolic links, failing writes and
 //! simultaneous starts.
-#![allow(clippy::disallowed_methods)]
+#![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
 
 #[cfg(unix)]
 use std::path::Path;

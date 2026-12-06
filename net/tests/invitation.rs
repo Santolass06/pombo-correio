@@ -1,6 +1,7 @@
 //! Invitation and list exchange between two real servers, on loopback.
-#![allow(clippy::disallowed_methods)]
+#![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
 
+mod common;
 use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
@@ -42,29 +43,25 @@ impl Device {
         let me = Identity::generate(name);
         let family = Arc::new(Family::load(dir.join("family.json")));
         let invitations: Arc<Mutex<Vec<Invitation>>> = Default::default();
-        let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
         let guard = invitations.clone();
+        let events = common::Events::new();
+        let record = events.listener();
         tokio::spawn(receive::serve_in_family(
             me.clone(),
             dir.join("received"),
             Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::Acceptance { previous_name: None })),
-            port,
+            0,
             Arc::new(move |e| {
-                if let Event::Invitation(c) = e {
-                    guard.lock().unwrap().push(c);
+                if let Event::Invitation(c) = &e {
+                    guard.lock().unwrap().push(c.clone());
                 }
+                record(e);
             }),
             Default::default(),
             Metrics::in_dir(&dir),
             family.clone(),
         ));
-        let address: SocketAddr = ([127, 0, 0, 1], port).into();
-        for _ in 0..100 {
-            if tokio::net::TcpStream::connect(address).await.is_ok() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        let address: SocketAddr = ([127, 0, 0, 1], events.port().await).into();
         Self { dir, me, family, address, invitations }
     }
 

@@ -5,8 +5,9 @@
 //! connections for the same file.
 //!
 //! All on loopback.
-#![allow(clippy::disallowed_methods)]
+#![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
 
+mod common;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -31,7 +32,8 @@ use pombo_correio_net::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
-    time::{sleep, timeout},
+    sync::Notify,
+    time::timeout,
 };
 
 /// Transfer tests are not about acceptance: everyone is accepted.
@@ -46,7 +48,7 @@ struct Receiver {
     root: PathBuf,
     port: u16,
     public: PublicIdentity,
-    events: Arc<Mutex<Vec<Event>>>,
+    events: Arc<common::Events>,
 }
 
 impl Drop for Receiver {
@@ -73,25 +75,20 @@ impl Receiver {
 
         let me = Identity::generate("recetor");
         let public = me.public();
-        let events: Arc<Mutex<Vec<Event>>> = Default::default();
-        let guard = events.clone();
-
-        let port = {
-            let s = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-            s.local_addr().unwrap().port()
-        };
+        let events = common::Events::new();
+        let record = events.listener();
         let cancellables: pombo_correio_net::Cancellables = Default::default();
         let button = cancellables.clone();
         tokio::spawn(receive::serve_with_deadlines(
             me,
             root.join("received"),
             accept_all(),
-            port,
+            0,
             Arc::new(move |e| {
                 if rejection && let Event::Offer { id, .. } = &e {
                     button.cancel_reception(id);
                 }
-                guard.lock().unwrap().push(e)
+                record(e)
             }),
             cancellables,
             Metrics::in_dir(&root),
@@ -99,22 +96,16 @@ impl Receiver {
             Arc::new(pombo_correio_net::family::Family::none()),
         ));
 
-        let r = Self { root, port, public, events };
-        assert!(
-            r.wait(|e| matches!(e, Event::Listening { .. }), 5).await,
-            "the receiver did not start"
-        );
-        r
+        let port = events.port().await;
+        Self { root, port, public, events }
     }
 
     async fn wait(&self, wants: impl Fn(&Event) -> bool, seconds: u64) -> bool {
-        for _ in 0..seconds * 20 {
-            if self.events.lock().unwrap().iter().any(&wants) {
-                return true;
-            }
-            sleep(Duration::from_millis(50)).await;
-        }
-        false
+        timeout(Duration::from_secs(seconds), self.events.until_any("an event", wants)).await.is_ok()
+    }
+
+    fn received(&self) -> usize {
+        self.events.all().iter().filter(|e| matches!(e, Event::Received { .. })).count()
     }
 
     /// How many times the receiver reread a partial file with good chunks.
@@ -162,6 +153,7 @@ impl Receiver {
         std::fs::write(source_path.join(name), data).unwrap();
         let seen_devices: Arc<Mutex<Vec<Event>>> = Default::default();
         let guard = seen_devices.clone();
+        let before = self.received();
         send::send(
             &Identity::generate("emissor"),
             &source_path.join(name),
@@ -178,7 +170,11 @@ impl Receiver {
             seen_devices.lock().unwrap().iter().any(|e| matches!(e, Event::Sent { .. })),
             "the sender did not report the file as sent"
         );
-        sleep(Duration::from_millis(200)).await;
+        self.events
+            .until("the receiver to finish", |seen| {
+                (seen.iter().filter(|e| matches!(e, Event::Received { .. })).count() > before).then_some(())
+            })
+            .await;
     }
 
     async fn make_offer(&self, offer: &Offer) -> reqwest::Response {
@@ -248,6 +244,11 @@ fn offer(me: &Identity, key: &TransferKey, to: &PublicIdentity, sealed: Vec<u8>)
 }
 
 /// Bytes that do not repeat from chunk to chunk, so a shift is noticed.
+fn age(path: &Path) {
+    let an_hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+    std::fs::OpenOptions::new().write(true).open(path).unwrap().set_modified(an_hour_ago).unwrap();
+}
+
 fn data(size: usize, seed: u64) -> Vec<u8> {
     let mut x = seed | 1;
     (0..size)
@@ -370,8 +371,7 @@ async fn offer_from_another_version_is_rejected_without_a_card() {
         let body: pombo_correio_net::protocol::RejectionBody = reply.json().await.unwrap();
         assert_eq!(body.code, pombo_correio_net::protocol::Rejection::DifferentVersion);
     }
-    let events = r.events.lock().unwrap();
-    assert!(!events.iter().any(|e| matches!(e, Event::Offer { .. })));
+    assert!(!r.events.any(|e| matches!(e, Event::Offer { .. })));
 }
 
 // --- Failures -----------------------------------------------------------------
@@ -423,8 +423,7 @@ async fn repeated_offers_do_not_reread_an_unchanged_partial() {
     let r = Receiver::new("releitura").await;
     let d = data(2 * CHUNK + 100, 31);
     std::fs::write(r.partial("f.bin", &d), &d[..CHUNK]).unwrap();
-    // File system times have a resolution of only a few milliseconds.
-    sleep(Duration::from_millis(50)).await;
+    age(&r.partial("f.bin", &d));
     for _ in 0..5 {
         assert_eq!(r.have("f.bin", &d).await, 1);
     }
@@ -443,11 +442,10 @@ async fn a_partial_altered_with_its_time_restored_is_read_again() {
     let d = data(2 * CHUNK + 100, 32);
     let partial = r.partial("f.bin", &d);
     std::fs::write(&partial, &d[..CHUNK]).unwrap();
-    sleep(Duration::from_millis(50)).await;
+    age(&partial);
     assert_eq!(r.have("f.bin", &d).await, 1);
 
     let hour = std::fs::metadata(&partial).unwrap().modified().unwrap();
-    sleep(Duration::from_millis(50)).await;
     let mut broken = d[..CHUNK].to_vec();
     broken[1000] ^= 1;
     std::fs::write(&partial, broken).unwrap();
@@ -493,13 +491,8 @@ async fn connection_cut_midway_emits_failed() {
     put.write_all(&chunks[0]).await.unwrap();
     // The cut only counts after the first chunk is on disk.
     let partial = r.partial("f.bin", &d);
-    timeout(Duration::from_secs(5), async {
-        while std::fs::metadata(&partial).map_or(0, |m| m.len()) < CHUNK as u64 {
-            sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("the first chunk did not reach the disk");
+    common::eventually("the first chunk on disk", || std::fs::metadata(&partial).map_or(0, |m| m.len()) >= CHUNK as u64)
+        .await;
     drop(put);
     assert!(r.wait(failed, 5).await, "the card would be stuck \"in progress\"");
 }
@@ -539,10 +532,11 @@ async fn two_simultaneous_sends_do_not_corrupt() {
         std::mem::swap(&mut a, &mut b);
     }
     a.write_all(&chunks[0]).await.unwrap();
-    sleep(Duration::from_millis(200)).await;
-    // A correct receiver rejects the second and may close its connection.
+    let partial = r.partial("f.bin", &d);
+    common::eventually("the first chunk on disk", || std::fs::metadata(&partial).map_or(0, |m| m.len()) >= CHUNK as u64)
+        .await;
+    // A correct receiver already rejected the second and may close its connection.
     let _ = b.write_all(&chunks[0]).await;
-    sleep(Duration::from_millis(200)).await;
     a.write_all(&chunks[1]).await.unwrap();
     a.write_all(&chunks[2]).await.unwrap();
     assert!(r.wait(|e| matches!(e, Event::Received { .. }), 5).await);
@@ -606,8 +600,8 @@ async fn only_the_sender_cancels_the_offer_and_by_signing() {
     // From the sender, but for another session: there is nothing to stop.
     let other = sign_cancellation(&sender, Side::Sending, id, "00");
     assert_eq!(notify(&r, id, "00", Some(&other)).await, 200);
-    sleep(Duration::from_millis(100)).await;
-    assert!(!r.events.lock().unwrap().iter().any(cancelled), "a fake notice closed the offer");
+    common::nothing_within(Duration::from_millis(100)).await;
+    assert!(!r.events.any(cancelled), "a fake notice closed the offer");
 
     let right = sign_cancellation(&sender, Side::Sending, id, session);
     assert_eq!(notify(&r, id, session, Some(&right)).await, 200);
@@ -625,8 +619,8 @@ async fn the_button_on_a_pending_offer_closes_at_once() {
     // sender reads as a cancellation; and the card does not get a second
     // "cancelled".
     assert_eq!(send_it(&r, &target, &chunks).await.as_deref(), Some("HTTP/1.1 409"));
-    sleep(Duration::from_millis(200)).await;
-    assert_eq!(r.events.lock().unwrap().iter().filter(|e| cancelled(e)).count(), 1);
+    common::nothing_within(Duration::from_millis(200)).await;
+    assert_eq!(r.events.all().iter().filter(|e| cancelled(e)).count(), 1);
     assert!(!r.dir().join("f.bin").exists());
 }
 
@@ -637,7 +631,9 @@ async fn a_second_offer_during_reception_does_not_spoil_it() {
     let (target, chunks) = r.propose("f.bin", &d).await;
     let mut put = r.open_put(&target, chunks.iter().map(Vec::len).sum()).await;
     put.write_all(&chunks[0]).await.unwrap();
-    sleep(Duration::from_millis(200)).await;
+    let partial = r.partial("f.bin", &d);
+    common::eventually("the first chunk on disk", || std::fs::metadata(&partial).map_or(0, |m| m.len()) >= CHUNK as u64)
+        .await;
 
     let me = Identity::generate("outro");
     let key = TransferKey::generate();
@@ -648,7 +644,7 @@ async fn a_second_offer_during_reception_does_not_spoil_it() {
     put.write_all(&chunks[1]).await.unwrap();
     assert!(r.wait(|e| matches!(e, Event::Received { .. }), 5).await);
     equal(&r.dir().join("f.bin"), &d);
-    assert!(!r.events.lock().unwrap().iter().any(failed));
+    assert!(!r.events.any(failed));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -667,7 +663,7 @@ async fn the_last_progress_covers_the_whole_file() {
     let r = Receiver::new("progresso").await;
     let d = data(3 * CHUNK + 7, 32);
     r.send("f.bin", &d).await;
-    let events = r.events.lock().unwrap();
+    let events = r.events.all();
     let last = events.iter().rev().find_map(|e| match e {
         Event::Progress { done, total, bytes, bytes_per_sec, .. } => {
             Some((*done, *total, *bytes, *bytes_per_sec))
@@ -717,14 +713,15 @@ async fn closed_port_is_explained_in_portuguese() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cancel_with_a_stuck_destination_does_not_wait_for_the_deadline() {
-    let addr = destination_that_stalls(64 * CHUNK).await;
+    let stuck = Arc::new(Notify::new());
+    let addr = destination_that_stalls_saying(64 * CHUNK, stuck.clone()).await;
     let source_path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("falhas-encravado.bin");
     std::fs::write(&source_path, vec![1u8; 64 * CHUNK]).unwrap();
     let cancel = no_cancellation();
     let trigger = cancel.clone();
     tokio::spawn(async move {
-        sleep(Duration::from_millis(500)).await;
-        trigger.store(true, std::sync::atomic::Ordering::Relaxed);
+        stuck.notified().await;
+        trigger.cancel();
     });
     let me = Identity::generate("emissor");
     let source = PathSource(source_path.clone());
@@ -782,7 +779,7 @@ async fn silent_destination_does_not_hold_the_sender() {
     let addr = tcp_listener.local_addr().unwrap();
     tokio::spawn(async move {
         let _opened = tcp_listener.accept().await;
-        sleep(Duration::from_secs(600)).await;
+        std::future::pending::<()>().await;
     });
     let (finished, _) = short_send("mudo", addr, 1).await;
     assert!(finished, "the sender got stuck");
@@ -793,6 +790,10 @@ async fn silent_destination_does_not_hold_the_sender() {
 /// which the tests send), or the sender rejects the `Acceptance` before
 /// sending anything.
 async fn destination_that_stalls(size: usize) -> std::net::SocketAddr {
+    destination_that_stalls_saying(size, Arc::new(Notify::new())).await
+}
+
+async fn destination_that_stalls_saying(size: usize, stuck: Arc<Notify>) -> std::net::SocketAddr {
     let public = Identity::generate("encravado").public();
     let id = hex::encode(Manifest::from_bytes("f", &vec![1u8; size]).root);
     let app = Router::new()
@@ -804,8 +805,9 @@ async fn destination_that_stalls(size: usize) -> std::net::SocketAddr {
         )
         .route(
             "/transfer/{id}/chunks",
-            put(|body: Body| async move {
-                sleep(Duration::from_secs(600)).await;
+            put(move |body: Body| async move {
+                stuck.notify_one();
+                std::future::pending::<()>().await;
                 drop(body);
             }),
         );
@@ -855,8 +857,7 @@ async fn partial_touched_after_the_offer(name: &str, breaks: impl Fn(&Path)) {
     std::fs::write(&partial, &d[..CHUNK]).unwrap();
     let (target, chunks) = r.propose("f.bin", &d).await;
     assert!(target.contains("from=1&"), "the offer should count the chunk on disk");
-    // So the modification time can change on any file system.
-    sleep(Duration::from_millis(50)).await;
+    age(&partial);
     breaks(&partial);
     if let Some(state) = send_it(&r, &target, &chunks[1..]).await {
         assert_eq!(state, "HTTP/1.1 400");
@@ -884,13 +885,8 @@ async fn partial_swapped_during_reception(name: &str, size: usize) {
     let mut put = r.open_put(&target, chunks.iter().map(Vec::len).sum()).await;
     put.write_all(&chunks[0]).await.unwrap();
     let partial = r.partial("f.bin", &d);
-    timeout(Duration::from_secs(5), async {
-        while std::fs::metadata(&partial).map_or(0, |m| m.len()) < CHUNK as u64 {
-            sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("the first chunk did not reach the disk");
+    common::eventually("the first chunk on disk", || std::fs::metadata(&partial).map_or(0, |m| m.len()) >= CHUNK as u64)
+        .await;
     std::fs::rename(&partial, r.root.join("levado")).unwrap();
     std::fs::write(&partial, vec![0u8; size]).unwrap();
     put.write_all(&chunks[1]).await.unwrap();

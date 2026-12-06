@@ -2,7 +2,7 @@
 //!
 //! Covers what unit tests cannot reach: the stream framing on the receiver,
 //! which is the part of the protocol easiest to break without noticing.
-#![allow(clippy::disallowed_methods)]
+#![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
 
 use std::io::{BufRead, BufReader, Write};
 

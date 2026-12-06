@@ -2,4 +2,6 @@ disallowed-methods = [
     { path = "std::fs::read", reason = "usa pombo_correio_core::regular::read: só um ficheiro normal e com limite (um link lê outro sítio, um FIFO prende o programa)" },
     { path = "std::fs::read_to_string", reason = "usa pombo_correio_core::regular::read_text: só um ficheiro normal e com limite (um link lê outro sítio, um FIFO prende o programa)" },
     { path = "std::fs::File::open", reason = "usa pombo_correio_core::regular::open: só um ficheiro normal (um link abre outro sítio, um FIFO prende o programa)" },
+    { path = "tokio::time::sleep", reason = "não esperes um tempo fixo: espera pelo que acontece (Cancel::cancelled, um Notify, sleep_until de um prazo; nos testes, common::Events::until ou common::eventually)" },
+    { path = "std::thread::sleep", reason = "não esperes um tempo fixo: espera pelo que acontece (nos testes, common::Events::until ou common::eventually)" },
 ]

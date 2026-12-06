@@ -3,16 +3,14 @@
 //! What matters to prove: cancelling really stops, is reported as a
 //! cancellation and not as a failure, and what already went through stays on
 //! disk; resuming must keep working.
-#![allow(clippy::disallowed_methods)]
+#![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
 
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering::Relaxed},
-};
+mod common;
+use std::sync::Arc;
 use std::time::Duration;
 
 use pombo_correio_core::identity::Identity;
-use pombo_correio_net::{Event, Metrics, receive, send};
+use pombo_correio_net::{Cancel, Event, Metrics, receive, send};
 
 /// Temporary directory that cleans itself up.
 /// Transfer tests are not about acceptance: everyone is accepted.
@@ -35,35 +33,35 @@ impl Drop for Temp {
     }
 }
 
-/// Collects the events by kind, so the test can query them.
-#[derive(Default)]
-struct Log {
-    kinds: Mutex<Vec<String>>,
+fn kind(e: &Event) -> &'static str {
+    match e {
+        Event::Listening { .. } => "a_escutar",
+        Event::Offer { .. } => "oferta",
+        Event::NotYetAccepted { .. } => "por_aceitar",
+        Event::Destination { .. } => "destino",
+        Event::Progress { .. } => "progresso",
+        Event::Received { .. } => "recebido",
+        Event::Sent { .. } => "enviado",
+        Event::Cancelled { .. } => "cancelado",
+        Event::Failed { .. } => "falhou",
+        Event::Invitation(_) => "convite",
+    }
 }
+
+#[derive(Default)]
+struct Log(Arc<common::Events>);
 impl Log {
     fn listener(self: &Arc<Self>) -> pombo_correio_net::Listener {
-        let me = self.clone();
-        Arc::new(move |e: Event| {
-            if let Event::Failed { error, .. } = &e {
-                me.kinds.lock().unwrap().push(format!("falhou: {error}"));
-            }
-            let name = match e {
-                Event::Listening { .. } => "a_escutar",
-                Event::Offer { .. } => "oferta",
-                Event::NotYetAccepted { .. } => "por_aceitar",
-                Event::Destination { .. } => "destino",
-                Event::Progress { .. } => "progresso",
-                Event::Received { .. } => "recebido",
-                Event::Sent { .. } => "enviado",
-                Event::Cancelled { .. } => "cancelado",
-                Event::Failed { .. } => "falhou",
-                Event::Invitation(_) => "convite",
-            };
-            me.kinds.lock().unwrap().push(name.into());
-        })
+        self.0.listener()
     }
-    fn saw(&self, kind: &str) -> bool {
-        self.kinds.lock().unwrap().iter().any(|t| t == kind)
+    fn saw(&self, k: &str) -> bool {
+        self.0.any(|e| kind(e) == k)
+    }
+    async fn sees(&self, k: &str) {
+        self.0.until_any(k, |e| kind(e) == k).await
+    }
+    async fn port(&self) -> u16 {
+        self.0.port().await
     }
 }
 
@@ -79,11 +77,6 @@ async fn cancel_stops_and_keeps_what_already_arrived() {
     let reg_r = Arc::new(Log::default());
     let reg_e = Arc::new(Log::default());
 
-    // Server on a port chosen by the system.
-    let tcp_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let port = tcp_listener.local_addr().unwrap().port();
-    drop(tcp_listener);
-
     let destination_dir = dir.0.join("received");
     let listener_r = reg_r.listener();
     tokio::spawn(async move {
@@ -91,14 +84,14 @@ async fn cancel_stops_and_keeps_what_already_arrived() {
             receiver,
             destination_dir,
             accept_all(),
-            port,
+            0,
             listener_r,
             Default::default(),
             pombo_correio_net::Metrics::off(),
         )
         .await;
     });
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let port = reg_r.port().await;
 
     // Large enough to last well beyond the reaction to the first chunk;
     // otherwise, on loopback, it would finish first.
@@ -106,7 +99,7 @@ async fn cancel_stops_and_keeps_what_already_arrived() {
     std::fs::write(&source_path, vec![7u8; 150_000_000]).unwrap();
 
     let sender = Identity::generate("emissor");
-    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel = Cancel::default();
 
     // Fires the cancellation as soon as the first chunk is on disk on the other
     // side. A fixed delay was not enough: with the machine busy it fired before
@@ -114,19 +107,16 @@ async fn cancel_stops_and_keeps_what_already_arrived() {
     let trigger = cancel.clone();
     let received = dir.0.join("received");
     tokio::spawn(async move {
-        loop {
-            let already_passed = std::fs::read_dir(&received).is_ok_and(|d| {
+        common::eventually("the first chunk on disk", || {
+            std::fs::read_dir(&received).is_ok_and(|d| {
                 // Ask the file itself: on Windows, the size the folder listing reports lags
                 // while the file is open.
                 d.filter_map(Result::ok)
                     .any(|e| std::fs::metadata(e.path()).is_ok_and(|m| m.len() >= 1 << 20))
-            });
-            if already_passed {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-        trigger.store(true, Relaxed);
+            })
+        })
+        .await;
+        trigger.cancel();
     });
 
     let addr = format!("127.0.0.1:{port}").parse().unwrap();
@@ -139,9 +129,16 @@ async fn cancel_stops_and_keeps_what_already_arrived() {
     assert!(!reg_e.saw("enviado"), "reported the send complete despite the cancellation");
     assert!(!reg_e.saw("falhou"), "reported a failure instead of a cancellation");
 
+    // And (the missing hole) the RECEIVER noticed. The sender's notice reached
+    // it over a new connection while it was still waiting for the stream, and it
+    // shows a cancellation instead of a truncation failure. This is the
+    // direction that was broken: the sender cancelled, the receiver kept
+    // receiving.
+    reg_r.sees("cancelado").await;
+    assert!(!reg_r.saw("recebido"), "the receiver reported the file complete despite the cancellation");
+
     // The final file does not exist (it was interrupted) but the partial file
     // stayed, which is what makes resuming possible.
-    tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(
         !dir.0.join("received/grande.bin").exists(),
         "the file appeared complete despite being cancelled"
@@ -150,18 +147,6 @@ async fn cancel_stops_and_keeps_what_already_arrived() {
         .map(|d| d.filter_map(Result::ok).any(|e| e.path().extension().is_some_and(|x| x == "partial")))
         .unwrap_or(false);
     assert!(has_partial, "did not keep what already went through: resuming stops working");
-
-    // And (the missing hole) the RECEIVER noticed. The sender's notice reached
-    // it over a new connection while it was still waiting for the stream, and it
-    // shows a cancellation instead of a truncation failure. This is the
-    // direction that was broken: the sender cancelled, the receiver kept
-    // receiving.
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(
-        reg_r.saw("cancelado"),
-        "the receiver did not notice the sender's cancellation: it kept receiving"
-    );
-    assert!(!reg_r.saw("recebido"), "the receiver reported the file complete despite the cancellation");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -176,18 +161,17 @@ async fn cancel_on_the_receiver_stops_the_sender() {
     // Registry of cancellables shared with the server, as the app does.
     let cancellables: pombo_correio_net::Cancellables = Default::default();
 
-    let tcp_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let port = tcp_listener.local_addr().unwrap().port();
-    drop(tcp_listener);
-
     let dd = dir.0.join("received");
     // As soon as the transfer appears, it fires the cancellation: that is what
     // the app's button does, by identifier.
     let button = cancellables.clone();
+    let reg_r = Arc::new(Log::default());
+    let record = reg_r.listener();
     let listener: pombo_correio_net::Listener = Arc::new(move |e: Event| {
         if let Event::Offer { id, .. } = &e {
             button.cancel_reception(id);
         }
+        record(e);
     });
     let canc_server = cancellables.clone();
     tokio::spawn(async move {
@@ -195,14 +179,14 @@ async fn cancel_on_the_receiver_stops_the_sender() {
             receiver,
             dd,
             accept_all(),
-            port,
+            0,
             listener,
             canc_server,
             Metrics::off(),
         )
         .await;
     });
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let port = reg_r.port().await;
 
     // Large enough for the transfer to last well beyond the cancellation's
     // latency; otherwise, on loopback, it would finish before the watcher fired.
@@ -243,43 +227,43 @@ async fn cancel_reaches_both_sides_through_the_channel() {
     // B's server (the receiver).
     let b = Identity::generate("B");
     let canc_b: pombo_correio_net::Cancellables = Default::default();
-    let tcp_listener_b = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let port_b = tcp_listener_b.local_addr().unwrap().port();
-    drop(tcp_listener_b);
     let dd_b = dir.0.join("b/received");
     let canc_b_srv = canc_b.clone();
     // B cancels as soon as it sees the transfer.
     let button_b = canc_b.clone();
+    let reg_b = Arc::new(Log::default());
+    let record_b = reg_b.listener();
     let listener_b: pombo_correio_net::Listener = Arc::new(move |e: Event| {
         if let Event::Offer { id, .. } = &e {
             button_b.cancel_reception(id);
         }
+        record_b(e);
     });
     tokio::spawn(async move {
-        let _ = receive::serve(b, dd_b, accept_all(), port_b, listener_b, canc_b_srv, Metrics::off()).await;
+        let _ = receive::serve(b, dd_b, accept_all(), 0, listener_b, canc_b_srv, Metrics::off()).await;
     });
+    let port_b = reg_b.port().await;
 
     // A's server (the sender, which also runs a server, so it can be notified).
     // The shared registry links the received /cancel to the send's token, as
     // in the app.
     let a = Identity::generate("A");
     let canc_a: pombo_correio_net::Cancellables = Default::default();
-    let tcp_listener_a = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let port_a = tcp_listener_a.local_addr().unwrap().port();
-    drop(tcp_listener_a);
     let dd_a = dir.0.join("a/received");
     let canc_a_srv = canc_a.clone();
+    let server_a = Arc::new(Log::default());
+    let listener_server_a = server_a.listener();
     tokio::spawn(async move {
-        let _ = receive::serve(a, dd_a, accept_all(), port_a, pombo_correio_net::silence(), canc_a_srv, Metrics::off()).await;
+        let _ = receive::serve(a, dd_a, accept_all(), 0, listener_server_a, canc_a_srv, Metrics::off()).await;
     });
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    let port_a = server_a.port().await;
 
     let source_path = dir.0.join("grande.bin");
     std::fs::write(&source_path, vec![9u8; 200_000_000]).unwrap();
 
     // A's listener which, like the app, registers the send in A's registry.
     let reg_a = Arc::new(Log::default());
-    let token_a = Arc::new(AtomicBool::new(false));
+    let token_a = Cancel::default();
     let listener_a = canc_a.follow_send(token_a.clone(), reg_a.listener());
 
     let addr_b = format!("127.0.0.1:{port_b}").parse().unwrap();
@@ -294,7 +278,7 @@ async fn cancel_reaches_both_sides_through_the_channel() {
 
     // The essential part: A learned it was cancelled, through the separate
     // channel, not through the cut connection. Exactly what was missing.
-    assert!(reg_a.saw("cancelado"), "the sender did not notice the other side's cancellation: {:?}", reg_a.kinds.lock().unwrap());
+    assert!(reg_a.saw("cancelado"), "the sender did not notice the other side's cancellation: {:?}", reg_a.0.kinds());
     assert!(!reg_a.saw("enviado"), "the sender reported done despite being cancelled");
 }
 
@@ -305,29 +289,20 @@ async fn cancel_before_start_does_not_crash() {
     let receiver = Identity::generate("r");
     let reg = Arc::new(Log::default());
 
-    let tcp_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let port = tcp_listener.local_addr().unwrap().port();
-    drop(tcp_listener);
     let dd = dir.0.join("received");
+    let server = Arc::new(Log::default());
+    let listener = server.listener();
     tokio::spawn(async move {
-        let _ = receive::serve(
-            receiver,
-            dd,
-            accept_all(),
-            port,
-            pombo_correio_net::silence(),
-            Default::default(),
-            Metrics::off(),
-        )
-        .await;
+        let _ = receive::serve(receiver, dd, accept_all(), 0, listener, Default::default(), Metrics::off()).await;
     });
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let port = server.port().await;
 
     let source_path = dir.0.join("f.bin");
     std::fs::write(&source_path, vec![7u8; 5_000_000]).unwrap();
 
     let addr = format!("127.0.0.1:{port}").parse().unwrap();
-    let already = Arc::new(AtomicBool::new(true));
+    let already = Cancel::default();
+    already.cancel();
     send::send(&Identity::generate("e"), &source_path, addr, reg.listener(), already, &Metrics::off(), 0, &|_| Ok(()))
         .await
         .unwrap();

@@ -15,6 +15,7 @@
 //! does not work) is not exercised here, because it depends on multicast on
 //! the network; it only counts as validated between real machines.
 
+mod common;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -48,24 +49,13 @@ async fn receiver_up(dir: &Temp, name: &str) -> (std::net::SocketAddr, String) {
     let me = Identity::generate(name);
     let fingerprint = discovery::short_fingerprint(&me.public());
 
-    let tcp_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let port = tcp_listener.local_addr().unwrap().port();
-    drop(tcp_listener);
-
     let destination = dir.0.join(format!("received-{name}"));
+    let events = common::Events::new();
+    let listener = events.listener();
     tokio::spawn(async move {
-        let _ = receive::serve(
-            me,
-            destination,
-            accept_all(),
-            port,
-            Arc::new(|_| {}),
-            Default::default(),
-            Metrics::off(),
-        )
-        .await;
+        let _ = receive::serve(me, destination, accept_all(), 0, listener, Default::default(), Metrics::off()).await;
     });
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let port = events.port().await;
 
     (format!("127.0.0.1:{port}").parse().unwrap(), fingerprint)
 }

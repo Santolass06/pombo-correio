@@ -5,7 +5,7 @@
 //! `wasm32`, the iOS PWA. Keeping this layer free of network I/O is what lets
 //! the iPhone run exactly the same logic as Linux.
 
-#![cfg_attr(test, allow(clippy::disallowed_methods))]
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram"))]
 
 pub mod chunk;
 pub mod crypto;
