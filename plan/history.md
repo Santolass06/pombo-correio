@@ -42,6 +42,17 @@ Foi criado precisamente para o problema em aberto abaixo.
   enviar não tem servidor e manda porta 0 (não é avisado — mas o Ctrl+C basta).
   O 409 fica como reforço para o caso de a resposta ainda chegar. Provado por
   `cancelar_reflete_nos_dois_lados_pelo_canal`, com dois servidores reais.
+- **Um aviso de cancelamento pode chegar antes do envio que cancela**
+  (2026-12-06). O recetor pode cancelar logo ao aceitar, e o aviso chegar a
+  quem envia antes de este ler a aceitação e registar o envio. O registo
+  dizia «ninguém», o aviso perdia-se, e o 409 do `PUT` também não chegava:
+  o recetor responde sem ler o corpo e fecha, e quem está a meio do envio vê
+  só «a ligação terminou». Mostrava «falhou» em vez de «cancelado». Só se via
+  com pouca CPU (a CI do Linux; aqui, preso a um núcleo, falhava 8 em 15).
+  Agora o registo guarda o aviso por 30 s (no máximo 16) e, quando o envio se
+  regista, conta-o se a assinatura for de quem está do outro lado.
+  Teste: `a_notice_before_the_send_is_registered_still_stops_it`
+  (`net/src/registry.rs`); o de dois servidores passou 25 em 25 num núcleo.
 
 ---
 

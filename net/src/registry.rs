@@ -7,7 +7,10 @@
 //! Each entry keeps who the other side is: a cancellation notice only counts
 //! if signed by them (see [`crate::protocol::Cancellation`]).
 
-use std::sync::{Arc, Mutex, atomic::Ordering::Relaxed};
+use std::{
+    sync::{Arc, Mutex, atomic::Ordering::Relaxed},
+    time::{Duration, Instant},
+};
 
 use pombo_correio_core::identity::PublicIdentity;
 
@@ -39,15 +42,47 @@ pub(crate) enum Warned {
     Nobody,
 }
 
+/// A notice for a transfer not registered yet. The receiver can cancel the
+/// moment it accepts, and its notice can arrive before the sender has read the
+/// acceptance and registered the send; without this the notice was lost and
+/// the sender saw only the cut connection ("failed" instead of "cancelled").
+struct Early {
+    id: String,
+    session: String,
+    notice: Cancellation,
+    at: Instant,
+}
+
+/// How long an early notice waits for its send, and how many are kept: enough
+/// for the acceptance to be read, and a bound for whoever sends notices at
+/// random.
+const EARLY_FOR: Duration = Duration::from_secs(30);
+const EARLY_MAX: usize = 16;
+
+#[derive(Default)]
+struct Inner {
+    running: Vec<Registered>,
+    early: Vec<Early>,
+}
+
 /// Registry of the cancellation signals of what is running, shared between
 /// the server (which hears the other side's notices), the sends and the
 /// buttons.
 #[derive(Clone, Default)]
-pub struct Cancellables(Arc<Mutex<Vec<Registered>>>);
+pub struct Cancellables(Arc<Mutex<Inner>>);
 
 impl Cancellables {
     pub(crate) fn enroll(&self, side: Side, id: &str, session: &str, par: &PublicIdentity, signal_value: &Cancel) {
-        self.0.lock().unwrap().push(Registered {
+        let mut inner = self.0.lock().unwrap();
+        // A notice that arrived first counts now, if it is signed by this
+        // transfer's other side.
+        if let Some(at) = inner.early.iter().position(|e| {
+            e.id == id && e.session == session && e.notice.verify(par, side.other(), id, session)
+        }) {
+            inner.early.remove(at);
+            signal_value.store(true, Relaxed);
+        }
+        inner.running.push(Registered {
             side,
             id: id.to_string(),
             session: session.to_string(),
@@ -58,14 +93,15 @@ impl Cancellables {
 
     /// Removes the transfer this signal belongs to, and no other.
     pub(crate) fn remove(&self, signal_value: &Cancel) {
-        self.0.lock().unwrap().retain(|i| !Arc::ptr_eq(&i.signal_value, signal_value));
+        self.0.lock().unwrap().running.retain(|i| !Arc::ptr_eq(&i.signal_value, signal_value));
     }
 
     /// Notice from the other side: stops this session's transfer if signed by
     /// whoever is on its other side.
     pub(crate) fn warned(&self, id: &str, session: &str, notice: &Cancellation) -> Warned {
         let mut seen = Warned::Nobody;
-        for i in self.0.lock().unwrap().iter().filter(|i| i.id == id && i.session == session) {
+        let mut inner = self.0.lock().unwrap();
+        for i in inner.running.iter().filter(|i| i.id == id && i.session == session) {
             if notice.verify(&i.par, i.side.other(), id, session) {
                 i.signal_value.store(true, Relaxed);
                 seen = Warned::Stopped;
@@ -73,12 +109,19 @@ impl Cancellables {
                 seen = Warned::Mismatch;
             }
         }
+        if seen == Warned::Nobody {
+            inner.early.retain(|e| e.at.elapsed() < EARLY_FOR && !(e.id == id && e.session == session));
+            if inner.early.len() >= EARLY_MAX {
+                inner.early.remove(0);
+            }
+            inner.early.push(Early { id: id.to_string(), session: session.to_string(), notice: notice.clone(), at: Instant::now() });
+        }
         seen
     }
 
     /// The receiver's cancel button. Does not touch a send of the same content.
     pub fn cancel_reception(&self, id: &str) {
-        for i in self.0.lock().unwrap().iter() {
+        for i in self.0.lock().unwrap().running.iter() {
             if i.id == id && i.side == Side::Reception {
                 i.signal_value.store(true, Relaxed);
             }
@@ -107,5 +150,42 @@ impl Cancellables {
             }
             listener(e)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use pombo_correio_core::identity::Identity;
+
+    use super::*;
+    use crate::protocol::sign_cancellation;
+
+    #[test]
+    fn a_notice_before_the_send_is_registered_still_stops_it() {
+        let receiver = Identity::generate("B");
+        let stranger = Identity::generate("C");
+        let reg = Cancellables::default();
+
+        // The receiver cancels before the sender registered the send.
+        let notice = sign_cancellation(&receiver, Side::Reception, "id", "s1");
+        assert_eq!(reg.warned("id", "s1", &notice), Warned::Nobody);
+        // A stranger's notice for another session waits too, but must not count.
+        let forged = sign_cancellation(&stranger, Side::Reception, "id", "s2");
+        assert_eq!(reg.warned("id", "s2", &forged), Warned::Nobody);
+
+        let send: Cancel = Arc::new(AtomicBool::new(false));
+        reg.enroll(Side::Sending, "id", "s1", &receiver.public(), &send);
+        assert!(send.load(Relaxed), "the early notice was lost");
+
+        let other: Cancel = Arc::new(AtomicBool::new(false));
+        reg.enroll(Side::Sending, "id", "s2", &receiver.public(), &other);
+        assert!(!other.load(Relaxed), "an early notice from someone else stopped a send");
+
+        // Used once: the same session registered again does not stop.
+        let again: Cancel = Arc::new(AtomicBool::new(false));
+        reg.enroll(Side::Sending, "id", "s1", &receiver.public(), &again);
+        assert!(!again.load(Relaxed));
     }
 }
