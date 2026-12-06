@@ -21,7 +21,7 @@ use progress::Bars;
 use pombo_correio_net::DEFAULT_PORT as PORT;
 
 #[derive(Parser)]
-#[command(name = "pombo", about = "Envia ficheiros entre os dispositivos de casa")]
+#[command(name = "pombo", bin_name = "pombo", about = "Envia ficheiros entre os dispositivos de casa")]
 struct Cli {
     /// Pasta com a identidade e os ficheiros recebidos.
     #[arg(long = "data", value_name = "DATA", global = true)]

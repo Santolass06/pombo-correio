@@ -287,7 +287,9 @@ fn data_dir_snapshot() {
     fn names(root: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) {
         for e in std::fs::read_dir(dir).unwrap().flatten() {
             let p = e.path();
-            out.push(p.strip_prefix(root).unwrap().display().to_string());
+            // `/` on every system: Windows would write `received\file.bin`.
+            let rel = p.strip_prefix(root).unwrap();
+            out.push(rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"));
             if p.is_dir() {
                 names(root, &p, out);
             }
