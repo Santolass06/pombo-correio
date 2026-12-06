@@ -313,7 +313,7 @@ fn safe_name(raw: &str) -> String {
     #[cfg(windows)]
     let base = acceptable_on_windows(&base);
 
-    // `.parcial` belongs to partial files, which live in the same folder: the
+    // `.partial` belongs to partial files, which live in the same folder: the
     // sender picks the name, and with this one it would delete its own file or
     // touch another transfer's.
     if base.to_ascii_lowercase().ends_with(PARTIAL_SUFFIX) {
@@ -322,7 +322,7 @@ fn safe_name(raw: &str) -> String {
     base
 }
 
-const PARTIAL_SUFFIX: &str = ".parcial";
+const PARTIAL_SUFFIX: &str = ".partial";
 
 /// Makes a name acceptable to the Windows file system.
 ///
@@ -751,7 +751,7 @@ async fn prepare(
     .map_err(std::io::Error::other)
     .and_then(|r| r)
     .map_err(|e| {
-        state.metrics.register_it("rececao_falhou", serde_json::json!({ "id": id, "erro": format!("não consegui verificar o que já tinha chegado: {e}") }));
+        state.metrics.register_it("reception_failed", serde_json::json!({ "id": id, "error": format!("não consegui verificar o que já tinha chegado: {e}") }));
         rejection(Rejection::Internal)
     })?;
     let Partial { good: already, stamp, parsed, remember } = found;
@@ -764,8 +764,8 @@ async fn prepare(
     }
     if parsed && already > 0 {
         state.metrics.register_it(
-            "parcial_verificado",
-            serde_json::json!({ "id": id, "blocos": already, "ms": start.elapsed().as_millis() as u64 }),
+            "partial_verified",
+            serde_json::json!({ "id": id, "chunks": already, "ms": start.elapsed().as_millis() as u64 }),
         );
     }
 
@@ -798,7 +798,7 @@ async fn prepare(
                 Ok(Acceptance { version: VERSION, id, have: already, session })
             }
             Err(e) => {
-                state.metrics.register_it("rececao_falhou", serde_json::json!({ "id": id, "erro": e.to_string() }));
+                state.metrics.register_it("reception_failed", serde_json::json!({ "id": id, "error": e.to_string() }));
                 let error = texts::for_receiver(Rejection::NotSaved).to_string();
                 (state.listener)(Event::Failed { id, error });
                 Err(rejection(Rejection::NotSaved))
@@ -964,7 +964,7 @@ async fn receive(
         // in case the reply still reaches it despite being midway through the
         // upload.
         Ok(End::Cancelled { chunks }) => {
-            state.metrics.register_it("rececao_cancelada", serde_json::json!({ "id": id, "blocos": chunks }));
+            state.metrics.register_it("reception_cancelled", serde_json::json!({ "id": id, "chunks": chunks }));
             // Only if the sender has a server (port announced in the offer).
             if proposal.reply_port != 0 {
                 let base = format!("http://{}", std::net::SocketAddr::new(sender_ip, proposal.reply_port));
@@ -975,7 +975,7 @@ async fn receive(
             Err(rejection(Rejection::Cancelled))
         }
         Err(e) => {
-            state.metrics.register_it("rececao_falhou", serde_json::json!({ "id": id, "erro": format!("{e:#}") }));
+            state.metrics.register_it("reception_failed", serde_json::json!({ "id": id, "error": format!("{e:#}") }));
             let code = code_of(&e);
             (state.listener)(Event::Failed { id, error: texts::for_receiver(code).into() });
             Err(rejection(code))
@@ -1033,8 +1033,8 @@ async fn receive_chunks(
     let mut phases = Phases::default();
     let mut last_sample = std::time::Instant::now();
     state.metrics.register_it(
-        "rececao_inicio",
-        serde_json::json!({ "id": id, "ficheiro": manifest.name, "tamanho": manifest.size, "de_bloco": from, "total_blocos": total }),
+        "reception_start",
+        serde_json::json!({ "id": id, "file": manifest.name, "size": manifest.size, "from_chunk": from, "total_chunks": total }),
     );
 
     let cancelled = std::sync::atomic::Ordering::Relaxed;
@@ -1115,10 +1115,10 @@ async fn receive_chunks(
             last_sample = std::time::Instant::now();
             let s = beginning.elapsed().as_secs_f64();
             let mut sample = phases.json();
-            sample["blocos"] = index.into();
+            sample["chunks"] = index.into();
             sample["bytes"] = moved.into();
-            sample["mb_por_s"] = (moved as f64 / 1e6 / s.max(1e-9)).into();
-            state.metrics.register_it("rececao_amostra", sample);
+            sample["mb_per_s"] = (moved as f64 / 1e6 / s.max(1e-9)).into();
+            state.metrics.register_it("reception_sample", sample);
         }
     }
 
@@ -1144,9 +1144,9 @@ async fn receive_chunks(
     let mut summary = phases.json();
     summary["id"] = id.into();
     summary["bytes"] = moved.into();
-    summary["segundos"] = s.into();
-    summary["mb_por_s"] = (moved as f64 / 1e6 / s.max(1e-9)).into();
-    state.metrics.register_it("rececao_fim", summary);
+    summary["seconds"] = s.into();
+    summary["mb_per_s"] = (moved as f64 / 1e6 / s.max(1e-9)).into();
+    state.metrics.register_it("reception_end", summary);
 
     Ok(End::Complete(final_))
 }
@@ -1298,7 +1298,7 @@ mod tests {
         let content = vec![7u8; 3000];
         let manifest = Manifest::from_reader("foto.jpg", std::io::Cursor::new(content.clone())).unwrap();
         std::os::unix::fs::symlink(d.join("nao-existe"), d.join("foto.jpg")).unwrap();
-        let source_path = d.join("x.parcial");
+        let source_path = d.join("x.partial");
         std::fs::write(&source_path, &content).unwrap();
         let published = save_without_replacing(&source_path, &d, &manifest).unwrap();
         assert_eq!(published, d.join("foto (1).jpg"));

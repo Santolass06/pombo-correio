@@ -17,6 +17,7 @@ pub mod family;
 pub mod panel;
 pub mod exchange;
 pub mod metrics;
+pub mod data_dir;
 pub mod device_name;
 pub mod protocol;
 pub mod receive;

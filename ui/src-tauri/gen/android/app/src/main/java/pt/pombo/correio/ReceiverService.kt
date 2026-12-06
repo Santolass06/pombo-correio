@@ -48,8 +48,11 @@ class ReceiverService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val channel = "pombo_rececao"
+        val channel = "pombo_reception"
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        // The channel's id was Portuguese until S7b; the old one would stay in
+        // the settings, empty.
+        nm.deleteNotificationChannel("pombo_rececao")
         if (nm.getNotificationChannel(channel) == null) {
             nm.createNotificationChannel(
                 NotificationChannel(channel, "Receção", NotificationManager.IMPORTANCE_LOW)

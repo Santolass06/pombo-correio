@@ -207,9 +207,9 @@ confirm_destination() {
 }
 received_hash() { # SHA-256 of what arrived, empty if it did not
   if [ -n "$REMOTE" ]; then
-    there "sha256sum '$R/dados/recebidos/$1' 2>/dev/null" | cut -d' ' -f1
+    there "sha256sum '$R/dados/received/$1' 2>/dev/null" | cut -d' ' -f1
   else
-    sha256sum "$D/r/recebidos/$1" 2>/dev/null | cut -d' ' -f1
+    sha256sum "$D/r/received/$1" 2>/dev/null | cut -d' ' -f1
   fi
 }
 receiver_log() {
@@ -235,7 +235,7 @@ verify() { # verify FILE LABEL
         || fail "$2: identical=$same, alert=$alert"
     fi
   fi
-  if [ -n "$REMOTE" ]; then there "rm -f '$R/dados/recebidos/$1'"; else rm -f "$D/r/recebidos/$1"; fi
+  if [ -n "$REMOTE" ]; then there "rm -f '$R/dados/received/$1'"; else rm -f "$D/r/received/$1"; fi
 }
 
 # The receiver accepts the app by the number it shows, as a person would.

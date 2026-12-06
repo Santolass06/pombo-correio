@@ -1,4 +1,4 @@
-//! The trust records on disk (`destinos.json`, `aceites.json`): saved like the
+//! The trust records on disk (`destinations.json`, `trusted.json`): saved like the
 //! identity (all at once, owner-only, without following symbolic links) and
 //! read with a limit.
 
@@ -14,7 +14,7 @@ pub(crate) const LIMIT: u64 = 1 << 20;
 
 fn beside(path: &Path) -> PathBuf {
     let mut new = path.as_os_str().to_owned();
-    new.push(".novo");
+    new.push(".new");
     new.into()
 }
 
@@ -141,7 +141,7 @@ pub(crate) fn read_with_limit(path: &Path, limit: u64) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= limit).then_some(bytes)
 }
 
-/// A fingerprint → name record, as `destinos.json` and `aceites.json` store
+/// A fingerprint → name record, as `destinations.json` and `trusted.json` store
 /// it.
 pub(crate) type Log = std::collections::HashMap<String, String>;
 
@@ -256,7 +256,7 @@ mod tests {
     #[test]
     fn a_fifo_reads_as_nothing_without_hanging() {
         let d = dir("fifo");
-        let f = d.join("familia.json");
+        let f = d.join("family.json");
         assert!(std::process::Command::new("mkfifo").arg(&f).status().unwrap().success());
         assert!(read(&f).is_none());
         let _ = std::fs::remove_dir_all(&d);

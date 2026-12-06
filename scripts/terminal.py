@@ -98,7 +98,7 @@ def main():
     rc, echo = t.finish()
     check(rc == 130, f"exits with 130 (rc={rc})")
     check(echo, "echo came back")
-    nothing = not any(os.path.exists(os.path.join(d, f)) for f in ("b/familia.json", "b/administracao", "b.pombo"))
+    nothing = not any(os.path.exists(os.path.join(d, f)) for f in ("b/family.json", "b/admin-key", "b.pombo"))
     check(nothing, "nothing was saved")
 
     subprocess.run(["rm", "-rf", d], check=False)

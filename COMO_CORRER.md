@@ -99,8 +99,8 @@ destination has not accepted this device yet.
 ./target/release/pombo familia revogar NAME                 # revoke a member, for good (name or start of fingerprint)
 ./target/release/pombo familia validade 365                 # how long the list stays valid: 30, 90, 365 or nunca
 ./target/release/pombo familia registo                      # the family's log of actions
-./target/release/pombo familia reparar                      # keep a copy of a damaged familia.json and rewrite the valid part
-./target/release/pombo familia sair                         # leave the family (familia.json is kept beside, as familia.json.saida-…)
+./target/release/pombo familia reparar                      # keep a copy of a damaged family.json and rewrite the valid part
+./target/release/pombo familia sair                         # leave the family (family.json is kept beside, as family.json.left-…)
 ./target/release/pombo familia inscrever NAME --confirmar "NUMBER"  # enrol a device and send it an invitation
 ./target/release/pombo receber --entrar "NUMBER"            # accept the invitation from the administrator with this number
 ```
@@ -253,7 +253,7 @@ and you have to uninstall (the identity and the received files are lost).
 
 ## Diagnostic metrics
 
-Each transfer records what it did in `<data>/metricas/eventos.jsonl`, one JSON
+Each transfer records what it did in `<data>/metrics/events.jsonl`, one JSON
 line per event. It is there to diagnose problems between devices, which the
 developer cannot observe otherwise.
 
@@ -275,8 +275,8 @@ How to read it: the phase that dominates is the bottleneck.
 To inspect it, on the receiving side:
 
 ```sh
-tail -n 5 ~/.local/share/pt.pombo.correio/metricas/eventos.jsonl        # app
-tail -n 5 ~/.local/share/pombo/metricas/eventos.jsonl                   # command line
+tail -n 5 ~/.local/share/pt.pombo.correio/metrics/events.jsonl        # app
+tail -n 5 ~/.local/share/pombo/metrics/events.jsonl                   # command line
 ```
 
 ## Where data is stored
@@ -290,13 +290,13 @@ tail -n 5 ~/.local/share/pombo/metricas/eventos.jsonl                   # comman
 
 On the command line, `--dados FOLDER` picks another one.
 
-Inside: `identidade` (private keys, `0600` on Unix), `aceites.json` (devices
-accepted to send here), `destinos.json` (destinations whose safety number was
-confirmed), `familia.json` (the family list, once the device belongs to one),
-`administracao` (this device's administrator key, if it created the family;
-`0600`), `familia-raiz` (the family root this device joined; a `familia.json`
+Inside: `identidade` (private keys, `0600` on Unix), `trusted.json` (devices
+accepted to send here), `destinations.json` (destinations whose safety number was
+confirmed), `family.json` (the family list, once the device belongs to one),
+`admin-key` (this device's administrator key, if it created the family;
+`0600`), `family-root` (the family root this device joined; a `family.json`
 from another family is not followed) and `recebidos/` (received files). If
-`familia.json` exists but cannot be read, the program says so at startup and
+`family.json` exists but cannot be read, the program says so at startup and
 does not write over it. A `conhecidos.json` left by an older version is no
 longer used.
 

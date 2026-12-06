@@ -164,7 +164,7 @@ mod tests {
     fn the_confirmation_survives_reopening() {
         let dir = std::env::temp_dir().join(format!("pombo-destinos-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("destinos.json");
+        let path = dir.join("destinations.json");
         let pc = Identity::generate("PC").public();
 
         Destinations::load(path.clone()).verify(&pc, Some(&pc.safety_number())).unwrap();

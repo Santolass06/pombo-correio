@@ -37,7 +37,7 @@ impl Receiver {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("destino-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("recebidos")).unwrap();
+        std::fs::create_dir_all(root.join("received")).unwrap();
         let me = Identity::generate(label);
         let public = me.public();
         let events: Arc<Mutex<Vec<Event>>> = Default::default();
@@ -45,7 +45,7 @@ impl Receiver {
         let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
         tokio::spawn(receive::serve(
             me,
-            root.join("recebidos"),
+            root.join("received"),
             accept_all(),
             port,
             Arc::new(move |e| guard.lock().unwrap().push(e)),
@@ -64,7 +64,7 @@ impl Receiver {
     /// It saw no offer and stored nothing.
     fn untouched(&self) -> bool {
         !self.events.lock().unwrap().iter().any(|e| matches!(e, Event::Offer { .. }))
-            && std::fs::read_dir(self.root.join("recebidos")).unwrap().next().is_none()
+            && std::fs::read_dir(self.root.join("received")).unwrap().next().is_none()
     }
 }
 

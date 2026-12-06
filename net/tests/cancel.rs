@@ -83,7 +83,7 @@ async fn cancel_stops_and_keeps_what_already_arrived() {
     let port = tcp_listener.local_addr().unwrap().port();
     drop(tcp_listener);
 
-    let destination_dir = dir.0.join("recebidos");
+    let destination_dir = dir.0.join("received");
     let listener_r = reg_r.listener();
     tokio::spawn(async move {
         let _ = receive::serve(
@@ -111,7 +111,7 @@ async fn cancel_stops_and_keeps_what_already_arrived() {
     // side. A fixed delay was not enough: with the machine busy it fired before
     // there was a send, and then there is no partial file to keep.
     let trigger = cancel.clone();
-    let received = dir.0.join("recebidos");
+    let received = dir.0.join("received");
     tokio::spawn(async move {
         loop {
             let already_passed = std::fs::read_dir(&received).is_ok_and(|d| {
@@ -142,11 +142,11 @@ async fn cancel_stops_and_keeps_what_already_arrived() {
     // stayed, which is what makes resuming possible.
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(
-        !dir.0.join("recebidos/grande.bin").exists(),
+        !dir.0.join("received/grande.bin").exists(),
         "the file appeared complete despite being cancelled"
     );
-    let has_partial = std::fs::read_dir(dir.0.join("recebidos"))
-        .map(|d| d.filter_map(Result::ok).any(|e| e.path().extension().is_some_and(|x| x == "parcial")))
+    let has_partial = std::fs::read_dir(dir.0.join("received"))
+        .map(|d| d.filter_map(Result::ok).any(|e| e.path().extension().is_some_and(|x| x == "partial")))
         .unwrap_or(false);
     assert!(has_partial, "did not keep what already went through: resuming stops working");
 
@@ -179,7 +179,7 @@ async fn cancel_on_the_receiver_stops_the_sender() {
     let port = tcp_listener.local_addr().unwrap().port();
     drop(tcp_listener);
 
-    let dd = dir.0.join("recebidos");
+    let dd = dir.0.join("received");
     // As soon as the transfer appears, it fires the cancellation: that is what
     // the app's button does, by identifier.
     let button = cancellables.clone();
@@ -245,7 +245,7 @@ async fn cancel_reaches_both_sides_through_the_channel() {
     let tcp_listener_b = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let port_b = tcp_listener_b.local_addr().unwrap().port();
     drop(tcp_listener_b);
-    let dd_b = dir.0.join("b/recebidos");
+    let dd_b = dir.0.join("b/received");
     let canc_b_srv = canc_b.clone();
     // B cancels as soon as it sees the transfer.
     let button_b = canc_b.clone();
@@ -266,7 +266,7 @@ async fn cancel_reaches_both_sides_through_the_channel() {
     let tcp_listener_a = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let port_a = tcp_listener_a.local_addr().unwrap().port();
     drop(tcp_listener_a);
-    let dd_a = dir.0.join("a/recebidos");
+    let dd_a = dir.0.join("a/received");
     let canc_a_srv = canc_a.clone();
     tokio::spawn(async move {
         let _ = receive::serve(a, dd_a, accept_all(), port_a, pombo_correio_net::silence(), canc_a_srv, Metrics::off()).await;
@@ -307,7 +307,7 @@ async fn cancel_before_start_does_not_crash() {
     let tcp_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let port = tcp_listener.local_addr().unwrap().port();
     drop(tcp_listener);
-    let dd = dir.0.join("recebidos");
+    let dd = dir.0.join("received");
     tokio::spawn(async move {
         let _ = receive::serve(
             receiver,

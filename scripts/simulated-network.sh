@@ -59,8 +59,8 @@ for _ in $(seq 100); do ip netns exec other ss -ltn | grep -q ':53911 ' && break
 CONFIRM=$("$BINARY" --dados "$D/r" identidade | sed -n 's/^Número de segurança: //p')
 
 send() { "$BINARY" --dados "$D/e" enviar "$D/$1" 10.9.9.2:53911 ${CONFIRM:+--confirmar "$CONFIRM"} >"$D/send.log" 2>&1; }
-partial() { stat -c %s "$D"/r/recebidos/*.parcial 2>/dev/null || echo 0; }
-compare() { cmp -s "$D/$1" "$D/r/recebidos/$1" && pass "identical: $1" || fail "different or missing: $1"; }
+partial() { stat -c %s "$D"/r/received/*.partial 2>/dev/null || echo 0; }
+compare() { cmp -s "$D/$1" "$D/r/received/$1" && pass "identical: $1" || fail "different or missing: $1"; }
 receiver_failures() { grep -c 'Falhou' "$D/r.log"; }
 # A cut only proves something if the send was still halfway.
 wait_partial() {

@@ -2884,7 +2884,10 @@ serializam, o nome que sai passa a ser o do campo em Rust (já em inglês, em
   `metricas/eventos.jsonl` → `metrics/events.jsonl` (e os nomes dos eventos);
   `familia.json` → `family.json`; `familia-raiz` → `family-root`;
   `administracao` → `admin-key`; `familia.trava` → `family.lock`; a cópia de
-  `reparar`, `familia.json.estragado-*` → `family.json.broken-*`. No Android,
+  `reparar`, `familia.json.estragado-*` → `family.json.broken-*`; a de sair,
+  `.saida-*` → `.left-*`; os temporários de gravação, `.novo` → `.new`. Todos
+  os nomes vivem em `net/src/data_dir.rs` (`DataDir`), por onde passam o
+  terminal e a app, e que faz a mudança no arranque. No Android,
   os ficheiros que a atividade escreve para o Rust: `nome-dispositivo` →
   `device-name`, `sem-localizacao` → `no-media-location`, `partilha-pendente`
   → `pending-share`; o canal de notificação `pombo_rececao` →

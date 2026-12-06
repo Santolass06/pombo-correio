@@ -12,6 +12,7 @@ use pombo_correio_core::{
     root,
 };
 use pombo_correio_net::{
+    data_dir::DataDir,
     digits,
     family::{Family, Founding},
     displayable,
@@ -93,7 +94,7 @@ impl FamilyState {
     }
 
     pub(crate) fn admin(&self) -> PathBuf {
-        self.data_dir.join("administracao")
+        DataDir::new(&self.data_dir).admin_key()
     }
 
     fn view(&self, me: &PublicIdentity) -> View {
@@ -137,7 +138,7 @@ impl FamilyState {
 /// What the tab shows.
 #[derive(Serialize)]
 pub(crate) struct View {
-    /// The `familia.json` cannot be read or followed: a warning for the top of
+    /// The `family.json` cannot be read or followed: a warning for the top of
     /// the app.
     #[serde(rename = "problema")]
     problem: Option<String>,
@@ -213,7 +214,7 @@ pub(crate) async fn family_view(app: AppHandle) -> Result<View, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Repairs the `familia.json` with invalid entries (see [`Family::repair`])
+/// Repairs the `family.json` with invalid entries (see [`Family::repair`])
 /// and returns the new view and where the copy went.
 #[tauri::command]
 pub(crate) async fn family_repair(app: AppHandle) -> Result<(View, String), String> {
@@ -477,7 +478,7 @@ pub(crate) async fn family_revoke_by_name(app: AppHandle, name: String) -> Resul
     act(app, move |e| e.family.revoke_by_name(&name, &e.admin())).await
 }
 
-/// Leaves the family; the `familia.json` is kept alongside.
+/// Leaves the family; the `family.json` is kept alongside.
 #[tauri::command]
 pub(crate) async fn family_leave(app: AppHandle) -> Result<View, String> {
     act(app, move |e| e.family.leave(&e.admin())).await
@@ -558,9 +559,9 @@ mod ipc_contract {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let me = pombo_correio_core::identity::Identity::from_secret_bytes([1; 32], [2; 32], "Me");
-        let family = Family::load(dir.join("familia.json"));
-        family.create(Founding::new(&me.public()).unwrap(), &dir.join("administracao")).unwrap();
-        let mut panel = family.panel(&dir.join("administracao"), &me.public()).unwrap();
+        let family = Family::load(DataDir::new(&dir).family());
+        family.create(Founding::new(&me.public()).unwrap(), &DataDir::new(&dir).admin_key()).unwrap();
+        let mut panel = family.panel(&DataDir::new(&dir).admin_key(), &me.public()).unwrap();
         // Fill the lists, so their element types are checked too.
         panel.revoked = panel.members.clone();
         panel.standby = panel.admins.clone();

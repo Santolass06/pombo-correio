@@ -258,7 +258,7 @@ def family_run():
         text = app.text()
         check("este aparelho" in text, "this device is an admin")
         check("Vale mais 90 dias" in text, "the list is valid for 90 days")
-        check(os.path.exists(os.path.join(app.data, "pt.pombo.correio", "administracao")),
+        check(os.path.exists(os.path.join(app.data, "pt.pombo.correio", "admin-key")),
               "the admin key was saved (in the run's folder)")
         app.press("365 dias")
         app.wait_text("mudou a validade para 365 dias")
@@ -266,10 +266,10 @@ def family_run():
         check("a raiz nomeou" in app.text(), "the log shows the founding")
         shutil.rmtree(app.data, ignore_errors=True)
 
-    print("== a broken familia.json stays visible")
+    print("== a broken family.json stays visible")
     data = tempfile.mkdtemp(prefix="pombo-app.", dir="/var/tmp")
     os.makedirs(os.path.join(data, "pt.pombo.correio"))
-    with open(os.path.join(data, "pt.pombo.correio", "familia.json"), "w") as f:
+    with open(os.path.join(data, "pt.pombo.correio", "family.json"), "w") as f:
         f.write("lixo")
     with App(data) as app:
         app.wait_text("Atenção à família")
@@ -346,7 +346,7 @@ def invitation_run():
             app.press("É igual — entrar")
             app.wait_text("Administradores", 20)
             check("este aparelho" in app.text(), "the app joined and shows up as a member")
-            check(os.path.exists(os.path.join(app.data, "pt.pombo.correio", "familia-raiz")),
+            check(os.path.exists(os.path.join(app.data, "pt.pombo.correio", "family-root")),
                   "the app pinned the root")
             shutil.rmtree(app.data, ignore_errors=True)
     finally:

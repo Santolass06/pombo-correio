@@ -52,7 +52,7 @@ async fn receiver_up(dir: &Temp, name: &str) -> (std::net::SocketAddr, String) {
     let port = tcp_listener.local_addr().unwrap().port();
     drop(tcp_listener);
 
-    let destination = dir.0.join(format!("recebidos-{name}"));
+    let destination = dir.0.join(format!("received-{name}"));
     tokio::spawn(async move {
         let _ = receive::serve(
             me,

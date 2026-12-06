@@ -32,14 +32,14 @@ impl Receiver {
     async fn new(name: &str) -> Self {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("aceitacao-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let trusted = Arc::new(Trusted::load(root.join("aceites.json")));
+        let trusted = Arc::new(Trusted::load(root.join("trusted.json")));
         let decide = trusted.clone();
         let events: Arc<Mutex<Vec<Event>>> = Default::default();
         let guard = events.clone();
         let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
         tokio::spawn(receive::serve(
             Identity::generate("recetor"),
-            root.join("recebidos"),
+            root.join("received"),
             Arc::new(move |who| decide.item(who)),
             port,
             Arc::new(move |e| guard.lock().unwrap().push(e)),
@@ -106,13 +106,13 @@ async fn unknown_is_rejected_until_accepted() {
     // disk.
     assert_eq!(r.requests(), [(phone.public(), "foto.jpg".to_string(), 1234)]);
     assert!(r.offers().is_empty());
-    assert!(!r.root.join("recebidos/foto.jpg").exists());
-    assert!(std::fs::read_dir(r.root.join("recebidos")).unwrap().next().is_none(), "a partial file was left");
+    assert!(!r.root.join("received/foto.jpg").exists());
+    assert!(std::fs::read_dir(r.root.join("received")).unwrap().next().is_none(), "a partial file was left");
 
     // Accepted, the retry passes.
     r.trusted.accept(&phone.public()).unwrap();
     assert_eq!(send_from(&phone, &r, &source_path).await.unwrap(), send::Outcome::Sent);
-    assert_eq!(std::fs::read(r.root.join("recebidos/foto.jpg")).unwrap(), [3u8; 1234]);
+    assert_eq!(std::fs::read(r.root.join("received/foto.jpg")).unwrap(), [3u8; 1234]);
 
     // Another device with the same name does not inherit the acceptance.
     let impostor = Identity::generate("Telemóvel");

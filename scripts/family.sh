@@ -62,7 +62,7 @@ expect 'outra vez: $' && answer "$SUGGESTED"
 expect 'Família criada' && pass "family created" || fail "did not create the family"
 wait $pid; rc=$?
 [ $rc = 0 ] && pass "exited with 0" || fail "exited with $rc"
-for f in a/familia.json a/administracao raiz.pombo; do
+for f in a/family.json a/admin-key raiz.pombo; do
   [ "$(stat -c %a "$D/$f" 2>/dev/null)" = 600 ] && pass "$f owner-only" || fail "$f: $(stat -c %a "$D/$f" 2>&1)"
 done
 CODE="${GROUPS_[*]}"
@@ -99,7 +99,7 @@ coproc P { pombo b familia criar 2>&1; }
 pid=$P_PID
 expect "$QUESTION" && answer ''
 wait $pid; rc=$?
-[ $rc != 0 ] && [ ! -e "$D/b/familia.json" ] && [ ! -e "$D/b/administracao" ] \
+[ $rc != 0 ] && [ ! -e "$D/b/family.json" ] && [ ! -e "$D/b/admin-key" ] \
   && pass "giving up saves nothing" || fail "giving up: $rc"
 output=''
 coproc P { pombo b familia criar 2>&1; }
@@ -117,10 +117,10 @@ pombo b familia raiz <<<"$CODE" 2>&1 | grep -q 'outra família' \
   && pass "another family's paper refused" || fail "accepted another family's paper"
 
 echo "== broken files, FIFO and interrupted write"
-mkdir -p "$D/z" && echo lixo >"$D/z/familia.json"
+mkdir -p "$D/z" && echo lixo >"$D/z/family.json"
 pombo z familia criar --ficheiro "$D/z.pombo" </dev/null >/dev/null 2>&1
-[ ! -e "$D/z.pombo" ] && [ ! -e "$D/z/administracao" ] \
-  && pass "with a broken familia.json it neither shows nor saves a root" || fail "saved the root of a family that does not exist"
+[ ! -e "$D/z.pombo" ] && [ ! -e "$D/z/admin-key" ] \
+  && pass "with a broken family.json it neither shows nor saves a root" || fail "saved the root of a family that does not exist"
 mkfifo "$D/fifo.pombo"
 timeout 5 "$BINARY" --dados "$D/a" familia raiz --ficheiro "$D/fifo.pombo" </dev/null >/dev/null 2>&1; rc=$?
 [ $rc != 124 ] && [ $rc != 0 ] && pass "a FIFO in place of the file is refused without hanging" || fail "FIFO: $rc"
@@ -131,7 +131,7 @@ timeout 5 "$BINARY" --dados "$D/a" familia raiz --ficheiro "$D/fifo.pombo" </dev
 [ ! -e "$D/cortado.pombo" ] && pass "an interrupted write does not leave an empty backup" || fail "$(stat -c %s "$D/cortado.pombo") bytes left under the final name"
 
 echo "== admins (the list goes from one device to the other by copy; the exchange belongs to the enrollment branch)"
-copy() { mkdir -p "$D/$2" && cp "$D/$1/familia.json" "$D/$2/familia.json"; }
+copy() { mkdir -p "$D/$2" && cp "$D/$1/family.json" "$D/$2/family.json"; }
 # The other admin's key, as `estado` shows it.
 other_key() { pombo "$1" familia estado | awk '/Administradores:/{f=1;next} /^  [^ ]/{f=0} f && !/este aparelho/ {print $NF}' | head -n1; }
 ME=$(pombo a familia estado | awk '/este aparelho/ {print $(NF-2); exit}')
@@ -165,12 +165,12 @@ grep -q 'a raiz retirou' <<<"$LOG" && grep -q 'cancelou o pedido contra' <<<"$LO
   && pass "the log has the removal and the cancellation" || fail "log: $LOG"
 grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}  ' <<<"$LOG" && pass "each line has the date" || fail "log without dates"
 
-echo "== FIFO as familia.json, and repair"
-mkdir -p "$D/f" && mkfifo "$D/f/familia.json"
+echo "== FIFO as family.json, and repair"
+mkdir -p "$D/f" && mkfifo "$D/f/family.json"
 timeout 5 "$BINARY" --dados "$D/f" familia estado >/dev/null 2>&1; rc=$?
-[ $rc != 124 ] && pass "a FIFO as familia.json does not hang" || fail "stuck on the FIFO"
+[ $rc != 124 ] && pass "a FIFO as family.json does not hang" || fail "stuck on the FIFO"
 copy a r
-python3 -I - "$D/r/familia.json" <<'PY'
+python3 -I - "$D/r/family.json" <<'PY'
 import json, sys
 p = sys.argv[1]
 g = json.load(open(p))
@@ -179,7 +179,7 @@ a["signature"] = ("1" if a["signature"][0] == "0" else "0") + a["signature"][1:]
 json.dump(g, open(p, "w"))
 PY
 pombo r familia estado 2>&1 | grep -q 'pombo familia reparar' && pass "the warning says how to repair" || fail "the warning does not say the way out"
-pombo r familia reparar | grep -q 'Reparado' && ls "$D/r"/familia.json.estragado-* >/dev/null 2>&1 \
+pombo r familia reparar | grep -q 'Reparado' && ls "$D/r"/family.json.broken-* >/dev/null 2>&1 \
   && pass "repair keeps the copy and saves what is valid" || fail "repair failed"
 ! pombo r familia estado 2>&1 | grep -q 'não valem' && pass "after repairing there is no warning" || fail "the warning remains"
 pombo r familia reparar 2>&1 | grep -q 'nada a reparar' && pass "repairing again does nothing" || fail "repaired twice"
@@ -201,7 +201,7 @@ pombo a familia inscrever "127.0.0.1:$PN" --confirmar "$NUM_N" >"$D/i.log" 2>&1
 grep -q 'convite foi entregue' "$D/i.log" \
   && pass "enrolled and invited" || fail "the invitation did not go out"
 in_log "$D/n.log" 'Entrou na família' && pass "n accepted the invitation by a's number" || fail "n did not join: $(tail -n3 "$D/n.log")"
-[ -f "$D/n/familia-raiz" ] && pass "n pinned the root" || fail "no familia-raiz in n"
+[ -f "$D/n/family-root" ] && pass "n pinned the root" || fail "no family-root in n"
 pombo a familia inscrever "127.0.0.1:$PN" --confirmar "$NUM_N" >/dev/null 2>&1; rc=$?
 [ $rc = 5 ] && pass "another invitation: already in a family" || fail "repeated invitation: rc=$rc"
 kill $pid_n; wait $pid_n 2>/dev/null

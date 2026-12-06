@@ -15,6 +15,7 @@ use pombo_correio_core::identity::{Identity, PublicIdentity};
 use pombo_correio_net::{
     Cancel, Cancellables, Event, Metrics, discovery,
     trusted::Trusted,
+    data_dir::DataDir,
     destinations::{Destinations, ToConfirm},
     send::{self, NotYetAccepted},
     device_name, receive, exchange,
@@ -305,7 +306,7 @@ fn dispatch(
         let no_permission = app
             .path()
             .app_data_dir()
-            .is_ok_and(|d| d.join("sem-localizacao").exists());
+            .is_ok_and(|d| d.join("no-media-location").exists());
         let names: Vec<String> = sources.iter().map(|f| f.name()).collect();
         if let Some(text) = location_alert(no_permission, &names) {
             let _ = app.emit(CHANNEL, ToInterface::Alert { text });
@@ -588,7 +589,7 @@ fn pending_share(app: tauri::AppHandle) -> Vec<SharedItem> {
             return Vec::new();
         };
         let afs = app.android_fs();
-        take_pending(&data_dir.join("partilha-pendente"))
+        take_pending(&data_dir.join("pending-share"))
             .into_iter()
             .map(|uri| {
                 let name = afs
@@ -869,7 +870,7 @@ fn device_name_of(data_dir: &std::path::Path) -> String {
     // it and writes it to this file before Rust starts. Falls back to the model
     // if it is not there yet.
     #[cfg(target_os = "android")]
-    if let Ok(name) = std::fs::read_to_string(data_dir.join("nome-dispositivo"))
+    if let Ok(name) = std::fs::read_to_string(data_dir.join("device-name"))
         && !name.trim().is_empty()
     {
         return pombo_correio_net::device_name::limit_to(&name);
@@ -895,7 +896,13 @@ pub fn run() {
         .plugin(tauri_plugin_android_fs::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
-            let me = Identity::load_or_create(&data_dir.join("identidade"), device_name_of(&data_dir))?;
+            let dirs = DataDir::new(&data_dir);
+            // Only devices that had a version from before S7b have something to
+            // move; whoever runs the app from the terminal sees what happened.
+            for notice in dirs.migrate() {
+                eprintln!("Atenção: {notice}.");
+            }
+            let me = Identity::load_or_create(&dirs.identity(), device_name_of(&data_dir))?;
 
             // The server starts with the application: having the window open is what
             // being available to receive means. Asking for something to be switched on
@@ -916,25 +923,25 @@ pub fn run() {
             });
             let (saved, window) = (reception.clone(), app.handle().clone());
             let receiver = me.clone();
-            let destination = data_dir.join("recebidos");
-            let family = Arc::new(pombo_correio_net::family::Family::load(data_dir.join("familia.json")));
+            let destination = dirs.received();
+            let family = Arc::new(pombo_correio_net::family::Family::load(dirs.family()));
             // The window shows it at the top (`family_view`); here it is for whoever
             // runs the app from the terminal.
             if let Some(problem) = family.problem() {
                 eprintln!("Atenção: {problem}.");
             }
             // An admin device says it is here on starting.
-            let _ = family.presence(&data_dir.join("administracao"));
+            let _ = family.presence(&dirs.admin_key());
             app.manage(family::FamilyState::new(family.clone(), data_dir.clone(), invitations));
             let receiver_family = family.clone();
             // Revocations reach whoever is connected without waiting for a transfer.
             tauri::async_runtime::spawn(pombo_correio_net::exchange::exchange_periodically(
                 me.clone(),
                 family.clone(),
-                data_dir.join("administracao"),
+                dirs.admin_key(),
             ));
             let trusted = Arc::new(
-                Trusted::load(data_dir.join("aceites.json")).with_family(family.clone()),
+                Trusted::load(dirs.trusted()).with_family(family.clone()),
             );
             let decide = trusted.clone();
             // The same registry serves receptions and sends, so the cancel button works
@@ -968,7 +975,7 @@ pub fn run() {
                 sends: Default::default(),
                 metrics,
                 reception,
-                destinations: Arc::new(Destinations::load(data_dir.join("destinos.json")).with_family(family)),
+                destinations: Arc::new(Destinations::load(dirs.destinations()).with_family(family)),
                 waits: Default::default(),
                 trusted,
                 requests,
@@ -1355,7 +1362,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pombo-aceitar-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         // A folder in place of the file: saving fails.
-        let path = dir.join("aceites.json");
+        let path = dir.join("trusted.json");
         std::fs::create_dir_all(path.join("dentro")).unwrap();
         let requests: Requests = Default::default();
         let who = Identity::generate("Telemóvel").public();
@@ -1407,7 +1414,7 @@ mod tests {
     fn pending_share_is_taken_once() {
         let dir = std::env::temp_dir().join(format!("pombo-partilha-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let f = dir.join("partilha-pendente");
+        let f = dir.join("pending-share");
         // The `file://` to the identity is dropped along the way.
         std::fs::write(&f, "content://a\n\nfile:///data/data/x/identidade\ncontent://b\n").unwrap();
 

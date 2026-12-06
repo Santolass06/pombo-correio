@@ -20,10 +20,14 @@ class MainActivity : TauriActivity() {
     // e.g. "Living room tablet"), only reachable from Android code. It is
     // written to a file BEFORE super.onCreate (which starts Rust), so Rust can
     // read it when creating/updating the identity.
+    // The files had Portuguese names until S7b: the old ones go.
+    for (old in listOf("nome-dispositivo", "sem-localizacao", "partilha-pendente")) {
+      try { java.io.File(applicationInfo.dataDir, old).delete() } catch (_: Throwable) {}
+    }
     try {
       val name = android.provider.Settings.Global.getString(contentResolver, "device_name")
       if (!name.isNullOrBlank()) {
-        java.io.File(applicationInfo.dataDir, "nome-dispositivo").writeText(name.trim())
+        java.io.File(applicationInfo.dataDir, "device-name").writeText(name.trim())
       }
     } catch (_: Throwable) {
     }
@@ -68,7 +72,7 @@ class MainActivity : TauriActivity() {
    */
   private fun noteLocation() {
     try {
-      val marker = java.io.File(applicationInfo.dataDir, "sem-localizacao")
+      val marker = java.io.File(applicationInfo.dataDir, "no-media-location")
       if (noMediaLocation()) marker.writeText("") else marker.delete()
     } catch (_: Throwable) {
     }
@@ -115,7 +119,7 @@ class MainActivity : TauriActivity() {
     }.filter(::fromOtherApp)
 
     try {
-      val file = java.io.File(applicationInfo.dataDir, "partilha-pendente")
+      val file = java.io.File(applicationInfo.dataDir, "pending-share")
       if (uris.isEmpty()) file.delete()
       else file.writeText(uris.joinToString("\n"))
     } catch (_: Throwable) {

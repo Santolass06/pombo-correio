@@ -527,15 +527,15 @@ mod tests {
             let dir = std::env::temp_dir().join(format!("pombo-painel-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             let me = Identity::generate("Portátil").public();
-            let family = Family::load(dir.join("familia.json"));
+            let family = Family::load(dir.join("family.json"));
             let founding = Founding::new(&me).unwrap();
             let root = FamilyKey::from_bytes(founding.root().bytes());
-            family.create(founding, &dir.join("administracao")).unwrap();
+            family.create(founding, &dir.join("admin-key")).unwrap();
             Self { dir, family, root, me }
         }
 
         fn admin(&self) -> std::path::PathBuf {
-            self.dir.join("administracao")
+            self.dir.join("admin-key")
         }
 
         fn panel(&self) -> Panel {
@@ -729,7 +729,7 @@ mod tests {
             .appoint_this(
                 &c.root,
                 &Identity::generate("Outro").public(),
-                &other.join("administracao"),
+                &other.join("admin-key"),
             )
             .unwrap();
         assert!(
@@ -748,9 +748,9 @@ mod tests {
         assert_eq!(p.requests.len(), 1);
         assert!(p.requests[0].hours_left.is_some_and(|h| h == 48));
         assert!(!p.requests[0].against_me);
-        let seen_by_target = c.family.panel(&other.join("administracao"), &c.me).unwrap();
+        let seen_by_target = c.family.panel(&other.join("admin-key"), &c.me).unwrap();
         assert!(seen_by_target.requests[0].against_me);
-        assert_eq!(c.family.cancel_requests(&[0; 32], None, &other.join("administracao")).unwrap(), 1);
+        assert_eq!(c.family.cancel_requests(&[0; 32], None, &other.join("admin-key")).unwrap(), 1);
         assert!(c.panel().requests[0].cancelled);
 
         // Another request, which the root cancels (the target need not be there).
@@ -769,7 +769,7 @@ mod tests {
     fn appoint_that_does_not_save_the_list_leaves_no_orphan_key() {
         let c = Home::new("orfa");
         // A broken entry in the file: the list is not saved over.
-        let path = c.dir.join("familia.json");
+        let path = c.dir.join("family.json");
         let mut g: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         // The enrollment (breaking the appointment would leave no family, and the
         // error would be a different one).
@@ -785,7 +785,7 @@ mod tests {
         std::fs::write(&path, serde_json::to_vec(&g).unwrap()).unwrap();
         let family = Family::load(path);
         assert!(family.problem().is_some_and(|p| p.contains("não valem")));
-        let other = c.dir.join("outro-administracao");
+        let other = c.dir.join("outro-admin-key");
         assert!(
             family
                 .appoint_this(&c.root, &Identity::generate("Outro").public(), &other)
@@ -800,7 +800,7 @@ mod tests {
     fn appoint_that_does_not_save_the_key_says_how_to_recover() {
         let c = Home::new("chave-falha");
         // A folder in place of the key file: saving fails.
-        let other = c.dir.join("outra-administracao");
+        let other = c.dir.join("outra-admin-key");
         std::fs::create_dir_all(other.join("x")).unwrap();
         let error = c
             .family

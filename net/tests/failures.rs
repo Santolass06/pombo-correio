@@ -68,7 +68,7 @@ impl Receiver {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("falhas-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("recebidos")).unwrap();
+        std::fs::create_dir_all(root.join("received")).unwrap();
 
         let me = Identity::generate("recetor");
         let public = me.public();
@@ -83,7 +83,7 @@ impl Receiver {
         let button = cancellables.clone();
         tokio::spawn(receive::serve_with_deadlines(
             me,
-            root.join("recebidos"),
+            root.join("received"),
             accept_all(),
             port,
             Arc::new(move |e| {
@@ -119,21 +119,21 @@ impl Receiver {
     /// How many times the receiver reread a partial file with good chunks.
     #[cfg(unix)]
     fn checks(&self) -> usize {
-        std::fs::read_to_string(self.root.join("metricas/eventos.jsonl"))
+        std::fs::read_to_string(self.root.join("metrics/events.jsonl"))
             .unwrap_or_default()
             .lines()
-            .filter(|l| l.contains("parcial_verificado"))
+            .filter(|l| l.contains("partial_verified"))
             .count()
     }
 
     fn dir(&self) -> PathBuf {
-        self.root.join("recebidos")
+        self.root.join("received")
     }
 
     /// The partial file the receiver would use for this content.
     fn partial(&self, name: &str, data: &[u8]) -> PathBuf {
         let root = Manifest::from_bytes(name, data).root;
-        self.dir().join(format!("{}.parcial", hex::encode(root)))
+        self.dir().join(format!("{}.partial", hex::encode(root)))
     }
 
     /// Sends 100 bytes and returns the sender's outcome.

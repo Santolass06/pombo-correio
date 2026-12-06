@@ -55,7 +55,7 @@ impl App {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("mesmo-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("recebidos")).unwrap();
+        std::fs::create_dir_all(root.join("received")).unwrap();
         std::fs::write(root.join("origem.bin"), DATA_DIR).unwrap();
 
         let me = Identity::generate(name);
@@ -66,7 +66,7 @@ impl App {
         let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
         tokio::spawn(receive::serve(
             me,
-            root.join("recebidos"),
+            root.join("received"),
             accept_all(),
             port,
             Arc::new(move |e| {

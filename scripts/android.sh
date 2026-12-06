@@ -34,8 +34,8 @@ in_app() { "$ADB" shell "run-as $PACKAGE sh -c \"$1\"" | tr -d '\r'; }
 cleanup() {
   "$ADB" shell svc wifi enable >/dev/null 2>&1
   "$ADB" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1
-  for f in "${sent[@]}"; do in_app "rm -f 'recebidos/$f'"; done
-  in_app 'rm -f recebidos/*.parcial'
+  for f in "${sent[@]}"; do in_app "rm -f 'received/$f'"; done
+  in_app 'rm -f received/*.partial'
   rm -rf "$D"
 }
 trap cleanup EXIT
@@ -58,17 +58,17 @@ send() { "$BINARY" --dados "$D/e" enviar "$D/$1" "$IP:53318" ${CONFIRM:+--confir
 compare() {
   local here there
   here=$(sha256sum <"$D/$1" | cut -d' ' -f1)
-  there=$(in_app "sha256sum 'recebidos/${2:-$1}' 2>/dev/null" | cut -d' ' -f1)
+  there=$(in_app "sha256sum 'received/${2:-$1}' 2>/dev/null" | cut -d' ' -f1)
   [ "$here" = "$there" ] && pass "identical: ${2:-$1}" || fail "different or missing: ${2:-$1}"
 }
-partial() { local n; n=$(in_app 'stat -c %s recebidos/*.parcial 2>/dev/null'); echo "${n:-0}"; }
+partial() { local n; n=$(in_app 'stat -c %s received/*.partial 2>/dev/null'); echo "${n:-0}"; }
 send_until() {
   "$BINARY" --dados "$D/e" enviar "$D/$1" "$IP:53318" ${CONFIRM:+--confirmar "$CONFIRM"} >"$D/send.log" 2>&1 &
   SPID=$!
   while kill -0 $SPID 2>/dev/null && [ "$(partial)" -lt "$2" ]; do sleep 0.05; done
   kill -0 $SPID 2>/dev/null || fail "the send finished before the cut: nothing was tested"
 }
-metric() { in_app 'cat metricas/eventos.jsonl 2>/dev/null' | grep -c "\"$1\""; }
+metric() { in_app 'cat metrics/events.jsonl 2>/dev/null' | grep -c "\"$1\""; }
 
 stop_others
 "$ADB" shell input keyevent KEYCODE_WAKEUP
@@ -118,11 +118,11 @@ echo "== empty file, and the same name twice"
 create pombo-teste-vazio.bin 0
 send pombo-teste-vazio.bin; compare pombo-teste-vazio.bin
 create pombo-teste-nome.bin 100000; send pombo-teste-nome.bin
-first=$(in_app "sha256sum recebidos/pombo-teste-nome.bin" | cut -d' ' -f1)
+first=$(in_app "sha256sum received/pombo-teste-nome.bin" | cut -d' ' -f1)
 head -c 200000 /dev/urandom >"$D/pombo-teste-nome.bin"; send pombo-teste-nome.bin
 sent+=("pombo-teste-nome (1).bin")
 compare pombo-teste-nome.bin "pombo-teste-nome (1).bin"
-[ "$(in_app "sha256sum recebidos/pombo-teste-nome.bin" | cut -d' ' -f1)" = "$first" ] && pass "the first stayed intact" || fail "the first changed"
+[ "$(in_app "sha256sum received/pombo-teste-nome.bin" | cut -d' ' -f1)" = "$first" ] && pass "the first stayed intact" || fail "the first changed"
 
 echo "== app in the background and screen off"
 "$ADB" shell input keyevent KEYCODE_HOME
@@ -147,7 +147,7 @@ compare pombo-teste-morta.bin
 if [ -z "${NO_WIFI_CUT:-}" ]; then
 echo "== device Wi-Fi turned off halfway, and resume"
 create pombo-teste-wifi.bin $LARGE
-before=$(metric rececao_falhou)
+before=$(metric reception_failed)
 send_until pombo-teste-wifi.bin $((LARGE / 3))
 "$ADB" shell svc wifi disable
 t0=$SECONDS
@@ -157,7 +157,7 @@ else wait $SPID; rc=$?
   [ $rc = 1 ] && pass "the sender gave up after $((SECONDS - t0)) s: $(grep -o 'Falhou.*' "$D/send.log")" || fail "the sender exited with $rc"
 fi
 sleep 3
-[ "$(metric rececao_falhou)" -gt "$before" ] && pass "the app reported the reception as failed" || fail "the app did not notice the failure"
+[ "$(metric reception_failed)" -gt "$before" ] && pass "the app reported the reception as failed" || fail "the app did not notice the failure"
 "$ADB" shell svc wifi enable
 for _ in $(seq 60); do IP=$(device_ip); [ -n "$IP" ] && listening && break; sleep 1; done
 listening && pass "the app answers again with Wi-Fi on" || fail "the app did not answer again"

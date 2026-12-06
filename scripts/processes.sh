@@ -68,14 +68,14 @@ start() {
       exit 1" || { echo "the receiver did not start"; exit 2; }
 }
 kill_receiver() { there "kill -9 \$(cat '$R/pid') 2>/dev/null; while kill -0 \$(cat '$R/pid') 2>/dev/null; do sleep 0.05; done"; }
-partial() { there "stat -c %s '$R'/dados/recebidos/*.parcial 2>/dev/null || echo 0" | head -n1; }
+partial() { there "stat -c %s '$R'/dados/received/*.partial 2>/dev/null || echo 0" | head -n1; }
 receiver_log() { there "cat '$R/log'"; }
-delete_received() { there "rm -f '$R/dados/recebidos/$1'"; }
+delete_received() { there "rm -f '$R/dados/received/$1'"; }
 
 compare() {
   local here there_
   here=$(sha256sum <"$D/$1")
-  there_=$(there "sha256sum <'$R/dados/recebidos/$1' 2>/dev/null")
+  there_=$(there "sha256sum <'$R/dados/received/$1' 2>/dev/null")
   [ "$here" = "$there_" ] && pass "identical: $1" || fail "different or missing: $1"
 }
 
@@ -121,7 +121,7 @@ delete_received grande.bin
 echo "== resume over a corrupted partial"
 send_until grande.bin $((LARGE / 2))
 kill_receiver; wait $SPID
-there "f=\$(echo '$R'/dados/recebidos/*.parcial); printf 'XX' | dd of=\"\$f\" bs=1 seek=3000000 conv=notrunc status=none; head -c 12345 /dev/urandom >>\"\$f\""
+there "f=\$(echo '$R'/dados/received/*.partial); printf 'XX' | dd of=\"\$f\" bs=1 seek=3000000 conv=notrunc status=none; head -c 12345 /dev/urandom >>\"\$f\""
 start
 send grande.bin
 compare grande.bin
@@ -144,11 +144,11 @@ send "outro: 23:04.bin" & B=$!
 wait $A $B
 compare "um ficheiro.bin"
 compare "outro: 23:04.bin"
-there "sha256sum <'$R/dados/recebidos/um ficheiro.bin'" >"$D/first"
+there "sha256sum <'$R/dados/received/um ficheiro.bin'" >"$D/first"
 head -c 1000000 /dev/urandom >"$D/um ficheiro.bin"
 send "um ficheiro.bin"
-[ "$(there "sha256sum <'$R/dados/recebidos/um ficheiro.bin'")" = "$(cat "$D/first")" ] \
-  && [ "$(there "sha256sum <'$R/dados/recebidos/um ficheiro (1).bin'")" = "$(sha256sum <"$D/um ficheiro.bin")" ] \
+[ "$(there "sha256sum <'$R/dados/received/um ficheiro.bin'")" = "$(cat "$D/first")" ] \
+  && [ "$(there "sha256sum <'$R/dados/received/um ficheiro (1).bin'")" = "$(sha256sum <"$D/um ficheiro.bin")" ] \
   && pass "the second became «(1)» and the first stayed intact" || fail "same name"
 
 echo "== exit codes"

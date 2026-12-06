@@ -35,7 +35,7 @@
   let reception = $state<Reception>({ estado: "a_arrancar" });
   let transfers = $state<Transfer[]>([]);
   let tab = $state<"devices" | "transfers" | "family" | "settings">("devices");
-  /** The `familia.json` cannot be read or followed: it stays visible on every tab. */
+  /** The `family.json` cannot be read or followed: it stays visible on every tab. */
   let familyProblem = $state<string | null>(null);
   /** Goes up with each invitation that arrives, so the Family tab refreshes. */
   let invitations = $state(0);

@@ -369,8 +369,8 @@ pub async fn send_source_with_deadlines(
     }
 
     metrics.register_it(
-        "envio_inicio",
-        serde_json::json!({ "id": accepted.id, "ficheiro": name, "tamanho": manifest.size, "de_bloco": accepted.have, "total_blocos": total, "destino": destination.to_string() }),
+        "send_start",
+        serde_json::json!({ "id": accepted.id, "file": name, "size": manifest.size, "from_chunk": accepted.have, "total_chunks": total, "destination": destination.to_string() }),
     );
     let beginning = std::time::Instant::now();
 
@@ -485,7 +485,7 @@ pub async fn send_source_with_deadlines(
     // receiving less than it expected, which it reports as an error; but that is
     // the consequence of the cancellation, not a failure to show as such.
     if cancel.load(Relaxed) {
-        metrics.register_it("envio_cancelado", serde_json::json!({ "id": accepted.id }));
+        metrics.register_it("send_cancelled", serde_json::json!({ "id": accepted.id }));
         // The receiver was notified by the watcher, the moment it was cancelled.
         listener(Event::Cancelled { id: accepted.id });
         return Ok(Outcome::Cancelled);
@@ -502,30 +502,30 @@ pub async fn send_source_with_deadlines(
         Ok(Outcome::Failed)
     };
     let Some(outgoing) = outgoing else {
-        metrics.register_it("envio_falhou", serde_json::json!({ "id": accepted.id, "erro": "sem andamento" }));
+        metrics.register_it("send_failed", serde_json::json!({ "id": accepted.id, "error": "sem andamento" }));
         return failed(accepted.id, texts::STOPPED.into());
     };
     match outgoing {
         Err(e) => {
-            metrics.register_it("envio_falhou", serde_json::json!({ "id": accepted.id, "erro": e.to_string() }));
+            metrics.register_it("send_failed", serde_json::json!({ "id": accepted.id, "error": e.to_string() }));
             failed(accepted.id, friendly(&e))
         }
         // 409: the other side cancelled. It is a cancellation, not a failure: both
         // sides show the same state.
         Ok(r) if r.status() == reqwest::StatusCode::CONFLICT => {
-            metrics.register_it("envio_cancelado_pelo_destino", serde_json::json!({ "id": accepted.id }));
+            metrics.register_it("send_cancelled_by_destination", serde_json::json!({ "id": accepted.id }));
             listener(Event::Cancelled { id: accepted.id });
             Ok(Outcome::Cancelled)
         }
         Ok(r) if !r.status().is_success() => {
             let (_, error) = rejection_of(r).await;
-            metrics.register_it("envio_falhou", serde_json::json!({ "id": accepted.id, "erro": error }));
+            metrics.register_it("send_failed", serde_json::json!({ "id": accepted.id, "error": error }));
             failed(accepted.id, error)
         }
         Ok(_) => {
             metrics.register_it(
-                "envio_fim",
-                serde_json::json!({ "id": accepted.id, "bytes": sent, "segundos": s, "mb_por_s": sent as f64 / 1e6 / s.max(1e-9) }),
+                "send_end",
+                serde_json::json!({ "id": accepted.id, "bytes": sent, "seconds": s, "mb_per_s": sent as f64 / 1e6 / s.max(1e-9) }),
             );
             listener(Event::Sent { id: accepted.id });
             Ok(Outcome::Sent)

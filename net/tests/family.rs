@@ -87,7 +87,7 @@ impl Receiver {
         let public = me.public();
         tokio::spawn(receive::serve(
             me,
-            root.join("recebidos"),
+            root.join("received"),
             Arc::new(move |who| trusted.item(who)),
             port,
             Arc::new(move |e| guard.lock().unwrap().push(e)),
@@ -108,7 +108,7 @@ impl Receiver {
     }
 
     fn received(&self) -> usize {
-        std::fs::read_dir(self.root.join("recebidos")).map_or(0, |d| d.count())
+        std::fs::read_dir(self.root.join("received")).map_or(0, |d| d.count())
     }
 }
 

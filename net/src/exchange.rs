@@ -128,7 +128,7 @@ pub(crate) fn serve_exchange(me: &Identity, family: &Family, delivered: &Deliver
             }
         }
     }
-    // Saving may fail (a `familia.json` with a problem): the reply goes out
+    // Saving may fail (a `family.json` with a problem): the reply goes out
     // anyway, which is what the other side needs.
     let _ = family.merge(&theirs);
     let mine = family.list().unwrap_or(mine);
@@ -433,13 +433,13 @@ mod tests {
     /// An admin with a family, in `d`.
     fn admin(d: &Path) -> (Identity, Family) {
         let me = Identity::generate("Portátil");
-        let f = Family::load(d.join("familia.json"));
-        f.create(Founding::new(&me.public()).unwrap(), &d.join("administracao")).unwrap();
+        let f = Family::load(d.join("family.json"));
+        f.create(Founding::new(&me.public()).unwrap(), &d.join("admin-key")).unwrap();
         (me, f)
     }
 
     fn enroll(f: &Family, d: &Path, who: &PublicIdentity) {
-        let key = f.my_key(&d.join("administracao")).unwrap();
+        let key = f.my_key(&d.join("admin-key")).unwrap();
         f.sign(&key, Action::Enroll { fingerprint: who.fingerprint(), name: who.label.clone() }).unwrap();
     }
 
@@ -449,7 +449,7 @@ mod tests {
         let (a, fa) = admin(&d);
         let n = Identity::generate("Tablet");
         let list = || export(&fa.list().unwrap()).unwrap();
-        let key = fa.my_key(&d.join("administracao")).unwrap();
+        let key = fa.my_key(&d.join("admin-key")).unwrap();
         // Without N's enrollment in the list, it is not an invitation.
         let without = DeliveredList::invitation(&a, &key, list(), &n.public());
         assert_eq!(
@@ -507,7 +507,7 @@ mod tests {
         let reply = serve_exchange(&a, &fa, &from_n(list())).unwrap().unwrap();
         assert!(reply.verify(Purpose::Exchange, &n.public()));
         // Revoked, it is rejected and nothing is merged.
-        let key = fa.my_key(&d.join("administracao")).unwrap();
+        let key = fa.my_key(&d.join("admin-key")).unwrap();
         fa.sign(&key, Action::Revoke { fingerprint: n.public().fingerprint(), name: "Tablet".into() }).unwrap();
         assert_eq!(serve_exchange(&a, &fa, &from_n(list())).unwrap_err(), Rejection::Revoked);
         // Signed by another, or for another, it does not check out.

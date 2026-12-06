@@ -69,13 +69,13 @@ impl Log {
 }
 
 impl Metrics {
-    /// Opens `<dir>/metricas/eventos.jsonl` for appending (folder `0700`, file
+    /// Opens `<dir>/metrics/events.jsonl` for appending (folder `0700`, file
     /// `0600`).
     ///
     /// Failing is not fatal: without metrics, transfers still work. An error here
     /// becomes a switched-off log, not an error that propagates.
     pub fn in_dir(dir: &Path) -> Self {
-        let dir = dir.join("metricas");
+        let dir = dir.join("metrics");
         let mut create = std::fs::DirBuilder::new();
         create.recursive(true);
         #[cfg(unix)]
@@ -87,7 +87,7 @@ impl Metrics {
         }
         #[cfg(not(unix))]
         let _ = create.create(&dir);
-        let log = Log::open(dir.join("eventos.jsonl")).ok();
+        let log = Log::open(dir.join("events.jsonl")).ok();
         Self(log.map(|r| Arc::new(Mutex::new(r))))
     }
 
@@ -98,7 +98,7 @@ impl Metrics {
     }
 
     /// Appends an event. `data` must be a JSON object; its keys are added to the
-    /// usual ones (`ts`, `tipo`).
+    /// usual ones (`ts`, `kind`).
     pub fn register_it(&self, kind: &str, data: Value) {
         let Some(blocking) = &self.0 else { return };
 
@@ -107,7 +107,7 @@ impl Metrics {
             .unwrap_or_default()
             .as_millis();
 
-        let mut obj = json!({ "ts": ms, "tipo": kind });
+        let mut obj = json!({ "ts": ms, "kind": kind });
         if let (Some(base), Value::Object(extra)) = (obj.as_object_mut(), data) {
             base.extend(extra);
         }
@@ -137,10 +137,10 @@ impl Phases {
     /// The phases as a JSON object, in milliseconds.
     pub fn json(&self) -> Value {
         json!({
-            "rede_ms": self.network.as_millis(),
-            "decifra_ms": self.decrypts.as_millis(),
-            "verifica_ms": self.verifies.as_millis(),
-            "disco_ms": self.disk.as_millis(),
+            "network_ms": self.network.as_millis(),
+            "decrypt_ms": self.decrypts.as_millis(),
+            "verify_ms": self.verifies.as_millis(),
+            "disk_ms": self.disk.as_millis(),
         })
     }
 }
@@ -163,7 +163,7 @@ mod tests {
     fn the_log_is_owner_only_and_rotates_by_size() {
         let d = std::env::temp_dir().join(format!("pombo-metricas-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        let path = d.join("metricas/eventos.jsonl");
+        let path = d.join("metrics/events.jsonl");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         // An older log, world-readable and already at the limit.
         std::fs::write(&path, vec![b'x'; MAX_LOG as usize]).unwrap();

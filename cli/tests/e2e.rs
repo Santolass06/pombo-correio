@@ -122,7 +122,7 @@ fn a_sender_not_accepted_does_not_deliver_and_the_exit_code_says_why() {
     assert_eq!(output.status.code(), Some(4), "{}", String::from_utf8_lossy(&output.stdout));
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains(&number_of(&sender.0)), "did not show this device's number: {text}");
-    assert!(!receiver.join("recebidos/nota.txt").exists());
+    assert!(!receiver.join("received/nota.txt").exists());
     drop(guard);
 
     // Started accepting it, it passes; and stays accepted for next time.
@@ -133,7 +133,7 @@ fn a_sender_not_accepted_does_not_deliver_and_the_exit_code_says_why() {
     let second = sender.join("outra.txt");
     std::fs::write(&second, b"outra").unwrap();
     assert!(send(&sender.0, &second, guard.1, &receiver.0).status.success());
-    assert_eq!(std::fs::read(receiver.join("recebidos/outra.txt")).unwrap(), b"outra");
+    assert_eq!(std::fs::read(receiver.join("received/outra.txt")).unwrap(), b"outra");
 }
 
 #[test]
@@ -149,12 +149,12 @@ fn unconfirmed_destination_receives_nothing_and_the_exit_code_says_why() {
     assert_eq!(output.status.code(), Some(3));
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains(&format!("--confirmar \"{number}\"")), "did not show how to confirm: {text}");
-    assert!(!receiver.join("recebidos/nota.txt").exists());
+    assert!(!receiver.join("received/nota.txt").exists());
 
     assert!(send(&sender.0, &source_path, port, &receiver.0).status.success());
     // It stays confirmed: next time it is not needed.
     assert!(send_with(&sender.0, &source_path, port, &[]).status.success());
-    assert_eq!(std::fs::read(receiver.join("recebidos/nota.txt")).unwrap(), b"segredo");
+    assert_eq!(std::fs::read(receiver.join("received/nota.txt")).unwrap(), b"segredo");
 }
 
 #[test]
@@ -181,7 +181,7 @@ fn file_crosses_the_network_byte_for_byte() {
         String::from_utf8_lossy(&output.stderr)
     );
 
-    let arrived = std::fs::read(receiver.join("recebidos/ferias.bin")).expect("ficheiro recebido");
+    let arrived = std::fs::read(receiver.join("received/ferias.bin")).expect("ficheiro recebido");
     assert_eq!(arrived.len(), content.len(), "tamanho diferente");
     assert!(arrived == content, "different content");
 }
@@ -201,7 +201,7 @@ fn resending_the_same_file_does_not_duplicate_it() {
     assert!(send(&sender.0, &source_path, port, &receiver.0).status.success());
 
     assert_eq!(
-        std::fs::read(receiver.join("recebidos/nota.txt")).unwrap(),
+        std::fs::read(receiver.join("received/nota.txt")).unwrap(),
         b"conteudo pequeno"
     );
 }

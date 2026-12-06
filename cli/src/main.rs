@@ -9,6 +9,7 @@ use pombo_correio_core::identity::{Identity, PublicIdentity};
 use pombo_correio_net::{
     Event, Metrics, Listener, digits, discovery, send, readable, displayable, device_name, exchange,
     trusted::Trusted,
+    data_dir::DataDir,
     family::Family,
     destinations::{Destinations, ToConfirm},
     send::{Outcome, NotYetAccepted},
@@ -255,7 +256,7 @@ fn resolve_reporting(destination: &str, me: &str) -> Result<(std::net::SocketAdd
 /// Reads the family list; if the file exists and cannot be read, it says so,
 /// because the revocations in it stop counting.
 fn load_family(data_dir: &std::path::Path) -> Family {
-    let family = Family::load(data_dir.join("familia.json"));
+    let family = Family::load(DataDir::new(data_dir).family());
     if let Some(problem) = family.problem() {
         eprintln!("Atenção: {problem}.");
     }
@@ -266,7 +267,11 @@ fn load_family(data_dir: &std::path::Path) -> Family {
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     let data_dir = data_folder(cli.data_dir)?;
-    let me = Identity::load_or_create(&data_dir.join("identidade"), device_name::from_system())?;
+    let dirs = DataDir::new(&data_dir);
+    for notice in dirs.migrate() {
+        eprintln!("Atenção: {notice}.");
+    }
+    let me = Identity::load_or_create(&dirs.identity(), device_name::from_system())?;
     let listener = terminal_listener();
 
     match cli.command {
@@ -274,12 +279,12 @@ async fn main() -> Result<()> {
             println!("Pombo-Correio — à espera");
             println!("  Este dispositivo: {}", me.label);
             println!("  Número de segurança: {}", me.public().safety_number());
-            println!("  A guardar em {}", data_dir.join("recebidos").display());
+            println!("  A guardar em {}", dirs.received().display());
 
             let family = Arc::new(load_family(&data_dir));
             // An admin device says it is here on starting.
-            let _ = family.presence(&data_dir.join("administracao"));
-            let trusted = Arc::new(Trusted::load(data_dir.join("aceites.json")).with_family(family.clone()));
+            let _ = family.presence(&dirs.admin_key());
+            let trusted = Arc::new(Trusted::load(dirs.trusted()).with_family(family.clone()));
             for number in &accept {
                 trusted.accept_number(number);
             }
@@ -288,11 +293,11 @@ async fn main() -> Result<()> {
             tokio::spawn(exchange::exchange_periodically(
                 me.clone(),
                 family.clone(),
-                data_dir.join("administracao"),
+                dirs.admin_key(),
             ));
             receive::serve_in_family(
                 me,
-                data_dir.join("recebidos"),
+                dirs.received(),
                 Arc::new(move |who| trusted.item(who)),
                 port,
                 listener,
@@ -311,7 +316,7 @@ async fn main() -> Result<()> {
             // Port 0: the CLI sending runs no server, so the receiver cannot notify it
             // of a cancellation; but Ctrl+C is enough.
             let family = Arc::new(load_family(&data_dir));
-            let destinations = Destinations::load(data_dir.join("destinos.json")).with_family(family.clone());
+            let destinations = Destinations::load(dirs.destinations()).with_family(family.clone());
             let seen: std::sync::Mutex<Option<PublicIdentity>> = Default::default();
             let gatekeeper = |who: &PublicIdentity| {
                 *seen.lock().unwrap() = Some(who.clone());
@@ -343,7 +348,7 @@ async fn main() -> Result<()> {
                     // After each send, the family list is exchanged.
                     let who = seen.lock().unwrap().clone();
                     if let Some(who) = who {
-                        match exchange::exchange(&me, &family, &data_dir.join("administracao"), address, &who).await {
+                        match exchange::exchange(&me, &family, &dirs.admin_key(), address, &who).await {
                             Ok(0) => {}
                             Ok(n) => println!("Lista da família: {n} atos novos."),
                             Err(e) => eprintln!("A troca da lista da família falhou: {}", readable(&format!("{e:#}"))),

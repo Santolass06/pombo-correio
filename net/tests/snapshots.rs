@@ -121,12 +121,12 @@ fn family_on_disk_and_panel() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let me = sender();
-    let family = Family::load(dir.join("familia.json"));
-    family.create(Founding::new(&me.public()).unwrap(), &dir.join("administracao")).unwrap();
+    let family = Family::load(dir.join("family.json"));
+    family.create(Founding::new(&me.public()).unwrap(), &dir.join("admin-key")).unwrap();
     let mut names: Vec<String> = walk(&dir).into_iter().map(|p| p.strip_prefix(&dir).unwrap().display().to_string()).collect();
     names.sort();
     check("family_disk", &json!(names));
-    let panel = family.panel(&dir.join("administracao"), &me.public()).unwrap();
+    let panel = family.panel(&dir.join("admin-key"), &me.public()).unwrap();
     check("panel_shape", &shape(&serde_json::to_value(&panel).unwrap()));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -152,7 +152,7 @@ async fn routes() {
     let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     tokio::spawn(receive::serve_in_family(
         receiver(),
-        dir.join("recebidos"),
+        dir.join("received"),
         Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::NotYetAccepted)),
         port,
         Arc::new(|_| {}),

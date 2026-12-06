@@ -26,7 +26,7 @@ use pombo_correio_core::{
 use serde::{Deserialize, Serialize};
 
 const DAY: u64 = 24 * 60 * 60;
-/// Largest `familia.json` read or saved. The list only grows (no entry is
+/// Largest `family.json` read or saved. The list only grows (no entry is
 /// deleted) and each entry has a capped name: this allows tens of thousands
 /// of entries. It is not the limit of the trust records, which do not store
 /// revocations.
@@ -41,9 +41,13 @@ pub const REMOVAL_WAIT: Duration = Duration::from_secs(48 * 60 * 60);
 /// How often an admin device signs a presence.
 pub const PRESENCE_INTERVAL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-/// The file, next to `familia.json`, with the root of the family this device
-/// joined: a `familia.json` from another family is not followed.
-const PIN: &str = "familia-raiz";
+/// The family list's file, in the data folder.
+pub const FAMILY_FILE: &str = "family.json";
+/// This device's admin key, next to it.
+pub const ADMIN_KEY_FILE: &str = "admin-key";
+/// The file, next to `family.json`, with the root of the family this device
+/// joined: a `family.json` from another family is not followed.
+const PIN: &str = "family-root";
 
 /// Saves `state` under the lock, **reread and merged** with the disk: another
 /// process may have saved an entry since it was read, and saving what was
@@ -67,7 +71,7 @@ fn pin_root_if_missing(path: &Path, state: &State) {
     let pin = path.with_file_name(PIN);
     if let (Some(list), None) = (&state.list, &state.problem)
         && std::fs::symlink_metadata(&pin).is_err()
-        && admin_key_root(&path.with_file_name("administracao")).is_none()
+        && admin_key_root(&path.with_file_name(ADMIN_KEY_FILE)).is_none()
     {
         let _ = crate::disk::write_whole(&pin, hex::encode(list.root()).as_bytes());
     }
@@ -101,7 +105,7 @@ struct State {
     /// The `max_seen` that is on disk.
     seen_saved: u64,
     seen_requests: BTreeMap<EntryId, u64>,
-    /// The `familia.json` exists but could not be read or followed. While that is
+    /// The `family.json` exists but could not be read or followed. While that is
     /// so it is not written over (the revocations in it would be lost for good)
     /// and whoever has a screen should say so.
     problem: Option<String>,
@@ -144,11 +148,11 @@ fn stamp(path: &Path) -> Option<Stamp> {
     })
 }
 
-/// Locks `familia.json` across processes (the app and the terminal) while
+/// Locks `family.json` across processes (the app and the terminal) while
 /// reading and saving. If no lock is possible, it carries on: merging on
 /// reread covers the rest.
 fn lock_file(path: &Path) -> Option<std::fs::File> {
-    let lock_path = path.with_extension("trava");
+    let lock_path = path.with_extension("lock");
     // Only a regular file: a FIFO would hang the `open` (and the app with it),
     // and a symbolic link would take it somewhere else. Without a lock, merging
     // on reread covers the rest.
@@ -195,7 +199,7 @@ fn merge_with_disk(memory: &State, disk: State, path: &Path) -> State {
     f
 }
 
-/// Reads the `familia.json` at `path`. Missing: no family. Of the entries,
+/// Reads the `family.json` at `path`. Missing: no family. Of the entries,
 /// the valid ones stay, with a problem if any is invalid.
 fn read_from_disk(path: &Path) -> State {
     let stamp = stamp(path);
@@ -212,7 +216,7 @@ fn interpret(path: &Path, exists: bool, bytes: Option<Vec<u8>>) -> State {
     let mut list = None;
     if let Some(t) = g.list {
         // The root pinned on joining; on an admin device, also that of its key.
-        let key_root = admin_key_root(&path.with_file_name("administracao"))
+        let key_root = admin_key_root(&path.with_file_name(ADMIN_KEY_FILE))
             .or_else(|| read_pin(&path.with_file_name(PIN)));
         let not_followed = |why: &str| {
             format!("{} {why}: não se segue; para recomeçar, tira-o de lá", path.display())
@@ -325,7 +329,7 @@ pub(crate) fn clock() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// The family this device follows. Reads `familia.json` when opening and
+/// The family this device follows. Reads `family.json` when opening and
 /// reads it again whenever another process changes it (the terminal with the
 /// app open), merging whatever is there with what is in memory.
 pub struct Family {
@@ -392,8 +396,8 @@ impl Family {
         g
     }
 
-    /// Repairs a `familia.json` with invalid entries: keeps it as is alongside
-    /// (`familia.json.estragado-<instant>`) and saves only what is valid, in this
+    /// Repairs a `family.json` with invalid entries: keeps it as is alongside
+    /// (`family.json.broken-<instant>`) and saves only what is valid, in this
     /// instance too. Returns the copy's path. The broken entries already did not
     /// count; the other devices send the genuine ones again in the list exchange.
     pub fn repair(&self) -> Result<PathBuf> {
@@ -416,8 +420,8 @@ impl Family {
         let instant = clock();
         let copy = (0..100)
             .map(|i| match i {
-                0 => path.with_file_name(format!("familia.json.estragado-{instant}")),
-                _ => path.with_file_name(format!("familia.json.estragado-{instant}-{i}")),
+                0 => path.with_file_name(format!("{FAMILY_FILE}.broken-{instant}")),
+                _ => path.with_file_name(format!("{FAMILY_FILE}.broken-{instant}-{i}")),
             })
             .find(|c| std::fs::symlink_metadata(c).is_err())
             .context("já há cópias estragadas demais ao lado")?;
@@ -436,7 +440,7 @@ impl Family {
         Self { path: None, state: Mutex::new(State::empty()), recognition: Default::default() }
     }
 
-    /// The `familia.json` exists but was not read: to show the user.
+    /// The `family.json` exists but was not read: to show the user.
     pub fn problem(&self) -> Option<String> {
         self.state().problem.clone()
     }
@@ -492,8 +496,8 @@ impl Family {
         !r.accepted && others > 0 && r.rejections.len() >= others.min(2)
     }
 
-    /// Leaves the family: keeps `familia.json` and the pin alongside
-    /// (`.saida-<instant>`), without deleting, and ends up with no family. Only
+    /// Leaves the family: keeps `family.json` and the pin alongside
+    /// (`.left-<instant>`), without deleting, and ends up with no family. Only
     /// on a device without an admin key of this family (that one is removed
     /// through the root).
     pub fn leave(&self, admin_path: &Path) -> Result<()> {
@@ -506,7 +510,7 @@ impl Family {
         }
         if let Some(path) = &self.path {
             let _lock = lock_file(path);
-            let suffix = format!(".saida-{}", clock());
+            let suffix = format!(".left-{}", clock());
             // The pin first: without it, another open process no longer saves the list
             // it has in memory (see `merge_with_disk`).
             for c in [path.with_file_name(PIN), path.clone()] {
@@ -848,31 +852,31 @@ mod tests {
         let d = std::env::temp_dir().join(format!("pombo-criar-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let me = Identity::generate("Portátil").public();
-        let f = Family::load(d.join("familia.json"));
+        let f = Family::load(d.join(FAMILY_FILE));
         let founding = Founding::new(&me).unwrap();
         let root = founding.root().public();
         let secret_value = hex::encode(founding.root().bytes());
-        f.create(founding, &d.join("administracao")).unwrap();
+        f.create(founding, &d.join(ADMIN_KEY_FILE)).unwrap();
 
         // The list survives reopening; this device is a member; the root checks
         // out.
-        let reopened = Family::load(d.join("familia.json"));
+        let reopened = Family::load(d.join(FAMILY_FILE));
         assert!(matches!(reopened.membership(&me), Membership::Member { .. }));
         assert!(reopened.is_root(&root));
         assert!(!reopened.is_root(&FamilyKey::generate().public()));
         // The admin key is the one the root appointed, and it only opens for it.
-        let admin = load_admin_key(&d.join("administracao"), &root).unwrap();
+        let admin = load_admin_key(&d.join(ADMIN_KEY_FILE), &root).unwrap();
         assert!(reopened.list().unwrap().admins(&Matured::new()).contains_key(&admin.public()));
-        assert!(load_admin_key(&d.join("administracao"), &[0; 32]).is_none());
+        assert!(load_admin_key(&d.join(ADMIN_KEY_FILE), &[0; 32]).is_none());
         // The root was not left in the clear anywhere.
         for file in std::fs::read_dir(&d).unwrap() {
             let bytes = std::fs::read(file.unwrap().path()).unwrap();
             assert!(!String::from_utf8_lossy(&bytes).contains(&secret_value));
         }
         // Creating again, already with a family, does not touch the admin key.
-        let before = std::fs::read(d.join("administracao")).unwrap();
-        assert!(reopened.create(Founding::new(&me).unwrap(), &d.join("administracao")).is_err());
-        assert_eq!(std::fs::read(d.join("administracao")).unwrap(), before);
+        let before = std::fs::read(d.join(ADMIN_KEY_FILE)).unwrap();
+        assert!(reopened.create(Founding::new(&me).unwrap(), &d.join(ADMIN_KEY_FILE)).is_err());
+        assert_eq!(std::fs::read(d.join(ADMIN_KEY_FILE)).unwrap(), before);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -884,10 +888,10 @@ mod tests {
         m.list
             .sign(&m.admin, Action::Revoke { fingerprint: m.tablet.fingerprint(), name: "Tablet".into() }, 0)
             .unwrap();
-        let f = Family::load(d.join("familia.json"));
+        let f = Family::load(d.join(FAMILY_FILE));
         f.follow_at(m.list, T0).unwrap();
         // Breaks the signature of an entry on disk.
-        let path = d.join("familia.json");
+        let path = d.join(FAMILY_FILE);
         let mut g: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         // The revocation: that is what must not be lost.
         let i = g["list"]["entries"]
@@ -927,7 +931,7 @@ mod tests {
     fn two_processes_on_the_same_file_do_not_lose_each_others_entries() {
         let d = dir("dois-processos");
         let m = setup();
-        let path = d.join("familia.json");
+        let path = d.join(FAMILY_FILE);
         let app = Family::load(path.clone());
         app.follow_at(m.list.clone(), T0).unwrap();
         assert!(matches!(app.membership_at(&m.tablet, T0), Membership::Member { .. }));
@@ -974,14 +978,14 @@ mod tests {
         assert!(!f.unknown(&me), "a member exchanged");
     }
 
-    /// The `familia.json` vanishes with the app open (the pin stays): the list in
+    /// The `family.json` vanishes with the app open (the pin stays): the list in
     /// memory is not lost, and the next action saves it again. Leaving removes
     /// the pin first, and then another process does not save it again.
     #[test]
     fn a_vanishing_file_does_not_take_the_list_but_leaving_does() {
         let d = dir("desaparece");
         let m = setup();
-        let path = d.join("familia.json");
+        let path = d.join(FAMILY_FILE);
         let app = Family::load(path.clone());
         app.follow_at(m.list.clone(), T0).unwrap();
         std::fs::remove_file(&path).unwrap();
@@ -991,7 +995,7 @@ mod tests {
         // Leaving in another process: the app, when acting, does not resurrect the
         // family.
         let other = Family::load(path.clone());
-        other.leave(&d.join("administracao")).unwrap();
+        other.leave(&d.join(ADMIN_KEY_FILE)).unwrap();
         assert!(app.sign_at(&m.admin, Action::Validity { days: Some(90) }, T0 + 2).is_err());
         assert!(!path.exists(), "the family came back after leaving");
         assert!(app.list().is_none());
@@ -1005,7 +1009,7 @@ mod tests {
     fn an_old_snapshot_written_over_is_healed_on_read() {
         let d = dir("curar");
         let m = setup();
-        let path = d.join("familia.json");
+        let path = d.join(FAMILY_FILE);
         let app = Family::load(path.clone());
         app.follow_at(m.list.clone(), T0).unwrap();
         let before = std::fs::read(&path).unwrap();
@@ -1023,7 +1027,7 @@ mod tests {
         let d = dir("pedido-no-ficheiro");
         let m = setup();
         let other = FamilyKey::generate();
-        let path = d.join("familia.json");
+        let path = d.join(FAMILY_FILE);
         let f = Family::load(path.clone());
         f.follow_at(m.list, T0).unwrap();
         f.sign_at(
@@ -1071,7 +1075,7 @@ mod tests {
         let m = setup();
         let root = m.root;
         let other = FamilyKey::generate();
-        let f = Family::load(d.join("familia.json"));
+        let f = Family::load(d.join(FAMILY_FILE));
         f.follow_at(m.list, T0).unwrap();
         f.sign_at(
             &root,
@@ -1099,7 +1103,7 @@ mod tests {
         let wait = REMOVAL_WAIT.as_secs();
         assert!(admin_of(&f, T0 + wait - 1));
         // Reopened, the count carries on from the same point.
-        let f = Family::load(d.join("familia.json"));
+        let f = Family::load(d.join(FAMILY_FILE));
         assert!(admin_of(&f, T0 + wait - 1));
         assert!(!admin_of(&f, T0 + wait));
         // They left, and the request had an empty `keep`: the tablet they enrolled
@@ -1161,8 +1165,8 @@ mod tests {
     fn a_repeated_entry_in_the_file_is_not_a_problem() {
         let d = dir("repetido");
         let m = setup();
-        Family::load(d.join("familia.json")).follow_at(m.list, T0).unwrap();
-        let path = d.join("familia.json");
+        Family::load(d.join(FAMILY_FILE)).follow_at(m.list, T0).unwrap();
+        let path = d.join(FAMILY_FILE);
         let mut g: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         let first = g["list"]["entries"][0].clone();
         g["list"]["entries"].as_array_mut().unwrap().push(first);
@@ -1178,8 +1182,8 @@ mod tests {
         let d = dir("vazia");
         let root = FamilyKey::generate().public();
         let saved = serde_json::json!({ "list": { "root": hex::encode(root), "entries": [] }, "renewed": 0, "max_seen": 0 });
-        std::fs::write(d.join("familia.json"), serde_json::to_vec(&saved).unwrap()).unwrap();
-        let f = Family::load(d.join("familia.json"));
+        std::fs::write(d.join(FAMILY_FILE), serde_json::to_vec(&saved).unwrap()).unwrap();
+        let f = Family::load(d.join(FAMILY_FILE));
         assert!(f.list().is_none());
         assert!(f.problem().is_some_and(|p| p.contains("sem administradores")));
         let _ = std::fs::remove_dir_all(&d);
@@ -1191,14 +1195,14 @@ mod tests {
         let me = Identity::generate("Portátil").public();
         let fa = Founding::new(&me).unwrap();
         let root_a = fa.root().public();
-        Family::load(a.join("familia.json")).create(fa, &a.join("administracao")).unwrap();
-        Family::load(b.join("familia.json")).create(Founding::new(&me).unwrap(), &b.join("administracao")).unwrap();
-        std::fs::copy(b.join("familia.json"), a.join("familia.json")).unwrap();
-        let f = Family::load(a.join("familia.json"));
+        Family::load(a.join(FAMILY_FILE)).create(fa, &a.join(ADMIN_KEY_FILE)).unwrap();
+        Family::load(b.join(FAMILY_FILE)).create(Founding::new(&me).unwrap(), &b.join(ADMIN_KEY_FILE)).unwrap();
+        std::fs::copy(b.join(FAMILY_FILE), a.join(FAMILY_FILE)).unwrap();
+        let f = Family::load(a.join(FAMILY_FILE));
         assert!(f.list().is_none() && !f.is_root(&root_a));
         assert!(f.problem().is_some_and(|p| p.contains("outra família")));
         // And it is not written over: A's family comes back if the file does.
-        assert!(f.create(Founding::new(&me).unwrap(), &a.join("administracao")).is_err());
+        assert!(f.create(Founding::new(&me).unwrap(), &a.join(ADMIN_KEY_FILE)).is_err());
         let _ = std::fs::remove_dir_all(&a);
         let _ = std::fs::remove_dir_all(&b);
     }
@@ -1285,9 +1289,9 @@ mod tests {
     fn presence_is_signed_once_a_week_and_renews_whoever_receives_it() {
         let d = dir("presenca");
         let me = Identity::generate("Portátil").public();
-        let f = Family::load(d.join("familia.json"));
-        f.create(Founding::new(&me).unwrap(), &d.join("administracao")).unwrap();
-        let admin = d.join("administracao");
+        let f = Family::load(d.join(FAMILY_FILE));
+        f.create(Founding::new(&me).unwrap(), &d.join(ADMIN_KEY_FILE)).unwrap();
+        let admin = d.join(ADMIN_KEY_FILE);
         assert!(f.presence_at(&admin, T0).unwrap(), "the first presence");
         assert!(!f.presence_at(&admin, T0 + DAY).unwrap(), "another on the same day");
         let week = PRESENCE_INTERVAL.as_secs();
@@ -1314,15 +1318,15 @@ mod tests {
     fn joining_pins_the_root_and_another_family_in_the_file_is_not_followed() {
         let (a, b) = (dir("pino-a"), dir("pino-b"));
         let m = setup();
-        let n = Family::load(a.join("familia.json"));
+        let n = Family::load(a.join(FAMILY_FILE));
         n.follow_at(m.list.clone(), T0).unwrap();
         assert_eq!(read_pin(&a.join(PIN)), Some(m.list.root()));
-        // A familia.json from another family put in its place: not followed, and it
+        // A family.json from another family put in its place: not followed, and it
         // says so.
         let other = setup();
-        Family::load(b.join("familia.json")).follow_at(other.list, T0).unwrap();
-        std::fs::copy(b.join("familia.json"), a.join("familia.json")).unwrap();
-        let f = Family::load(a.join("familia.json"));
+        Family::load(b.join(FAMILY_FILE)).follow_at(other.list, T0).unwrap();
+        std::fs::copy(b.join(FAMILY_FILE), a.join(FAMILY_FILE)).unwrap();
+        let f = Family::load(a.join(FAMILY_FILE));
         assert!(f.list().is_none());
         assert!(f.problem().is_some_and(|p| p.contains("outra família")));
         let _ = std::fs::remove_dir_all(&a);
@@ -1335,22 +1339,22 @@ mod tests {
     fn a_member_without_a_pin_pins_the_root_on_open() {
         let (a, b) = (dir("sem-pino-a"), dir("sem-pino-b"));
         let m = setup();
-        Family::load(a.join("familia.json"))
+        Family::load(a.join(FAMILY_FILE))
             .follow_at(m.list.clone(), T0)
             .unwrap();
         std::fs::remove_file(a.join(PIN)).unwrap();
-        assert!(Family::load(a.join("familia.json")).list().is_some());
+        assert!(Family::load(a.join(FAMILY_FILE)).list().is_some());
         assert_eq!(
             read_pin(&a.join(PIN)),
             Some(m.list.root()),
             "fixou ao abrir"
         );
         let other = setup();
-        Family::load(b.join("familia.json"))
+        Family::load(b.join(FAMILY_FILE))
             .follow_at(other.list, T0)
             .unwrap();
-        std::fs::copy(b.join("familia.json"), a.join("familia.json")).unwrap();
-        assert!(Family::load(a.join("familia.json")).list().is_none());
+        std::fs::copy(b.join(FAMILY_FILE), a.join(FAMILY_FILE)).unwrap();
+        assert!(Family::load(a.join(FAMILY_FILE)).list().is_none());
         let _ = std::fs::remove_dir_all(&a);
         let _ = std::fs::remove_dir_all(&b);
     }
@@ -1361,7 +1365,7 @@ mod tests {
     fn saving_seen_requests_does_not_erase_another_processs_entry() {
         let d = dir("pedidos-juntando");
         let m = setup();
-        let path = d.join("familia.json");
+        let path = d.join(FAMILY_FILE);
         Family::load(path.clone())
             .follow_at(m.list.clone(), T0)
             .unwrap();
@@ -1391,10 +1395,10 @@ mod tests {
     #[test]
     fn a_fifo_at_the_lock_does_not_hang() {
         let d = dir("trava-fifo");
-        let path = d.join("familia.json");
+        let path = d.join(FAMILY_FILE);
         assert!(
             std::process::Command::new("mkfifo")
-                .arg(path.with_extension("trava"))
+                .arg(path.with_extension("lock"))
                 .status()
                 .unwrap()
                 .success()
@@ -1469,7 +1473,7 @@ mod tests {
     fn a_large_list_is_read_and_an_unreadable_file_is_not_erased() {
         let dir = std::env::temp_dir().join(format!("pombo-familia-grande-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("familia.json");
+        let path = dir.join(FAMILY_FILE);
         // More than 1 MiB, the limit of the other records.
         let mut m = setup();
         for i in 0..2500u32 {
@@ -1500,7 +1504,7 @@ mod tests {
     fn survives_reopening_with_the_count_and_the_latest_instant() {
         let dir = std::env::temp_dir().join(format!("pombo-familia-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("familia.json");
+        let path = dir.join(FAMILY_FILE);
         let m = setup();
         let f = Family::load(path.clone());
         f.follow_at(m.list, T0).unwrap();

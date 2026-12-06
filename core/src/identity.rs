@@ -24,15 +24,17 @@ use crate::{Error, Result};
 /// «Correções do core antes dos vetores» in PLANO). Without it, it is the old
 /// format.
 const MAGIC: &[u8; 8] = b"POMBO-ID";
-const FILE_VERSION: u8 = 2;
+const FILE_VERSION: u8 = 3;
 /// Magic, version, the two keys.
 const HEADER: usize = MAGIC.len() + 1 + 64;
 const CHECKSUM: usize = 32;
 
 /// The checksum that catches a damaged file (not an attacker: they would
 /// recompute it).
-fn checksum(bytes: &[u8]) -> [u8; CHECKSUM] {
-    let mut h = blake3::Hasher::new_derive_key("pombo-identidade-v2");
+/// Version 2 (until S7b) had a Portuguese context; it still reads, and is
+/// saved again as 3.
+fn checksum(version: u8, bytes: &[u8]) -> [u8; CHECKSUM] {
+    let mut h = blake3::Hasher::new_derive_key(if version == 2 { "pombo-identidade-v2" } else { "pombo-identity-v3" });
     h.update(bytes);
     *h.finalize().as_bytes()
 }
@@ -194,10 +196,10 @@ impl Identity {
         bytes.extend_from_slice(&*s);
         bytes.extend_from_slice(&*e);
         bytes.extend_from_slice(self.label.as_bytes());
-        let check = checksum(&bytes);
+        let check = checksum(FILE_VERSION, &bytes);
         bytes.extend_from_slice(&check);
 
-        let new = beside(path, ".novo");
+        let new = beside(path, ".new");
         // Leftover from an interrupted save.
         match std::fs::remove_file(&new) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
@@ -236,14 +238,15 @@ impl Identity {
             if bytes.len() < HEADER + CHECKSUM {
                 return Err(broken("curta demais"));
             }
-            if rest[0] != FILE_VERSION {
-                return Err(Error::InvalidKey(format!("ficheiro de identidade da versão {}, que esta não lê", rest[0])));
+            let version = rest[0];
+            if version != FILE_VERSION && version != 2 {
+                return Err(Error::InvalidKey(format!("ficheiro de identidade da versão {version}, que esta não lê")));
             }
             let (body, check) = bytes.split_at(bytes.len() - CHECKSUM);
-            if checksum(body) != check {
+            if checksum(version, body) != check {
                 return Err(broken("a soma não bate"));
             }
-            (&body[MAGIC.len() + 1..HEADER], &body[HEADER..], false)
+            (&body[MAGIC.len() + 1..HEADER], &body[HEADER..], version != FILE_VERSION)
         } else {
             if bytes.len() < 64 {
                 return Err(Error::InvalidKey(format!(
@@ -275,7 +278,7 @@ impl Identity {
         }
         // One at a time: two starts at once would generate two identities, and the
         // second would erase the first.
-        let _latch = lock_file(&beside(path, ".trinco"))?;
+        let _latch = lock_file(&beside(path, ".lock"))?;
         reject_link(path)?;
         match Self::read(path) {
             Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {

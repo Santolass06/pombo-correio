@@ -17,6 +17,7 @@ use pombo_correio_core::{
 };
 use pombo_correio_net::{
     digits,
+    data_dir::DataDir,
     family::{Family, Founding, save_encrypted_root},
     displayable,
     panel::{LogLine, Panel, read_root_file},
@@ -109,12 +110,12 @@ pub enum FamilyAction {
     /// Mostra o registo de ações da família, do mais recente.
     #[command(name = "registo")]
     Log,
-    /// Repara um familia.json com atos que não valem: guarda-o ao lado, tal
+    /// Repara um family.json com atos que não valem: guarda-o ao lado, tal
     /// como está, e grava só o que vale.
     #[command(name = "reparar")]
     Repair,
     /// Sai da família (por exemplo, uma em que nenhum membro reconhece este
-    /// aparelho). O familia.json fica guardado ao lado; não se apaga nada.
+    /// aparelho). O family.json fica guardado ao lado; não se apaga nada.
     /// Um aparelho de administração não sai.
     #[command(name = "sair")]
     Leave,
@@ -155,8 +156,8 @@ pub async fn run(
         FamilyAction::State => state(me, data_dir, family),
         FamilyAction::Log => log(me, data_dir, family),
         FamilyAction::Leave => {
-            family.leave(&data_dir.join("administracao"))?;
-            println!("Saiu da família. O familia.json ficou guardado ao lado (familia.json.saida-…).");
+            family.leave(&DataDir::new(data_dir).admin_key())?;
+            println!("Saiu da família. O family.json ficou guardado ao lado (family.json.left-…).");
             Ok(())
         }
         FamilyAction::Repair => {
@@ -200,7 +201,7 @@ async fn enroll(
         println!("  Do outro lado, para aceitar o convite: pombo receber --entrar \"{}\"", me.public().safety_number());
         std::process::exit(3);
     }
-    match exchange::invite(me, family, &data_dir.join("administracao"), address, &who).await? {
+    match exchange::invite(me, family, &DataDir::new(data_dir).admin_key(), address, &who).await? {
         InviteOutcome::Delivered => {
             println!("\"{name}\" ficou inscrito e o convite foi entregue.");
             println!("  Entra na família se lá estiver `pombo receber --entrar` com o número deste aparelho.");
@@ -339,7 +340,7 @@ fn create(me: &Identity, data_dir: &Path, family: &Family, file: Option<&Path>) 
     // file only afterwards, so the root of a failed family is never left behind.
     let password = file.map(|_| choose_password()).transpose()?;
     let root = FamilyKey::from_bytes(founding.root().bytes());
-    family.create(founding, &data_dir.join("administracao"))?;
+    family.create(founding, &DataDir::new(data_dir).admin_key())?;
     println!("Família criada. Este aparelho é o primeiro membro e administrador.");
     if let (Some(f), Some(password)) = (file, password) {
         save_encrypted_root(f, &root, &password)
@@ -389,7 +390,7 @@ fn use_root(family: &Family, file: Option<&Path>, export: Option<&Path>) -> Resu
 }
 
 fn panel(me: &Identity, data_dir: &Path, family: &Family) -> Result<Panel> {
-    family.panel(&data_dir.join("administracao"), &me.public()).context("este aparelho não está em nenhuma família")
+    family.panel(&DataDir::new(data_dir).admin_key(), &me.public()).context("este aparelho não está em nenhuma família")
 }
 
 /// [`pombo_correio_net::panel::choose`], with the hint of the command that
@@ -407,7 +408,7 @@ fn appoint(me: &Identity, data_dir: &Path, family: &Family, file: Option<&Path>)
         bail!("este aparelho já é administrador");
     }
     let root = read_root(family, file)?;
-    family.appoint_this(&root, &me.public(), &data_dir.join("administracao"))?;
+    family.appoint_this(&root, &me.public(), &DataDir::new(data_dir).admin_key())?;
     println!("Este aparelho é administrador. Os outros sabem-no quando receberem a lista.");
     Ok(())
 }
@@ -421,7 +422,7 @@ fn remove(me: &Identity, data_dir: &Path, family: &Family, name: &str, root: Opt
     let key = choose(candidates.iter().map(|a| (a.key.as_str(), a.name.as_str())), name, "nenhum administrador")?;
     let name = &candidates.iter().find(|a| a.key == key).expect("picked from the list").name;
     let root = root.map(|f| read_root(family, f)).transpose()?;
-    family.remove(&from_hex(&key), root.as_ref(), &data_dir.join("administracao"))?;
+    family.remove(&from_hex(&key), root.as_ref(), &DataDir::new(data_dir).admin_key())?;
     if root.is_some() {
         println!("«{name}» deixou de ser administrador.");
     } else {
@@ -444,7 +445,7 @@ fn cancel(me: &Identity, data_dir: &Path, family: &Family, name: Option<&str>, r
         None if name.is_some() => bail!("só se cancelam os pedidos contra este aparelho; para outro, usa --raiz"),
         None => ([0; 32], None),
     };
-    match family.cancel_requests(&target_admin, root.as_ref(), &data_dir.join("administracao"))? {
+    match family.cancel_requests(&target_admin, root.as_ref(), &DataDir::new(data_dir).admin_key())? {
         0 => println!("Não há pedidos por cancelar."),
         n => println!("Cancelado{}: {n}.", if n == 1 { " o pedido" } else { "s os pedidos" }),
     }
@@ -453,7 +454,7 @@ fn cancel(me: &Identity, data_dir: &Path, family: &Family, name: Option<&str>, r
 
 fn revoke(me: &Identity, data_dir: &Path, family: &Family, name: &str) -> Result<()> {
     panel(me, data_dir, family)?;
-    family.revoke_by_name(name, &data_dir.join("administracao"))?;
+    family.revoke_by_name(name, &DataDir::new(data_dir).admin_key())?;
     println!("Revogado, para sempre. Os outros sabem-no quando receberem a lista.");
     Ok(())
 }
@@ -466,7 +467,7 @@ fn validity(data_dir: &Path, family: &Family, days: &str) -> Result<()> {
             _ => bail!("a validade é {} ou «nunca»", VALIDITIES.map(|d| d.to_string()).join(", ")),
         },
     };
-    family.change_validity(days, &data_dir.join("administracao"))?;
+    family.change_validity(days, &DataDir::new(data_dir).admin_key())?;
     println!("Validade mudada.");
     if days.is_none() {
         println!("Atenção: sem validade, um aparelho que nunca receba uma revogação continua a aceitar o revogado.");
@@ -519,7 +520,7 @@ fn log(me: &Identity, data_dir: &Path, family: &Family) -> Result<()> {
 }
 
 fn state(me: &Identity, data_dir: &Path, family: &Family) -> Result<()> {
-    let Some(p) = family.panel(&data_dir.join("administracao"), &me.public()) else {
+    let Some(p) = family.panel(&DataDir::new(data_dir).admin_key(), &me.public()) else {
         println!("Este aparelho não está em nenhuma família.");
         return Ok(());
     };

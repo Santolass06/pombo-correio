@@ -235,7 +235,7 @@ export type Created = { vista: FamilyView; aviso: string | null };
 export type Who = { nome: string; numero_seguranca: string };
 
 export const familyView = () => invoke<FamilyView>("family_view");
-/** Repairs a familia.json with invalid entries; returns the view and where the copy went. */
+/** Repairs a family.json with invalid entries; returns the view and where the copy went. */
 export const familyRepair = () => invoke<[FamilyView, string]>("family_repair");
 export const familyBegin = () =>
   invoke<Code>("family_begin");

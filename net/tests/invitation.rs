@@ -39,13 +39,13 @@ impl Device {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let me = Identity::generate(name);
-        let family = Arc::new(Family::load(dir.join("familia.json")));
+        let family = Arc::new(Family::load(dir.join("family.json")));
         let invitations: Arc<Mutex<Vec<Invitation>>> = Default::default();
         let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
         let guard = invitations.clone();
         tokio::spawn(receive::serve_in_family(
             me.clone(),
-            dir.join("recebidos"),
+            dir.join("received"),
             Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::Acceptance { previous_name: None })),
             port,
             Arc::new(move |e| {
@@ -68,7 +68,7 @@ impl Device {
     }
 
     fn admin(&self) -> PathBuf {
-        self.dir.join("administracao")
+        self.dir.join("admin-key")
     }
 }
 
@@ -88,7 +88,7 @@ async fn invite_accept_and_exchange_lists() {
     assert_eq!(invitation.from, a.me.public());
     assert!(n.family.list().is_none());
     exchange::accept(&n.family, invitation).unwrap();
-    assert!(n.dir.join("familia-raiz").exists(), "the root was not pinned");
+    assert!(n.dir.join("family-root").exists(), "the root was not pinned");
 
     // Already inside, another invitation says it is already in a family (and
     // does not sign another enrollment).
@@ -288,9 +288,9 @@ async fn a_removed_admins_old_copy_warns_and_lets_leave() {
     assert_eq!(a.family.membership(&n.me.public()), Membership::Outsider, "A did not accept N");
     n.family.leave(&n.admin()).unwrap();
     assert!(n.family.list().is_none());
-    assert!(!n.dir.join("familia.json").exists());
+    assert!(!n.dir.join("family.json").exists());
     let listed: Vec<_> = std::fs::read_dir(&n.dir).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
-    assert!(listed.iter().any(|f| f.starts_with("familia.json.saida-")), "was not stored: {listed:?}");
+    assert!(listed.iter().any(|f| f.starts_with("family.json.left-")), "was not stored: {listed:?}");
     // An admin does not leave.
     assert!(a.family.leave(&a.admin()).is_err());
 }

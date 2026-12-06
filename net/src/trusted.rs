@@ -143,7 +143,7 @@ mod tests {
     fn survives_reopening_and_unreadable_asks_again() {
         let dir = std::env::temp_dir().join(format!("pombo-aceites-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("aceites.json");
+        let path = dir.join("trusted.json");
         let pc = Identity::generate("PC").public();
         Trusted::load(path.clone()).accept(&pc).unwrap();
         assert!(matches!(Trusted::load(path.clone()).item(&pc).unwrap(), Admission::Acceptance { .. }));

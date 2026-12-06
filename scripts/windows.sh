@@ -76,7 +76,7 @@ start() {
 }
 kill_receiver() { ps_ "$stop" >/dev/null; wait $RPID 2>/dev/null; sleep 1; }
 send() { "$BINARY" --dados "$D/e" enviar "$D/$1" "$IP:$PORT" ${CONFIRM:+--confirmar "$CONFIRM"} >"$D/send.log" 2>&1; }
-remote_hash() { ps_ "(Get-FileHash -LiteralPath \"\$p\\r\\recebidos\\$1\" -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash" | tr 'A-F' 'a-f'; }
+remote_hash() { ps_ "(Get-FileHash -LiteralPath \"\$p\\r\\received\\$1\" -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash" | tr 'A-F' 'a-f'; }
 compare() {
   local here
   here=$(sha256sum <"$D/$1" | cut -d' ' -f1)
@@ -85,7 +85,7 @@ compare() {
 # Waits, on the Windows side, until the partial passes $1 bytes. The file has
 # to be opened: the size given by the folder listing lags behind.
 wait_remote() {
-  ps_ "\$end=(Get-Date).AddSeconds(60); while((Get-Date) -lt \$end){ \$f=Get-ChildItem \"\$p\\r\\recebidos\\*.parcial\" -ErrorAction SilentlyContinue | Select-Object -First 1; if(\$f){ \$s=[IO.File]::Open(\$f.FullName,'Open','Read','ReadWrite,Delete'); \$n=\$s.Length; \$s.Close(); if(\$n -ge $1){ $2; 'reached'; break } }; Start-Sleep -m 10 }" | grep -q reached
+  ps_ "\$end=(Get-Date).AddSeconds(60); while((Get-Date) -lt \$end){ \$f=Get-ChildItem \"\$p\\r\\received\\*.partial\" -ErrorAction SilentlyContinue | Select-Object -First 1; if(\$f){ \$s=[IO.File]::Open(\$f.FullName,'Open','Read','ReadWrite,Delete'); \$n=\$s.Length; \$s.Close(); if(\$n -ge $1){ $2; 'reached'; break } }; Start-Sleep -m 10 }" | grep -q reached
 }
 create() { head -c "$2" /dev/urandom >"$D/$1"; }
 LARGE=$((MIB * 1048576))
@@ -101,7 +101,7 @@ create grande.bin $LARGE
 t0=$(date +%s.%N); send grande.bin; rc=$?; t1=$(date +%s.%N)
 [ $rc = 0 ] && pass "$(awk "BEGIN{printf \"%.0f MB/s\", $LARGE/1e6/($t1-$t0)}") (manifest included)" || fail "$(tail -n1 "$D/send.log")"
 compare grande.bin
-ps_ "Remove-Item \"\$p\\r\\recebidos\\grande.bin\"" >/dev/null
+ps_ "Remove-Item \"\$p\\r\\received\\grande.bin\"" >/dev/null
 
 echo "== names Windows does not accept, empty file and repeated name"
 create "gravacao 23:04.bin" 50000; send "gravacao 23:04.bin"; compare "gravacao 23:04.bin" "gravacao 23_04.bin"
@@ -116,12 +116,12 @@ send grande.bin & SPID=$!
 wait_remote $((LARGE / 3)) "$stop" || fail "did not get halfway"
 wait $SPID; rc=$?; wait $RPID 2>/dev/null
 [ $rc = 1 ] && pass "the sender exited with 1: $(grep -ao 'Falhou.*' "$D/send.log")" || fail "the sender exited with $rc"
-ps_ "\$f=(Get-ChildItem \"\$p\\r\\recebidos\\*.parcial\").FullName; \$s=[IO.File]::Open(\$f,'Open','ReadWrite'); \$s.Position=3000000; \$s.WriteByte(88); \$s.WriteByte(89); \$s.Position=\$s.Length; \$s.Write((New-Object byte[] 12345),0,12345); \$s.Close()" >/dev/null
+ps_ "\$f=(Get-ChildItem \"\$p\\r\\received\\*.partial\").FullName; \$s=[IO.File]::Open(\$f,'Open','ReadWrite'); \$s.Position=3000000; \$s.WriteByte(88); \$s.WriteByte(89); \$s.Position=\$s.Length; \$s.Write((New-Object byte[] 12345),0,12345); \$s.Close()" >/dev/null
 start
 send grande.bin
 grep -q 'A retomar' "$D/send.log" && pass "$(grep -ao 'A retomar.*' "$D/send.log" | head -1)" || fail "did not resume"
 compare grande.bin
-ps_ "Remove-Item \"\$p\\r\\recebidos\\grande.bin\"" >/dev/null
+ps_ "Remove-Item \"\$p\\r\\received\\grande.bin\"" >/dev/null
 
 echo "== sender killed halfway"
 "$BINARY" --dados "$D/e" enviar "$D/grande.bin" "$IP:$PORT" ${CONFIRM:+--confirmar "$CONFIRM"} >"$D/send.log" 2>&1 & SPID=$!
@@ -145,7 +145,7 @@ HERE_NUM=$("$BINARY" --dados "$D/here" identidade | sed -n 's/^Número de segura
 sum=$(ps_ "\$b=New-Object byte[] (200MB); (New-Object Random).NextBytes(\$b); [IO.File]::WriteAllBytes(\"\$p\\do-windows.bin\",\$b); (Get-FileHash \"\$p\\do-windows.bin\" -Algorithm SHA256).Hash" | tr 'A-F' 'a-f')
 rc=$(ps_ "\$t=Measure-Command { & $PROGRAM --dados \"\$p\\e\" enviar \"\$p\\do-windows.bin\" $MY_IP:$PORT --confirmar '$HERE_NUM' | Out-Null }; \"\$LASTEXITCODE \$([math]::Round(200MB/1e6/\$t.TotalSeconds))\"")
 [ "${rc%% *}" = 0 ] && pass "200 MiB sent at ${rc##* } MB/s" || fail "Windows exited with ${rc%% *}"
-[ "$sum" = "$(sha256sum <"$D/here/recebidos/do-windows.bin" 2>/dev/null | cut -d' ' -f1)" ] && pass "identical: do-windows.bin" || fail "different or missing: do-windows.bin"
+[ "$sum" = "$(sha256sum <"$D/here/received/do-windows.bin" 2>/dev/null | cut -d' ' -f1)" ] && pass "identical: do-windows.bin" || fail "different or missing: do-windows.bin"
 ps_ "& $PROGRAM --dados \"\$p\\e\" dispositivos" >"$D/remote-list"
 grep -aq "$MY_IP:$PORT" "$D/remote-list" && pass "Windows discovers this computer" || fail "Windows does not discover this computer: $(tail -n2 "$D/remote-list" | tr '\n' ' ')"
 rc=$(ps_ "& $PROGRAM --dados \"\$p\\e\" enviar \"\$p\\do-windows.bin\" ${MY_IP}:1 *>\$null; \$LASTEXITCODE")

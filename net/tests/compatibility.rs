@@ -4,8 +4,9 @@
 //! If this test fails, a change stopped understanding what an installed
 //! version writes:
 //!
-//! - **`vectors/identity`** (the old format, without a checksum) and
-//!   **`vectors/identity-v2`** (with magic and checksum) hold forever: losing
+//! - **`vectors/identity`** (the old format, without a checksum),
+//!   **`vectors/identity-v2`** (with magic and checksum, until S7b) and
+//!   **`vectors/identity-v3`** (today's) hold forever: losing
 //!   the ability to read them is losing every device's identity.
 //! - **`vectors/v<N>/`** holds for version `N` of the wire format. Changing
 //!   the format requires bumping [`VERSION`] and generating the new folder
@@ -60,8 +61,8 @@ fn generate() {
     // The old format, by hand: today's `save` already writes the new one.
     let (s, e) = ([2u8; 32], [3u8; 32]);
     writes(root().join("identity"), &[&s[..], &e[..], receiver().label.as_bytes()].concat());
-    if !root().join("identity-v2").exists() {
-        receiver().save(&root().join("identity-v2")).unwrap();
+    if !root().join("identity-v3").exists() {
+        receiver().save(&root().join("identity-v3")).unwrap();
     }
 
     let dir = root().join(format!("v{VERSION}"));
@@ -115,6 +116,10 @@ fn what_was_already_written_still_opens() {
     let v2 = std::fs::read(root().join("identity-v2")).expect("the identity-v2 vector is missing");
     assert!(v2.starts_with(b"POMBO-ID"));
     let read_back = Identity::load(&root().join("identity-v2")).expect("the v2 identity no longer reads");
+    assert_eq!((read_back.public(), read_back.label), (receiver().public(), me.label.clone()));
+    let v3 = std::fs::read(root().join("identity-v3")).expect("the identity-v3 vector is missing");
+    assert_eq!(&v3[..9], b"POMBO-ID\x03");
+    let read_back = Identity::load(&root().join("identity-v3")).expect("the v3 identity no longer reads");
     assert_eq!((read_back.public(), read_back.label), (receiver().public(), me.label.clone()));
 
     let dir = root().join(format!("v{VERSION}"));
