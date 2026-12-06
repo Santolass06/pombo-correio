@@ -90,7 +90,11 @@ impl Receiver {
         Self { root, port, public, events }
     }
 
-    async fn wait(&self, wants: impl Fn(&Event) -> bool, seconds: u64) -> bool {
+    async fn wait(&self, wants: impl Fn(&Event) -> bool) -> bool {
+        timeout(common::PATIENCE, self.events.until_any("an event", wants)).await.is_ok()
+    }
+
+    async fn within(&self, seconds: u64, wants: impl Fn(&Event) -> bool) -> bool {
         timeout(Duration::from_secs(seconds), self.events.until_any("an event", wants)).await.is_ok()
     }
 
@@ -453,7 +457,7 @@ async fn connection_cut_midway_emits_failed() {
     common::eventually("the first chunk on disk", || std::fs::metadata(&partial).map_or(0, |m| m.len()) >= CHUNK as u64)
         .await;
     drop(put);
-    assert!(r.wait(failed, 5).await, "the card would be stuck \"in progress\"");
+    assert!(r.wait(failed).await, "the card would be stuck \"in progress\"");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -467,7 +471,7 @@ async fn tampered_chunk_emits_failed() {
     let mut reply = [0u8; 12];
     put.read_exact(&mut reply).await.unwrap();
     assert_eq!(&reply, b"HTTP/1.1 400");
-    assert!(r.wait(failed, 5).await, "the card would be stuck \"in progress\"");
+    assert!(r.wait(failed).await, "the card would be stuck \"in progress\"");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -493,7 +497,7 @@ async fn two_simultaneous_sends_do_not_corrupt() {
     let _ = b.write_all(&chunks[0]).await;
     a.write_all(&chunks[1]).await.unwrap();
     a.write_all(&chunks[2]).await.unwrap();
-    assert!(r.wait(|e| matches!(e, Event::Received { .. }), 5).await);
+    assert!(r.wait(|e| matches!(e, Event::Received { .. })).await);
     equal(&r.dir().join("f.bin"), &d);
 }
 
@@ -505,7 +509,7 @@ async fn stalled_sender_frees_the_receiver() {
     let (target, chunks) = r.propose("f.bin", &d).await;
     let mut put = r.open_put(&target, chunks.iter().map(Vec::len).sum()).await;
     put.write_all(&chunks[0]).await.unwrap();
-    assert!(r.wait(failed, 5).await, "the receiver waited forever");
+    assert!(r.wait(failed).await, "the receiver waited forever");
     drop(put);
 }
 
@@ -518,7 +522,7 @@ async fn offer_without_chunks_expires() {
     let deadlines = Deadlines { pending_offer: Duration::from_millis(500), ..Default::default() };
     let r = Receiver::with_deadlines("expira", deadlines).await;
     let (target, chunks) = r.propose("f.bin", &data(100, 13)).await;
-    assert!(r.wait(failed, 5).await, "the card would wait forever");
+    assert!(r.wait(failed).await, "the card would wait forever");
     let mut put = r.open_put(&target, chunks[0].len()).await;
     let mut reply = [0u8; 12];
     put.read_exact(&mut reply).await.unwrap();
@@ -554,14 +558,14 @@ async fn only_the_sender_cancels_the_offer_and_by_signing() {
 
     let right = sign_cancellation(&sender, Side::Sending, id, session);
     assert_eq!(notify(&r, id, session, Some(&right)).await, 200);
-    assert!(r.wait(cancelled, 5).await);
+    assert!(r.wait(cancelled).await);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_button_on_a_pending_offer_closes_at_once() {
     let r = Receiver::with("botao-pendente", Deadlines::default(), true).await;
     let (target, chunks) = r.propose_from(&Identity::generate("emissor"), "f.bin", &data(100, 16)).await;
-    assert!(r.wait(cancelled, 2).await, "the card waited for the deadline");
+    assert!(r.within(2, cancelled).await, "the card waited for the deadline");
     assert_eq!(send_it(&r, &target, &chunks).await.as_deref(), Some("HTTP/1.1 409"));
     common::nothing_within(Duration::from_millis(200)).await;
     assert_eq!(r.events.all().iter().filter(|e| cancelled(e)).count(), 1);
@@ -586,7 +590,7 @@ async fn a_second_offer_during_reception_does_not_spoil_it() {
     assert_eq!(r.make_offer(&o).await.status(), 423);
 
     put.write_all(&chunks[1]).await.unwrap();
-    assert!(r.wait(|e| matches!(e, Event::Received { .. }), 5).await);
+    assert!(r.wait(|e| matches!(e, Event::Received { .. })).await);
     equal(&r.dir().join("f.bin"), &d);
     assert!(!r.events.any(failed));
 }
@@ -631,7 +635,7 @@ async fn wrong_session_does_not_touch_the_offer() {
     assert_eq!(&reply, b"HTTP/1.1 423");
     let mut put = r.open_put(&target, chunks[0].len()).await;
     put.write_all(&chunks[0]).await.unwrap();
-    assert!(r.wait(|e| matches!(e, Event::Received { .. }), 5).await);
+    assert!(r.wait(|e| matches!(e, Event::Received { .. })).await);
     equal(&r.dir().join("f.bin"), &d);
 }
 
@@ -639,7 +643,7 @@ async fn wrong_session_does_not_touch_the_offer() {
 async fn cancel_by_the_receiver_arrives_as_cancellation_not_failure() {
     let r = Receiver::with("cancela", Deadlines::default(), true).await;
     assert_eq!(r.outcome("f.bin").await.unwrap(), send::Outcome::Cancelled);
-    assert!(r.wait(cancelled, 5).await);
+    assert!(r.wait(cancelled).await);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -786,7 +790,7 @@ async fn partial_touched_after_the_offer(name: &str, breaks: impl Fn(&Path)) {
     if let Some(state) = send_it(&r, &target, &chunks[1..]).await {
         assert_eq!(state, "HTTP/1.1 400");
     }
-    assert!(r.wait(failed, 5).await);
+    assert!(r.wait(failed).await);
     assert!(!r.dir().join("f.bin").exists(), "published a wrong file");
 }
 
@@ -813,7 +817,7 @@ async fn partial_swapped_during_reception(name: &str, size: usize) {
     std::fs::write(&partial, vec![0u8; size]).unwrap();
     put.write_all(&chunks[1]).await.unwrap();
     put.write_all(&chunks[2]).await.unwrap();
-    assert!(r.wait(failed, 5).await, "reported as received a file other than the one it wrote");
+    assert!(r.wait(failed).await, "reported as received a file other than the one it wrote");
     assert!(!r.dir().join("f.bin").exists(), "published a wrong file");
 }
 
