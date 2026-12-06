@@ -20,7 +20,7 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BINARY=${BINARY:-$ROOT/target/release/pombo}
-PACKAGE=${PACKAGE:-pt.pombo.correio.teste}
+PACKAGE=${PACKAGE:-pt.pombo.correio.test}
 LABEL=${LABEL:-Pombo (teste)}
 PORT=${PORT:-53911}
 ADB=${ADB:-${ANDROID_HOME:-$HOME/Android/Sdk}/platform-tools/adb}

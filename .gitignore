@@ -11,6 +11,7 @@ dist/
 # Android app signing: lives in ~/.config/pombo-correio/
 *.jks
 *.keystore
+signing.properties
 assinatura.properties
 /state/
 

@@ -233,18 +233,19 @@ comes with Java: `mise exec java@temurin-17 -- keytool …`):
 
 ```sh
 mkdir -p ~/.config/pombo-correio
-keytool -genkeypair -keystore ~/.config/pombo-correio/assinatura.jks \
+keytool -genkeypair -keystore ~/.config/pombo-correio/signing.jks \
   -alias pombo -keyalg RSA -keysize 4096 -validity 10000
 ```
 
-and describe it in `~/.config/pombo-correio/assinatura.properties` (to keep it
-elsewhere, set `POMBO_SIGNING`). The property names are fixed: `ficheiro` is
-the keystore path, `senha` its password and `alcunha` the key alias.
+and describe it in `~/.config/pombo-correio/signing.properties` (to keep it
+elsewhere, set `POMBO_SIGNING`). The property names are fixed: `file` is the
+keystore path, `password` its password and `alias` the key alias. (The older
+`assinatura.properties`, with `ficheiro`, `senha` and `alcunha`, still works.)
 
 ```properties
-ficheiro=/home/USER/.config/pombo-correio/assinatura.jks
-senha=THE_PASSWORD
-alcunha=pombo
+file=/home/USER/.config/pombo-correio/signing.jks
+password=THE_PASSWORD
+alias=pombo
 ```
 
 Both files stay **outside the repository**. **Keep a copy of both somewhere other

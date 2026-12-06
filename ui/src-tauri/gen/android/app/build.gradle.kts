@@ -13,15 +13,17 @@ val tauriProperties = Properties().apply {
     }
 }
 
-// The signing key lives outside the repository, which is public.
+// The signing key lives outside the repository, which is public. Until S7b
+// the file and its keys had Portuguese names; those still work.
 val signing = Properties().apply {
-    val path = System.getenv("POMBO_SIGNING")
-        ?: "${System.getProperty("user.home")}/.config/pombo-correio/assinatura.properties"
-    val signingFile = file(path)
-    if (signingFile.exists()) {
+    val config = "${System.getProperty("user.home")}/.config/pombo-correio"
+    val signingFile = System.getenv("POMBO_SIGNING")?.let { file(it) }
+        ?: listOf("signing.properties", "assinatura.properties").map { file("$config/$it") }.firstOrNull { it.exists() }
+    if (signingFile != null && signingFile.exists()) {
         signingFile.inputStream().use { load(it) }
     }
 }
+fun signingValue(key: String, old: String): String? = signing.getProperty(key) ?: signing.getProperty(old)
 
 android {
     compileSdk = 36
@@ -40,12 +42,12 @@ android {
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
     signingConfigs {
-        if (signing.containsKey("ficheiro")) {
+        signingValue("file", "ficheiro")?.let { store ->
             create("release") {
-                storeFile = file(signing.getProperty("ficheiro"))
-                storePassword = signing.getProperty("senha")
-                keyAlias = signing.getProperty("alcunha")
-                keyPassword = signing.getProperty("senha")
+                storeFile = file(store)
+                storePassword = signingValue("password", "senha")
+                keyAlias = signingValue("alias", "alcunha")
+                keyPassword = signingValue("password", "senha")
             }
         }
     }

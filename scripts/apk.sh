@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Builds the release APK for ARM64 and confirms which key signed it.
-# The key comes from ~/.config/pombo-correio/assinatura.properties (outside
+# The key comes from ~/.config/pombo-correio/signing.properties (outside
 # the repository); without it the APK comes out unsigned and Android does not
 # install it.
 #
 #   scripts/apk.sh            # the real app (pt.pombo.correio)
-#   scripts/apk.sh --test     # pt.pombo.correio.teste: lives alongside the installed one
+#   scripts/apk.sh --test     # pt.pombo.correio.test: lives alongside the installed one
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [ "${1:-}" = --test ]; then export POMBO_SUFFIX=.teste; else unset POMBO_SUFFIX; fi
+if [ "${1:-}" = --test ]; then export POMBO_SUFFIX=.test; else unset POMBO_SUFFIX; fi
 
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk}
 export NDK_HOME=${NDK_HOME:-$ANDROID_HOME/ndk/28.2.13676358}
