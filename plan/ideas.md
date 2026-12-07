@@ -46,6 +46,14 @@ quarto não prova quem é (mostra-se o número, como no S7). Depende do S9 (link
 uso único) e da camada local do S7. Entra **logo a seguir ao S9**, como S9b
 (decidido a 2026-12-02): reaproveita quase todo o link.
 
+### Sigilo futuro para as transferências (proposto a 2026-12-07)
+
+Com o envelope do S7c, quem roubar um dia a semente X-Wing de um aparelho abre
+as transferências que gravou antes. Uma chave de cifra que roda (por exemplo
+diária), assinada pela identidade e publicada no `/identity`, limita isso ao
+período dela; apagar as antigas fecha a janela. Decidir antes do relay (S8),
+que é onde a gravação de tráfego fica mais fácil.
+
 ### Relay como capacidade, não como dispositivo
 
 Hoje o relay são servidores fixos. A generalização certa: **qualquer

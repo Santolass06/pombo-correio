@@ -1,8 +1,10 @@
 # O plano — por onde começar
 
 **Agora:** o S7 (pertença e administração) e o S7b (código em inglês) estão na
-`main` desde 2026-12-06. O próximo é o S7c, a cifra híbrida pós-quântica, e
-depois os vetores fixos e a reinstalação única ([roadmap.md](roadmap.md)).
+`main` desde 2026-12-06. O próximo é o S7c, o envelope híbrido pós-quântico,
+já desenhado ([s07c-post-quantum-envelope.md](sprints/s07c-post-quantum-envelope.md));
+depois o S7d (assinaturas ML-DSA), os vetores fixos e a reinstalação única
+([roadmap.md](roadmap.md)).
 
 | Para | Abre |
 |---|---|

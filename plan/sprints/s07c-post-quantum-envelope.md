@@ -1,0 +1,96 @@
+---
+description: o envelope passa a X-Wing (X25519 + ML-KEM-768), a oferta assina tudo o que leva, e cada aparelho recomeça com uma identidade nova
+status: planeado
+---
+
+# S7c — Envelope híbrido pós-quântico
+
+O porquê está no [roadmap](../roadmap.md) («Cifra pós-quântica»). Decidido na
+sessão de detalhe de 2026-12-06/07, com uma revisão externa da construção e da
+integração (fora do repositório) que correu os vetores do draft, tentou partir
+o X-Wing e provou cada endurecimento abaixo num protótipo.
+
+## Decisões
+
+| Decisão | Escolha | Consequência |
+|---|---|---|
+| Construção | X-Wing, draft-connolly-cfrg-xwing-kem-11, sem combinador próprio | protege contra a quebra da X25519 ou da análise clássica do ML-KEM; não contra uma quebra do ML-KEM |
+| Biblioteca | `x-wing =0.1.1` (RustCrypto), features `getrandom` e `zeroize`; `ml-kem >= 0.3.4` no lockfile | o README diz «draft 06», mas os três vetores do draft-11 batem; a versão exata não tem auditoria (as de pré-lançamento tiveram) |
+| Draft e não RFC | avança-se; atualiza-se quando saírem versões, procura-se alternativa se houver vulnerabilidade | o envelope e a oferta levam versão e identificador do KEM, para mudar sem inventar |
+| Identidades e famílias antigas | nenhuma migração: identidade nova, famílias e aparelhos aceites recomeçam | o mais limpo; ainda ninguém usa a app no dia a dia |
+| Envelope v1 | recusado, sem caminho de leitura | uma só versão no código |
+| Oferta | assinada por inteiro (abaixo) | trava baixas de versão e repetições, no mesmo corte |
+| Sigilo futuro | fora do S7c, escrito em [ideas.md](../ideas.md) | quem roubar um dia a semente de um aparelho abre o que gravou antes |
+| Nível | ML-KEM-768, o do X-Wing | trocar para 1024 ou outra família é uma versão nova do envelope |
+| Assinaturas ML-DSA | sprint próprio (S7d), antes de fixar os vetores e do primeiro uso real | dois cortes seguidos, sem ninguém a usar a app |
+
+## Desenho
+
+**Identidade v4.** O ficheiro guarda 32 bytes de Ed25519 e 32 da semente do
+X-Wing (semente nova, nunca a X25519 antiga), com a soma `pombo-identity-v4`.
+A `PublicIdentity` leva a chave X-Wing (1216 bytes, em hexadecimal, com o
+tamanho conferido ao ler). A impressão digital e o número de segurança cobrem-na
+inteira. A chave pública de quem recebe valida-se uma vez, ao ler a identidade:
+a metade X25519 tem de ser canónica (menor que p, bit 255 a zero) e não de
+ordem baixa. Fica guardada já validada, e o envelope só aceita a chave
+validada (um tipo, não uma convenção). Saem `shared_key` e o DH estático.
+
+**Arranque com dados antigos.** Uma identidade v3, uma família, os aparelhos
+aceites e as confirmações ficam postos de lado (`*.pre-s7c`), e cria-se uma
+identidade v4. A janela e o terminal dizem-no, como no S7b. Ler a v2 e a v3
+deixa de existir no código.
+
+**Envelope v2.**
+- `seal`: encapsula contra a chave validada; o segredo vem embrulhado num tipo
+  que se apaga ao sair de uso e cujo `Debug` não o mostra.
+- A chave que embrulha deriva com BLAKE3 `derive_key("pombo-envelope-v2")` de
+  segredo ‖ hash da chave de quem recebe ‖ contexto (`file` ou `list`).
+- O texto cifrado tem exatamente 1120 bytes, garantido pelo tipo.
+- O AAD do XChaCha20-Poly1305 é versão ‖ identificador do KEM ‖ hash da chave de
+  quem recebe ‖ contexto.
+- `open`: sempre a variante estrita, que recusa a X25519 de ordem baixa. Qualquer
+  falha dá o mesmo erro, `not_for_me`, como um envelope para outro aparelho.
+- A chave ML-KEM expandida guarda-se com a identidade, para cada abertura não a
+  expandir de novo.
+
+**Oferta v2.** A assinatura cobre
+`"pombo-offer-v2\0" ‖ versão ‖ "XWING-MLKEM768" ‖ texto cifrado ‖ hash da chave
+de quem recebe ‖ manifesto selado ‖ raiz Merkle ‖ porta de resposta`, e confere-se
+antes de abrir o envelope. A lista da família (`EncryptedList`) passa a assinar
+também o envelope que a leva.
+
+**O que cada lado observa.** Igual a hoje. Um aparelho com a versão anterior
+recebe `different_version` (426); a janela diz para atualizar a mais antiga.
+
+**Falhas.**
+- Texto cifrado estragado ou para outro aparelho: o ML-KEM devolve uma chave
+  errada (rejeição implícita), o AEAD falha, e a resposta é `not_for_me`.
+- X25519 de ordem baixa no texto cifrado: recusada pela variante estrita.
+  Na chave de um destino: recusada ao ler a identidade, e não se envia.
+- Chave ou texto cifrado com o tamanho errado: recusados ao ler o JSON.
+- Oferta com versão, KEM, envelope ou porta trocados: a assinatura não confere
+  (`invalid_signature`), e o envelope nem se abre.
+- Muitas ofertas para gastar CPU: o limite por endereço já trava antes de
+  abrir; com a chave expandida guardada, cada abertura custa o mesmo que o
+  ML-KEM.
+
+**Pré-mortem:** se a ligação morrer a meio da oferta, nada muda. O envelope vai
+inteiro na oferta, e a retoma reabre-o como hoje.
+
+## Peças
+
+- [ ] dependências fixadas (`x-wing =0.1.1`, `ml-kem >= 0.3.4`), `getrandom` com `wasm_js` para o `core` em WASM; teste: os 3 vetores do draft-11 no `core`
+- [ ] tipos `XWingPublic` (validada), `XWingSecret` (estrita, expandida, apagada) e `Secret`; testes: ordem baixa e não canónica recusadas, `Debug` redigido, ida e volta com os vetores
+- [ ] serde hexadecimal com tamanho conferido para 1216 e 1120 bytes; testes: ida e volta, tamanho errado recusado
+- [ ] identidade v4 e o arranque que põe de lado os dados antigos; testes: ficheiro v3 posto de lado com aviso, chave de tamanho errado recusada
+- [ ] envelope v2 com o contexto e o AAD; testes: ida e volta, outro destinatário, contexto trocado, texto cifrado mexido, versão antiga recusada
+- [ ] oferta v2 e lista assinadas por inteiro; testes: cada campo mexido recusa, sem abrir o envelope
+- [ ] o ML-KEM confrontado com outra implementação (encapsular num, abrir no outro)
+- [ ] `cargo audit` e `cargo deny` no `scripts/test.sh` e na CI
+- [ ] vetores de compatibilidade do envelope v2 e da oferta v2 fixados
+- [ ] `scripts/metrics.py` antes e depois (abrir uma oferta no desktop e no A10)
+- [ ] propostas ao `x-wing`: API determinística atrás de `hazmat`, limpeza dos estados de hash, documentar o `getrandom` em WASM, README no draft-11
+
+## Como ficou
+
+{por preencher no fecho}

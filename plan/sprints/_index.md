@@ -9,6 +9,7 @@
 - [S6 — Android ✅ fechado a 2026-12-01 (ver «Fecho do S3, S5 e S6»)](s06-android.md) (fechado)
 - [S7 — Pertença e administração](s07/CONTEXT.md) - Pertença e administração (duas camadas, papéis, lista assinada) (fechado)
 - [S7b: o código em inglês (desenho, 2026-12-04, ramo `english-code`)](s07b-english-code.md) (fechado)
+- [S7c — Envelope híbrido pós-quântico](s07c-post-quantum-envelope.md) - o envelope passa a X-Wing (X25519 + ML-KEM-768), a oferta assina tudo o que leva, e cada aparelho recomeça com uma identidade nova (planeado)
 - [S8 — Relay: funcionar sem Tailscale](s08-relay.md) (planeado)
 - [S9 — Navegador: convidados por link ou QR, e iPhone](s09-browser-and-iphone.md) (planeado)
 - [S10 — Dia-a-dia](s10-everyday.md) (planeado)
