@@ -91,7 +91,7 @@ fn delivered_and_encrypted_lists() {
     let exchange = DeliveredList::sign(&sender(), Purpose::Exchange, text, &receiver().public());
     check("invitation", &serde_json::to_value(&invitation).unwrap());
     check("exchange", &serde_json::to_value(&exchange).unwrap());
-    let sealed = invitation.encrypt(&receiver().public()).unwrap();
+    let sealed = invitation.encrypt(&sender(), &receiver().public());
     check("encrypted_list_shape", &shape(&serde_json::to_value(&sealed).unwrap()));
 }
 

@@ -15,7 +15,7 @@ use axum::{
 };
 use pombo_correio_core::{
     chunk::{CHUNK_SIZE, ChunkHash, Manifest, merkle_root},
-    crypto::{Envelope, TransferKey, seal_chunk, seal_manifest},
+    crypto::{Context, Envelope, TransferKey, seal_chunk, seal_manifest},
     identity::{Identity, PublicIdentity},
 };
 use pombo_correio_net::{
@@ -217,14 +217,7 @@ impl Receiver {
 }
 
 fn offer(me: &Identity, key: &TransferKey, to: &PublicIdentity, sealed: Vec<u8>) -> Offer {
-    Offer {
-        version: VERSION,
-        from: me.public(),
-        envelope: Envelope::seal(key, to).unwrap(),
-        signature: me.sign(&sealed),
-        sealed_manifest: sealed,
-        reply_port: 0,
-    }
+    Offer::signed(me, &to.encrypting, Envelope::seal(key, to, Context::File), sealed, 0)
 }
 
 fn age(path: &Path) {

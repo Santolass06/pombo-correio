@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use pombo_correio_core::{
     chunk::{CHUNK_SIZE, Manifest},
-    crypto::{Envelope, TransferKey, open_chunk, open_manifest, seal_chunk, seal_manifest},
+    crypto::{Context, Envelope, TransferKey, open_chunk, open_manifest, seal_chunk, seal_manifest},
     identity::Identity,
 };
 use pombo_correio_net::protocol::{Acceptance, Offer, VERSION};
@@ -35,10 +35,8 @@ fn generate() {
         }
     };
 
-    let (s, e) = ([2u8; 32], [3u8; 32]);
-    writes(root().join("identity"), &[&s[..], &e[..], receiver().label.as_bytes()].concat());
-    if !root().join("identity-v3").exists() {
-        receiver().save(&root().join("identity-v3")).unwrap();
+    if !root().join("identity-v4").exists() {
+        receiver().save(&root().join("identity-v4")).unwrap();
     }
 
     let dir = root().join(format!("v{VERSION}"));
@@ -46,7 +44,7 @@ fn generate() {
         writes(dir.join(file), &serde_json::to_vec_pretty(&Manifest::from_bytes(NAME, &content(n))).unwrap());
     }
     let key = match std::fs::read(dir.join("offer.json")) {
-        Ok(bytes) => serde_json::from_slice::<Offer>(&bytes).unwrap().envelope.open(&receiver()).unwrap(),
+        Ok(bytes) => serde_json::from_slice::<Offer>(&bytes).unwrap().envelope.open(&receiver(), Context::File).unwrap(),
         Err(_) => TransferKey::generate(),
     };
     writes(dir.join("chunk-2-of-2mib-7"), &seal_chunk(&key, 2, &content(2 * CHUNK_SIZE + 7)[2 * CHUNK_SIZE..]));
@@ -56,14 +54,8 @@ fn generate() {
     let sender = Identity::from_secret_bytes([4; 32], [5; 32], "Portátil");
     let manifest = Manifest::from_bytes(NAME, CONTENT);
     let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
-    let offer = Offer {
-        version: VERSION,
-        from: sender.public(),
-        envelope: Envelope::seal(&key, &receiver().public()).unwrap(),
-        signature: sender.sign(&sealed),
-        sealed_manifest: sealed,
-        reply_port: 53318,
-    };
+    let envelope = Envelope::seal(&key, &receiver().public(), Context::File);
+    let offer = Offer::signed(&sender, &receiver().public().encrypting, envelope, sealed, 53318);
     let accepted = Acceptance {
         version: VERSION,
         id: hex::encode(manifest.root),
@@ -81,18 +73,12 @@ fn what_was_already_written_still_opens() {
         generate();
     }
 
-    let me = Identity::load(&root().join("identity")).expect("the identity no longer reads");
+    let v4 = std::fs::read(root().join("identity-v4")).expect("the identity-v4 vector is missing");
+    assert_eq!(&v4[..9], b"POMBO-ID\x04");
+    let me = Identity::load(&root().join("identity-v4")).expect("the identity no longer reads");
     assert_eq!(me.label, "Telemóvel azul");
     assert_eq!(me.public(), receiver().public());
     assert_eq!(me.public().safety_number(), SAFETY_NUMBER);
-    let v2 = std::fs::read(root().join("identity-v2")).expect("the identity-v2 vector is missing");
-    assert!(v2.starts_with(b"POMBO-ID"));
-    let read_back = Identity::load(&root().join("identity-v2")).expect("the v2 identity no longer reads");
-    assert_eq!((read_back.public(), read_back.label), (receiver().public(), me.label.clone()));
-    let v3 = std::fs::read(root().join("identity-v3")).expect("the identity-v3 vector is missing");
-    assert_eq!(&v3[..9], b"POMBO-ID\x03");
-    let read_back = Identity::load(&root().join("identity-v3")).expect("the v3 identity no longer reads");
-    assert_eq!((read_back.public(), read_back.label), (receiver().public(), me.label.clone()));
 
     let dir = root().join(format!("v{VERSION}"));
     let read_file = |name: &str| {
@@ -103,10 +89,10 @@ fn what_was_already_written_still_opens() {
 
     let offer: Offer = serde_json::from_slice(&read_file("offer.json")).unwrap();
     assert_eq!(offer.version, VERSION);
-    offer.from.verify(&offer.sealed_manifest, &offer.signature).unwrap();
+    assert!(offer.is_for(me.encrypting()) && offer.verify(me.encrypting()));
     assert_eq!(serde_json::to_value(&offer).unwrap(), json(&read_file("offer.json")));
 
-    let key = offer.envelope.open(&me).unwrap();
+    let key = offer.envelope.open(&me, Context::File).unwrap();
     let manifest: Manifest =
         serde_json::from_slice(&open_manifest(&key, &offer.sealed_manifest).unwrap()).unwrap();
     manifest.validate().unwrap();
@@ -129,7 +115,7 @@ fn what_was_already_written_still_opens() {
     assert_eq!(open_chunk(&key, 2, &read_file("chunk-2-of-2mib-7")).unwrap(), &rest[2 * CHUNK_SIZE..]);
 }
 
-const SAFETY_NUMBER: &str = "39523 50173 18110 10981 56032 57379";
+const SAFETY_NUMBER: &str = "77284 34838 88591 44842 82224 47029";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn another_version_404_says_so() {

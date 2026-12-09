@@ -168,7 +168,7 @@ async fn deliver(
     to: &Device,
 ) -> reqwest::StatusCode {
     let list = serde_json::to_string(&family.list().unwrap().export()).unwrap();
-    let body = DeliveredList::invitation(from, key, list, &to.me.public()).encrypt(&to.me.public()).unwrap();
+    let body = DeliveredList::invitation(from, key, list, &to.me.public()).encrypt(from, &to.me.public());
     reqwest::Client::new()
         .post(format!("http://{}/family/invitation", to.address))
         .json(&body)

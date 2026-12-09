@@ -7,5 +7,6 @@ pub mod family;
 pub mod identity;
 pub mod regular;
 pub mod root;
+pub mod xwing;
 
 pub use error::{Error, Result};

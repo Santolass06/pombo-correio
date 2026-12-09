@@ -113,7 +113,7 @@ fn export(list: &List) -> String {
 
 async fn post_exchange(address: std::net::SocketAddr, from: &Identity, list: &List, to: &Identity) -> u16 {
     let body: EncryptedList =
-        DeliveredList::sign(from, Purpose::Exchange, export(list), &to.public()).encrypt(&to.public()).unwrap();
+        DeliveredList::sign(from, Purpose::Exchange, export(list), &to.public()).encrypt(from, &to.public());
     reqwest::Client::new()
         .post(format!("http://{address}/family/exchange"))
         .json(&body)
@@ -239,8 +239,7 @@ async fn a_revoked_device_is_refused_before_its_list_is_read() {
     a.family.sign(&key, Action::Enroll { fingerprint: r.public().fingerprint(), name: "r".into() }).unwrap();
     a.family.sign(&key, Action::Revoke { fingerprint: r.public().fingerprint(), name: "r".into() }).unwrap();
     let body: EncryptedList = DeliveredList::sign(&r, Purpose::Exchange, "not a list".into(), &a.me.public())
-        .encrypt(&a.me.public())
-        .unwrap();
+        .encrypt(&r, &a.me.public());
     let reply = reqwest::Client::new()
         .post(format!("http://{}/family/exchange", a.address))
         .json(&body)

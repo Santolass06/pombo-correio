@@ -13,7 +13,7 @@ use axum::{
 };
 use pombo_correio_core::{
     chunk::Manifest,
-    crypto::{Envelope, TransferKey, seal_chunk, seal_manifest},
+    crypto::{Context, Envelope, TransferKey, seal_chunk, seal_manifest},
     identity::{Identity, PublicIdentity},
 };
 use pombo_correio_net::{
@@ -200,14 +200,8 @@ async fn make_offer(app: &App) -> (Acceptance, Vec<u8>, Identity) {
     let manifest = Manifest::from_bytes("origem.bin", DATA_DIR);
     let key = TransferKey::generate();
     let sealed_manifest = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
-    let offer = Offer {
-        version: VERSION,
-        from: me.public(),
-        envelope: Envelope::seal(&key, &app.public).unwrap(),
-        signature: me.sign(&sealed_manifest),
-        sealed_manifest,
-        reply_port: 0,
-    };
+    let envelope = Envelope::seal(&key, &app.public, Context::File);
+    let offer = Offer::signed(&me, &app.public.encrypting, envelope, sealed_manifest, 0);
     let accepted = reqwest::Client::new()
         .post(format!("http://127.0.0.1:{}/transfer", app.port))
         .json(&offer)

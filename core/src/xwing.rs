@@ -1,0 +1,336 @@
+use x_wing::{
+    Ciphertext, DecapsulationKeyRejectNonContrib, Decapsulator, Encapsulate, EncapsulationKey, KeyExport, SharedKey,
+    TryDecapsulate,
+};
+use x25519_dalek::{PublicKey as XPublicKey, StaticSecret};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+
+use crate::{Error, Result};
+
+pub const PUBLIC_LEN: usize = 1216;
+pub const CIPHERTEXT_LEN: usize = 1120;
+pub const KEM_ID: &str = "XWING-MLKEM768";
+
+const X25519_AT: usize = PUBLIC_LEN - 32;
+
+const P: [u8; 32] = [
+    0xed, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f,
+];
+
+fn below_p(u: &[u8; 32]) -> bool {
+    for i in (0..32).rev() {
+        if u[i] != P[i] {
+            return u[i] < P[i];
+        }
+    }
+    false
+}
+
+fn refused(why: &str) -> Error {
+    Error::InvalidKey(format!("a chave de cifra X-Wing não serve ({why})"))
+}
+
+#[derive(Clone)]
+pub struct XWingPublic {
+    bytes: Box<[u8; PUBLIC_LEN]>,
+    key: EncapsulationKey,
+    hash: [u8; 32],
+}
+
+impl XWingPublic {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let bytes: Box<[u8; PUBLIC_LEN]> = Box::new(bytes.try_into().map_err(|_| refused("tamanho errado"))?);
+        let key = EncapsulationKey::try_from(&bytes[..]).map_err(|_| refused("metade ML-KEM inválida"))?;
+        let u: [u8; 32] = bytes[X25519_AT..].try_into().expect("the last 32 bytes");
+        if u[31] & 0x80 != 0 || !below_p(&u) {
+            return Err(refused("X25519 não canónica"));
+        }
+        let probe = StaticSecret::random_from_rng(&mut rand::rng());
+        if !probe.diffie_hellman(&XPublicKey::from(u)).was_contributory() {
+            return Err(refused("X25519 de ordem baixa"));
+        }
+        let hash = blake3::derive_key("pombo-xwing-public", &bytes[..]);
+        Ok(Self { bytes, key, hash })
+    }
+
+    pub fn bytes(&self) -> &[u8; PUBLIC_LEN] {
+        &self.bytes
+    }
+
+    pub fn hash(&self) -> &[u8; 32] {
+        &self.hash
+    }
+
+    pub(crate) fn encapsulate(&self) -> (XWingCiphertext, Secret) {
+        let (ct, shared) = self.key.encapsulate();
+        (XWingCiphertext(Box::new(ciphertext_bytes(&ct))), Secret::from(shared))
+    }
+
+    #[cfg(test)]
+    fn encapsulate_with<R: rand::rand_core::CryptoRng + ?Sized>(&self, rng: &mut R) -> ([u8; CIPHERTEXT_LEN], Secret) {
+        let (ct, shared) = self.key.encapsulate_with_rng(rng);
+        (ciphertext_bytes(&ct), Secret::from(shared))
+    }
+}
+
+impl serde::Serialize for XWingPublic {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.serialize_str(&hex::encode(&self.bytes[..]))
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for XWingPublic {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let text = <std::borrow::Cow<'de, str>>::deserialize(d)?;
+        if text.len() != 2 * PUBLIC_LEN {
+            return Err(serde::de::Error::custom(format!("a chave X-Wing tem {PUBLIC_LEN} bytes")));
+        }
+        let bytes = hex::decode(text.as_bytes()).map_err(serde::de::Error::custom)?;
+        Self::parse(&bytes).map_err(serde::de::Error::custom)
+    }
+}
+
+impl PartialEq for XWingPublic {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes == other.bytes
+    }
+}
+
+impl Eq for XWingPublic {}
+
+impl std::fmt::Debug for XWingPublic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "XWingPublic({})", hex::encode(&self.hash[..8]))
+    }
+}
+
+fn ciphertext_bytes(ct: &Ciphertext) -> [u8; CIPHERTEXT_LEN] {
+    ct.as_slice().try_into().expect("an X-Wing ciphertext has 1120 bytes")
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct XWingCiphertext(Box<[u8; CIPHERTEXT_LEN]>);
+
+impl XWingCiphertext {
+    pub fn bytes(&self) -> &[u8; CIPHERTEXT_LEN] {
+        &self.0
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bytes_mut(&mut self) -> &mut [u8; CIPHERTEXT_LEN] {
+        &mut self.0
+    }
+}
+
+impl std::fmt::Debug for XWingCiphertext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "XWingCiphertext({}…)", hex::encode(&self.0[..8]))
+    }
+}
+
+impl serde::Serialize for XWingCiphertext {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.serialize_str(&hex::encode(&self.0[..]))
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for XWingCiphertext {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let text = <std::borrow::Cow<'de, str>>::deserialize(d)?;
+        let mut bytes = Box::new([0u8; CIPHERTEXT_LEN]);
+        hex::decode_to_slice(text.as_bytes(), &mut bytes[..])
+            .map_err(|_| serde::de::Error::custom(format!("o texto cifrado X-Wing tem {CIPHERTEXT_LEN} bytes em hexadecimal")))?;
+        Ok(Self(bytes))
+    }
+}
+
+pub struct XWingSecret {
+    key: DecapsulationKeyRejectNonContrib,
+    seed: Zeroizing<[u8; 32]>,
+    public: XWingPublic,
+}
+
+impl XWingSecret {
+    pub fn generate() -> Self {
+        let mut seed = Zeroizing::new([0u8; 32]);
+        getrandom::fill(seed.as_mut_slice()).expect("the system CSPRNG failed");
+        Self::from_seed(&seed).expect("a fresh key is valid")
+    }
+
+    pub fn from_seed(seed: &[u8; 32]) -> Result<Self> {
+        let key = DecapsulationKeyRejectNonContrib::from(*seed);
+        let public = XWingPublic::parse(key.encapsulation_key().to_bytes().as_slice())?;
+        Ok(Self { key, seed: Zeroizing::new(*seed), public })
+    }
+
+    pub fn seed(&self) -> &[u8; 32] {
+        &self.seed
+    }
+
+    pub fn public(&self) -> &XWingPublic {
+        &self.public
+    }
+
+    pub(crate) fn decapsulate(&self, ciphertext: &XWingCiphertext) -> Result<Secret> {
+        let ct = Ciphertext::try_from(&ciphertext.0[..]).map_err(|_| Error::Decrypt)?;
+        self.key.try_decapsulate(&ct).map(Secret::from).map_err(|_| Error::Decrypt)
+    }
+}
+
+impl Clone for XWingSecret {
+    fn clone(&self) -> Self {
+        Self::from_seed(&self.seed).expect("the seed already made this key")
+    }
+}
+
+impl std::fmt::Debug for XWingSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("XWingSecret(<redacted>)")
+    }
+}
+
+pub(crate) struct Secret([u8; 32]);
+
+impl From<SharedKey> for Secret {
+    fn from(mut shared: SharedKey) -> Self {
+        let mut bytes = [0u8; 32];
+        bytes.copy_from_slice(shared.as_slice());
+        shared.as_mut_slice().zeroize();
+        Self(bytes)
+    }
+}
+
+impl Secret {
+    pub(crate) fn bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+impl Drop for Secret {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for Secret {}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(<redacted>)")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::rand_core::{TryCryptoRng, TryRng, utils};
+
+    struct Replay(Vec<u8>);
+
+    impl TryRng for Replay {
+        type Error = std::convert::Infallible;
+
+        fn try_next_u32(&mut self) -> std::result::Result<u32, Self::Error> {
+            utils::next_word_via_fill(self)
+        }
+
+        fn try_next_u64(&mut self) -> std::result::Result<u64, Self::Error> {
+            utils::next_word_via_fill(self)
+        }
+
+        fn try_fill_bytes(&mut self, dest: &mut [u8]) -> std::result::Result<(), Self::Error> {
+            dest.copy_from_slice(&self.0[..dest.len()]);
+            self.0.drain(..dest.len());
+            Ok(())
+        }
+    }
+
+    impl TryCryptoRng for Replay {}
+
+    fn field(v: &serde_json::Value, name: &str) -> Vec<u8> {
+        hex::decode(v[name].as_str().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn the_three_draft_11_vectors_pass() {
+        let vectors: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../tests/vectors/xwing-draft-11.json")).unwrap();
+        assert_eq!(vectors.len(), 3);
+        for v in &vectors {
+            let seed: [u8; 32] = field(v, "seed").try_into().unwrap();
+            let secret = XWingSecret::from_seed(&seed).unwrap();
+            assert_eq!(secret.public().bytes()[..], field(v, "pk")[..], "public key");
+            let (ct, shared) = secret.public().encapsulate_with(&mut Replay(field(v, "eseed")));
+            assert_eq!(ct[..], field(v, "ct")[..], "ciphertext");
+            let ct = XWingCiphertext(Box::new(ct));
+            assert_eq!(shared.bytes()[..], field(v, "ss")[..], "sender's secret");
+            assert_eq!(secret.decapsulate(&ct).unwrap().bytes()[..], field(v, "ss")[..], "receiver's secret");
+        }
+    }
+
+    fn with_x25519(u: [u8; 32]) -> Vec<u8> {
+        let mut bytes = XWingSecret::generate().public().bytes().to_vec();
+        bytes[X25519_AT..].copy_from_slice(&u);
+        bytes
+    }
+
+    #[test]
+    fn a_public_key_with_a_weak_or_odd_x25519_half_is_refused() {
+        assert!(XWingPublic::parse(&with_x25519([0; 32])).is_err(), "low order");
+        let mut one = [0; 32];
+        one[0] = 1;
+        assert!(XWingPublic::parse(&with_x25519(one)).is_err(), "low order");
+        let mut high = [9; 32];
+        high[31] |= 0x80;
+        assert!(XWingPublic::parse(&with_x25519(high)).is_err(), "bit 255");
+        assert!(XWingPublic::parse(&with_x25519(P)).is_err(), "not below p");
+        let mut nine = [0; 32];
+        nine[0] = 9;
+        assert!(XWingPublic::parse(&with_x25519(nine)).is_ok());
+        assert!(XWingPublic::parse(&[0; PUBLIC_LEN - 1]).is_err(), "length");
+    }
+
+    #[test]
+    fn the_public_key_travels_as_hex_and_is_checked_on_arrival() {
+        let key = XWingSecret::generate().public().clone();
+        let json = serde_json::to_string(&key).unwrap();
+        assert_eq!(json.len(), 2 * PUBLIC_LEN + 2);
+        assert_eq!(serde_json::from_str::<XWingPublic>(&json).unwrap(), key);
+        let short = format!("\"{}\"", &json[1..json.len() - 3]);
+        assert!(serde_json::from_str::<XWingPublic>(&short).is_err(), "length");
+        let weak = format!("\"{}\"", hex::encode(with_x25519([0; 32])));
+        assert!(serde_json::from_str::<XWingPublic>(&weak).is_err(), "low order");
+    }
+
+    #[test]
+    fn a_ciphertext_of_the_wrong_length_does_not_parse() {
+        let (ct, _) = XWingSecret::generate().public().encapsulate();
+        let json = serde_json::to_string(&ct).unwrap();
+        assert_eq!(serde_json::from_str::<XWingCiphertext>(&json).unwrap(), ct);
+        let short = format!("\"{}\"", &json[3..json.len() - 1]);
+        assert!(serde_json::from_str::<XWingCiphertext>(&short).is_err());
+        let long = format!("\"00{}", &json[1..]);
+        assert!(serde_json::from_str::<XWingCiphertext>(&long).is_err());
+    }
+
+    #[test]
+    fn a_ciphertext_with_a_low_order_x25519_half_is_refused() {
+        let secret = XWingSecret::generate();
+        let (mut ct, _) = secret.public().encapsulate();
+        ct.bytes_mut()[CIPHERTEXT_LEN - 32..].fill(0);
+        assert!(secret.decapsulate(&ct).is_err());
+    }
+
+    #[test]
+    fn another_key_gets_another_secret_and_secrets_do_not_print() {
+        let (me, other) = (XWingSecret::generate(), XWingSecret::generate());
+        let (ct, shared) = me.public().encapsulate();
+        assert_eq!(me.decapsulate(&ct).unwrap().bytes(), shared.bytes());
+        assert_ne!(other.decapsulate(&ct).unwrap().bytes(), shared.bytes(), "implicit rejection gives another key");
+        assert_eq!(format!("{shared:?}"), "Secret(<redacted>)");
+        assert_eq!(format!("{me:?}"), "XWingSecret(<redacted>)");
+        fn wiped_on_drop<T: ZeroizeOnDrop>() {}
+        wiped_on_drop::<Secret>();
+    }
+}

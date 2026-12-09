@@ -1,7 +1,11 @@
-use pombo_correio_core::{crypto::Envelope, identity::PublicIdentity};
+use pombo_correio_core::{
+    crypto::{Context, Envelope},
+    identity::{Identity, PublicIdentity},
+    xwing::XWingPublic,
+};
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 pub const ROUTE_IDENTITY: &str = "/identity";
 pub const ROUTE_TRANSFER: &str = "/transfer";
@@ -16,17 +20,54 @@ pub fn route_for(route: &str, id: &str) -> String {
 
 pub const OFFER_LIMIT: usize = 64 << 20;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Offer {
     #[serde(default)]
     pub version: u32,
     pub from: PublicIdentity,
+    #[serde(with = "sig")]
+    pub to: [u8; 32],
     pub envelope: Envelope,
     pub sealed_manifest: Vec<u8>,
     #[serde(with = "sig")]
     pub signature: [u8; 64],
     #[serde(default)]
     pub reply_port: u16,
+}
+
+impl Offer {
+    pub fn signed(me: &Identity, to: &XWingPublic, envelope: Envelope, sealed_manifest: Vec<u8>, reply_port: u16) -> Self {
+        let mut offer = Self {
+            version: VERSION,
+            from: me.public(),
+            to: *to.hash(),
+            envelope,
+            sealed_manifest,
+            signature: [0; 64],
+            reply_port,
+        };
+        offer.signature = me.sign(&offer.message(to));
+        offer
+    }
+
+    fn message(&self, to: &XWingPublic) -> Vec<u8> {
+        let mut m = b"pombo-offer-v2\0".to_vec();
+        m.extend_from_slice(&self.version.to_le_bytes());
+        m.extend_from_slice(&self.from.fingerprint());
+        m.extend_from_slice(&self.envelope.transcript(to, Context::File));
+        m.extend_from_slice(&self.reply_port.to_le_bytes());
+        m.extend_from_slice(&(self.sealed_manifest.len() as u64).to_le_bytes());
+        m.extend_from_slice(&self.sealed_manifest);
+        m
+    }
+
+    pub fn is_for(&self, me: &XWingPublic) -> bool {
+        &self.to == me.hash()
+    }
+
+    pub fn verify(&self, me: &XWingPublic) -> bool {
+        self.from.verify(&self.message(me), &self.signature).is_ok()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -176,13 +217,26 @@ pub struct EncryptedList {
     pub sealed: Vec<u8>,
     #[serde(with = "sig")]
     pub signature: [u8; 64],
+    #[serde(with = "sig")]
+    pub envelope_signature: [u8; 64],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admin: Option<AdminSignature>,
 }
 
+fn envelope_message(from: &PublicIdentity, to: &XWingPublic, envelope: &Envelope, sealed: &[u8]) -> Vec<u8> {
+    let mut m = b"pombo-list-v2\0".to_vec();
+    m.extend_from_slice(&from.fingerprint());
+    m.extend_from_slice(&envelope.transcript(to, Context::List));
+    m.extend_from_slice(&(sealed.len() as u64).to_le_bytes());
+    m.extend_from_slice(sealed);
+    m
+}
+
 impl EncryptedList {
-    pub fn open(self, me: &pombo_correio_core::identity::Identity) -> Option<DeliveredList> {
-        let key = self.envelope.open(me).ok()?;
+    pub fn open(self, me: &Identity) -> Option<DeliveredList> {
+        let signed = envelope_message(&self.from, me.encrypting(), &self.envelope, &self.sealed);
+        self.from.verify(&signed, &self.envelope_signature).ok()?;
+        let key = self.envelope.open(me, Context::List).ok()?;
         let list = String::from_utf8(pombo_correio_core::crypto::open_list(&key, &self.sealed).ok()?).ok()?;
         Some(DeliveredList { list, from: self.from, signature: self.signature, admin: self.admin })
     }
@@ -251,15 +305,19 @@ impl DeliveredList {
         .then_some(a.key)
     }
 
-    pub fn encrypt(&self, to: &PublicIdentity) -> pombo_correio_core::Result<EncryptedList> {
+    pub fn encrypt(&self, me: &Identity, to: &PublicIdentity) -> EncryptedList {
         let key = pombo_correio_core::crypto::TransferKey::generate();
-        Ok(EncryptedList {
+        let envelope = Envelope::seal(&key, to, Context::List);
+        let sealed = pombo_correio_core::crypto::seal_list(&key, self.list.as_bytes());
+        let envelope_signature = me.sign(&envelope_message(&self.from, &to.encrypting, &envelope, &sealed));
+        EncryptedList {
             from: self.from.clone(),
-            envelope: Envelope::seal(&key, to)?,
-            sealed: pombo_correio_core::crypto::seal_list(&key, self.list.as_bytes()),
+            envelope,
+            sealed,
             signature: self.signature,
+            envelope_signature,
             admin: self.admin.clone(),
-        })
+        }
     }
 
     pub fn verify(&self, purpose: Purpose, me: &PublicIdentity) -> bool {
@@ -386,13 +444,31 @@ mod encrypted_list_tests {
         let (a, n, impostor) = (Identity::generate("a"), Identity::generate("n"), Identity::generate("i"));
         let list = r#"{"raiz":"segredo-da-familia"}"#.to_string();
         let e = DeliveredList::sign(&a, Purpose::Exchange, list.clone(), &n.public());
-        let wire = serde_json::to_string(&e.encrypt(&n.public()).unwrap()).unwrap();
+        let wire = serde_json::to_string(&e.encrypt(&a, &n.public())).unwrap();
         assert!(!wire.contains("segredo-da-familia"));
         let arrived: EncryptedList = serde_json::from_str(&wire).unwrap();
         assert!(arrived.clone().open(&impostor).is_none());
         let opened = arrived.open(&n).unwrap();
         assert_eq!(opened.list, list);
         assert!(opened.verify(Purpose::Exchange, &n.public()));
+    }
+
+    #[test]
+    fn the_envelope_of_the_list_is_signed_by_the_sender() {
+        let (a, n, m) = (Identity::generate("a"), Identity::generate("n"), Identity::generate("m"));
+        let e = DeliveredList::sign(&a, Purpose::Exchange, "{}".into(), &n.public());
+        let good = e.encrypt(&a, &n.public());
+        assert!(good.clone().open(&n).is_some());
+        let mut swapped = good.clone();
+        swapped.envelope = e.encrypt(&m, &n.public()).envelope;
+        let mut resealed = good.clone();
+        resealed.sealed.push(0);
+        let mut wrapped = good.clone();
+        wrapped.envelope.nonce[0] ^= 1;
+        let forged = e.encrypt(&m, &n.public());
+        for bad in [swapped, resealed, wrapped, forged] {
+            assert!(bad.open(&n).is_none());
+        }
     }
 }
 
@@ -475,15 +551,63 @@ mod limit_tests {
         let me = Identity::generate("e");
         let key = TransferKey::generate();
         let sealed_manifest = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
-        let offer = Offer {
-            version: VERSION,
-            from: me.public(),
-            envelope: Envelope::seal(&key, &Identity::generate("d").public()).unwrap(),
-            signature: me.sign(&sealed_manifest),
-            sealed_manifest,
-            reply_port: 53318,
-        };
+        let to = Identity::generate("d").public();
+        let envelope = Envelope::seal(&key, &to, Context::File);
+        let offer = Offer::signed(&me, &to.encrypting, envelope, sealed_manifest, 53318);
         let size = serde_json::to_vec(&offer).unwrap().len();
         assert!(size < OFFER_LIMIT, "the offer has {size} bytes; the limit is {OFFER_LIMIT}");
+    }
+}
+
+#[cfg(test)]
+mod offer_v2_tests {
+    use super::*;
+    use pombo_correio_core::crypto::TransferKey;
+
+    fn offer() -> (Identity, Identity, Offer) {
+        let (me, to) = (Identity::generate("e"), Identity::generate("d"));
+        let envelope = Envelope::seal(&TransferKey::generate(), &to.public(), Context::File);
+        let offer = Offer::signed(&me, &to.public().encrypting, envelope, b"sealed manifest".to_vec(), 53318);
+        (me, to, offer)
+    }
+
+    #[test]
+    fn every_field_of_the_offer_is_signed() {
+        let (_, to, good) = offer();
+        let mine = to.public().encrypting;
+        assert!(good.is_for(&mine) && good.verify(&mine));
+        let mut changes: Vec<Offer> = Vec::new();
+        let mut o = good.clone();
+        o.version += 1;
+        changes.push(o);
+        let mut o = good.clone();
+        o.from = Identity::generate("x").public();
+        changes.push(o);
+        let mut o = good.clone();
+        o.envelope = Envelope::seal(&TransferKey::generate(), &to.public(), Context::File);
+        changes.push(o);
+        let mut o = good.clone();
+        o.envelope.nonce[0] ^= 1;
+        changes.push(o);
+        let mut o = good.clone();
+        o.envelope.sealed[0] ^= 1;
+        changes.push(o);
+        let mut o = good.clone();
+        o.sealed_manifest.push(0);
+        changes.push(o);
+        let mut o = good.clone();
+        o.reply_port += 1;
+        changes.push(o);
+        for (i, bad) in changes.iter().enumerate() {
+            assert!(!bad.verify(&mine), "change {i} still verified");
+        }
+    }
+
+    #[test]
+    fn an_offer_for_another_device_is_seen_before_any_opening() {
+        let (_, _, offer) = offer();
+        let other = Identity::generate("o").public().encrypting;
+        assert!(!offer.is_for(&other));
+        assert!(!offer.verify(&other), "the recipient key is in the signature too");
     }
 }

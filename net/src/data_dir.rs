@@ -7,7 +7,20 @@ pub struct DataDir {
     root: PathBuf,
 }
 
-pub const SET_ASIDE: &str = ".pre-s7b";
+pub const SET_ASIDE: &str = ".pre-s7c";
+
+const BOUND_TO_THE_IDENTITY: [&str; 10] = [
+    "identity",
+    "identidade",
+    "trusted",
+    "aceites",
+    "destinations",
+    "destinos",
+    "family",
+    "familia",
+    "admin-key",
+    "administracao",
+];
 
 impl DataDir {
     pub fn new(root: impl Into<PathBuf>) -> Self {
@@ -42,26 +55,31 @@ impl DataDir {
         self.root.join(crate::family::ADMIN_KEY_FILE)
     }
 
-    pub fn migrate(&self) -> Vec<String> {
-        let mut notices = Vec::new();
-        for (old, new) in [
-            ("aceites.json", self.trusted()),
-            ("destinos.json", self.destinations()),
-            ("recebidos", self.received()),
-        ] {
-            let old = self.root.join(old);
-            let Ok(meta) = std::fs::symlink_metadata(&old) else { continue };
-            if new == self.received() && !meta.is_dir() {
-                notices.push(format!("{} não é uma pasta e ficou onde estava", old.display()));
-                continue;
-            }
-            if std::fs::symlink_metadata(&new).is_ok() {
-                notices.push(format!("{} ficou onde estava: já existe {}", old.display(), new.display()));
-            } else if let Err(e) = std::fs::rename(&old, &new) {
-                notices.push(format!("não consegui mudar {} para {}: {e}", old.display(), new.display()));
-            }
+    pub fn open(&self, label: impl Into<String>) -> anyhow::Result<(Identity, Vec<String>)> {
+        let mut notices = self.move_received();
+        notices.extend(self.set_aside_an_older_identity());
+        Ok((Identity::load_or_create(&self.identity(), label)?, notices))
+    }
+
+    fn move_received(&self) -> Vec<String> {
+        let (old, new) = (self.root.join("recebidos"), self.received());
+        let Ok(meta) = std::fs::symlink_metadata(&old) else { return Vec::new() };
+        if !meta.is_dir() {
+            return vec![format!("{} não é uma pasta e ficou onde estava", old.display())];
         }
-        let mut aside = Vec::new();
+        if std::fs::symlink_metadata(&new).is_ok() {
+            return vec![format!("{} ficou onde estava: já existe {}", old.display(), new.display())];
+        }
+        match std::fs::rename(&old, &new) {
+            Ok(()) => Vec::new(),
+            Err(e) => vec![format!("não consegui mudar {} para {}: {e}", old.display(), new.display())],
+        }
+    }
+
+    fn set_aside_an_older_identity(&self) -> Vec<String> {
+        if !Identity::is_older_file(&self.identity()) && std::fs::symlink_metadata(self.root.join("identidade")).is_err() {
+            return Vec::new();
+        }
         let mut olds: Vec<PathBuf> = std::fs::read_dir(&self.root)
             .into_iter()
             .flatten()
@@ -69,10 +87,11 @@ impl DataDir {
             .map(|e| e.path())
             .filter(|p| {
                 let name = p.file_name().unwrap_or_default().to_string_lossy();
-                (name.starts_with("familia") || name.starts_with("administracao")) && !name.ends_with(SET_ASIDE)
+                BOUND_TO_THE_IDENTITY.iter().any(|b| name.starts_with(b)) && !name.contains(".pre-s7")
             })
             .collect();
         olds.sort();
+        let (mut aside, mut notices) = (Vec::new(), Vec::new());
         for old in olds {
             let mut to = old.clone().into_os_string();
             to.push(SET_ASIDE);
@@ -81,55 +100,12 @@ impl DataDir {
                 Err(e) => notices.push(format!("não consegui pôr de parte {}: {e}", old.display())),
             }
         }
-        if !aside.is_empty() {
-            notices.push(format!(
-                "a família de uma versão anterior já não vale nesta e ficou posta de parte ({}); \
-                 o código em papel e o ficheiro da raiz dessa família também deixam de servir; cria-a outra vez",
-                aside.join(", ")
-            ));
-        }
+        notices.push(format!(
+            "a identidade de uma versão anterior já não vale nesta e ficou posta de parte, com o que dependia dela ({}); \
+             este aparelho tem agora um número de segurança novo: aceita outra vez os outros aparelhos e cria a família de novo",
+            aside.join(", ")
+        ));
         notices
-    }
-
-    pub fn open_identity(&self, label: impl Into<String>) -> anyhow::Result<(Identity, Vec<String>)> {
-        let label = label.into();
-        let old = self.root.join("identidade");
-        let new = self.identity();
-        if std::fs::symlink_metadata(&old).is_err() {
-            return Ok((Identity::load_or_create(&new, label)?, Vec::new()));
-        }
-        let old_id = match Identity::load(&old) {
-            Ok(id) => id,
-            Err(e) if std::fs::symlink_metadata(&new).is_ok() => {
-                let id = Identity::load_or_create(&new, label)?;
-                return Ok((id, vec![format!("a identidade antiga ({}) não se lê: {e}; ficou onde estava", old.display())]));
-            }
-            Err(e) => anyhow::bail!(
-                "a identidade deste aparelho ({}) não se lê: {e}. Não crio outra, porque o número de segurança mudaria; repõe-na de uma cópia ou apaga-a para começar de novo",
-                old.display()
-            ),
-        };
-        let mut notices = Vec::new();
-        if std::fs::symlink_metadata(&new).is_err()
-            && let Err(e) = old_id.save(&new)
-        {
-            let _ = std::fs::remove_file(&new);
-            notices.push(format!("não consegui gravar {}: {e}; continuo com a antiga, {}", new.display(), old.display()));
-            return Ok((old_id, notices));
-        }
-        match Identity::load(&new) {
-            Ok(id) if id.public() == old_id.public() => {
-                let _ = std::fs::remove_file(&old);
-                let _ = std::fs::remove_file(self.root.join("identidade.trinco"));
-            }
-            Ok(_) => notices.push(format!(
-                "há duas identidades diferentes, {} e {}; vale a nova, e a antiga ficou onde estava",
-                new.display(),
-                old.display()
-            )),
-            Err(e) => anyhow::bail!("{} não se lê: {e}; a antiga, {}, ficou como estava", new.display(), old.display()),
-        }
-        Ok((Identity::load_or_create(&new, label)?, notices))
     }
 }
 
@@ -144,90 +120,84 @@ mod tests {
         d
     }
 
+    fn older_identity(path: &Path) {
+        let mut raw = vec![7u8; 64];
+        raw.extend_from_slice("Portátil".as_bytes());
+        std::fs::write(path, raw).unwrap();
+    }
+
     #[test]
-    fn the_old_names_move_and_the_old_family_is_set_aside() {
-        let d = dir("move");
-        let me = Identity::generate("Portátil");
-        me.save(&d.join("identidade")).unwrap();
-        std::fs::write(d.join("aceites.json"), b"{}").unwrap();
-        std::fs::write(d.join("destinos.json"), b"{}").unwrap();
-        std::fs::create_dir(d.join("recebidos")).unwrap();
-        std::fs::write(d.join("recebidos/foto.jpg"), b"x").unwrap();
-        std::fs::write(d.join("familia.json"), b"{}").unwrap();
-        std::fs::write(d.join("administracao"), b"k").unwrap();
-        std::fs::write(d.join("familia.json.estragado-1"), b"{}").unwrap();
-        std::fs::write(d.join("familia.trava"), b"").unwrap();
+    fn an_older_identity_is_set_aside_with_what_depended_on_it() {
+        let d = dir("older");
+        older_identity(&d.join("identity"));
+        for name in ["identity.lock", "trusted.json", "destinations.json", "family.json", "family.lock", "family-root", "admin-key", "family.json.broken-1"] {
+            std::fs::write(d.join(name), b"{}").unwrap();
+        }
+        std::fs::write(d.join("familia.json.pre-s7b"), b"{}").unwrap();
+        std::fs::write(d.join("device-name"), b"Portatil").unwrap();
+        std::fs::create_dir(d.join("received")).unwrap();
+        std::fs::write(d.join("received/foto.jpg"), b"x").unwrap();
 
         let data = DataDir::new(&d);
-        let notices = data.migrate();
-        let (id, more) = data.open_identity("Portátil").unwrap();
-        assert_eq!(id.public(), me.public());
-        assert!(more.is_empty(), "{more:?}");
-        assert_eq!(Identity::load(&data.identity()).unwrap().public(), me.public());
-        assert!(!d.join("identidade").exists());
-        assert!(data.trusted().exists() && data.destinations().exists());
-        assert_eq!(std::fs::read(data.received().join("foto.jpg")).unwrap(), b"x");
-        assert!(d.join("familia.json.pre-s7b").exists() && d.join("administracao.pre-s7b").exists());
-        assert!(d.join("familia.json.estragado-1.pre-s7b").exists(), "an old copy stayed as it was");
-        assert!(d.join("familia.trava.pre-s7b").exists());
-        assert!(!data.family().exists());
+        let (id, notices) = data.open("Portátil").unwrap();
         assert_eq!(notices.len(), 1, "{notices:?}");
-        assert!(data.migrate().is_empty());
-        assert!(data.open_identity("Portátil").unwrap().1.is_empty());
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn two_different_identities_keep_both_and_say_so() {
-        let d = dir("two");
-        Identity::generate("A").save(&d.join("identidade")).unwrap();
-        let new = Identity::generate("B");
-        new.save(&d.join("identity")).unwrap();
-        let (id, notices) = DataDir::new(&d).open_identity("B").unwrap();
-        assert!(d.join("identidade").exists(), "deleted an identity");
-        assert_eq!(id.public(), new.public());
-        assert_eq!(notices.len(), 1);
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn a_damaged_old_identity_stops_the_start_and_no_new_one_is_made() {
-        let d = dir("damaged");
-        std::fs::write(d.join("identidade"), b"curta").unwrap();
-        assert!(DataDir::new(&d).open_identity("x").is_err());
-        assert!(d.join("identidade").exists() && !d.join("identity").exists());
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_link_in_the_new_name_keeps_the_old_identity() {
-        let d = dir("link");
-        let me = Identity::generate("A");
-        me.save(&d.join("identidade")).unwrap();
-        std::os::unix::fs::symlink(d.join("identidade"), d.join("identity")).unwrap();
-        assert!(DataDir::new(&d).open_identity("A").is_err());
-        assert_eq!(Identity::load(&d.join("identidade")).unwrap().public(), me.public());
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_read_only_folder_starts_with_the_old_identity() {
-        use std::os::unix::fs::PermissionsExt;
-        let d = dir("readonly");
-        let me = Identity::generate("A");
-        me.save(&d.join("identidade")).unwrap();
-        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let probe = std::fs::write(d.join("probe"), b"").is_ok();
-        let got = DataDir::new(&d).open_identity("A");
-        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
-        if !probe {
-            let (id, notices) = got.unwrap();
-            assert_eq!(id.public(), me.public());
-            assert_eq!(notices.len(), 1, "{notices:?}");
-            assert!(d.join("identidade").exists());
+        assert!(notices[0].contains("versão anterior"));
+        assert!(Identity::is_older_file(&d.join("identity.pre-s7c")), "the old identity was not kept");
+        for name in ["trusted.json", "destinations.json", "family.json", "family-root", "admin-key", "family.json.broken-1"] {
+            assert!(d.join(format!("{name}.pre-s7c")).exists(), "{name} was not set aside");
+            assert!(!d.join(name).exists());
         }
+        assert!(d.join("familia.json.pre-s7b").exists(), "an earlier set-aside was renamed again");
+        assert_eq!(std::fs::read(d.join("device-name")).unwrap(), b"Portatil");
+        assert_eq!(std::fs::read(data.received().join("foto.jpg")).unwrap(), b"x");
+        assert_eq!(Identity::load(&data.identity()).unwrap().public(), id.public());
+
+        let (again, notices) = data.open("Portátil").unwrap();
+        assert!(notices.is_empty(), "{notices:?}");
+        assert_eq!(again.public(), id.public());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_pre_s7b_name_is_set_aside_too() {
+        let d = dir("identidade");
+        older_identity(&d.join("identidade"));
+        std::fs::write(d.join("aceites.json"), b"{}").unwrap();
+        std::fs::create_dir(d.join("recebidos")).unwrap();
+        std::fs::write(d.join("recebidos/foto.jpg"), b"x").unwrap();
+        let data = DataDir::new(&d);
+        let (_, notices) = data.open("x").unwrap();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(d.join("identidade.pre-s7c").exists() && d.join("aceites.json.pre-s7c").exists());
+        assert_eq!(std::fs::read(data.received().join("foto.jpg")).unwrap(), b"x");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_current_identity_and_its_data_stay_where_they_are() {
+        let d = dir("current");
+        let me = Identity::generate("A");
+        me.save(&d.join("identity")).unwrap();
+        std::fs::write(d.join("trusted.json"), b"{}").unwrap();
+        let (id, notices) = DataDir::new(&d).open("A").unwrap();
+        assert!(notices.is_empty(), "{notices:?}");
+        assert_eq!(id.public(), me.public());
+        assert!(d.join("trusted.json").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_damaged_current_identity_stops_the_start_and_is_not_set_aside() {
+        let d = dir("damaged");
+        let path = d.join("identity");
+        Identity::generate("A").save(&path).unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 1;
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(DataDir::new(&d).open("A").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert!(!d.join("identity.pre-s7c").exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -236,7 +206,7 @@ mod tests {
         let d = dir("received-file");
         std::fs::write(d.join("recebidos"), b"x").unwrap();
         let data = DataDir::new(&d);
-        let notices = data.migrate();
+        let notices = data.move_received();
         assert!(!data.received().exists() && d.join("recebidos").is_file());
         assert_eq!(notices.len(), 1, "{notices:?}");
         let _ = std::fs::remove_dir_all(&d);

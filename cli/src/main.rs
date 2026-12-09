@@ -237,9 +237,7 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     let data_dir = data_folder(cli.data_dir)?;
     let dirs = DataDir::new(&data_dir);
-    let mut notices = dirs.migrate();
-    let (me, more) = dirs.open_identity(device_name::from_system())?;
-    notices.extend(more);
+    let (me, notices) = dirs.open(device_name::from_system())?;
     for notice in notices {
         eprintln!("Atenção: {notice}.");
     }

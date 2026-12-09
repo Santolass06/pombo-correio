@@ -246,14 +246,8 @@ pub async fn send_source_with_deadlines(
     let key = TransferKey::generate();
     let sealed_manifest = seal_manifest(&key, &serde_json::to_vec(&manifest)?);
 
-    let offer = Offer {
-        version: VERSION,
-        from: me.public(),
-        envelope: Envelope::seal(&key, &theirs)?,
-        signature: me.sign(&sealed_manifest),
-        sealed_manifest,
-        reply_port,
-    };
+    let envelope = Envelope::seal(&key, &theirs, pombo_correio_core::crypto::Context::File);
+    let offer = Offer::signed(me, &theirs.encrypting, envelope, sealed_manifest, reply_port);
 
     let reply = client
         .post(format!("{base}{ROUTE_TRANSFER}"))

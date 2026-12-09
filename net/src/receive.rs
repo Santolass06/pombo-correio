@@ -488,14 +488,17 @@ fn open_offer(state: &ServerState, offer: &Offer) -> Result<(Manifest, TransferK
         return Err(rejection(Rejection::DifferentVersion));
     }
 
-    offer
-        .from
-        .verify(&offer.sealed_manifest, &offer.signature)
-        .map_err(|_| rejection(Rejection::InvalidSignature))?;
+    let mine = state.me.encrypting();
+    if !offer.is_for(mine) {
+        return Err(rejection(Rejection::NotForMe));
+    }
+    if !offer.verify(mine) {
+        return Err(rejection(Rejection::InvalidSignature));
+    }
 
     let key = offer
         .envelope
-        .open(&state.me)
+        .open(&state.me, pombo_correio_core::crypto::Context::File)
         .map_err(|_| rejection(Rejection::NotForMe))?;
 
     let raw = open_manifest(&key, &offer.sealed_manifest)
@@ -699,7 +702,7 @@ async fn exchange(
         let opened = body.open(&e.me).ok_or(Rejection::NotForMe)?;
         let from = opened.from.clone();
         match crate::exchange::serve_exchange(&e.me, &e.family, &opened)? {
-            Some(list) => list.encrypt(&from).map(Ok).map_err(|_| Rejection::Internal),
+            Some(list) => Ok(Ok(list.encrypt(&e.me, &from))),
             None => Ok(Err(crate::protocol::ExchangeRefusal::sign(&e.me, &from, &sealed))),
         }
     })

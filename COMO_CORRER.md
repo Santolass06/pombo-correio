@@ -307,14 +307,15 @@ runs, the list it holds in memory is saved again; deleting both `family.json` an
 family, without a copy beside (coming back takes a new invitation). A `conhecidos.json` left by an older version is no
 longer used.
 
-A folder from a version before the rename to English is moved on the first
-start: `identidade` becomes `identity` with the same safety number, and the
-other files take the names above. A family from that version no longer counts
-and is set aside (`.pre-s7b`), together with its paper code and root file; the
-window says so. If the old identity cannot be read, the program stops instead
-of making a new one. Do not run an older version on a folder already moved: it
-does not see `identity` and makes a second identity under the old name. The new
-version then keeps both, uses `identity` and says so.
+A folder from a version before the post-quantum envelope (S7c) starts over:
+the old identity (`identity`, or `identidade` from before the rename to
+English) is set aside with `.pre-s7c`, together with everything bound to it
+(accepted devices, destinations, family, admin key), and a new identity is
+made. The safety number changes, so the other devices have to be accepted
+again and the family created again; the window says so. Received files stay
+where they are. If the current identity is damaged, the program stops instead
+of making a new one. An older version cannot read the new identity, and the two
+versions cannot send to each other: the older one is told to update.
 
 Deleting `identity` creates a new device as far as the others are concerned, and
 the safety number changes: it has to be accepted again before it can send, and

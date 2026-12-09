@@ -1,19 +1,16 @@
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
-use x25519_dalek::{PublicKey as XPublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
-use crate::{Error, Result};
+use crate::{Error, Result, xwing::{XWingPublic, XWingSecret}};
 
 const MAGIC: &[u8; 8] = b"POMBO-ID";
-const FILE_VERSION: u8 = 3;
+const FILE_VERSION: u8 = 4;
 const HEADER: usize = MAGIC.len() + 1 + 64;
 const CHECKSUM: usize = 32;
 
-fn checksum(version: u8, bytes: &[u8]) -> [u8; CHECKSUM] {
-    let mut h = blake3::Hasher::new_derive_key(if version == 2 { "pombo-identidade-v2" } else { "pombo-identity-v3" });
-    h.update(bytes);
-    *h.finalize().as_bytes()
+fn checksum(bytes: &[u8]) -> [u8; CHECKSUM] {
+    blake3::derive_key("pombo-identity-v4", bytes)
 }
 
 fn broken(why: &str) -> Error {
@@ -23,16 +20,16 @@ fn broken(why: &str) -> Error {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PublicIdentity {
     pub verifying: [u8; 32],
-    pub encrypting: [u8; 32],
+    pub encrypting: XWingPublic,
     pub label: String,
 }
 
 impl PublicIdentity {
     pub fn fingerprint(&self) -> [u8; 32] {
         let mut h = blake3::Hasher::new();
-        h.update(b"pombo-id-v1");
+        h.update(b"pombo-id-v2");
         h.update(&self.verifying);
-        h.update(&self.encrypting);
+        h.update(self.encrypting.bytes());
         *h.finalize().as_bytes()
     }
 
@@ -51,10 +48,6 @@ impl PublicIdentity {
     pub fn verifying_key(&self) -> Result<VerifyingKey> {
         VerifyingKey::from_bytes(&self.verifying)
             .map_err(|e| Error::InvalidKey(format!("Ed25519: {e}")))
-    }
-
-    pub fn encrypting_key(&self) -> XPublicKey {
-        XPublicKey::from(self.encrypting)
     }
 
     pub fn verify(&self, msg: &[u8], sig: &[u8; 64]) -> Result<()> {
@@ -94,36 +87,43 @@ fn lock_file(path: &std::path::Path) -> Result<std::fs::File> {
 #[derive(Clone)]
 pub struct Identity {
     signing: SigningKey,
-    secret: StaticSecret,
+    secret: XWingSecret,
     pub label: String,
 }
 
 impl Identity {
     pub fn generate(label: impl Into<String>) -> Self {
-        let mut rng = rand::rng();
         Self {
-            signing: SigningKey::generate(&mut rng),
-            secret: StaticSecret::random_from_rng(&mut rng),
+            signing: SigningKey::generate(&mut rand::rng()),
+            secret: XWingSecret::generate(),
             label: label.into(),
         }
     }
 
-    pub fn from_secret_bytes(signing: [u8; 32], secret: [u8; 32], label: impl Into<String>) -> Self {
+    pub fn from_secret_bytes(signing: [u8; 32], seed: [u8; 32], label: impl Into<String>) -> Self {
         Self {
             signing: SigningKey::from_bytes(&signing),
-            secret: StaticSecret::from(secret),
+            secret: XWingSecret::from_seed(&seed).expect("every seed makes a valid X-Wing key"),
             label: label.into(),
         }
     }
 
     fn secret_bytes(&self) -> (Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>) {
-        (Zeroizing::new(self.signing.to_bytes()), Zeroizing::new(self.secret.to_bytes()))
+        (Zeroizing::new(self.signing.to_bytes()), Zeroizing::new(*self.secret.seed()))
+    }
+
+    pub(crate) fn xwing(&self) -> &XWingSecret {
+        &self.secret
+    }
+
+    pub fn encrypting(&self) -> &XWingPublic {
+        self.secret.public()
     }
 
     pub fn public(&self) -> PublicIdentity {
         PublicIdentity {
             verifying: self.signing.verifying_key().to_bytes(),
-            encrypting: XPublicKey::from(&self.secret).to_bytes(),
+            encrypting: self.secret.public().clone(),
             label: self.label.clone(),
         }
     }
@@ -141,7 +141,7 @@ impl Identity {
         bytes.extend_from_slice(&*s);
         bytes.extend_from_slice(&*e);
         bytes.extend_from_slice(self.label.as_bytes());
-        let check = checksum(FILE_VERSION, &bytes);
+        let check = checksum(&bytes);
         bytes.extend_from_slice(&check);
 
         let new = beside(path, ".new");
@@ -169,41 +169,39 @@ impl Identity {
         Ok(())
     }
 
-    pub fn load(path: &std::path::Path) -> Result<Self> {
-        Ok(Self::read(path)?.0)
+    pub fn is_older_file(path: &std::path::Path) -> bool {
+        crate::regular::read(path, 64 * 1024).is_ok_and(|bytes| match bytes.strip_prefix(MAGIC.as_slice()) {
+            Some(rest) => rest.first().is_some_and(|&v| v < FILE_VERSION),
+            None => bytes.len() >= 64,
+        })
     }
 
-    fn read(path: &std::path::Path) -> Result<(Self, bool)> {
+    pub fn load(path: &std::path::Path) -> Result<Self> {
         let bytes = Zeroizing::new(crate::regular::read(path, 64 * 1024)?);
-        let (keys, name, old) = if let Some(rest) = bytes.strip_prefix(MAGIC.as_slice()) {
-            if bytes.len() < HEADER + CHECKSUM {
-                return Err(broken("curta demais"));
-            }
-            let version = rest[0];
-            if version != FILE_VERSION && version != 2 {
-                return Err(Error::InvalidKey(format!("ficheiro de identidade da versão {version}, que esta não lê")));
-            }
-            let (body, check) = bytes.split_at(bytes.len() - CHECKSUM);
-            if checksum(version, body) != check {
-                return Err(broken("a soma não bate"));
-            }
-            (&body[MAGIC.len() + 1..HEADER], &body[HEADER..], version != FILE_VERSION)
-        } else {
-            if bytes.len() < 64 {
-                return Err(Error::InvalidKey(format!(
-                    "ficheiro de identidade tem {} bytes, precisa de pelo menos 64",
-                    bytes.len()
-                )));
-            }
-            (&bytes[..64], &bytes[64..], true)
+        let Some(rest) = bytes.strip_prefix(MAGIC.as_slice()) else {
+            return Err(Error::InvalidKey("ficheiro de identidade de uma versão anterior, que esta não lê".into()));
         };
+        if rest.first() != Some(&FILE_VERSION) {
+            return Err(Error::InvalidKey(format!(
+                "ficheiro de identidade da versão {}, que esta não lê",
+                rest.first().copied().unwrap_or_default()
+            )));
+        }
+        if bytes.len() < HEADER + CHECKSUM {
+            return Err(broken("curta demais"));
+        }
+        let (body, check) = bytes.split_at(bytes.len() - CHECKSUM);
+        if checksum(body) != check {
+            return Err(broken("a soma não bate"));
+        }
+        let (keys, name) = (&body[MAGIC.len() + 1..HEADER], &body[HEADER..]);
 
         let signing: [u8; 32] = keys[..32].try_into().expect("32-byte slice");
         let secret: [u8; 32] = keys[32..].try_into().expect("32-byte slice");
         let label = String::from_utf8(name.to_vec())
             .map_err(|_| Error::InvalidKey("o nome não é UTF-8 válido".into()))?;
 
-        Ok((Self::from_secret_bytes(signing, secret, label), old))
+        Ok(Self::from_secret_bytes(signing, secret, label))
     }
 
     pub fn load_or_create(path: &std::path::Path, label: impl Into<String>) -> Result<Self> {
@@ -213,19 +211,19 @@ impl Identity {
         }
         let _latch = lock_file(&beside(path, ".lock"))?;
         reject_link(path)?;
-        match Self::read(path) {
+        match Self::load(path) {
             Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
                 let id = Self::generate(label);
                 id.save(path)?;
                 Ok(id)
             }
-            Ok((mut id, old)) => {
+            Ok(mut id) => {
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
                     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
                 }
-                if id.label != label || old {
+                if id.label != label {
                     id.label = label;
                     let _ = id.save(path);
                 }
@@ -233,32 +231,6 @@ impl Identity {
             }
             Err(e) => Err(e),
         }
-    }
-
-    fn dh(&self, peer: &XPublicKey) -> Result<Zeroizing<[u8; 32]>> {
-        let shared_item = self.secret.diffie_hellman(peer);
-        if !shared_item.was_contributory() {
-            return Err(Error::InvalidKey("chave X25519 de ordem baixa".into()));
-        }
-        Ok(Zeroizing::new(shared_item.to_bytes()))
-    }
-
-    pub(crate) fn dh_with(&self, peer: &XPublicKey) -> Result<Zeroizing<[u8; 32]>> {
-        self.dh(peer)
-    }
-
-    pub fn shared_key(&self, peer: &PublicIdentity, context: &str) -> Result<[u8; 32]> {
-        let shared = self.dh(&peer.encrypting_key())?;
-
-        let (mine, theirs) = (self.public().encrypting, peer.encrypting);
-        let (a, b) = if mine <= theirs { (mine, theirs) } else { (theirs, mine) };
-
-        let mut h = blake3::Hasher::new_derive_key("pombo-dh-v1");
-        h.update(&*shared);
-        h.update(context.as_bytes());
-        h.update(&a);
-        h.update(&b);
-        Ok(*h.finalize().as_bytes())
     }
 }
 
@@ -283,7 +255,7 @@ mod tests {
     fn only_strict_verification_counts() {
         let mut neutral = [0u8; 32];
         neutral[0] = 1;
-        let fake = PublicIdentity { verifying: neutral, encrypting: [0; 32], label: "neutro".into() };
+        let fake = PublicIdentity { verifying: neutral, encrypting: Identity::generate("x").public().encrypting, label: "neutro".into() };
         let mut signature = [0u8; 64];
         signature[0] = 1;
         assert!(fake.verify(b"anything", &signature).is_err());
@@ -297,18 +269,6 @@ mod tests {
     }
 
     #[test]
-    fn dh_converges_on_both_sides() {
-        let a = Identity::generate("a");
-        let b = Identity::generate("b");
-
-        assert_eq!(
-            a.shared_key(&b.public(), "transfer").unwrap(),
-            b.shared_key(&a.public(), "transfer").unwrap(),
-            "both sides must derive the same key"
-        );
-    }
-
-    #[test]
     fn broken_identity_is_not_replaced_by_another() {
         let dir = std::env::temp_dir().join(format!("pombo-estragada-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -317,23 +277,6 @@ mod tests {
         assert!(Identity::load_or_create(&file, "x").is_err());
         assert_eq!(std::fs::read(&file).unwrap(), b"too short");
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn the_shared_key_does_not_change_between_versions() {
-        let a = Identity::from_secret_bytes([1; 32], [2; 32], "a");
-        let b = Identity::from_secret_bytes([3; 32], [4; 32], "b");
-        assert_eq!(hex::encode(a.shared_key(&b.public(), "teste").unwrap()), "bc0817c399e02126fb484b9689e5eb5097507a6ffd68d29f67a94d09aa50b304");
-    }
-
-    #[test]
-    fn different_contexts_give_different_keys() {
-        let a = Identity::generate("a");
-        let b = Identity::generate("b");
-        assert_ne!(
-            a.shared_key(&b.public(), "transfer").unwrap(),
-            a.shared_key(&b.public(), "pairing").unwrap(),
-        );
     }
 
     #[test]
@@ -477,83 +420,29 @@ mod tests {
     }
 
     #[test]
-    fn the_old_format_is_read_and_moves_to_the_new_one() {
+    fn an_older_file_is_not_read_and_is_left_alone() {
         let dir = Temp::new("antigo");
         let path = dir.join("id");
         let id = Identity::generate("Telemóvel");
         let (s, e) = id.secret_bytes();
-        let mut old = s.to_vec();
-        old.extend_from_slice(&*e);
-        old.extend_from_slice("Telemóvel".as_bytes());
-        std::fs::write(&path, &old).unwrap();
-        assert_eq!(Identity::load(&path).unwrap().public(), id.public());
-        let opened = Identity::load_or_create(&path, "Telemóvel").unwrap();
-        assert_eq!(opened.public(), id.public());
-        assert!(std::fs::read(&path).unwrap().starts_with(MAGIC), "did not move to the new format");
-        assert_eq!(Identity::load(&path).unwrap().public(), id.public());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn an_old_identity_that_cannot_be_saved_again_is_still_used() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = Temp::new("antigo-ro");
-        let path = dir.join("id");
-        let id = Identity::generate("Telemóvel");
-        let (s, e) = id.secret_bytes();
-        let mut old = s.to_vec();
-        old.extend_from_slice(&*e);
-        old.extend_from_slice("Telemóvel".as_bytes());
-        std::fs::write(&path, &old).unwrap();
-        drop(lock_file(&beside(&path, ".lock")).unwrap());
-        std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let writable = std::fs::write(dir.join("probe"), b"").is_ok();
-        let opened = Identity::load_or_create(&path, "Telemóvel");
-        std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(0o700)).unwrap();
-        if !writable {
-            assert_eq!(opened.unwrap().public(), id.public());
-            assert_eq!(std::fs::read(&path).unwrap(), old, "the old file was touched");
+        let mut raw = s.to_vec();
+        raw.extend_from_slice(&*e);
+        raw.extend_from_slice("Telemóvel".as_bytes());
+        let mut v3 = MAGIC.to_vec();
+        v3.push(3);
+        v3.extend_from_slice(&raw);
+        v3.extend_from_slice(&blake3::derive_key("pombo-identity-v3", &v3));
+        for old in [raw, v3] {
+            std::fs::write(&path, &old).unwrap();
+            assert!(Identity::is_older_file(&path));
+            assert!(Identity::load(&path).is_err());
+            assert!(Identity::load_or_create(&path, "Telemóvel").is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), old, "an older file was replaced");
         }
-    }
-
-    #[test]
-    fn version_2_is_read_and_moves_to_3() {
-        let dir = Temp::new("v2");
-        let path = dir.join("id");
-        let id = Identity::generate("Portátil");
-        let (s, e) = id.secret_bytes();
-        let mut body = MAGIC.to_vec();
-        body.push(2);
-        body.extend_from_slice(&*s);
-        body.extend_from_slice(&*e);
-        body.extend_from_slice("Portátil".as_bytes());
-        let mut v2 = body.clone();
-        v2.extend_from_slice(&checksum(2, &body));
-        std::fs::write(&path, &v2).unwrap();
-        assert_eq!(Identity::load(&path).unwrap().public(), id.public());
-        Identity::load_or_create(&path, "Portátil").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap()[MAGIC.len()], FILE_VERSION, "did not move to version 3");
-        assert_eq!(Identity::load(&path).unwrap().public(), id.public());
-
-        let mut wrong = body.clone();
-        wrong.extend_from_slice(&checksum(FILE_VERSION, &body));
-        std::fs::write(&path, &wrong).unwrap();
-        assert!(Identity::load(&path).is_err(), "a 2 with the context of 3 was accepted");
-
-        assert_eq!(checksum(2, b"x"), blake3::derive_key("pombo-identidade-v2", b"x"));
-        assert_eq!(checksum(3, b"x"), blake3::derive_key("pombo-identity-v3", b"x"));
-    }
-
-    #[test]
-    fn a_low_order_key_gives_no_secret() {
-        let a = Identity::generate("a");
-        let mut fake = Identity::generate("b").public();
-        fake.encrypting = [0; 32];
-        assert!(a.shared_key(&fake, "x").is_err());
-        let mut one = [0u8; 32];
-        one[0] = 1;
-        fake.encrypting = one;
-        assert!(a.shared_key(&fake, "x").is_err());
+        id.save(&path).unwrap();
+        assert!(!Identity::is_older_file(&path));
+        std::fs::write(&path, b"short").unwrap();
+        assert!(!Identity::is_older_file(&path), "a short file is damaged, not older");
     }
 
     #[test]

@@ -7,11 +7,6 @@
     },
     {
       "author": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
-      "body": "{\"family\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"order\":3,\"when\":3,\"action\":{\"kind\":\"enroll\",\"fingerprint\":\"957f16dfa4b9c3b48032323d31b2a3bc1f686455dda17a9c1a01a99e0a75ff4a\",\"name\":\"Receiver\"}}",
-      "signature": "fa93fbbf948ce055bfdb1e8b4deb15159db16833bb4a451c4352963389db9783c298364689de8e8ef1300496a2193935a5ef168714b5c939e4f80846b2f8e900"
-    },
-    {
-      "author": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
       "body": "{\"family\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"order\":5,\"when\":5,\"action\":{\"kind\":\"presence\"}}",
       "signature": "7931229d216f56a6d7cf782eb1ccbf290dcdf31e9e6fd3a539c30a750f871c2afa21e0555563d44ee4c60212254ae49db9c08fe29ec4795123eacae4f0fcc301"
     },
@@ -19,6 +14,16 @@
       "author": "43a72e714401762df66b68c26dfbdf2682aaec9f2474eca4613e424a0fbafd3c",
       "body": "{\"family\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"order\":7,\"when\":7,\"action\":{\"kind\":\"cancel_removal\",\"request\":\"d35652acbb7c59196e82275061a96110f29ea384d09116d7ff03433990bb45ce\"}}",
       "signature": "6e16a5f01722b114b9f11a8b617e3801880160842110627ced2c052b0952e1aedf6e306e4caee4ae0949e07946945cdcc96254bbb251dd491d94a47e924dc80e"
+    },
+    {
+      "author": "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca",
+      "body": "{\"family\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"order\":1,\"when\":1,\"action\":{\"kind\":\"appoint\",\"admin\":\"fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618\",\"name\":\"A\",\"device\":\"8cc3d005d468173a8bbb1178471700d4b51db73e45dd249f9d07cedfdae46a40\"}}",
+      "signature": "fc2a6ce3d2f754cb6cd75ab252b82c2f3eacfffc01deaaec24434c45d92f5a1833c56c1369b48f18df9a5e1b0d7a66b9d61427078c05daf67794210af123a601"
+    },
+    {
+      "author": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
+      "body": "{\"family\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"order\":3,\"when\":3,\"action\":{\"kind\":\"enroll\",\"fingerprint\":\"ae478c0d6d3610d19807742e90bf6d38a85e0785d1a43e6c93ea4fe09d0e4729\",\"name\":\"Receiver\"}}",
+      "signature": "9a4b6de583be517acc42085568f45795e4e91bc35a5f9fe5aef4a4e73ca1a7333c55f1ef3980726ac86cbad03312ce7ff943c90aeb9831bfdab3abc16088e504"
     },
     {
       "author": "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca",
@@ -31,19 +36,14 @@
       "signature": "00ad9c7e01d7f4f80856b7e86af241e6f7893023a451a7a6498e352413212254a957eb20b83d0825086bee546a29ee0ec1d6b83c62749783727198f97fbc6b09"
     },
     {
-      "author": "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca",
-      "body": "{\"family\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"order\":1,\"when\":1,\"action\":{\"kind\":\"appoint\",\"admin\":\"fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618\",\"name\":\"A\",\"device\":\"72f3fe80764ba2ee2a6196d0d1f067baee1afcf65ba750ab10b3ab95606b8822\"}}",
-      "signature": "3eec2078e42c1ddc9cade99696f23a838a6732b28284829ea6f1ffcf933cdd64698c06ab1cba35c7a0b9a9fd57fb0b182b1af5a3e993eb9beaf0c726885d9403"
+      "author": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
+      "body": "{\"family\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"order\":9,\"when\":9,\"action\":{\"kind\":\"revoke\",\"fingerprint\":\"ae478c0d6d3610d19807742e90bf6d38a85e0785d1a43e6c93ea4fe09d0e4729\",\"name\":\"Receiver\"}}",
+      "signature": "be3c8418440b27f685f937a9d303e42d2f15bd602fff4f80152cde74ec5279ed7f43e15b629a4c14f457e87f9c0ec04fc618ce34ca945aa9c3ef81cb2d2b4405"
     },
     {
       "author": "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca",
       "body": "{\"family\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"order\":8,\"when\":8,\"action\":{\"kind\":\"remove\",\"admin\":\"43a72e714401762df66b68c26dfbdf2682aaec9f2474eca4613e424a0fbafd3c\",\"name\":\"B\",\"keep\":[]}}",
       "signature": "9ef253eff37da0871844fa13d6ca2ecf3678b1a2923b71626aeea0594adc5fc376a9013a8032433549c5c57da93914e28ed96e6186ff740330bd8eefedd52303"
-    },
-    {
-      "author": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
-      "body": "{\"family\":\"1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca\",\"order\":9,\"when\":9,\"action\":{\"kind\":\"revoke\",\"fingerprint\":\"957f16dfa4b9c3b48032323d31b2a3bc1f686455dda17a9c1a01a99e0a75ff4a\",\"name\":\"Receiver\"}}",
-      "signature": "b51cfb2f07eba4b32a04ec12eb52ce56f9e543cd8b8f00d66edef60d7f4c275e09c4d5ce53ab4ca89ece99b5182b6ad6cc8b898664e9ad700e2bd9235bf5a101"
     }
   ],
   "root": "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca"

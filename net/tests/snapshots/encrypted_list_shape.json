@@ -4,9 +4,7 @@
     "signature": "string"
   },
   "envelope": {
-    "ephemeral": [
-      "number"
-    ],
+    "ciphertext": "string",
     "nonce": [
       "number"
     ],
@@ -14,10 +12,9 @@
       "number"
     ]
   },
+  "envelope_signature": "string",
   "from": {
-    "encrypting": [
-      "number"
-    ],
+    "encrypting": "string",
     "label": "string",
     "verifying": [
       "number"

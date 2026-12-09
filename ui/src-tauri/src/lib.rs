@@ -689,9 +689,7 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let dirs = DataDir::new(&data_dir);
-            let mut notices = dirs.migrate();
-            let (me, more) = dirs.open_identity(device_name_of(&data_dir))?;
-            notices.extend(more);
+            let (me, notices) = dirs.open(device_name_of(&data_dir))?;
             for notice in &notices {
                 eprintln!("Atenção: {notice}.");
             }

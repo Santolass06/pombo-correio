@@ -163,7 +163,7 @@ pub async fn invite(
                 enrolled = true;
             }
         }
-        let body = DeliveredList::invitation(&me_, &key, export(&list)?, &who).encrypt(&who)?;
+        let body = DeliveredList::invitation(&me_, &key, export(&list)?, &who).encrypt(&me_, &who);
         Ok((list, enrolled, body))
     })
     .await??;
@@ -205,7 +205,7 @@ pub async fn exchange(
         if !matches!(mine.membership(&who.fingerprint(), &f.matured()), Membership::Member { .. }) {
             return Ok(None);
         }
-        let body = DeliveredList::sign(&me_, Purpose::Exchange, export(&mine)?, &who).encrypt(&who)?;
+        let body = DeliveredList::sign(&me_, Purpose::Exchange, export(&mine)?, &who).encrypt(&me_, &who);
         Ok(Some((mine, body)))
     })
     .await??;

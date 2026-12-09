@@ -1,6 +1,6 @@
 ---
 description: o envelope passa a X-Wing (X25519 + ML-KEM-768), a oferta assina tudo o que leva, e cada aparelho recomeça com uma identidade nova
-status: planeado
+status: em curso
 ---
 
 # S7c — Envelope híbrido pós-quântico
@@ -53,11 +53,17 @@ deixa de existir no código.
 - A chave ML-KEM expandida guarda-se com a identidade, para cada abertura não a
   expandir de novo.
 
-**Oferta v2.** A assinatura cobre
-`"pombo-offer-v2\0" ‖ versão ‖ "XWING-MLKEM768" ‖ texto cifrado ‖ hash da chave
-de quem recebe ‖ manifesto selado ‖ raiz Merkle ‖ porta de resposta`, e confere-se
-antes de abrir o envelope. A lista da família (`EncryptedList`) passa a assinar
-também o envelope que a leva.
+**Oferta v2.** A oferta leva às claras o hash da chave de quem recebe (`to`):
+uma oferta para outro aparelho dá `not_for_me` sem mais contas. A assinatura
+cobre `"pombo-offer-v2\0" ‖ versão ‖ impressão digital de quem envia ‖ versão
+do envelope ‖ "XWING-MLKEM768" ‖ hash da chave de quem recebe ‖ contexto ‖
+texto cifrado ‖ nonce ‖ chave embrulhada ‖ porta de resposta ‖ manifesto
+selado`, com os campos de tamanho variável precedidos do tamanho, e confere-se
+antes de abrir o envelope. A raiz Merkle não entra à parte: vai dentro do
+manifesto selado, que quem recebe só vê depois de abrir, e o selo já a cobre.
+A lista da família (`EncryptedList`) leva uma segunda assinatura,
+`envelope_signature`, sobre `"pombo-list-v2\0" ‖ impressão digital ‖ o mesmo
+registo do envelope ‖ lista selada`, conferida antes de abrir.
 
 **O que cada lado observa.** Igual a hoje. Um aparelho com a versão anterior
 recebe `different_version` (426); a janela diz para atualizar a mais antiga.
@@ -79,15 +85,15 @@ inteiro na oferta, e a retoma reabre-o como hoje.
 
 ## Peças
 
-- [ ] dependências fixadas (`x-wing =0.1.1`, `ml-kem >= 0.3.4`), `getrandom` com `wasm_js` para o `core` em WASM; teste: os 3 vetores do draft-11 no `core`
-- [ ] tipos `XWingPublic` (validada), `XWingSecret` (estrita, expandida, apagada) e `Secret`; testes: ordem baixa e não canónica recusadas, `Debug` redigido, ida e volta com os vetores
-- [ ] serde hexadecimal com tamanho conferido para 1216 e 1120 bytes; testes: ida e volta, tamanho errado recusado
-- [ ] identidade v4 e o arranque que põe de lado os dados antigos; testes: ficheiro v3 posto de lado com aviso, chave de tamanho errado recusada
-- [ ] envelope v2 com o contexto e o AAD; testes: ida e volta, outro destinatário, contexto trocado, texto cifrado mexido, versão antiga recusada
-- [ ] oferta v2 e lista assinadas por inteiro; testes: cada campo mexido recusa, sem abrir o envelope
+- [x] dependências fixadas (`x-wing =0.1.1`, `ml-kem` 0.3.7 no lockfile); teste: os 3 vetores do draft-11 no `core` (`xwing::tests`). O `wasm_js` do `getrandom` fica para o S9, quando o `core` compilar para WASM
+- [x] tipos `XWingPublic` (validada), `XWingSecret` (estrita, expandida, apagada), `XWingCiphertext` e `Secret` em `core/src/xwing.rs`; testes: ordem baixa e não canónica recusadas, `Debug` redigido, rejeição implícita
+- [x] serde hexadecimal com tamanho conferido para 1216 e 1120 bytes; testes: ida e volta, tamanho errado recusado
+- [x] identidade v4 e o arranque que põe de lado os dados antigos (`DataDir::open`); testes: identidade anterior posta de lado com o que dependia dela e aviso, identidade atual estragada trava o arranque sem ser posta de lado; `scripts/drive.py` confirma o aviso na janela
+- [x] envelope v2 com o contexto e o AAD; testes: ida e volta, outro destinatário, contexto trocado, cada campo mexido, versão antiga recusada
+- [x] oferta v2 e lista assinadas por inteiro; testes: cada campo mexido recusa, oferta para outro aparelho vista antes de abrir, envelope da lista trocado ou forjado recusado
 - [ ] o ML-KEM confrontado com outra implementação (encapsular num, abrir no outro)
 - [ ] `cargo audit` e `cargo deny` no `scripts/test.sh` e na CI
-- [ ] vetores de compatibilidade do envelope v2 e da oferta v2 fixados
+- [ ] vetores de compatibilidade do envelope v2 e da oferta v2 fixados (gerados já em `net/tests/vectors/v4`; voltam a mudar com o ML-DSA do S7d)
 - [ ] `scripts/metrics.py` antes e depois (abrir uma oferta no desktop e no A10)
 - [ ] propostas ao `x-wing`: API determinística atrás de `hazmat`, limpeza dos estados de hash, documentar o `getrandom` em WASM, README no draft-11
 

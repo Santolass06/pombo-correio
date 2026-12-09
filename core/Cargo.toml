@@ -17,6 +17,7 @@ thiserror = "2.0.19"
 x25519-dalek = { version = "3.0.0", features = ["static_secrets", "serde"] }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
 zeroize = "1.9.2"
+x-wing = { version = "=0.1.1", features = ["getrandom", "zeroize"] }
 
 [dev-dependencies]
 proptest = "1.12.0"

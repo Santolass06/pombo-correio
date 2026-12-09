@@ -3,10 +3,13 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
 };
 use serde::{Deserialize, Serialize};
-use x25519_dalek::{EphemeralSecret, PublicKey as XPublicKey};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-use crate::{Error, Result, identity::{Identity, PublicIdentity}};
+use crate::{
+    Error, Result,
+    identity::{Identity, PublicIdentity},
+    xwing::{KEM_ID, XWingCiphertext, XWingPublic},
+};
 
 fn random_bytes<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
@@ -34,52 +37,75 @@ impl TransferKey {
     }
 }
 
+pub const ENVELOPE_VERSION: u32 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Context {
+    File,
+    List,
+}
+
+impl Context {
+    fn label(self) -> &'static [u8] {
+        match self {
+            Context::File => b"file",
+            Context::List => b"list",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope {
-    pub ephemeral: [u8; 32],
+    pub ciphertext: XWingCiphertext,
     pub nonce: [u8; 24],
     pub sealed: Vec<u8>,
 }
 
-fn wrap_key(shared: &[u8; 32], ephemeral: &[u8; 32], recipient: &[u8; 32]) -> Zeroizing<[u8; 32]> {
-    let mut h = blake3::Hasher::new_derive_key("pombo-envelope-v1");
+fn binding(recipient: &XWingPublic, context: Context) -> Vec<u8> {
+    let mut b = ENVELOPE_VERSION.to_le_bytes().to_vec();
+    b.extend_from_slice(KEM_ID.as_bytes());
+    b.extend_from_slice(recipient.hash());
+    b.extend_from_slice(context.label());
+    b
+}
+
+fn wrap_key(shared: &[u8; 32], binding: &[u8]) -> Zeroizing<[u8; 32]> {
+    let mut h = blake3::Hasher::new_derive_key("pombo-envelope-v2");
     h.update(shared);
-    h.update(ephemeral);
-    h.update(recipient);
+    h.update(binding);
     Zeroizing::new(*h.finalize().as_bytes())
 }
 
 impl Envelope {
-    pub fn seal(key: &TransferKey, recipient: &PublicIdentity) -> Result<Self> {
-        let secret = EphemeralSecret::random_from_rng(&mut rand::rng());
-        let ephemeral = XPublicKey::from(&secret).to_bytes();
-        let shared_item = secret.diffie_hellman(&recipient.encrypting_key());
-        if !shared_item.was_contributory() {
-            return Err(Error::InvalidKey("a chave de cifra do destino não serve (ordem baixa)".into()));
-        }
-        let shared = Zeroizing::new(shared_item.to_bytes());
-
-        let wrapping = wrap_key(&shared, &ephemeral, &recipient.encrypting);
-        let cipher = XChaCha20Poly1305::new((&*wrapping).into());
+    pub fn seal(key: &TransferKey, recipient: &PublicIdentity, context: Context) -> Self {
+        let (ciphertext, shared) = recipient.encrypting.encapsulate();
+        let binding = binding(&recipient.encrypting, context);
+        let wrapping = wrap_key(shared.bytes(), &binding);
         let nonce: [u8; 24] = random_bytes();
-
-        let sealed = cipher
-            .encrypt(&XNonce::from(nonce), key.0.as_slice())
+        let sealed = XChaCha20Poly1305::new((&*wrapping).into())
+            .encrypt(&XNonce::from(nonce), Payload { msg: key.0.as_slice(), aad: &binding })
             .expect("sealing 32 bytes cannot fail");
-
-        Ok(Self { ephemeral, nonce, sealed })
+        Self { ciphertext, nonce, sealed }
     }
 
-    pub fn open(&self, me: &Identity) -> Result<TransferKey> {
-        let shared = me.dh_with(&XPublicKey::from(self.ephemeral)).map_err(|_| Error::Decrypt)?;
-        let wrapping = wrap_key(&shared, &self.ephemeral, &me.public().encrypting);
+    pub fn transcript(&self, recipient: &XWingPublic, context: Context) -> Vec<u8> {
+        let mut t = binding(recipient, context);
+        t.extend_from_slice(self.ciphertext.bytes());
+        t.extend_from_slice(&self.nonce);
+        t.extend_from_slice(&(self.sealed.len() as u64).to_le_bytes());
+        t.extend_from_slice(&self.sealed);
+        t
+    }
 
+    pub fn open(&self, me: &Identity, context: Context) -> Result<TransferKey> {
+        let shared = me.xwing().decapsulate(&self.ciphertext)?;
+        let binding = binding(me.xwing().public(), context);
+        let wrapping = wrap_key(shared.bytes(), &binding);
         let plain = Zeroizing::new(
             XChaCha20Poly1305::new((&*wrapping).into())
-                .decrypt(&XNonce::from(self.nonce), self.sealed.as_slice())
+                .decrypt(&XNonce::from(self.nonce), Payload { msg: self.sealed.as_slice(), aad: &binding })
                 .map_err(|_| Error::Decrypt)?,
         );
-
         let bytes: [u8; 32] = plain.as_slice().try_into().map_err(|_| Error::Decrypt)?;
         Ok(TransferKey(bytes))
     }
@@ -188,9 +214,7 @@ mod tests {
     fn envelope_delivers_the_key_to_the_recipient() {
         let destination = Identity::generate("telemóvel");
         let key = TransferKey::generate();
-
-        let recovered = Envelope::seal(&key, &destination.public()).unwrap().open(&destination).unwrap();
-
+        let recovered = Envelope::seal(&key, &destination.public(), Context::File).open(&destination, Context::File).unwrap();
         let sealed = seal_chunk(&key, 0, b"prova");
         assert_eq!(open_chunk(&recovered, 0, &sealed).unwrap(), b"prova");
     }
@@ -199,31 +223,44 @@ mod tests {
     fn someone_elses_envelope_does_not_open() {
         let destination = Identity::generate("destino");
         let intruder = Identity::generate("intruso");
-        let env = Envelope::seal(&TransferKey::generate(), &destination.public()).unwrap();
-        assert!(env.open(&intruder).is_err());
+        let env = Envelope::seal(&TransferKey::generate(), &destination.public(), Context::File);
+        assert!(matches!(env.open(&intruder, Context::File), Err(Error::Decrypt)));
     }
 
     #[test]
-    fn tampered_envelope_does_not_open() {
+    fn an_envelope_opens_only_in_its_own_context() {
         let destination = Identity::generate("destino");
-        let mut env = Envelope::seal(&TransferKey::generate(), &destination.public()).unwrap();
-        env.ephemeral[0] ^= 1;
-        assert!(env.open(&destination).is_err());
+        let env = Envelope::seal(&TransferKey::generate(), &destination.public(), Context::List);
+        assert!(env.open(&destination, Context::List).is_ok());
+        assert!(matches!(env.open(&destination, Context::File), Err(Error::Decrypt)));
     }
 
     #[test]
-    fn low_order_keys_are_rejected_on_both_sides() {
-        let mut fake = Identity::generate("d").public();
-        let mut one = [0u8; 32];
-        one[0] = 1;
-        for low in [[0u8; 32], one] {
-            fake.encrypting = low;
-            assert!(Envelope::seal(&TransferKey::generate(), &fake).is_err());
+    fn a_tampered_envelope_does_not_open() {
+        let destination = Identity::generate("destino");
+        let good = Envelope::seal(&TransferKey::generate(), &destination.public(), Context::File);
+        let mut ct = good.clone();
+        ct.ciphertext.bytes_mut()[0] ^= 1;
+        let mut low = good.clone();
+        low.ciphertext.bytes_mut()[crate::xwing::CIPHERTEXT_LEN - 32..].fill(0);
+        let mut nonce = good.clone();
+        nonce.nonce[0] ^= 1;
+        let mut sealed = good.clone();
+        sealed.sealed[0] ^= 1;
+        for bad in [ct, low, nonce, sealed] {
+            assert!(matches!(bad.open(&destination, Context::File), Err(Error::Decrypt)));
         }
-        let destination = Identity::generate("destino");
-        let mut env = Envelope::seal(&TransferKey::generate(), &destination.public()).unwrap();
-        env.ephemeral = [0; 32];
-        assert!(matches!(env.open(&destination), Err(Error::Decrypt)));
+    }
+
+    #[test]
+    fn the_key_is_wrapped_for_this_version_kem_recipient_and_context() {
+        let d = Identity::generate("d").public();
+        let other = Identity::generate("o").public();
+        let base = binding(&d.encrypting, Context::File);
+        assert!(base.starts_with(&ENVELOPE_VERSION.to_le_bytes()));
+        assert!(base.windows(KEM_ID.len()).any(|w| w == KEM_ID.as_bytes()));
+        assert_ne!(base, binding(&other.encrypting, Context::File));
+        assert_ne!(base, binding(&d.encrypting, Context::List));
     }
 
     #[test]
@@ -242,11 +279,35 @@ mod tests {
     }
 
     #[test]
-    fn each_envelope_uses_a_new_ephemeral_key() {
+    fn a_version_1_envelope_does_not_parse() {
+        let v1 = format!(r#"{{"ephemeral":{:?},"nonce":{:?},"sealed":[1,2,3]}}"#, [9u8; 32], [0u8; 24]);
+        assert!(serde_json::from_str::<Envelope>(&v1).is_err());
+    }
+
+    #[test]
+    fn the_transcript_changes_with_every_field() {
         let d = Identity::generate("d").public();
-        let a = Envelope::seal(&TransferKey::generate(), &d).unwrap();
-        let b = Envelope::seal(&TransferKey::generate(), &d).unwrap();
-        assert_ne!(a.ephemeral, b.ephemeral);
+        let env = Envelope::seal(&TransferKey::generate(), &d, Context::File);
+        let base = env.transcript(&d.encrypting, Context::File);
+        let mut ct = env.clone();
+        ct.ciphertext.bytes_mut()[7] ^= 1;
+        let mut nonce = env.clone();
+        nonce.nonce[3] ^= 1;
+        let mut sealed = env.clone();
+        sealed.sealed.push(0);
+        for other in [ct, nonce, sealed] {
+            assert_ne!(other.transcript(&d.encrypting, Context::File), base);
+        }
+        assert_ne!(env.transcript(&Identity::generate("o").public().encrypting, Context::File), base);
+        assert_ne!(env.transcript(&d.encrypting, Context::List), base);
+    }
+
+    #[test]
+    fn each_envelope_encapsulates_anew() {
+        let d = Identity::generate("d").public();
+        let a = Envelope::seal(&TransferKey::generate(), &d, Context::File);
+        let b = Envelope::seal(&TransferKey::generate(), &d, Context::File);
+        assert_ne!(a.ciphertext, b.ciphertext);
     }
 
     #[test]

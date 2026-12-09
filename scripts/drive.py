@@ -354,18 +354,21 @@ def invitation_run():
 
 
 def migration_run():
-    """A family from before S7b is set aside on start; the window has to say
-    so (on Android there is no terminal to read it from)."""
-    print("== a family from an older version: the window says it was set aside")
+    """An identity from before S7c is set aside on start with what depended on
+    it; the window has to say so (on Android there is no terminal to read it from)."""
+    print("== an identity from an older version: the window says it was set aside")
     data = tempfile.mkdtemp(prefix="pombo-app.", dir="/var/tmp")
     old = os.path.join(data, "pt.pombo.correio")
     os.makedirs(old)
-    with open(os.path.join(old, "familia.json"), "w") as f:
+    with open(os.path.join(old, "identity"), "wb") as f:
+        f.write(os.urandom(64) + b"Antigo")
+    with open(os.path.join(old, "family.json"), "w") as f:
         f.write("{}")
     with App(data) as app:
         app.wait_text("versão anterior", 30)
-        check(True, "the notice about the old family is on screen")
-        check(os.path.exists(os.path.join(old, "familia.json.pre-s7b")), "the old family was set aside")
+        check(True, "the notice about the old identity is on screen")
+        check(os.path.exists(os.path.join(old, "identity.pre-s7c")), "the old identity was set aside")
+        check(os.path.exists(os.path.join(old, "family.json.pre-s7c")), "the old family was set aside")
 
 
 if __name__ == "__main__":
