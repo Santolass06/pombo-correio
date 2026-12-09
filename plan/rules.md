@@ -1,127 +1,136 @@
-# Regras de trabalho
+# Working rules
 
-As regras de cada sessão, com a fundamentação. O resumo operacional está em [AGENTS.md](../AGENTS.md); as armadilhas, em [pitfalls.md](pitfalls.md).
+The rules for every session, with the reasoning. The operational summary is in [AGENTS.md](../AGENTS.md); the pitfalls, in [pitfalls.md](pitfalls.md).
 
 ## Workflow
 
-1. Trabalho dividido em **sprints**. Cada sprint acaba em algo que corre e se
-   testa — não em código a meio.
-2. **Commits por unidade coerente**, não só no fim do sprint. Um sprint são
-   dias; um único commit gigante torna o `git bisect` inútil.
-3. Fim de sprint: testes verdes, o ficheiro do sprint atualizado, e uma **tag**
-   `sprint-N` a marcar a fronteira. **Ramos e integração contínua (decidido a
-   2026-12-01):** cada funcionalidade no seu ramo, junta à `main` à medida que
-   fica pronta, depois de testada localmente o melhor possível. A integração
-   contínua corre só no fim do sprint, a pedido, e passa antes da tag: custa tempo
-   e tem limites. Consequência aceite: um erro que só apareça noutro sistema
-   descobre-se no fim do sprint. Os alertas de dependências revêm-se na sessão de
-   detalhe de cada sprint e atualizam-se num ramo; o Dependabot só avisa, não abre
-   pedidos de alteração.
-4. A pasta `plan/` é a **única** fonte de verdade do plano. Atualizado à medida
-   que se executa: o que ficou feito, o que se descobriu, o que se decidiu
-   mudar. O plano original em `~/.claude/plans/` está morto.
-5. **Implementação manual, sem delegar a modelos mais fracos.** Cada subagente
-   arranca a frio e volta a derivar o contexto, o que aqui é mais caro, não mais
-   barato. Delegar compensa em trabalho mecânico e paralelo (o mesmo padrão em
-   dezenas de ficheiros); este projeto é protocolo e cifra, onde os erros são
-   silenciosos e passam nos testes que um modelo mais fraco escreveria.
-   Reavaliar se aparecer fan-out genuinamente mecânico. **Revisão (decidido a
-   2026-11-30):** no fim de cada bloco de trabalho o dono do projeto manda um agente rever
-   o diff e devolve o relatório; cada achado verifica-se no código e corrige-se.
-   O Opus serve de conselheiro. Push só depois de perguntar.
-6. **Implementação na máquina local, não no ambiente web/remoto.** O código dos
-   sprints é escrito, corrido, testado e commitado numa máquina local. O
-   ambiente remoto é efémero, não tem rota para os aparelhos de teste e é
-   reciclado por inatividade — serve apenas para planear e rever. Não é
-   preferência: o critério do S3 (validar na rede local e entre x86-64 e ARM64)
-   é impossível a partir do remoto.
-7. Cada bocado de lógica não-trivial deixa **um teste que falha se a lógica
-   partir**. Sem frameworks e sem suites por função.
+1. Work is split into **sprints**. Each sprint ends in something that runs and
+   can be tested, not in half-written code.
+2. **Commits per coherent unit**, not only at the end of the sprint. A sprint
+   is days; a single giant commit makes `git bisect` useless.
+3. End of sprint: green tests, the sprint file updated, and a **tag**
+   `sprint-N` marking the boundary. **Branches and continuous integration
+   (decided on 2026-12-01):** each feature on its own branch, merged into
+   `main` as it gets ready, after being tested locally as well as possible.
+   Continuous integration runs only at the end of the sprint, on request, and
+   must pass before the tag: it costs time and has limits. Accepted
+   consequence: a mistake that only shows on another system is found at the
+   end of the sprint. Dependency alerts are reviewed in each sprint's detail
+   session and updated on a branch; Dependabot only warns, it opens no pull
+   requests.
+4. The `plan/` folder is the **single** source of truth for the plan. It is
+   updated as the work goes: what was done, what was found, what was decided
+   to change. The original plan in `~/.claude/plans/` is dead.
+5. **Manual implementation, without delegating to weaker models.** Each
+   subagent starts cold and derives the context again, which here costs more,
+   not less. Delegating pays off in mechanical, parallel work (the same
+   pattern in dozens of files); this project is protocol and encryption, where
+   mistakes are silent and pass the tests a weaker model would write.
+   Reconsider if genuinely mechanical fan-out shows up. **Review (decided on
+   2026-11-30):** at the end of each block of work the project owner has an
+   agent review the diff and hands back the report; each finding is checked
+   in the code and fixed. Opus acts as adviser. Push only after asking.
+6. **Implementation on the local machine, not in the web/remote
+   environment.** The sprints' code is written, run, tested and committed on a
+   local machine. The remote environment is ephemeral, has no route to the
+   test devices and is recycled when idle: it is only for planning and
+   reviewing. It is not a preference: S3's criterion (validate on the local
+   network and between x86-64 and ARM64) is impossible from the remote one.
+7. Every piece of non-trivial logic leaves **a test that fails if the logic
+   breaks**. No frameworks and no suites per function.
 
-8. **Desenhar antes de implementar, para o que envolve duas partes, protocolo,
-   estado ou timing.** Escreve-se no ficheiro do sprint, por extenso e com trechos de código se
-   ajudar, como a coisa funciona — o **caminho feliz e os de falha** — antes de
-   codificar, e adapta-se ao que se encontrar. Não é para tudo: uma correção
-   local trivial dispensa-o. É para o que tem duas pontas. A pergunta que **tem**
-   de ser respondida no desenho: *o que é que cada lado observa, e quando?*. Foi
-   saltá-la que fez o cancelamento nascer partido — o aviso ia pela ligação que
-   estava a ser cortada, o que se via num segundo a traçar o fluxo.
+8. **Design before implementing, for whatever involves two parties,
+   protocol, state or timing.** How the thing works, the **happy path and the
+   failure paths**, is written in the sprint file, at length and with code
+   snippets if they help, before coding, and adapted to whatever is found. It
+   is not for everything: a trivial local fix does without it. It is for
+   whatever has two ends. The question that **must** be answered in the
+   design: *what does each side observe, and when?*. Skipping it is what made
+   cancellation be born broken: the notice went over the connection that was
+   being cut, which tracing the flow would have shown in a second.
 
-9. **Pré-mortem numa linha para qualquer mudança de protocolo:** *se esta ligação
-   morrer agora, o que é que cada lado conclui?*. Barata, e apanha desenhos que
-   dependem de a ligação sobreviver ao que a está a matar.
+9. **A one-line pre-mortem for any protocol change:** *if this connection
+   dies now, what does each side conclude?*. Cheap, and it catches designs
+   that depend on the connection surviving whatever is killing it.
 
-10. **Ser honesto sobre onde uma coisa foi provada.** Cada afirmação de "feito"
-    diz *onde* foi verificada, e **loopback, build debug, ou uma só máquina não
-    contam como prova de comportamento distribuído nem de desempenho real**.
-    "Lógica verificada em loopback" e "validado entre máquinas" são estados
-    diferentes; trocá-los foi a raiz de vários problemas desta fase (velocidade,
-    dispositivo a listar-se a si próprio, cancelamento) — todos só apareceram em
-    hardware real depois de dados por feitos. Um sprint com uma ponta distribuída
-    só fecha com validação em máquinas reais, como o S3 já exige.
+10. **Be honest about where something was proven.** Every claim of "done"
+    says *where* it was checked, and **loopback, a debug build, or a single
+    machine do not count as proof of distributed behaviour or of real
+    performance**. "Logic checked on loopback" and "validated between
+    machines" are different states; swapping them was the root of several
+    problems in this phase (speed, a device listing itself, cancellation), all
+    of which only showed on real hardware after being called done. A sprint
+    with a distributed end only closes with validation on real machines, as
+    S3 already requires.
 
-11. **Nenhuma plataforma para trás.** O critério de fecho de cada funcionalidade
-    traz uma linha por plataforma: validada, ou impossível e porquê. «Compila na
-    integração contínua» não é «validada».
+11. **No platform left behind.** The closing criterion of each feature has one
+    line per platform: validated, or impossible and why. «Builds in continuous
+    integration» is not «validated».
 
-12. **Uma coisa de cada vez**, completa (núcleo, interface, CLI, teste,
-    documentação, validação) antes da seguinte.
+12. **One thing at a time**, complete (core, interface, CLI, test,
+    documentation, validation) before the next.
 
-13. **Ecrãs novos nascem prontos para o S16:** estilos e componentes comuns,
-    elementos com nome para o leitor de ecrã, utilizáveis por teclado, letra que
-    aceita ser aumentada.
+13. **New screens are born ready for S16:** shared styles and components,
+    elements named for the screen reader, usable by keyboard, text that
+    accepts being enlarged.
 
-14. **Corrigir com uma verificação, não com prosa** (experiência de 2026-12-06,
-    a partir da talk «All Code Is Slop (Except Mine)» de Lauren Tan). Um erro que
-    já aconteceu, apanhado por quem trabalha ou apontado numa revisão, trava-se
-    primeiro no código (uma API que não o deixa escrever), depois numa
-    verificação (um teste, uma guarda em `scripts/guards.py`, um passo de um
-    ensaio). Prosa ([pitfalls.md](pitfalls.md), memórias, comentários) só para o
-    que pede juízo. Com agentes, o código é a memória: um remendo no repositório
-    copia-se como padrão, e a prosa não trava a alteração seguinte. Por isso:
-    - **o código não tem comentários.** Uma razão vai para um nome, um teste,
-      a mensagem de uma lint (`clippy.toml`) ou o `reason` de um
-      `#[expect(...)]`. Fica só o `// SAFETY:` junto de um `unsafe`. Guarda:
-      `comments` em `scripts/guards.py`;
-    - **uma família de erros que volta vira API ou lint:** ler ficheiros só
-      por `core::regular`, devolver a ficha do limite só com `AcceptedWork`,
-      esperar pelo cancelamento com `Cancel::cancelled` em vez de o consultar
-      com temporizadores, e nunca um `sleep` fixo (proibido pelo clippy, e nos
-      testes pela guarda);
-    - **limpar os exemplos antigos** que o agente seguinte copiaria, logo a
-      seguir a pôr a lint.
-    - **ler provas, não código.** Uma mudança fecha com a prova de que faz o
-      que diz: um teste que falha sem ela, a app conduzida
-      (`scripts/app.py`, captura de ecrã), o mapa
-      [features.md](features.md) atualizado, e antes de juntar um ramo os
-      mutantes do que ele mudou (`scripts/test.sh --mutation main`; um sobrevivente é
-      código que nenhum teste vigia). Estado partilhado entre duas pontas
-      ganha um desenho que um teste lê ([statechart.md](statechart.md)) ou
-      um modelo TLA+ ([tla/](tla/README.md)); os números do que uma pessoa
-      sente comparam-se com `scripts/metrics.py`.
+14. **Fix with a check, not with prose** (experience from 2026-12-06, from
+    Lauren Tan's talk «All Code Is Slop (Except Mine)»). A mistake that already
+    happened, caught by whoever is working or pointed out in a review, is
+    locked first in the code (an API that does not let it be written), then in
+    a check (a test, a guard in `scripts/guards.py`, a step of a run). Prose
+    ([pitfalls.md](pitfalls.md), memories, comments) only for what needs
+    judgment. With agents, the code is the memory: a patch in the repository
+    is copied as a pattern, and prose does not stop the next change. So:
+    - **the code has no comments.** A reason goes into a name, a test, the
+      message of a lint (`clippy.toml`) or the `reason` of an `#[expect(...)]`.
+      Only `// SAFETY:` stays, beside an `unsafe`. Scripts explain themselves
+      in their `--help` text or docstrings. Guards: `comments` and
+      `script_comments` in `scripts/guards.py`;
+    - **a family of mistakes that comes back becomes an API or a lint:**
+      files are read only through `core::regular`, the limit's token is handed
+      back only with `AcceptedWork`, cancellation is awaited with
+      `Cancel::cancelled` instead of polled with timers, never a fixed `sleep`
+      (banned by clippy, and in tests by the guard), and in the interface
+      timers and `$effect` live only in `ui/src/lib/timing.ts`;
+    - **clean up the old examples** the next agent would copy, right after
+      adding the lint;
+    - **layers point downwards** (`core` knows no network or interface, `net`
+      and `cli` know no app, the web interface reaches Rust only through
+      `invoke`), checked by `crossed_layers`;
+    - **read proof, not code.** A change ends with proof that it does what it
+      says: a test that fails without it, the app driven (`scripts/app.py`,
+      `scripts/drive.py`, a screenshot), the map [features.md](features.md)
+      updated, and before merging a branch the mutants of what it changed
+      (`scripts/test.sh --mutation main`; a survivor is code no test watches).
+      State shared between two ends gets a drawing a test reads
+      ([statechart.md](statechart.md)) or a TLA+ model ([tla/](tla/README.md));
+      the numbers a person feels are compared with `scripts/metrics.py`.
 
 ---
 
-## Nada pessoal no repositório
+## Nothing personal in the repository
 
-O repositório é público. Em ficheiros, comentários, mensagens de commit e
-releases não entram nomes de pessoas, familiares, os seus aparelhos, a casa, a
-rede, endereços nem nomes de máquinas. Isso anota-se fora do repositório.
+The repository is public. Files, commit messages and releases carry no names
+of people, relatives, their devices, the home, the network, addresses or
+machine names. Those are noted outside the repository.
 
-## Idioma
+## Language
 
-**Código em inglês** (desde o S7b): identificadores, comentários, nomes de
-ficheiros, o protocolo no fio, os nomes em disco, a ponte (IPC) e os comandos
-e opções do terminal. **Em português de Portugal:** tudo o que uma pessoa lê
-— interface, mensagens de erro, ajuda e saída do terminal —, os commits e os
-documentos de desenvolvimento (`AGENTS.md`, `plan/`). A documentação para quem
-chega de fora — `README.md`, `COMO_CORRER.md`, `SECURITY.md` e
-`ui/README.md` — é em inglês.
+**Everything in the repository is in English** (decided on 2026-12-09):
+identifiers, file names, the protocol on the wire, the names on disk, the
+bridge (IPC), the terminal's commands, options, help and output, the
+interface, error messages, test names and data, commit messages from
+2026-12-09 on, and the development documents (`AGENTS.md`, `plan/`). The
+old data folder and file names (`identidade`, `familia`, ...) stay only where
+they are read for compatibility. The `portuguese` guard in
+`scripts/guards.py` keeps Portuguese from coming back. The conversation with
+the project owner stays in Portuguese.
 
-## Integração contínua: os comandos
+## Continuous integration: the commands
 
-Só no fim do sprint (regra 3), à mão, e tem de passar antes da tag:
-`gh workflow run tests --ref main` e `gh workflow run codeql.yml --ref main`
-(com o `.yml`: o nome sozinho colide com a análise do próprio GitHub). Um
-workflow só se dispara se o ficheiro já existir na `main`. Não a disparar por
-pequenas alterações.
+Only at the end of the sprint (rule 3), by hand, and it must pass before the
+tag: `gh workflow run tests --ref main` and `gh workflow run codeql.yml --ref main`
+(with the `.yml`: the bare name collides with GitHub's own analysis). A
+workflow can only be triggered if the file already exists on `main`. Do not
+trigger it for small changes.

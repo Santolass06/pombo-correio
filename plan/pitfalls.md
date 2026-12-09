@@ -1,67 +1,71 @@
-# Armadilhas já pagas (não repetir)
+# Pitfalls already paid for (do not repeat)
 
-Cada uma custou uma sessão. Uma armadilha nova vira primeiro uma verificação
-(um teste, uma guarda em `scripts/guards.py`, um passo de um ensaio). Só fica
-aqui em prosa se pedir juízo que nenhuma verificação dá ([rules.md](rules.md)).
+Each one cost a session. A new pitfall first becomes a check (a test, a guard
+in `scripts/guards.py`, a step of a run). It only stays here in prose if it
+needs judgment no check gives ([rules.md](rules.md)).
 
-## Travadas por uma verificação
+## Locked by a check
 
-Quem repete uma destas vê falhar o `scripts/test.sh`, a CI ou o ensaio.
+Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 
-| Armadilha | Trava-a |
+| Pitfall | Locked by |
 |---|---|
-| verificar a app é provar que a interface carregou, não só que o processo não rebentou | `scripts/drive.py` (espera pelos separadores) |
-| os bytes dos ficheiros nunca atravessam o IPC do Tauri (serializa para JSON e colapsa) | `scripts/guards.py`, `bytes_over_ipc` |
-| escolher a LAN antes do Tailscale (100.64/10 passa pelo relay a ~2 MB/s) | `lan_beats_tailscale` em `net/src/discovery.rs` |
-| o cancelamento vai por canal à parte, não pela ligação que se está a cortar | `cancel_reaches_both_sides_through_the_channel` em `net/tests/cancel.rs` |
-| `/tmp` é tmpfs (memória): pastas temporárias em `/var/tmp` | `scripts/guards.py`, `tmp_in_memory` |
-| testes tokio em `multi_thread`, senão a tarefa do cancelamento fica esfomeada | `scripts/guards.py`, `tokio_flavor` |
-| abrir um ficheiro sem confirmar que é normal (um link lê outro sítio, um FIFO prende) | `clippy.toml` (`disallowed-methods`) e `only_a_regular_file_within_the_limit_is_read` em `core/src/regular.rs` |
-| abrir para escrever um lock ou registo que é um FIFO (prendeu o arranque, AUD-P2) | `clippy.toml` (`OpenOptions::open`) e `open_with_refuses_what_is_not_a_regular_file_without_blocking` em `core/src/regular.rs` |
-| pôr de lado por cima de uma cópia anterior (AUD-P1) | `set_aside_never_replaces_an_earlier_copy` em `core/src/regular.rs` |
-| temporizadores e `$effect` espalhados pela interface (AUD-P9) | `timers_outside_their_zone` em `scripts/guards.py` e `ui/tests/timing.test.ts` |
-| uma camada a importar a de cima (AUD-P10) | `crossed_layers` em `scripts/guards.py` |
-| `Trusted`/`Destinations` a gravar por cima do que outro processo aceitou (AUD-P7) | `two_handles_on_the_same_file_keep_each_others_acceptances` em `net/src/trusted.rs` |
-| libertar uma porta nos testes para a usar «fechada»: outro teste em paralelo apanha-a com a porta 0 e recebe o ficheiro errado | `scripts/guards.py`, `freed_ports_in_tests` |
-| esperar um tempo fixo em vez do que acontece (o remendo dos temporizadores) | `clippy.toml` e `scripts/guards.py`, `fixed_sleeps_in_tests` |
-| devolver a ficha do limite antes de haver trabalho aceite | `AcceptedWork` em `net/src/limit.rs` (não compila sem a prova) |
+| checking the app means proving the interface loaded, not only that the process did not crash | `scripts/drive.py` (waits for the tabs) |
+| file bytes never cross the Tauri IPC (it serializes to JSON and collapses) | `scripts/guards.py`, `bytes_over_ipc` |
+| pick the LAN before Tailscale (100.64/10 goes through the relay at ~2 MB/s) | `lan_beats_tailscale` in `net/src/discovery.rs` |
+| cancellation goes through a separate channel, not the connection being cut | `cancel_reaches_both_sides_through_the_channel` in `net/tests/cancel.rs` |
+| `/tmp` is tmpfs (memory): temporary folders go in `/var/tmp` | `scripts/guards.py`, `tmp_in_memory` |
+| tokio tests run `multi_thread`, or the cancellation task starves | `scripts/guards.py`, `tokio_flavor` |
+| opening a file without checking it is regular (a link reads somewhere else, a FIFO hangs) | `clippy.toml` (`disallowed-methods`) and `only_a_regular_file_within_the_limit_is_read` in `core/src/regular.rs` |
+| opening for writing a lock or log that is a FIFO (it hung the start-up, AUD-P2) | `clippy.toml` (`OpenOptions::open`) and `open_with_refuses_what_is_not_a_regular_file_without_blocking` in `core/src/regular.rs` |
+| setting aside over an earlier copy (AUD-P1) | `set_aside_never_replaces_an_earlier_copy` in `core/src/regular.rs` |
+| timers and `$effect` scattered through the interface (AUD-P9) | `timers_outside_their_zone` in `scripts/guards.py` and `ui/tests/timing.test.ts` |
+| a layer importing the one above it (AUD-P10) | `crossed_layers` in `scripts/guards.py` |
+| `Trusted`/`Destinations` writing over what another process accepted (AUD-P7) | `two_handles_on_the_same_file_keep_each_others_acceptances` in `net/src/trusted.rs` |
+| freeing a port in tests to use it «closed»: another test in parallel takes it with port 0 and gets the wrong file | `scripts/guards.py`, `freed_ports_in_tests` |
+| waiting a fixed time instead of for what happens (the timer patch) | `clippy.toml` and `scripts/guards.py`, `fixed_sleeps_in_tests` |
+| handing back the limit's token before there is accepted work | `AcceptedWork` in `net/src/limit.rs` (does not compile without the proof) |
+| comments in code, scripts or Kotlin go stale and stop nothing (AUD-P8) | `scripts/guards.py`, `comments` and `script_comments` |
+| Portuguese creeping back into a repository that is all English (AUD-P23) | `scripts/guards.py`, `portuguese` |
 
-## Ainda em prosa (pedem juízo)
+## Still in prose (they need judgment)
 
-- **Velocidade a 2 MB/s = build debug.** A cripto sem otimizações é dezenas de
-  vezes mais lenta. Para uso real, release nos dois lados. (O perfil dev já
-  otimiza as dependências, mas não iguala.)
-- **Android: `screencap` mostra a WebView a preto** (camada de hardware não
-  capturável). Para ver o que está renderizado, inspeciona o DOM pelo DevTools
-  (`adb forward` ao socket `webview_devtools_remote_<pid>`, depois DevTools
-  Protocol por WebSocket — o Node 22 tem `WebSocket` nativo).
-- **Android bloqueia ligações de entrada para apps sob restrição de bateria**
-  (algumas versões de fabricante): ping passa, porta da app dá timeout. Precisa de foreground
-  service. Para testar à mão: `adb shell dumpsys deviceidle whitelist +<pkg>`.
-- **Android `app_data_dir()` é a raiz `/data/data/<pkg>/`**, não `files/`. Os
-  recebidos ficam em `<raiz>/received/`. Inspeciona com `adb shell run-as <pkg>`.
-- **mDNS no Android precisa de `MulticastLock`**; sem ele não há descoberta, só
-  IP direto.
-- **A lista de dispositivos já traz o endereço — não o redescubras.** A janela
-  do mDNS é de 3 s fixos (não sai mais cedo ao encontrar), e pagá-la antes de
-  cada envio adiava tudo, no Android até o seletor de ficheiros abrir. Usa
-  `resolve_with_hint`. Guardar endereços obriga a confirmar a impressão digital
-  de quem lá está: um IP pode ter mudado de dono desde a listagem.
-- **Lentidão sentida: mede de que lado está antes de mexer.** No Android o
-  logcat dá o corte exato — o toque (`input_interaction`), o disparo do
-  `Intent` (`START u0`) e o desenho (`wm_activity_launch_time`). Duas vezes
-  neste projeto a causa "óbvia" era a errada.
-- **Um intent de partilha fabricado por `adb` não prova nada.** O `shell` não
-  consegue conceder um URI do MediaStore a outra app, por isso
-  `am start -a SEND --grant-read-uri-permission` chega sem permissão e a
-  abertura falha — igualzinho a um bug nosso. Confirma a concessão em
-  `dumpsys activity permissions | grep -A3 <pkg>`; se não aparecer lá, o teste é
-  que está partido. Para testar a sério, conduz a app **Ficheiros** por
-  `uiautomator` (selecionar → Partilhar → Pombo-Correio).
-- **`adb shell input tap` só acerta com a app em primeiro plano.** Em segundo
-  plano o DevTools continua a responder (a WebView sobrevive), o que dá a
-  ilusão de que a app está à frente, mas o toque vai para o ecrã inicial.
-  Confirma com `dumpsys activity activities | grep topResumedActivity`. E uma
-  caixa de diálogo esquecida por cima (um "Abrir com") come o toque sem a
-  `uiautomator` a mostrar. **Só o seletor SAF exige gesto real**; para o resto,
-  carrega no botão pelo DOM via DevTools, que é determinista.
+- **Speed at 2 MB/s = debug build.** Crypto without optimisations is dozens
+  of times slower. For real use, release on both sides. (The dev profile
+  already optimises the dependencies, but does not match.)
+- **Android: `screencap` shows the WebView black** (a hardware layer that
+  cannot be captured). To see what is rendered, inspect the DOM through
+  DevTools (`adb forward` to the `webview_devtools_remote_<pid>` socket, then
+  the DevTools Protocol over WebSocket; Node 22 has a native `WebSocket`).
+- **Android blocks incoming connections for apps under battery restriction**
+  (some vendor versions): ping passes, the app's port times out. It needs a
+  foreground service. To test by hand: `adb shell dumpsys deviceidle whitelist +<pkg>`.
+- **Android's `app_data_dir()` is the root `/data/data/<pkg>/`**, not
+  `files/`. Received files stay in `<root>/received/`. Inspect with
+  `adb shell run-as <pkg>`.
+- **mDNS on Android needs a `MulticastLock`**; without it there is no
+  discovery, only the direct address.
+- **The device list already carries the address: do not rediscover it.**
+  The mDNS window is a fixed 3 s (it does not end early when it finds
+  something), and paying it before each send delayed everything, on Android
+  even the file picker opening. Use `resolve_with_hint`. Keeping addresses
+  forces confirming the fingerprint of whoever is there: an IP may have
+  changed hands since the listing.
+- **Felt slowness: measure which side it is on before changing anything.**
+  On Android, logcat gives the exact split: the tap (`input_interaction`), the
+  `Intent` firing (`START u0`) and the drawing (`wm_activity_launch_time`).
+  Twice in this project the "obvious" cause was the wrong one.
+- **A share intent made up by `adb` proves nothing.** The `shell` cannot
+  grant a MediaStore URI to another app, so
+  `am start -a SEND --grant-read-uri-permission` arrives without permission
+  and opening fails, exactly like a bug of ours. Confirm the grant in
+  `dumpsys activity permissions | grep -A3 <pkg>`; if it does not show there,
+  the test is what is broken. To test for real, drive the **Files** app
+  through `uiautomator` (select → Share → Pombo-Correio).
+- **`adb shell input tap` only hits with the app in the foreground.** In the
+  background DevTools still answers (the WebView survives), which gives the
+  illusion that the app is in front, but the tap goes to the home screen.
+  Confirm with `dumpsys activity activities | grep topResumedActivity`. And a
+  forgotten dialog on top (an "Open with") eats the tap without `uiautomator`
+  showing it. **Only the SAF picker needs a real gesture**; for the rest,
+  press the button through the DOM via DevTools, which is deterministic.

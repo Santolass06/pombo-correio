@@ -1,108 +1,111 @@
 ---
-status: fechado
+status: closed
 ---
 
-# Raiz em papel e em ficheiro (desenho, 2026-12-03, ramo `raiz`)
+# Root on paper and in a file (design, 2026-12-03, branch `raiz`)
 
-Parte do [S7](CONTEXT.md).
+Part of [S7](CONTEXT.md). (The names below are the ones of the time.)
 
-#### Raiz em papel e em ficheiro (desenho, 2026-12-03, ramo `raiz`)
+*Paper code.* The root key's 32 bytes in Crockford base32 (without I, L, O or
+U; when reading, `I`/`L` count as 1 and `O` as 0, upper or lower case, spaces
+and hyphens ignored): 52 letters, in 13 groups of 4, each with a fifth check
+letter (BLAKE3 of the group's number and its 4 letters). A 14th group, of 5
+letters, checks the whole key. That is 14 numbered groups of 5. A letter
+swapped in a group is caught with 31 chances in 32 and the group it is in is
+named; the final group catches the rest. The definitive proof is another: the
+public key that comes out of the code must be the root of the family the device
+follows.
 
-*Código em papel.* Os 32 bytes da chave da raiz em Crockford base32 (sem I, L,
-O nem U; ao ler, `I`/`L` valem 1 e `O` vale 0, maiúsculas ou minúsculas,
-espaços e hífenes ignorados): 52 letras, em 13 grupos de 4, cada um com uma
-quinta letra de controlo (BLAKE3 do número do grupo e das 4 letras). Um 14.º
-grupo, de 5 letras, controla a chave inteira. São 14 grupos de 5, numerados.
-Uma letra trocada num grupo é apanhada com 31 hipóteses em 32 e diz-se em que
-grupo está; o grupo final apanha o resto. A prova definitiva é outra: a chave
-pública que sai do código tem de ser a raiz da família que o aparelho segue.
+*Encrypted file.* JSON with the format (`pombo-raiz-v1`), the root's public
+key (to know which family it is without the password), the Argon2id
+parameters (64 MiB, 3 passes, 1 lane), the salt (16 bytes), the nonce (24) and
+the key encrypted with XChaCha20-Poly1305. The header goes in as associated
+data: changing the parameters or the public key breaks decryption. On reading,
+more than 4 times what is written is refused (memory above 256 MiB, work
+(memory × passes) above 768 MiB·passes, or more than 4 lanes), so a hostile
+file does not lock up the device. It is written `0600`, never over a file that
+already exists.
 
-*Ficheiro cifrado.* JSON com o formato (`pombo-raiz-v1`), a chave pública da
-raiz (para se saber de que família é sem a palavra-passe), os parâmetros do
-Argon2id (64 MiB, 3 passos, 1 via), o sal (16 bytes), o nonce (24) e a chave
-cifrada com XChaCha20-Poly1305. O cabeçalho entra como dados associados: mudar
-os parâmetros ou a chave pública estraga a decifragem. Ao ler, recusa-se mais
-de 4 vezes o que se grava — memória acima de 256 MiB, trabalho (memória ×
-passos) acima de 768 MiB·passos, ou mais de 4 vias —, para um ficheiro hostil
-não prender o aparelho.
-Grava-se `0600`, nunca por cima de um ficheiro que já exista.
+*Password.* The suggested one is 6 words from the EFF long list (7776 words,
+about 77 bits), separated by hyphens. One chosen by hand must have at least 16
+characters and an estimate of at least 60 bits: words from the list count 12.9
+bits each; the rest counts by the character set used, with repetitions
+discounted. It is a rough estimate, which stops the obvious weak ones, not a
+meter.
 
-*Palavra-passe.* A sugerida são 6 palavras da lista longa da EFF (7776
-palavras, cerca de 77 bits), separadas por hífenes. Uma escolhida à mão tem de
-ter pelo menos 16 caracteres e uma estimativa de pelo menos 60 bits: palavras
-da lista contam 12,9 bits cada; o resto conta pelo conjunto de caracteres
-usado, com as repetições a descontar. É uma estimativa grosseira, que trava as
-fracas óbvias, não um medidor.
+*Creating the family* (`pombo familia criar`, only without a family):
+generates the root and this device's admin key; the root appoints it, and it
+enrolls this device. Shows the code and asks for two random groups; only after
+both match does it write the admin key (`administracao`, `0600`) and the list
+(`familia.json`). With `--ficheiro`, it also writes the encrypted file. The
+root is not written in the clear anywhere and is wiped from memory on exit.
 
-*Criar a família* (`pombo familia criar`, só sem família): gera a raiz e a chave
-de administração deste aparelho; a raiz nomeia-a, e ela inscreve este
-aparelho. Mostra o código e pede dois grupos ao acaso; só depois de os dois
-baterem certo grava a chave de administração (`administracao`, `0600`) e a
-lista (`familia.json`). Com `--ficheiro`, grava também o ficheiro cifrado. A
-raiz não se grava em claro em lado nenhum e apaga-se da memória ao sair.
+*Using the root* (`pombo familia raiz`): reads the code (from the input,
+never as an argument: it would stay in the shell history) or the file, checks
+it is the root of this device's family and, with `--exportar`, writes it to
+another encrypted file (from paper to a file, or changing the password).
+Appointing and removing admins with it is the next branch's.
 
-*Usar a raiz* (`pombo familia raiz`): lê o código (pela entrada, nunca como
-argumento — ficava no histórico da shell) ou o ficheiro, confere que é a raiz
-da família deste aparelho e, com `--exportar`, grava-a noutro ficheiro cifrado
-(do papel para ficheiro, ou mudar a palavra-passe). Nomear e retirar
-administradores com ela é do ramo seguinte.
+*Failures:*
+- giving up before confirming: nothing is written and the root is lost: there
+  is no family, start again;
+- a group badly copied or typed: it says which; the final group catches the
+  rest;
+- a wrong password or a damaged file: the same message (the cipher does not
+  tell them apart), and nothing changes;
+- the code or the file are of another family: it says so, and nothing
+  changes;
+- the program dies after writing the admin key and before the list: a key
+  without a family remains, harmless; creating again writes over it;
+- the terminal shows the typed password where echo cannot be turned off
+  (Windows): it says so before asking;
+- Ctrl+C halfway through the password: echo comes back, it exits with 130 and
+  nothing is written.
 
-*Falhas:*
-- desistir antes de confirmar: nada fica gravado e a raiz perde-se — não há
-  família, recomeça-se;
-- um grupo mal copiado ou mal escrito: diz-se qual; o grupo final apanha o resto;
-- palavra-passe errada ou ficheiro estragado: a mesma mensagem (a cifra não os
-  distingue), e nada muda;
-- o código ou o ficheiro são de outra família: diz-se, e nada muda;
-- o programa morre depois de gravar a chave de administração e antes da lista:
-  fica uma chave sem família, inofensiva; criar outra vez escreve por cima;
-- o terminal mostra a palavra-passe escrita onde não se consegue desligar o eco
-  (Windows): diz-se antes de a pedir;
-- Ctrl+C a meio da palavra-passe: o eco volta, sai com 130 e nada fica gravado.
+*Left out:* the app's screens (panel branch); securely wiping all memory
+(CORE-10).
 
-*Fica de fora:* os ecrãs da app (ramo do painel); o apagar seguro de toda a
-memória (CORE-10).
-
-**Revisão de `raiz` (2026-12-03), corrigida no ramo `administradores`.** Sem
-bloqueador criptográfico. Corrigido:
-- *Z1:* um `familia.json` de outra família que não a da chave de
-  administração deste aparelho não se segue, e diz-se (não troca de família
-  calado). A fixação completa da raiz continua para a inscrição.
-- *Z2:* `criar` vê o problema do `familia.json` antes de mostrar o código, e o
-  ficheiro cifrado só se grava depois de a família existir.
-- *Z3:* `gravar_novo` escreve ao lado, sincroniza e publica sem sobrepor
-  (ligação física; numa pen em FAT, mudança de nome), e sincroniza a pasta.
-  Um processo morto a meio já não deixa o backup vazio com o nome final
-  (provado com `ulimit -f 0` no `familia.sh`; o código anterior deixava-o).
-- *Z4:* ao ler, no máximo 4 vezes a memória e o trabalho do que se grava
-  (256 MiB), o `cifrado` com o tamanho certo e o ficheiro até 64 KiB, tudo
-  antes do Argon2; falta de memória tem mensagem própria; só ficheiros
-  normais (um FIFO não prende).
-- *Z5:* mensagens do papel: tamanho ao contrário, carácter de controlo
-  escapado, grupo final.
-- *Z6:* contam-se os atos que não valem, não a diferença de comprimentos: um
-  ato repetido já não bloqueia as gravações.
-- *Z7:* uma lista sem administradores no `familia.json` não se segue.
-- *Z8:* a sugestão não usa as quatro palavras com hífen; o teste corre 3000.
-- *Z9:* testes do nome cortado no corpo assinado e do grupo final; o eco e o
-  Ctrl+C num pseudo-terminal passam a correr no `testar.sh`
+**Review of `raiz` (2026-12-03), fixed on the `administradores` branch.** No
+cryptographic blocker. Fixed:
+- *Z1:* a `familia.json` of a family other than this device's admin key's is
+  not followed, and the app says so (it does not switch family silently). Full
+  pinning of the root stays for enrollment.
+- *Z2:* creating sees the `familia.json` problem before showing the code, and
+  the encrypted file is only written after the family exists.
+- *Z3:* writing a new file writes beside it, syncs and publishes without
+  overwriting (a hard link; on a FAT USB stick, a rename), and syncs the folder.
+  A process killed halfway no longer leaves the empty backup with the final name
+  (proven with `ulimit -f 0` in `familia.sh`; the earlier code left it).
+- *Z4:* on reading, at most 4 times the memory and work of what is written
+  (256 MiB), the ciphertext with the right length and the file up to 64 KiB,
+  all before Argon2; running out of memory has its own message; only regular
+  files (a FIFO does not hang it).
+- *Z5:* paper messages: length the wrong way round, a control character
+  escaped, the final group.
+- *Z6:* the entries that do not count are counted, not the difference in
+  lengths: a repeated entry no longer blocks writes.
+- *Z7:* a list without admins in `familia.json` is not followed.
+- *Z8:* the suggestion does not use the four hyphenated words; the test runs
+  3000.
+- *Z9:* tests of the name cut in the signed body and of the final group; the
+  echo and Ctrl+C in a pseudo-terminal now run in `testar.sh`
   (`scripts/terminal.py`).
-- *Z10:* a estimativa desconta palavras-passe comuns, repetições inteiras e
-  sequências (`passwordpassword`, `Password12345678!` recusadas).
+- *Z10:* the estimate discounts common passwords, whole repetitions and
+  sequences (`passwordpassword`, `Password12345678!` refused).
 
-**Como ficou (2026-12-03, ramo `raiz`).** `core/src/raiz.rs`: `para_papel`,
-`de_papel` (com `ErroDoCodigo::{Letra, Tamanho, Grupo, Geral}`),
-`grupo_confere`, `grupos_para_confirmar`, `cifrar`/`decifrar`/`raiz_do_ficheiro`
-(com `ErroDoFicheiro::{Formato, Exagerado, PalavraPasse}`), `sugerir`,
-`bits_estimados`, `aceitavel`. Dependências novas no `core`: `argon2` (sem as
-predefinições) e `zeroize` (já vinha na árvore pelo `ed25519-dalek`). A lista
-da EFF fica em `core/src/palavras/`, com a origem e a licença (CC BY 3.0).
-`rede`: `familia::{Fundacao, carregar_administracao, gravar_raiz_cifrada}`,
-`Familia::{criar, e_a_raiz}`, `disco::gravar_novo` (nunca por cima). A chave de
-administração grava-se em `administracao` (JSON com a raiz a que pertence),
-`0600`. Terminal: `pombo familia {criar [--ficheiro], raiz [--ficheiro]
-[--exportar], estado}`; a palavra-passe lê-se sem eco pelo `stty` em Unix.
-`scripts/familia.sh` conduz o binário como uma pessoa (lê o código, responde aos
-grupos pedidos, erra de propósito) e corre no `testar.sh`. Verificado nesta
-máquina, também num pseudo-terminal: palavra-passe escondida, eco de volta no
-fim e depois de Ctrl+C. Não testado em Windows nem em macOS.
+**How it ended (2026-12-03, branch `raiz`).** `core/src/raiz.rs`: to and
+from paper (with letter, length, group and general errors), group checking,
+groups to confirm, encrypting/decrypting/the file's root (with format,
+excessive and password errors), suggesting, the bit estimate, acceptable. New
+dependencies in `core`: `argon2` (without the defaults) and `zeroize` (already
+in the tree through `ed25519-dalek`). The EFF list lives in
+`core/src/palavras/`, with its origin and licence (CC BY 3.0). `rede`: the
+founding, loading the admin key, writing the encrypted root, creating the
+family, checking it is the root, writing a new file (never over). The admin key
+is written to `administracao` (JSON with the root it belongs to), `0600`.
+Terminal: `pombo familia criar [--ficheiro]`,
+`pombo familia raiz [--ficheiro] [--exportar]`, `pombo familia estado`; the password is read without echo through `stty` on Unix.
+`scripts/familia.sh` drives the binary like a person (reads the code, answers
+the asked groups, makes mistakes on purpose) and runs in `testar.sh`. Checked
+on this machine, also in a pseudo-terminal: the password hidden, echo back at
+the end and after Ctrl+C. Not tested on Windows or macOS.

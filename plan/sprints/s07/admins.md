@@ -1,139 +1,137 @@
 ---
-status: fechado
+status: closed
 ---
 
-# Administradores (desenho, 2026-12-03, ramo `administradores`)
+# Admins (design, 2026-12-03, branch `administradores`)
 
-Parte do [S7](CONTEXT.md).
+Part of [S7](CONTEXT.md). (The names below are the ones of the time.)
 
-#### Administradores (desenho, 2026-12-03, ramo `administradores`)
+Decided with the owner (2026-12-03): the 48 h are counted on each device;
+the target's cancellation always counts; a removed admin leaves counting only
+those of their entries that whoever removed them knew.
 
-Decidido com o dono (2026-12-03): as 48 h contam-se em cada aparelho; o
-cancelamento do visado vale sempre; um administrador retirado deixa a valer só
-os atos dele que quem o retirou conhecia.
+*New actions* (signed, in the same list; an earlier version keeps them as
+unknown and passes them on):
+- remove `{ admin, name, keeps }`, by the root: counts at once and forever
+  (the same key does not come back; another is appointed).
+- request removal `{ admin, name, keeps }`, by an admin: counts when **this
+  device** has seen it for 48 h and there is no cancellation.
+- cancel removal `{ request }`, by the target or by the root: annuls the
+  request, **at any time**, also after the 48 h, and then the admin comes back.
+  It is the only rule that gives the same result on every device without a
+  common clock. To remove someone against their will, or a stolen device, the
+  root is used.
 
-*Ações novas* (assinadas, na mesma lista; uma versão anterior guarda-as como
-desconhecidas e passa-as adiante):
-- `retirar { admin, nome, mantem }`, pela raiz: vale na hora e para sempre (a
-  mesma chave não volta; nomeia-se outra).
-- `pedir_retirada { admin, nome, mantem }`, por um administrador: vale quando
-  **este aparelho** o viu há 48 h e não há cancelamento.
-- `cancelar_retirada { pedido }`, pelo visado ou pela raiz: anula o pedido,
-  **em qualquer altura** — também depois das 48 h, e então o administrador
-  volta. É a única regra que dá o mesmo resultado em todos os aparelhos sem um
-  relógio comum. Para tirar alguém contra a vontade, ou um aparelho roubado,
-  usa-se a raiz.
+«Keeps» is the list of the target's entries that keep counting: the ones the
+remover had when signing. The others, including those the target signs later
+with an old order, stay in the list (merging is union) but do not count: a
+thief with a removed admin's key enrolls nothing.
 
-`mantem` é a lista dos atos do visado que continuam a valer: os que quem
-retira tinha quando assinou. Os outros, incluindo os que ele assine depois com
-uma ordem antiga, ficam na lista (a junção é união) mas não contam: um ladrão
-com a chave de um administrador retirado não inscreve nada.
+**The exception, revocations (decided on 2026-12-03, finding D3 of the
+review):** revocations by anyone who was ever in office always count, with or
+without «keeps». Without this, a dishonest admin would request another's
+removal with an empty «keeps» and undo their revocations: a stolen device would
+become a member again if the target was not there to cancel. The price: a
+stolen admin key revokes even after being removed (the order is the signer's,
+and does not separate before from after); whoever was revoked that way comes
+back with another identity. Revoking too much costs availability; undoing a
+revocation cost security.
 
-**Exceção, as revogações (decidido a 2026-12-03, achado D3 da revisão):** as
-revogações de quem alguma vez esteve em funções contam sempre, com ou sem
-`mantem`. Sem isto, um administrador desonesto pedia a retirada de outro com
-`mantem` vazio e desfazia-lhe as revogações: um aparelho roubado voltava a
-ser membro se o visado não estivesse lá para cancelar. O preço: uma chave de
-administrador roubada revoga mesmo depois de retirada (a ordem é de quem
-assina, e não separa o antes do depois); quem foi revogado assim volta com
-outra identidade. Revogar a mais custa disponibilidade; desfazer uma revogação
-custava segurança.
+**A limit to the price (decided on 2026-12-03, panel review; undone in the
+enrollment review, the same day, see [the enrollment review](enrollment-review.md):
+the price went back to the one above):** removal entries carry a «reach», the
+devices (members and revoked) the remover knew when signing. A revocation by
+an already removed key only counts against those: the stolen key does not
+revoke whoever enrolled after it left. Against whoever was already there it
+still counts (it is unknown whether it came before or after). An earlier list
+without «reach» reads as empty: the removed key stops revoking anyone, which
+only undoes that key's revocations signed *after* it left; those from before
+are in the remover's «reach», if they knew them.
 
-**Limite ao preço (decidido a 2026-12-03, revisão do painel; desfeito na
-revisão da inscrição, no mesmo dia — ver «Revisão da inscrição»: o preço
-voltou a ser o de cima):** os atos de
-retirada levam `alcance`, os aparelhos (membros e revogados) que quem retira
-conhecia ao assinar. Uma revogação de uma chave já retirada só conta contra
-esses: a chave roubada não revoga quem se inscreveu depois de ela sair. Contra
-quem já lá estava continua a contar (não se sabe se veio antes ou depois). Uma
-lista anterior sem `alcance` lê-se vazia: a chave retirada deixa de revogar
-alguém, o que só desfaz revogações dessa chave assinadas *depois* da saída — as
-de antes estão no `alcance` de quem a retirou, se as conhecia.
+*Who is an admin* (derives from the list and the matured requests on this
+device): those appointed by the root, minus those removed by the root; then,
+the matured and not cancelled requests apply in order (order, identity): a
+request whose author is no longer an admin is skipped, and **one that would
+leave the family without admins** (the last one never leaves, not even by the
+root). At the end, the first three by order of appointment count. Validating an
+entry still only asks that the author was appointed: the list merges without
+depending on the clock; it is the state that changes.
 
-*Quem é administrador* (deriva da lista e dos pedidos cumpridos neste
-aparelho): os nomeados pela raiz, menos os retirados pela raiz; depois, os
-pedidos cumpridos e não cancelados aplicam-se por ordem (`ordem`, identidade):
-salta-se um pedido cujo autor já não é administrador e **um que deixasse a
-família sem administradores** (o último nunca sai, nem pela raiz). No fim,
-contam os três primeiros por ordem de nomeação. Validar um ato continua a
-pedir só que o autor tenha sido nomeado: a lista junta-se sem depender do
-relógio; o estado é que muda.
+*Where time is counted.* In `familia.json`, «requests seen» keeps, for each
+request, the instant (of the clock that does not go back) at which this device
+first saw it. A file from an earlier version, without it, counts the requests
+from now (the safe side).
 
-*Onde se conta o tempo.* No `familia.json`, `pedidos_vistos` guarda, para cada
-pedido, o instante (do relógio que não recua) em que este aparelho o viu pela
-primeira vez. Um ficheiro de uma versão anterior, sem isso, conta os pedidos a
-partir de agora (o lado seguro).
+*On signing*, what would do nothing is refused: appointing a fourth admin,
+removing the last, requesting the removal of someone who is not an admin,
+cancelling a request that is not against whoever cancels.
 
-*Ao assinar* recusa-se o que não faria nada: nomear um quarto administrador,
-retirar o último, pedir a retirada de quem não é administrador, cancelar um
-pedido que não é contra quem cancela.
+*Terminal:* `pombo familia nomear` (with the root: appoints this device; it
+is the recovery of a lost admin device), `pombo familia retirar NAME` (a
+request, as an admin) or `--raiz` (at once), `pombo familia cancelar` (the
+requests against this device; with `--raiz NAME`, against another), and the
+status shows the requests and how long is left.
 
-*Terminal:* `pombo familia nomear` (com a raiz: nomeia este aparelho; é a
-recuperação de um aparelho de administração perdido), `pombo familia retirar
-NOME` (pedido, como administrador) ou `--raiz` (na hora), `pombo familia
-cancelar` (os pedidos contra este aparelho; com `--raiz NOME`, contra outro), e
-o `estado` mostra os pedidos e quanto falta.
+*What each side observes:*
+- the requester sees «requested; counts in 48 h if nobody cancels»;
+- the target, on seeing the list with the request, sees it in the status (the
+  notice in the app is the panel's) and can cancel;
+- the other devices count their 48 h from when they see it; until then the
+  target keeps administering;
+- once removed, their entries outside «keeps» stop counting on each device
+  that has already served the wait.
 
-*O que cada lado observa:*
-- quem pede vê «pedido; vale daqui a 48 h se ninguém cancelar»;
-- o visado, ao ver a lista com o pedido, vê-o no `estado` (o aviso na app é do
-  painel) e pode cancelar;
-- os outros aparelhos contam as suas 48 h desde que o veem; até lá o visado
-  continua a administrar;
-- retirado, os atos dele fora de `mantem` deixam de contar em cada aparelho
-  que já cumpriu a espera.
+*Failures:*
+- two admins request each other's removal: they apply in order and the second
+  is skipped (it cannot leave the family without admins);
+- one device serves the wait before another: during that gap they disagree;
+  when both have served it, they agree;
+- the cancellation arrives after the request counts: the admin comes back, and
+  their entries count again;
+- writing fails on signing: nothing changes (it writes first).
 
-*Falhas:*
-- dois administradores pedem a retirada um do outro: aplicam-se por ordem e o
-  segundo salta-se (não pode deixar a família sem administradores);
-- um aparelho cumpre a espera antes de outro: durante essa diferença discordam;
-  quando ambos cumprem, concordam;
-- o cancelamento chega depois de o pedido valer: o administrador volta, e os
-  atos dele contam outra vez;
-- a gravação falha ao assinar: nada muda (grava-se primeiro).
+*Pre-mortem:* if the connection dies halfway through an exchange, each device
+keeps its own list or the whole merge; a request seen only by one side starts
+counting on the other when it gets there.
 
-*Pré-mortem:* se a ligação morrer a meio de uma troca, cada aparelho fica com
-a sua lista ou com a junção inteira; um pedido visto só por um lado começa a
-contar no outro quando lá chegar.
+*Left out:* getting the list to the other devices (enrollment branch); the
+notice on screen (panel).
 
-*Fica de fora:* fazer chegar a lista aos outros aparelhos (ramo da inscrição);
-o aviso no ecrã (painel).
+**How it ended (2026-12-03, branch `administradores`).** `core`: the remove,
+request removal and cancel removal actions; the list's admins, members,
+revoked, membership and validity days take the matured requests; requests,
+entries by an author, why not (what signing would not do); the maximum of
+admins. `rede`: «requests seen» in `familia.json`, the removal wait, signing,
+matured, time left, writing the admin key. Terminal: `pombo familia {nomear,
+retirar, cancelar}` and the status with the requests. Tests: the root removes
+at once and what the removed signs later (even with an old order) does not
+count; the removed key does not come back; the request only counts when
+matured, and the target's cancellation counts even afterwards, with their
+entries back; crossed requests leave nobody without admins, nor does the root
+remove the last; a fourth appointed does not administer; the wait is counted on
+this device, survives reopening and, for a request arriving late, starts when it
+arrives; the new actions merge in both orders. `scripts/familia.sh` walks the
+path with two devices on the same machine, passing the list by copying.
+Checked on loopback and only on this machine; the list does not travel between
+devices yet.
 
-**Como ficou (2026-12-03, ramo `administradores`).** `core`: ações `retirar`,
-`pedir_retirada`, `cancelar_retirada`; `Lista::{administradores, membros,
-revogados, pertenca, dias_de_validade}` recebem os pedidos cumpridos
-(`Cumpridos`); `pedidos`, `atos_de`, `porque_nao` (o que assinar não faria);
-`MAXIMO_DE_ADMINISTRADORES`. `rede`: `pedidos_vistos` no `familia.json`,
-`ESPERA_DA_RETIRADA`, `Familia::{assinar, cumpridos, falta}`,
-`gravar_administracao`. Terminal: `pombo familia {nomear, retirar, cancelar}` e
-o `estado` com os pedidos. Testes: a raiz retira na hora e o que o retirado
-assina depois (mesmo com ordem antiga) não conta; a chave retirada não volta;
-o pedido só vale cumprido, e o cancelamento do visado vale mesmo depois, com
-os atos dele de volta; pedidos cruzados não deixam ninguém sem
-administradores, nem a raiz retira o último; um quarto nomeado não
-administra; a espera conta-se neste aparelho, sobrevive a reabrir e, para um
-pedido que chega tarde, começa quando chega; as ações novas juntam-se nas
-duas ordens. `scripts/familia.sh` faz o percurso com dois aparelhos na mesma
-máquina, passando a lista por cópia. Verificado em loopback e só nesta
-máquina; a lista não viaja ainda entre aparelhos.
-
-**Revisão de `administradores` (2026-12-03), corrigida no ramo `painel`.** Sem
-quebra criptográfica. Corrigido:
-- *D1 (alta):* o pedido de retirada decide-se com os três em funções
-  **naquele instante**. Um quarto nomeado, ou alguém que voltou a ser quarto
-  depois de outro cancelar, não pede nem sofre retiradas. Antes, a vista
-  cortava para três só no fim, e o quarto retirava alguém e entrava; o
-  terminal recusava, mas a lista assinada aceitava. Testes: quarto autor,
-  pedido contra o quarto, despromoção depois de um cancelamento; a mutação
-  que tira a verificação do autor passa a ser apanhada.
-- *D2:* a espera de um pedido que chega no ficheiro grava-se ao abrir; já não
-  recomeça a cada arranque.
-- *D3:* as revogações sobrevivem sempre à retirada (ver acima).
-- *D4:* a ordem satura em vez de dar erro: um ato com a ordem no fim já não
-  congela a lista (nem a raiz conseguia assinar).
-- *D5:* `nomear` assina a lista antes de gravar a chave: uma falha a meio já
-  não deixa uma chave órfã, nem por cima de uma antiga.
-- *D6:* `disco::ler_com_limite` só abre ficheiros normais: um FIFO no
-  `familia.json` ou no `administracao` já não prende.
-- *D7:* `pombo familia reparar` guarda o `familia.json` tal como está ao lado
-  e grava só os atos que valem. O aviso diz como sair.
+**Review of `administradores` (2026-12-03), fixed on the `painel` branch.**
+No cryptographic break. Fixed:
+- *D1 (high):* the removal request is decided with the three in office **at
+  that instant**. A fourth appointed, or someone who became fourth again after
+  another cancelled, neither requests nor suffers removals. Before, the view only
+  cut to three at the end, and the fourth removed someone and got in; the
+  terminal refused, but the signed list accepted. Tests: a fourth author, a
+  request against the fourth, demotion after a cancellation; the mutation that
+  removes the author check is now caught.
+- *D2:* the wait of a request arriving in the file is written on opening; it
+  no longer restarts on each start-up.
+- *D3:* revocations always survive removal (see above).
+- *D4:* the order saturates instead of erroring: an entry with the order at
+  the end no longer freezes the list (not even the root could sign).
+- *D5:* appointing signs the list before writing the key: a failure halfway
+  no longer leaves an orphan key, nor over an old one.
+- *D6:* reading with a limit only opens regular files: a FIFO at
+  `familia.json` or `administracao` no longer hangs.
+- *D7:* `pombo familia reparar` keeps `familia.json` as it is beside it and
+  writes only the entries that count. The notice says how to get out.

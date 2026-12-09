@@ -1,6 +1,6 @@
 use std::process::Command;
 
-const NO_NAME: &str = "dispositivo";
+const NO_NAME: &str = "device";
 
 pub const MAX_NAME: usize = 63;
 

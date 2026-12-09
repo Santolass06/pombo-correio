@@ -1,121 +1,127 @@
 ---
-status: fechado
+status: closed
 ---
 
-# S3 — Transferência sobre HTTP ✅ fechado a 2026-12-01 (ver «Fecho do S3, S5 e S6»)
+# S3: transfer over HTTP ✅ closed on 2026-12-01 (see «Closing S3, S5 and S6»)
 
-### S3 — Transferência sobre HTTP ✅ fechado a 2026-12-01 (ver «Fecho do S3, S5 e S6»)
+(The names below are the ones of the time; S7b put the code, the protocol and
+the commands in English.)
 
 `cli/src/protocolo.rs` · `cli/src/receber.rs` · `cli/src/enviar.rs` ·
 `cli/src/progresso.rs` · `cli/src/main.rs` · `cli/tests/e2e.rs`
 
-**Feito**
-- [x] Servidor `axum` no lado de quem recebe: `/identidade`, `/transferencia`,
-      `/transferencia/{id}/blocos`.
-- [x] CLI: `pombo receber`, `pombo enviar <ficheiro> <destino>`,
+**Done**
+- [x] An `axum` server on the receiving side: `/identidade`,
+      `/transferencia`, `/transferencia/{id}/blocos`.
+- [x] CLI: `pombo receber`, `pombo enviar <file> <destination>`,
       `pombo identidade`.
-- [x] Retoma, com o identificador da transferência a ser a raiz de Merkle.
-- [x] Teste de integração com dois processos e um socket.
-- [x] Progresso ao vivo nos dois lados: percentagem, blocos e débito.
-- [x] **Validado em rede real, x86-64 → ARM64.**
+- [x] Resumption, with the transfer's identifier being the Merkle root.
+- [x] An integration test with two processes and a socket.
+- [x] Live progress on both sides: percentage, chunks and throughput.
+- [x] **Validated on a real network, x86-64 → ARM64.**
 
-**Matriz validada em máquinas reais** (anterior à verificação de 2026-11-30; o
-estado atual de cada par está em «Fase D»)
+**Matrix validated on real machines** (before the 2026-11-30 check; the
+current state of each pair is in «Phase D», in [the audit](../audit-2026-12-01.md))
 
 | | Linux x86-64 | Linux ARM64 | Windows |
 |---|---|---|---|
-| envia | ✅ | ✅ | ✅ |
-| recebe | ✅ | ✅ | ✅ |
-| retoma | ✅ | ✅ | ✅ |
+| sends | ✅ | ✅ | ✅ |
+| receives | ✅ | ✅ | ✅ |
+| resumes | ✅ | ✅ | ✅ |
 
-Mais: LAN, Tailscale, dois envios em simultâneo, matar cada um dos lados a meio,
-e nomes com espaços e com caracteres que o Windows recusa.
+Also: LAN, Tailscale, two sends at the same time, killing each side halfway,
+and names with spaces and with characters Windows refuses.
 
-**Medido**
-- Localhost: 400 MB a ~127 MB/s.
-- LAN, x86-64 → ARM64: `1GB.txt` cortado e retomado no bloco 321 de 1024.
-- LAN, Windows → PC: 164 MB a 112,9 MB/s.
-- Matar o recetor a meio: 160 de 1145 blocos preservados, retomado, idêntico.
-- Os 48 testes passam em ARM64 e em Windows sem alterações. A precaução de usar
-  `to_le_bytes` explicitamente em toda a parte pagou-se: nada a corrigir entre
-  arquiteturas.
+**Measured**
+- Localhost: 400 MB at ~127 MB/s.
+- LAN, x86-64 → ARM64: `1GB.txt` cut and resumed at chunk 321 of 1024.
+- LAN, Windows → PC: 164 MB at 112.9 MB/s.
+- Killing the receiver halfway: 160 of 1145 chunks preserved, resumed,
+  identical.
+- The 48 tests pass on ARM64 and on Windows without changes. The precaution of
+  using `to_le_bytes` explicitly everywhere paid off: nothing to fix between
+  architectures.
 
-**Duas coisas que só apareceram fora do Linux**
+**Two things that only showed outside Linux**
 
-- **O Windows nem arrancava.** `pasta_dados` procurava `HOME` ou
-  `XDG_DATA_HOME`, que o Windows não define. Passou a `%APPDATA%`, e o nome do
-  dispositivo a `%COMPUTERNAME%` em vez de `/etc/hostname` — senão todas as
-  máquinas Windows apareceriam como "dispositivo" na lista, que é o que torna a
-  lista inútil.
-- **Nomes com `:` não gravam em Windows.** Carimbos temporais como
-  `2026-06-22 23:04:58.mkv` saem assim de gravadores de ecrã em Linux e Android.
-  Sem tratamento, a transferência corria até ao fim, verificava todos os blocos,
-  e falhava só no `rename` final. Também se tratam pontos e espaços finais, que
-  o Windows remove em silêncio, e os nomes de dispositivo do MS-DOS. Aplicado só
-  em Windows — em Unix estes caracteres são legítimos — mas compilado em toda a
-  parte, para a lógica ter testes onde é mais cómodo corrê-los.
+- **Windows did not even start.** The data folder looked for `HOME` or
+  `XDG_DATA_HOME`, which Windows does not set. It moved to `%APPDATA%`, and the
+  device name to `%COMPUTERNAME%` instead of `/etc/hostname`; otherwise every
+  Windows machine would show as "device" in the list, which is what makes the
+  list useless.
+- **Names with `:` do not save on Windows.** Timestamps like
+  `2026-06-22 23:04:58.mkv` come out like that from screen recorders on Linux
+  and Android. Without handling, the transfer ran to the end, checked every
+  chunk, and failed only at the final `rename`. Trailing dots and spaces, which
+  Windows removes silently, and MS-DOS device names are handled too. Applied
+  only on Windows (on Unix these characters are legitimate) but built
+  everywhere, so the logic has tests where it is most convenient to run them.
 
-**Em aberto:** em Windows a identidade fica com as permissões por omissão da
-pasta, porque o `0600` é `#[cfg(unix)]`. O `%APPDATA%` já é por utilizador, mas
-não é a mesma garantia.
+**Open:** on Windows the identity gets the folder's default permissions,
+because the `0600` is `#[cfg(unix)]`. `%APPDATA%` is already per user, but it
+is not the same guarantee.
 
-**Progresso: onde é contado, e porquê importa**
+**Progress: where it is counted, and why it matters**
 
-No emissor o `passo` vem **depois** do `yield`. O fluxo é preguiçoso, por isso
-só se retoma a execução quando o bloco anterior saiu mesmo pela ligação. Contar
-antes do `yield` mostraria o ritmo a que se lê do disco — números bonitos e
-falsos, que esconderiam exatamente o problema que o progresso serve para
-apanhar.
+On the sender the step comes **after** the `yield`. The stream is lazy, so
+execution only resumes when the previous chunk really left over the
+connection. Counting before the `yield` would show the pace at which the disk
+is read: nice, false numbers, which would hide exactly the problem progress is
+there to catch.
 
-Fora de um terminal não se desenha nada. O `\r` só faz sentido num ecrã; num
-ficheiro de registo encheria tudo de lixo, e o teste de integração lê esta saída
-linha a linha.
+Outside a terminal nothing is drawn. The `\r` only makes sense on a screen; in
+a log file it would fill everything with garbage, and the integration test
+reads this output line by line.
 
-**Desvios ao plano, e porquê**
+**Departures from the plan, and why**
 
-- **Empurrar em vez de puxar com `Range`.** O plano previa quem recebe a puxar
-  com pedidos `Range`. Ficou ao contrário: só quem recebe tem servidor, e quem
-  envia empurra num `PUT` único com o corpo em fluxo. A retoma faz-se com um
-  parâmetro `?de=N` em vez de um cabeçalho `Range`.
-  A razão é que empurrar é necessário de qualquer maneira — no caminho do relay
-  quem envia também empurra — enquanto puxar só é preciso do relay para quem
-  recebe. Fazer primeiro a metade que serve os dois casos evita escrever dois
-  servidores. O `GET` com `Range` entra no S8, para a descida do relay.
-  O princípio que interessava mantém-se: **um pedido só, com o corpo em fluxo**,
-  em vez de um pedido por bloco.
-- **Sem TLS nesta fase.** O conteúdo já vai selado ponta-a-ponta desde S2, o
-  Tailscale já cifra por WireGuard, e a rede local é de confiança. TLS aqui só
-  acrescentaria gestão de certificados sem tapar nenhum buraco real. Entra em
-  S8, onde o relay fica exposto à internet e existe um certificado a sério.
-- **O manifesto passou a ir selado.** Consequência direta de dispensar o TLS:
-  sem isso, o nome do ficheiro viajaria em claro mesmo com os blocos cifrados —
-  e o nome costuma dizer mais sobre o conteúdo do que os próprios bytes. O
-  envelope continua em claro, porque é a chave embrulhada e só o destinatário a
-  abre.
+- **Push instead of pulling with `Range`.** The plan had the receiver pulling
+  with `Range` requests. It ended the other way round: only the receiver has a
+  server, and the sender pushes in a single `PUT` with the body streamed.
+  Resuming uses a `?de=N` parameter instead of a `Range` header. The reason is
+  that pushing is needed anyway (on the relay path the sender also pushes),
+  while pulling is only needed from the relay for the receiver. Doing first the
+  half that serves both cases avoids writing two servers. The `GET` with
+  `Range` comes in S8, for the relay's way down. The principle that mattered
+  stays: **a single request, with the body streamed**, instead of one request
+  per chunk.
+- **No TLS in this phase.** The content already goes sealed end to end since
+  S2, Tailscale already encrypts with WireGuard, and the local network is
+  trusted. TLS here would only add certificate management without closing any
+  real hole. It comes in S8, where the relay is exposed to the internet and
+  there is a real certificate.
+- **The manifest now goes sealed.** A direct consequence of doing without
+  TLS: otherwise the file's name would travel in the clear even with the chunks
+  encrypted, and the name usually says more about the content than the bytes
+  themselves. The envelope stays in the clear, because it is the wrapped key
+  and only the recipient opens it.
 
-**Dificuldades e detalhes**
+**Difficulties and details**
 
-- **O nome do ficheiro é reduzido ao último componente.** Vem de outra máquina,
-  e um `..` ou uma barra à frente escreveriam fora da pasta de destino.
-- **A assinatura é verificada antes de abrir seja o que for.** A oferta traz
-  uma assinatura Ed25519 sobre o manifesto selado; sem a validar primeiro, o
-  servidor estaria a decifrar material de qualquer um.
-- **O fluxo não chega alinhado com os blocos.** Os pedaços que saem do corpo
-  HTTP têm tamanhos arbitrários e não coincidem com as fronteiras dos blocos
-  selados. O recetor acumula até ter um bloco inteiro antes de tentar abri-lo —
-  o mesmo problema do `read` curto, noutra camada.
-- **A retoma é keyed pela raiz de Merkle**, não pelo nome. Duas tentativas do
-  mesmo ficheiro reencontram o trabalho a meio mesmo que o nome mude, e
-  ficheiros diferentes com o mesmo nome não se misturam.
-- **Blocos completos contam-se pelo tamanho do ficheiro parcial**
-  (`tamanho / chunk_size`), sem ficheiro de estado à parte. Só é correto porque
-  os blocos se escrevem em ordem e todos têm tamanho fixo menos o último.
-- **`plain_len` no múltiplo exato.** Com um ficheiro de tamanho múltiplo exato
-  do bloco, `size % chunk_size` dá zero mas o último bloco está cheio, não
-  vazio. Teste: `multiplo_exato_do_bloco_nao_da_ultimo_vazio`.
-- **Teste a fechar o tubo do stdout.** A primeira versão do teste lia a saída do
-  recetor até encontrar a porta e largava o leitor. O `println!` seguinte do
-  recetor apanhava EPIPE e o processo morria a meio da transferência. O teste
-  passou a drenar a saída numa thread.
-- **`try_stream!` não aceita anotação de tipos** e o `wrap_stream` da `reqwest`
-  é genérico demais para os inferir. Resolvido com uma função identidade tipada.
+- **The file's name is reduced to its last component.** It comes from another
+  machine, and a `..` or a leading slash would write outside the destination
+  folder.
+- **The signature is checked before opening anything.** The offer carries an
+  Ed25519 signature over the sealed manifest; without validating it first, the
+  server would be decrypting anyone's material.
+- **The stream does not arrive aligned with the chunks.** The pieces coming
+  out of the HTTP body have arbitrary sizes and do not match the sealed chunks'
+  boundaries. The receiver accumulates until it has a whole chunk before trying
+  to open it: the same problem as the short `read`, in another layer.
+- **Resumption is keyed by the Merkle root**, not by the name. Two attempts
+  at the same file find the half-done work even if the name changes, and
+  different files with the same name do not mix.
+- **Complete chunks are counted from the partial file's size**
+  (`size / chunk_size`), with no separate state file. It is only correct
+  because chunks are written in order and all have a fixed size except the
+  last.
+- **`plain_len` at the exact multiple.** With a file whose size is an exact
+  multiple of the chunk, `size % chunk_size` gives zero but the last chunk is
+  full, not empty. Test: `multiplo_exato_do_bloco_nao_da_ultimo_vazio`.
+- **A test closing the stdout pipe.** The first version of the test read the
+  receiver's output until it found the port and dropped the reader. The
+  receiver's next `println!` got EPIPE and the process died halfway through the
+  transfer. The test now drains the output in a thread.
+- **`try_stream!` does not take type annotations** and `reqwest`'s
+  `wrap_stream` is too generic to infer them. Solved with a typed identity
+  function.

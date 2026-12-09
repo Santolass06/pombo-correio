@@ -1,46 +1,46 @@
 ---
-status: fechado
+status: closed
 ---
 
-# S1 — Primitivas do núcleo ✅
+# S1: core primitives ✅
 
-### S1 — Primitivas do núcleo ✅
-
-Identidade e endereçamento por conteúdo. 18 testes.
+Identity and content addressing. 18 tests. (The names below are the ones of
+the time; S7b put the code in English.)
 
 `core/src/identity.rs` · `core/src/chunk.rs` · `core/src/error.rs`
 
-**Feito**
-- Ed25519 + X25519, com serialização para persistir.
-- Impressão digital derivada de **ambas** as chaves.
-- Número de segurança em 6 grupos de 5 dígitos, ao estilo do Signal.
-- Derivação de chave partilhada com separação por contexto.
-- Blocos de 1 MiB, Merkle BLAKE3, manifesto com validação e verificação por
-  bloco.
+**Done**
+- Ed25519 + X25519, with serialization to persist.
+- A fingerprint derived from **both** keys.
+- A safety number in 6 groups of 5 digits, Signal style.
+- Shared key derivation with context separation.
+- 1 MiB chunks, BLAKE3 Merkle, a manifest with validation and per-chunk
+  verification.
 
-**Dificuldades e detalhes**
+**Difficulties and details**
 
-- **`read()` curto não é fim de ficheiro.** Um `Read` pode devolver menos bytes
-  do que os pedidos sem ter acabado — acontece sempre com sockets. A versão
-  ingénua cortaria blocos irregulares e o manifesto não reproduziria entre o
-  remetente e o destinatário. O leitor enche o buffer até ao limite antes de
-  fechar um bloco. Fixado pelo teste `leitura_fragmentada_nao_altera_o_manifesto`,
-  com um leitor artificialmente lento.
-- **O índice do bloco entra no hash.** Sem isso, blocos de conteúdo igual são
-  intermutáveis e o ficheiro pode ser reordenado mantendo todos os hashes
-  válidos. Teste: `bloco_certo_no_indice_errado_e_recusado`.
-- **Em níveis ímpares o último nó sobe inalterado, não duplicado.** Duplicar é o
-  que o Bitcoin faz e arrasta a ambiguidade CVE-2012-2459, em que duas listas
-  diferentes produzem a mesma raiz. Teste:
+- **A short `read()` is not end of file.** A `Read` can return fewer bytes
+  than asked without having finished; it always happens with sockets. The
+  naive version would cut irregular chunks and the manifest would not
+  reproduce between sender and receiver. The reader fills the buffer to the
+  limit before closing a chunk. Locked by the test
+  `leitura_fragmentada_nao_altera_o_manifesto`, with an artificially slow
+  reader.
+- **The chunk index goes into the hash.** Without it, chunks with equal
+  content are interchangeable and the file can be reordered keeping every hash
+  valid. Test: `bloco_certo_no_indice_errado_e_recusado`.
+- **On odd levels the last node goes up unchanged, not duplicated.**
+  Duplicating is what Bitcoin does and drags in the CVE-2012-2459 ambiguity, in
+  which two different lists produce the same root. Test:
   `merkle_distingue_listas_de_comprimento_impar`.
-- **Folhas e nós internos usam chaves de derivação distintas**
-  (`pombo-chunk-v1` vs `pombo-node-v1`), contra segunda pré-imagem.
-- **A impressão digital cobre a chave de cifra.** Se cobrisse só a de
-  assinatura, seria possível trocar a chave de cifra sem a impressão digital
-  mudar — e a verificação em voz alta deixaria de proteger contra substituição.
-  Teste: `fingerprint_cobre_a_chave_de_cifra`.
-- **Contexto:** `rustup` estava instalado sem toolchain default. Resolvido com
-  `rustup default stable` (1.97.1).
-- **Contexto:** o `git init` inicial foi feito em `Desktop/Projects/`, que é a
-  pasta-mãe de vários projetos. Desfeito e refeito dentro de `pombo-correio/`.
-  Nada se perdeu — não havia commits.
+- **Leaves and internal nodes use distinct derivation keys**
+  (`pombo-chunk-v1` vs `pombo-node-v1`), against second preimages.
+- **The fingerprint covers the encryption key.** If it covered only the
+  signing one, the encryption key could be swapped without the fingerprint
+  changing, and checking it out loud would stop protecting against
+  substitution. Test: `fingerprint_cobre_a_chave_de_cifra`.
+- **Context:** `rustup` was installed without a default toolchain. Solved
+  with `rustup default stable` (1.97.1).
+- **Context:** the first `git init` was made in the parent folder of several
+  projects. Undone and redone inside `pombo-correio/`. Nothing was lost: there
+  were no commits.

@@ -1,59 +1,54 @@
 ---
-status: fechado
+status: closed
 ---
 
-# Achados da auditoria: onde ficam (revisto a 2026-12-02)
+# The audit findings: where they go (reviewed on 2026-12-02)
 
-Parte do [S7](CONTEXT.md).
+Part of [S7](CONTEXT.md). Checked against the `main` code (`a1247f0`). The
+details stay in the report, outside the repository. (The finding identifiers
+are the report's.)
 
-#### Achados da auditoria: onde ficam (revisto a 2026-12-02)
-
-Conferidos contra o código da `main` (`a1247f0`). Os pormenores ficam no
-relatório, fora do repositório.
-
-- **Já resolvidos pela Fase A:** UI-TAURI-1 (cada cartão tem chave própria);
-  exploits-1 e 5 (cancelar exige a sessão da transferência e, desde o ramo
-  `cancelamento-assinado`, a assinatura do outro lado).
-- **Resolvem-se com o desenho do S7:** exploits-3 (aceitação na receção);
-  receber-3 e 4 (a oferta pendente à espera da decisão tem de fechar bem, por
-  código); descoberta-9, UI-TAURI-12 e 15 (o «já vi este aparelho» passa a ser
-  a confiança local, registada só depois de aceite); enviar-3 (validar o
-  `Aceite`: a raiz, o número de blocos e a sessão já se conferem; falta o
-  recibo assinado que distinga «já tenho tudo» de uma mentira); enviar-11 (o e2e do terminal cobre as recusas por código);
-  android-10 (texto claro e cancelamento: o cancelamento assinado no S7, o TLS
-  no S8).
-- **Antes de os vetores ficarem fixos (fim do S7):** CORE-5 (validar a
-  identidade ao ler), CORE-7 (recusar chaves X25519 de ordem baixa), CORE-11
-  (`verify_strict`), CORE-9 (limites do manifesto no `core`), CORE-12 (vetores
-  com mais de um bloco), CORE-10 (apagar
-  segredos da memória; pesa mais agora, com a chave da raiz e as de
-  administração).
-- **Gravação em disco, junto com a nova confiança local:** descoberta-7 e 8
-  **feitos** a 2026-12-02 (o `conhecidos.json` deu lugar a `destinos.json` e
-  `aceites.json`, gravados como a identidade: de uma só vez, `0600`, sem seguir
-  ligações simbólicas, lidos com limite de 1 MiB); receber-7 e 8 feitos nas
-  «Arrumações» (publicação por ligação dura, e uma ligação quebrada no nome
-  passa ao nome seguinte).
-- **Arrumações pequenas, num ramo à parte no S7:** descoberta-3 e infra-docs-6
-  (a `rede/` ainda escreve no terminal); descoberta-16 (limitar o comprimento do
-  nome); enviar-8, descoberta-13 e infra-docs-5 (uma só constante de porta);
-  enviar-7 (barra do terminal); android-4 (tirar o FileProvider, que não se usa);
-  descoberta-11 (métricas `0600`); descoberta-14 (nome e pasta no macOS:
-  conferir se o enviar-9 já o cobriu).
-- **No fim do S7, com a integração contínua:** infra-docs-2 (formato,
-  `shellcheck`, auditoria de dependências), 3 (ações fixas por commit), 4 (versão
-  mínima do Rust), 16 (soma de verificação do Gradle); android-9 (lint por nível
-  de API).
-- **S10 (dia-a-dia):** UI-TAURI-6, 7, 8, 9, 10, 13, 14, 16, 17; enviar-2 (sobe de
-  gravidade quando houver fila e vários destinos), 5, 10; receber-9 e 10;
-  descoberta-10; android-6 (pedir notificações).
-- **S16:** UI-TAURI-11 (acessibilidade e língua).
-- **Dívida de validação:** android-8 (a ensaiar em Android anterior ao 16).
-- **Aceites:** android-7 (decisão do S6); CORE-13 (sem gerador aleatório, parar
-  é o certo); descoberta-5, 6 (IPv6 de ligação local e nome repetido, raros em
-  casa; revêem-se se aparecerem); infra-docs-7, 8, 10, 11, 15 (scripts de
-  ensaio: corrigem-se quando se lhes mexer). Já feitos: infra-docs-12, 13; o 14
-  e o 9 conferem-se ao tocar no PLANO e no Android.
-- **Alerta do glib** (Dependabot): só no Linux, via GTK 3 do Tauri, sem
-  correção enquanto o Tauri não passar ao GTK 4; o nosso código não usa a
-  parte afetada. Fica aberto e revê-se em cada sprint.
+- **Already solved by Phase A:** UI-TAURI-1 (each card has its own key);
+  exploits-1 and 5 (cancelling requires the transfer's session and, since the
+  `cancelamento-assinado` branch, the other side's signature).
+- **Solved by S7's design:** exploits-3 (acceptance on reception); receber-3
+  and 4 (the pending offer waiting for the decision must close well, by code);
+  descoberta-9, UI-TAURI-12 and 15 (the «already seen this device» becomes local
+  trust, recorded only after acceptance); enviar-3 (validating the acceptance:
+  the root, the chunk count and the session are already checked; missing is the
+  signed receipt that tells «I already have everything» from a lie); enviar-11
+  (the terminal's e2e covers the rejections by code); android-10 (clear text
+  and cancellation: signed cancellation in S7, TLS in S8).
+- **Before the vectors are fixed (end of S7):** CORE-5 (validate the identity
+  on reading), CORE-7 (refuse low-order X25519 keys), CORE-11
+  (`verify_strict`), CORE-9 (manifest limits in `core`), CORE-12 (vectors with
+  more than one chunk), CORE-10 (wiping secrets from memory; it weighs more
+  now, with the root key and the admin ones).
+- **Writing to disk, together with the new local trust:** descoberta-7 and 8
+  **done** on 2026-12-02 (`conhecidos.json` gave way to `destinos.json` and
+  `aceites.json`, written like the identity: in one go, `0600`, without
+  following symbolic links, read with a 1 MiB limit); receber-7 and 8 done in
+  «Tidying» (publishing by hard link, and a broken link on the name moves to the
+  next name).
+- **Small tidying, on a separate branch in S7:** descoberta-3 and
+  infra-docs-6 (`rede/` still writes to the terminal); descoberta-16 (limit the
+  name's length); enviar-8, descoberta-13 and infra-docs-5 (a single port
+  constant); enviar-7 (the terminal's bar); android-4 (remove the FileProvider,
+  which is not used); descoberta-11 (metrics `0600`); descoberta-14 (name and
+  folder on macOS: check whether enviar-9 already covered it).
+- **At the end of S7, with the continuous integration:** infra-docs-2
+  (format, `shellcheck`, dependency audit), 3 (actions pinned by commit), 4
+  (minimum Rust version), 16 (Gradle checksum); android-9 (lint per API level).
+- **S10 (everyday):** UI-TAURI-6, 7, 8, 9, 10, 13, 14, 16, 17; enviar-2 (its
+  severity goes up when there is a queue and several destinations), 5, 10;
+  receber-9 and 10; descoberta-10; android-6 (asking for notifications).
+- **S16:** UI-TAURI-11 (accessibility and language).
+- **Validation debt:** android-8 (to try on Android before 16).
+- **Accepted:** android-7 (an S6 decision); CORE-13 (without a random
+  generator, stopping is right); descoberta-5, 6 (link-local IPv6 and a repeated
+  name, rare at home; reviewed if they show up); infra-docs-7, 8, 10, 11, 15
+  (test scripts: fixed when touched). Already done: infra-docs-12, 13; 14 and 9
+  are checked when touching the plan and Android.
+- **The glib alert** (Dependabot): only on Linux, through Tauri's GTK 3,
+  without a fix while Tauri does not move to GTK 4; our code does not use the
+  affected part. It stays open and is reviewed every sprint.

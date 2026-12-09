@@ -1,28 +1,28 @@
 ---
-status: planeado
+status: planned
 ---
 
-# S9 — Navegador: convidados por link ou QR, e iPhone
+# S9: browser: guests by link or QR, and the iPhone
 
-### S9 — Navegador: convidados por link ou QR, e iPhone
+- [ ] `core` for wasm32.
+- [ ] **Send to a guest:** `https://domain/d/<id>#<key>`.
+- [ ] **Receive from a guest:** a link of yours with your public key; the
+      browser encrypts for you before sending.
+- [ ] QR for both directions.
+- [ ] **Invitation to the family from a distance** by link or short code
+      (TeamViewer style): single use, lasts **at most 3 h**, and whoever
+      invites confirms the number of the device joining before signing. A short
+      code is never an encryption key (it would be forced offline); it only
+      works through a PAKE (CPace), with one guess per attempt and a limit of
+      attempts at the relay.
+- [ ] The web app on the iPhone: installing, notifications, sending through
+      the Files app (it avoids the HEIC→JPEG conversion).
 
-- [ ] `core` para wasm32.
-- [ ] **Enviar a um convidado:** `https://dominio/d/<id>#<chave>`.
-- [ ] **Receber de um convidado:** um link teu com a tua chave pública; o browser
-      cifra para ti antes de enviar.
-- [ ] QR para os dois sentidos.
-- [ ] **Convite à família à distância** por link ou código curto (estilo
-      TeamViewer): uso único, dura **no máximo 3 h**, e quem convida confirma o
-      número do aparelho que entra antes de assinar. Um código curto nunca é
-      chave de cifra (forçava-se offline); só serve através de um PAKE (CPace),
-      com um palpite por tentativa e limite de tentativas no relay.
-- [ ] App web no iPhone: instalação, notificações, envio pela app Ficheiros
-      (contorna a conversão HEIC→JPEG).
-
-**Privacidade:** a chave vai depois do `#`, que o browser não envia ao servidor.
-Só pelo relay, nunca pela rede local; só membros criam links (o Firefox Send
-fechou em 2020 por abuso de envios sem autenticação); uso único, prazo, limite de
-descargas, de tamanho e de débito; PIN opcional enviado por outro canal. **Limites:** o relay vê tamanhos,
-horas e IPs; o convidado vê o domínio e o IP do servidor; quem controlar o
-servidor pode servir código adulterado à página. O canal por onde envias o link
-(mensagens) vê a chave, daí o PIN.
+**Privacy:** the key goes after the `#`, which the browser does not send to
+the server. Only through the relay, never on the local network; only members
+create links (Firefox Send closed in 2020 because of abuse of unauthenticated
+uploads); single use, a deadline, limits on downloads, size and throughput; an
+optional PIN sent through another channel. **Limits:** the relay sees sizes,
+times and IPs; the guest sees the server's domain and IP; whoever controls the
+server can serve tampered code to the page. The channel the link is sent
+through (messaging) sees the key, hence the PIN.

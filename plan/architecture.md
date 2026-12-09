@@ -1,231 +1,268 @@
-# Arquitetura, requisitos e riscos
+# Architecture, requirements and risks
 
-O que o Pombo-Correio é, as decisões fechadas, a arquitetura, a verificação de produto e os riscos.
+What Pombo-Correio is, the closed decisions, the architecture, product verification and the risks.
 
 # Pombo-Correio
 
-O canivete suíço da família: partilhar ficheiros sem perder qualidade e ajudar à
-distância quem precisa (encontrar o telemóvel, comandos remotos, ver o ecrã),
-sem entregar conteúdo a serviços de terceiros.
+The family's Swiss army knife: share files without losing quality and help
+from a distance whoever needs it (find the phone, remote commands, see the
+screen), without handing content to third-party services.
 
 ---
 
-## Contexto
+## Context
 
-As plataformas a servir são Android, iOS, iPadOS, macOS, Windows e Linux
-(x86-64 e ARM64). O Quick Share depende de Bluetooth, que nem todos os
-computadores têm, e não há uma forma única de enviar um ficheiro entre todas. As
-alternativas de consumo recomprimem fotos e vídeos, o que é inaceitável.
+The platforms to serve are Android, iOS, iPadOS, macOS, Windows and Linux
+(x86-64 and ARM64). Quick Share depends on Bluetooth, which not every computer
+has, and there is no single way to send a file between all of them. The
+consumer alternatives recompress photos and videos, which is unacceptable.
 
-O alojamento é em servidores próprios e modestos, x86-64 ou ARM64, ambos com
-aceleração criptográfica por hardware.
+Hosting is on modest self-owned servers, x86-64 or ARM64, both with hardware
+crypto acceleration.
 
-### Requisitos
+### Requirements
 
-- Todas as plataformas acima, incluindo Linux ARM64.
-- Pensada para uma **pessoa comum**, com um **modo fácil e de acessibilidade**
-  em que quem não tem conhecimentos técnicos a consegue usar.
-- Transferência **byte-exata**. Sem transcodificação, nunca.
-- Vários caminhos independentes, com degradação automática.
-- **Funcionar normalmente sem Tailscale**, na rede local e fora dela.
-- O esforço fica nos dispositivos que transferem, não nos servidores.
-- **Dois modos de confiança:** na rede local, cada aparelho aceita quem quer,
-  sem administrador; numa família, administradores inscrevem e revogam à
-  distância, e um aparelho comprometido revogado deixa de ser aceite por todos.
-- **Convidados sem a app** enviam e recebem ficheiros por link ou QR, da forma
-  mais privada possível para o dono.
-- Ferramentas de apoio à família: encontrar o telemóvel, comandos remotos, ver o
-  ecrã e falar.
-- Nenhuma plataforma fica para trás (ver «Decisões fechadas»).
+- Every platform above, including Linux ARM64.
+- Designed for an **ordinary person**, with an **easy and accessibility
+  mode** in which someone without technical knowledge can use it.
+- **Byte-exact** transfer. No transcoding, ever.
+- Several independent paths, with automatic fallback.
+- **Work normally without Tailscale**, on the local network and outside it.
+- The effort stays on the devices that transfer, not on the servers.
+- **Two trust modes:** on the local network, each device accepts whom it
+  wants, without an admin; in a family, admins enroll and revoke from a
+  distance, and a compromised device that is revoked stops being accepted by
+  all.
+- **Guests without the app** send and receive files by link or QR, as
+  privately as possible for the owner.
+- Family support tools: find the phone, remote commands, see the screen and
+  talk.
+- No platform is left behind (see «Closed decisions»).
 
-### Decisões fechadas
+### Closed decisions
 
-| Questão | Decisão |
+| Question | Decision |
 |---|---|
-| Conta Apple Developer | **Não**. O iOS continua plataforma-alvo, pela app web. |
-| Stack | Rust + Tauri v2 + interface web. Ver justificação abaixo. |
-| Exposição | Relay em servidor próprio, acessível pela internet (domínio e TLS). Tailscale só como ferramenta de administração. |
-| Plataformas | Uma funcionalidade só fecha em **todas** as plataformas-alvo, ou com a impossibilidade escrita para cada uma. |
-| Pertença | Duas camadas (S7): aceitação local entre aparelhos, e família com inscrição e revogação por administradores. Sem receber de quem não foi aceite nem é membro. |
-| Trabalho descartado | As ideias aproveitam-se; o código refaz-se de raiz. |
-| Onde se implementa | Máquina local, com os aparelhos de teste ao alcance. O ambiente web só planeia e revê. |
-| Segredos | **Nenhum no repositório, que é público:** chaves de raiz e de administração, chave de assinatura Android, chaves de notificações. |
+| Apple Developer account | **No**. iOS stays a target platform, through the web app. |
+| Stack | Rust + Tauri v2 + web interface. See the reasoning below. |
+| Exposure | A relay on a self-owned server, reachable from the internet (domain and TLS). Tailscale only as an administration tool. |
+| Platforms | A feature only closes on **every** target platform, or with the impossibility written down for each. |
+| Membership | Two layers (S7): local acceptance between devices, and a family with enrollment and revocation by admins. Nothing is received from whoever was not accepted and is not a member. |
+| Discarded work | The ideas are kept; the code is rewritten from scratch. |
+| Where it is implemented | The local machine, with the test devices within reach. The web environment only plans and reviews. |
+| Secrets | **None in the repository, which is public:** root and admin keys, the Android signing key, notification keys. |
+| Encryption | Post-quantum hybrid from S7c: X-Wing (ML-KEM-768 + X25519) for the envelope; ML-DSA signatures in S7d. |
 
 ---
 
-## Arquitetura
+## Architecture
 
-Descreve o alvo: o relay, os links e a pertença ainda não existem. O que a versão
-atual faz está no `README.md`.
+It describes the target: the relay, the links and parts of membership do not
+exist yet. What the current version does is in `README.md`.
 
-### Um só formato de fio
+### A single wire format
 
-A simplificação central, e a que mais trabalho poupa: **os transportes não
-diferem no protocolo, só na forma de alcançar o outro lado.**
+The central simplification, and the one that saves the most work: **the
+transports do not differ in protocol, only in how they reach the other
+side.**
 
-Tudo é HTTP simples, e os browsers falam-no nativamente — o que o caminho sem
-instalação exige de qualquer maneira.
+Everything is plain HTTP, and browsers speak it natively, which the
+no-install path demands anyway.
 
-Há duas metades, e ambas são precisas:
+There are two halves, and both are needed:
 
-- **Subir** — quem envia empurra num `PUT` único com o corpo em fluxo. Retoma
-  com `?de=N`. É o que liga dispositivo a dispositivo, e também dispositivo ao
-  relay. Feito em S3.
-- **Descer** — quem recebe puxa com um `GET` e `Range`. Só é preciso do relay
-  para quem recebe. Entra no S8.
+- **Up**: the sender pushes in a single `PUT` with the body streamed. It
+  resumes with `?from=N`. It is what links device to device, and also device
+  to relay. Done in S3.
+- **Down**: the receiver pulls with a `GET` and `Range`. Only needed from the
+  relay for the receiver. Comes in S8.
 
-| Caminho | Como se alcança o outro lado | Passa pelo servidor? |
+| Path | How the other side is reached | Goes through the server? |
 |---|---|---|
-| **LAN** | Descoberta mDNS → IP local | Não |
-| **Tailscale** | IP 100.x | Não |
-| **Relay** | URL do nó de casa, conteúdo cifrado, com TTL | Sim, cifrado |
-| **Link sem instalação** | URL curto enviado por WhatsApp/SMS | Sim, cifrado |
+| **LAN** | mDNS discovery → local IP | No |
+| **Tailscale** | 100.x IP | No |
+| **Relay** | URL of the home node, encrypted content, with a TTL | Yes, encrypted |
+| **No-install link** | Short URL sent by WhatsApp/SMS | Yes, encrypted |
 
-O Tailscale sai praticamente de graça: entrega endereços IP realmente
-encaminháveis, por isso é o caminho da LAN sem alterar uma linha.
+Tailscale comes almost for free: it hands out really routable IP addresses,
+so it is the LAN path without changing a line.
 
-QUIC fica de fora até haver medição que o justifique. Traria multiplexação e
-melhor comportamento em ligações com perdas, mas custa um segundo formato de
-fio e não é falado por browsers. O LocalSend usa HTTP simples e chega-lhe.
+QUIC stays out until a measurement justifies it. It would bring multiplexing
+and better behaviour on lossy links, but it costs a second wire format and
+browsers do not speak it. LocalSend uses plain HTTP and that is enough for it.
 
-**Os blocos são a unidade de verificação e retoma, não de pedidos.** Um pedido
-HTTP por bloco seria o desenho ingénuo e mataria o débito pela internet: a 1 MiB
-por bloco e gigabit são ~125 pedidos por segundo, e com 30 ms de latência
-sequencialmente não passa de ~33 Mbps. Em vez disso é **um pedido só, com o
-corpo em fluxo**, deixando o TCP encher o tubo; os blocos vão sendo verificados
-à medida que passam. Retomar é recomeçar na fronteira do primeiro bloco por
-verificar.
+**Chunks are the unit of verification and resumption, not of requests.** One
+HTTP request per chunk would be the naive design and would kill throughput
+over the internet: at 1 MiB per chunk, gigabit is ~125 requests per second, and
+with 30 ms of latency, sequentially, it does not pass ~33 Mbps. Instead it is
+**a single request, with the body streamed**, letting TCP fill the pipe; the
+chunks are checked as they go by. Resuming is restarting at the boundary of
+the first chunk not yet checked.
 
-### Onde está mesmo o gargalo
+### Where the bottleneck really is
 
-Por ordem, do mais apertado ao mais folgado:
+In order, from the tightest to the loosest:
 
-1. **Upload do servidor** nos caminhos pela internet (~50–500 Mbps).
-2. **Disco.** Numa placa ARM, um cartão microSD faz ~50–100 MB/s e é o teto real; um
-   NVMe pelo HAT PCIe passa dos 800 MB/s.
-3. **LAN gigabit** — 125 MB/s.
-4. **Cifra e hash** — BLAKE3 e ChaCha20 andam nos 500+ MB/s, 4 a 40× acima do
-   fio. Nunca é o gargalo.
+1. **Server upload** on the internet paths (~50–500 Mbps).
+2. **Disk.** On an ARM board, a microSD card does ~50–100 MB/s and is the real
+   ceiling; an NVMe through the PCIe HAT passes 800 MB/s.
+3. **Gigabit LAN**: 125 MB/s.
+4. **Encryption and hashing**: BLAKE3 and ChaCha20 run at 500+ MB/s, 4 to 40×
+   above the wire. Never the bottleneck.
 
-A RAM não entra na lista: o que sobra vai para page cache do Linux, que é
-melhor uso do que bufferizar em espaço de utilizador. Encher memória com
-ficheiros inteiros só tiraria cache ao sistema e serializaria ler → cifrar →
-enviar, em vez de os sobrepor.
+RAM is not on the list: what is left goes to Linux's page cache, which is a
+better use than buffering in user space. Filling memory with whole files would
+only take cache from the system and serialize read → encrypt → send, instead
+of overlapping them.
 
-Nota sobre a escolha da cifra: com aceleração por hardware o AES-GCM bate o
-ChaCha20 nos servidores, mas ambos estão muito acima do débito da
-rede, por isso é indiferente. O desempate é o iOS — em WASM não há acesso às
-instruções AES, e aí o ChaCha20 ganha com folga. Daí XChaCha20-Poly1305.
+A note on the cipher choice: with hardware acceleration AES-GCM beats ChaCha20
+on the servers, but both are far above the network's throughput, so it does
+not matter. The tie-breaker is iOS: in WASM there is no access to the AES
+instructions, and there ChaCha20 wins comfortably. Hence XChaCha20-Poly1305.
 
-### Modelo de segurança
+### Security model
 
-- Por dispositivo: um par **Ed25519** (assinar) e um par **X25519** (cifrar).
-  Separados de propósito — reutilizar a mesma chave para assinatura e acordo de
-  chaves é possível mas frágil, e a conversão Ed25519→X25519 abre um flanco
-  desnecessário quando gerar dois pares custa microssegundos.
-- Pertença em duas camadas: aceitação local e lista assinada pelos
-  administradores (ver «S7 — Pertença e administração»).
-- Chave aleatória por transferência, embrulhada para a chave pública de cada
-  destinatário. **O relay só vê texto cifrado.** Isto importa precisamente
-  porque o relay está exposto à internet: comprometê-lo não expõe ficheiro
-  nenhum.
-- Link sem instalação: `https://casa.exemplo/d/<id>#<chave>`. O fragmento `#`
-  nunca é enviado ao servidor pelos browsers, por isso o modelo aguenta-se mesmo
-  com o destinatário num browser. PIN opcional à parte.
+- Per device: an **Ed25519** pair (signing) and an **X-Wing** pair
+  (ML-KEM-768 + X25519, encrypting), since S7c. Separate on purpose: reusing
+  the same key for signing and key agreement is possible but fragile, and
+  generating two pairs costs microseconds. ML-DSA signatures come in S7d.
+- Membership in two layers: local acceptance and a list signed by the admins
+  (see «S7: membership and administration»).
+- A random key per transfer, wrapped for each recipient's public key. **The
+  relay only sees ciphertext.** This matters precisely because the relay is
+  exposed to the internet: compromising it exposes no file.
+- No-install link: `https://home.example/d/<id>#<key>`. Browsers never send
+  the `#` fragment to the server, so the model holds even with the recipient
+  in a browser. An optional PIN on the side.
 
-### Alta disponibilidade sem replicar ficheiros
+### High availability without replicating files
 
-Os ficheiros em trânsito são **efémeros e reenviáveis**. Construir replicação de
-blobs entre duas máquinas fracas seria pagar caro por nada.
+Files in transit are **ephemeral and resendable**. Building blob replication
+between two weak machines would be paying a lot for nothing.
 
-- Os dois nós correm o mesmo binário, ativo-ativo, diferindo só na configuração.
-- O cliente conhece ambos os endpoints e corre-os em paralelo, ficando com o que
-  responder primeiro.
-- **Blobs não são replicados.** O remetente carrega para o nó que estiver de pé;
-  se esse cair a meio, reenvia para o outro.
-- Só o registo de dispositivos é replicado — é pequeno e muda pouco.
+- Both nodes run the same binary, active-active, differing only in
+  configuration.
+- The client knows both endpoints and races them, keeping whichever answers
+  first.
+- **Blobs are not replicated.** The sender uploads to whichever node is up; if
+  it falls halfway, it resends to the other.
+- Only the device registry is replicated: it is small and changes little.
 
-### Porquê Rust + Tauri v2
+### Why Rust + Tauri v2
 
-A escolha de PWA para iOS decidiu tudo. Como a interface web **tem de existir de
-qualquer forma** para o iPhone, a opção certa é a framework que reutiliza essa
-mesma interface no desktop e no Android. O Flutter obrigaria a manter duas
-interfaces para o mesmo produto.
+The choice of a PWA for iOS decided everything. Since the web interface **has
+to exist anyway** for the iPhone, the right option is the framework that reuses
+that same interface on the desktop and on Android. Flutter would force keeping
+two interfaces for the same product.
 
 ```
-core/     Rust. Protocolo, identidade, cifra, blocos. Compila nativo; wasm32 previsto (S9).
-rede/     Rust. Descoberta, envio e receção; comunica por Evento.
-cli/      O programa `pombo`.
-ui/       TypeScript + Svelte. UMA interface, quatro consumidores:
-          Tauri desktop · Tauri Android · PWA iOS (S9) · página de download.
-          O invólucro Tauri v2 está em ui/src-tauri/.
-relay/    Por criar (S8). Rust (axum + tokio), binários musl amd64 e arm64.
+core/     Rust. Protocol, identity, encryption, chunks. Builds natively; wasm32 planned (S9).
+net/      Rust. Discovery, sending and receiving; talks through Event.
+cli/      The `pombo` program.
+ui/       TypeScript + Svelte. ONE interface, four consumers:
+          Tauri desktop · Tauri Android · iOS PWA (S9) · download page.
+          The Tauri v2 shell is in ui/src-tauri/.
+relay/    Still to create (S8). Rust (axum + tokio), musl binaries for amd64 and arm64.
 ```
 
-O `core/` compilado para WASM faz o iPhone correr exatamente a mesma lógica de
-cifra e blocos que o Linux.
+`core/` built for WASM makes the iPhone run exactly the same encryption and
+chunk logic as Linux.
 
-### Restrições descobertas na investigação
+### Constraints found in the research
 
-1. **Os bytes nunca atravessam o IPC do Tauri.** O IPC serializa tudo para
-   string JSON e colapsa com payloads grandes. O Rust é dono do ficheiro do
-   princípio ao fim; a WebView recebe apenas eventos de progresso. Regra
-   arquitetural, não otimização.
-2. **O Safari no iOS transcodifica HEIC→JPEG** quando o ficheiro vem da
-   Biblioteca de Fotos via `<input type="file">`. Colide de frente com o
-   requisito de não perder qualidade. Mitigação: encaminhar para a app
-   **Ficheiros**, e não incluir `image/heic` no `accept`. Correção verdadeira só
-   com app nativa.
-3. **Android precisa de plugins**: `tauri-plugin-android-fs` (SAF e URIs
-   `content://`) e `tauri-plugin-background-service` (foreground service).
-4. **PWAs no ecrã principal funcionam na UE.** A Apple anunciou que as ia
-   remover no iOS 17.4 e reverteu duas semanas depois, em março de 2024.
+1. **Bytes never cross the Tauri IPC.** The IPC serializes everything to a
+   JSON string and collapses with large payloads. Rust owns the file from
+   start to end; the WebView only receives progress events. An architectural
+   rule, not an optimisation.
+2. **Safari on iOS transcodes HEIC→JPEG** when the file comes from the Photo
+   Library through `<input type="file">`. It collides head-on with the
+   requirement of not losing quality. Mitigation: route to the **Files** app,
+   and leave `image/heic` out of `accept`. A real fix only with a native app.
+3. **Android needs plugins**: `tauri-plugin-android-fs` (SAF and
+   `content://` URIs) and a foreground service.
+4. **Home-screen PWAs work in the EU.** Apple announced it would remove them
+   in iOS 17.4 and reverted two weeks later, in March 2024.
 
-### O que ficou deliberadamente de fora
+### The Android shell (`MainActivity.kt`, `ReceiverService.kt`)
 
-- **Bluetooth como transporte.** O iOS não expõe transferência de ficheiros
-  arbitrários a apps de terceiros nem tem Web Bluetooth, e onde funciona dá
-  ~1–2 Mbit/s. A LAN já cobre "estamos os dois em casa". A partilha rápida dos
-  telemóveis só usa Bluetooth para *descobrir* e passa os bytes por Wi-Fi Direct
-  (e foi nessa passagem que lhe acharam falhas). O Bluetooth para *encontrar e
-  emparelhar* fica em «Ideias por implementar» («Perto de mim»).
-- **BitTorrent.** O seu valor é *muitos seeders para um ficheiro popular*; em
-  casa a fonte é sempre uma. As partes úteis — blocos, retoma, integridade,
-  ligações múltiplas — estão dentro do protocolo via Merkle BLAKE3, sem arrastar
-  `libtorrent`.
-- **Furo de NAT / WebRTC.** Era o degrau mais caro do plano original e é apenas
-  uma *otimização* sobre o relay: poupa largura de banda de casa quando os dois
-  lados estão fora. Adiado até o relay doer. `ponytail: relay gasta o upload de
-  casa duas vezes quando ambos estão remotos; WebRTC se isso incomodar.`
-- **QUIC.** Ver acima.
+- **Files written before `super.onCreate`.** `super.onCreate` starts Rust, so
+  everything Rust reads on start is written first: `device-name` (the name the
+  person recognises, in Android's Settings, only reachable from Android code),
+  `pending-share` and `no-media-location`. The files had Portuguese names
+  until S7b (`nome-dispositivo`, `sem-localizacao`, `partilha-pendente`); the
+  old ones are deleted.
+- **`no-media-location`.** Without `ACCESS_MEDIA_LOCATION`, Android strips the
+  location from the photos and videos the app reads: the file arrives with the
+  same size and different content, and none of our checks notices. The marker
+  lets Rust warn before sending. Android stops showing the permission dialog
+  after two refusals.
+- **`pending-share` always describes the current intent.** The read
+  permission on a shared `content://` lasts only while the activity lives and
+  cannot be persisted; a URI left from a share never consumed would fail later
+  with a permission error nobody understands. Only `content://` from another
+  app is accepted: a `file://`, or the app's own provider, would open with the
+  app's permissions, and whoever shares could ask for the identity itself to
+  be sent. Plain-text sharing brings no `EXTRA_STREAM`, so there is no file.
+  The app is `singleTask`: when already open, a share arrives in
+  `onNewIntent`, before `onResume`, so the file is ready when the WebView asks.
+- **The foreground service.** Without it, some vendors' Android drops
+  incoming connections as soon as the app leaves the foreground (the SYN
+  arrives and is filtered). It hosts no work: the server runs in the app
+  process; the service keeps the process alive with network priority and
+  holds the MulticastLock, without which Android filters multicast and mDNS
+  neither sees nor is seen (discovery then falls back to the address, not
+  fatal). `START_NOT_STICKY` on purpose: a restart in a process with no
+  activity would have no Rust server. The foreground type must match the
+  manifest's (`specialUse`), or the service crashes; before API 34 the
+  manifest's applies. The notification channel was `pombo_rececao` until S7b
+  and is deleted.
+
+### What was deliberately left out
+
+- **Bluetooth as a transport.** iOS does not expose arbitrary file transfer
+  to third-party apps and has no Web Bluetooth, and where it works it gives
+  ~1–2 Mbit/s. The LAN already covers "we are both at home". Phones' quick
+  share only uses Bluetooth to *discover* and moves the bytes over Wi-Fi Direct
+  (and that hand-over is where flaws were found in it). Bluetooth to *find and
+  pair* stays in the ideas («Near me»).
+- **BitTorrent.** Its value is *many seeders for a popular file*; at home the
+  source is always one. The useful parts (chunks, resumption, integrity,
+  multiple connections) are inside the protocol through BLAKE3 Merkle, without
+  dragging in `libtorrent`.
+- **NAT hole punching / WebRTC.** It was the most expensive step of the
+  original plan and is only an *optimisation* over the relay: it saves home
+  bandwidth when both sides are away. Postponed until the relay hurts.
+  `ponytail: the relay spends the home upload twice when both are remote; WebRTC if that bothers.`
+- **QUIC.** See above.
 
 ---
 
-## Verificação
+## Verification
 
-- **Integridade:** hash BLAKE3 comparado nas duas pontas em todas as combinações
-  de plataforma. Uma foto HEIC e um vídeo têm de chegar com o mesmo hash — é
-  este o teste que valida o requisito central.
-- **Degradação:** forçar cada caminho isoladamente (sem mDNS, sem Tailscale, sem
-  acesso direto) e confirmar que o envio chega na mesma.
-- **Falha de nó:** desligar cada servidor a meio de uma transferência; a app tem
-  de recuperar sozinha.
-- **Retoma:** cortar a rede a meio de um ficheiro grande; tem de continuar do
-  bloco onde ia.
-- **Usabilidade real:** uma pessoa não-técnica envia uma foto sem instruções
-  faladas. Se falhar, é a interface que está errada, não o utilizador. É o
-  critério que mais importa.
+- **Integrity:** a BLAKE3 hash compared at both ends in every platform
+  combination. A HEIC photo and a video must arrive with the same hash: this
+  is the test that validates the central requirement.
+- **Fallback:** force each path on its own (no mDNS, no Tailscale, no direct
+  access) and confirm the send still arrives.
+- **Node failure:** turn off each server halfway through a transfer; the app
+  must recover by itself.
+- **Resumption:** cut the network halfway through a large file; it must carry
+  on from the chunk it was at.
+- **Real usability:** a non-technical person sends a photo without spoken
+  instructions. If it fails, the interface is wrong, not the user. It is the
+  criterion that matters most.
 
-## Riscos
+## Risks
 
-| Risco | Mitigação |
+| Risk | Mitigation |
 |---|---|
-| HEIC transcodificado no iOS via Biblioteca de Fotos | Encaminhar para a app Ficheiros. Correção real exige app nativa (99 €/ano). |
-| Instalar a PWA no iOS é pouco óbvio | Instruções com imagens; instalar pessoalmente quando possível. |
-| Tauri no Android é mais recente que no desktop | S6 isolado, com plugins já validados. Falha cedo e visivelmente. |
-| Upload de casa é o gargalo com ambos os lados remotos | Aceite por agora. WebRTC se doer. |
-| iOS pode despejar o armazenamento da PWA | Nada de estado crítico só no iOS; identidade recuperável por reemparelhamento. |
-| Perder os aparelhos de administração | Raiz em papel nomeia um novo; segundo administrador sugerido (S7). Perder também o papel obriga a recriar a família. |
-| Roubo do papel da raiz | Quem o tiver é raiz: guarda-se como um passaporte (S7). |
-| Um aparelho revogado ainda é aceite na rede local por quem não recebeu a revogação | A revogação passa em cada contacto entre membros e ganha à aceitação local; a validade limita as concessões (S7); o relay distribui (S8). |
-| O IP de casa fica visível aos convidados se o relay correr em casa | Decisão em aberto: casa ou servidor alugado (S8, S9). |
+| HEIC transcoded on iOS through the Photo Library | Route to the Files app. A real fix needs a native app (99 €/year). |
+| Installing the PWA on iOS is not obvious | Instructions with pictures; install in person when possible. |
+| Tauri on Android is newer than on the desktop | S6 isolated, with plugins already validated. It fails early and visibly. |
+| The home upload is the bottleneck with both sides remote | Accepted for now. WebRTC if it hurts. |
+| iOS may evict the PWA's storage | No critical state only on iOS; identity recoverable by pairing again. |
+| Losing the admin devices | The paper root appoints a new one; a second admin suggested (S7). Losing the paper too forces creating the family again. |
+| Theft of the root paper | Whoever has it is the root: keep it like a passport (S7). |
+| A revoked device is still accepted on the local network by someone who did not receive the revocation | The revocation passes at every contact between members and beats local acceptance; the validity limits the grants (S7); the relay distributes (S8). |
+| The home IP is visible to guests if the relay runs at home | Open decision: home or a rented server (S8, S9). |
+| A future quantum computer reads today's recorded envelopes | X-Wing from S7c; signatures move to ML-DSA in S7d. |

@@ -1,7 +1,5 @@
 # How to run
 
-Commands, folder names and program output are in Portuguese.
-
 ## Requirements
 
 Stable Rust ([rustup](https://rustup.rs)). For the graphical app, Node 24 and the
@@ -122,7 +120,7 @@ if no member recognises the device, the Family tab (and `pombo family
 status`) says so and offers to leave (`pombo family leave`). A device whose
 administrator key is in office cannot leave; it is removed with the root. One
 whose key was removed leaves like any member. The app does the
-same from the Family tab («Inscrever um aparelho» on one side, the invitation
+same from the Family tab («Enroll a device» on one side, the invitation
 card on the other).
 
 After every successful send, the two devices swap their family lists, so

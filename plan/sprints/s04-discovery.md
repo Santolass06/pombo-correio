@@ -1,58 +1,58 @@
 ---
-status: fechado
+status: closed
 ---
 
-# S4 — Descoberta e dispositivos conhecidos ✅
+# S4: discovery and known devices ✅
 
-### S4 — Descoberta e dispositivos conhecidos ✅
-
-Acabaram-se os endereços escritos à mão na rede local.
+No more addresses typed by hand on the local network. (The names below are
+the ones of the time.)
 
 `cli/src/descoberta.rs` · `cli/src/conhecidos.rs`
 
-**Feito**
-- [x] mDNS: anunciar ao receber, descobrir ao enviar.
-- [x] `pombo dispositivos` lista quem está à espera.
-- [x] `pombo enviar <ficheiro> "Nome do dispositivo"` — sem endereço.
-- [x] Registo de dispositivos conhecidos, com aviso na primeira vez.
-- [ ] QR — adiado para S5, onde há ecrã para o mostrar.
+**Done**
+- [x] mDNS: announce when receiving, discover when sending.
+- [x] `pombo dispositivos` lists who is waiting.
+- [x] `pombo enviar <file> "Device name"`, without an address.
+- [x] A registry of known devices, with a warning the first time.
+- [ ] QR: postponed to S5, where there is a screen to show it.
 
-**Decisões**
+**Decisions**
 
-- **O endereço literal continua a funcionar e nem toca no mDNS.** É o caminho do
-  Tailscale e de tudo o que esteja fora da rede local — o mDNS é multicast e não
-  atravessa routers. Só se procura na rede quando o que o utilizador escreveu
-  não se parece com um endereço, o que também evita esperar três segundos à toa.
-- **O número de segurança só aparece na primeira vez.** Mostrá-lo a cada
-  ficheiro de um dispositivo já conhecido ensinaria a ignorá-lo, que é a pior
-  coisa que se pode fazer a uma verificação. Se o nome mudar, diz-se qual era
-  antes; se a identidade for outra, volta a ser um dispositivo novo.
-- **O registo é indexado pela impressão digital, nunca pelo nome.** O nome é
-  escolhido pelo dono e muda quando lhe apetecer; a impressão digital deriva das
-  chaves e só muda se o aparelho for realmente outro — que é o caso a detetar.
-  Teste: `a_identidade_manda_e_nao_o_nome`.
-- **Falhar a anunciar não impede receber.** Numa rede que bloqueie multicast,
-  escrever o endereço continua a funcionar; abortar seria trocar uma comodidade
-  perdida por uma falha total.
-- **A impressão digital anunciada no TXT não serve para autenticar** — qualquer
-  um pode anunciar o que quiser. Serve para distinguir dois dispositivos com o
-  mesmo nome. Quem autentica é o envelope, que só o dono da chave abre.
+- **The literal address still works and does not even touch mDNS.** It is
+  the path of Tailscale and of everything outside the local network: mDNS is
+  multicast and does not cross routers. The network is only searched when what
+  the user typed does not look like an address, which also avoids waiting
+  three seconds for nothing.
+- **The safety number only shows the first time.** Showing it for every file
+  from an already known device would teach people to ignore it, which is the
+  worst thing to do to a check. If the name changes, the earlier one is shown;
+  if the identity is another, it is a new device again.
+- **The registry is keyed by fingerprint, never by name.** The name is
+  chosen by the owner and changes whenever they like; the fingerprint derives
+  from the keys and only changes if the device really is another, which is the
+  case to detect. Test: `a_identidade_manda_e_nao_o_nome`.
+- **Failing to announce does not stop receiving.** On a network that blocks
+  multicast, typing the address still works; aborting would trade a lost
+  convenience for a total failure.
+- **The fingerprint announced in the TXT is not for authentication**: anyone
+  can announce whatever they want. It distinguishes two devices with the same
+  name. What authenticates is the envelope, which only the key's owner opens.
 
-**Dificuldades e detalhes**
+**Difficulties and details**
 
-- **O conjunto de endereços não tem ordem.** Uma máquina com Wi-Fi, cabo e
-  Tailscale anuncia vários, e a biblioteca entrega-os num `HashSet`. Pegar no
-  primeiro dava endereços diferentes a cada execução — na primeira corrida saiu
-  um IPv6 global, na seguinte podia sair outro. Agora escolhe-se IPv4 primeiro,
-  com desempate textual: numa rede doméstica o IPv4 funciona sempre, enquanto o
-  IPv6 depende do router e da firewall. O `loopback` é descartado, porque um
-  dispositivo que anuncie `127.0.0.1` está a falar de si próprio.
-  Teste: `a_escolha_nao_depende_da_ordem_de_entrada`.
-- **O nome de anfitrião mDNS tem de ser único na rede**, e o nome legível não
-  serve porque pode repetir-se. Usa-se `pombo-<16 dígitos da impressão>.local.`,
-  que além de único não tem caracteres a escapar.
-- **O anúncio é retirado ao sair** (`Drop`). Sem isso, um dispositivo desligado
-  continuaria a aparecer na lista dos outros durante minutos, e quem lhe
-  enviasse falhava sem perceber porquê.
-- **Um ficheiro de conhecidos corrompido não impede receber.** Perde-se a
-  memória de quem já cá passou, o que é um incómodo e não uma falha.
+- **The set of addresses has no order.** A machine with Wi-Fi, cable and
+  Tailscale announces several, and the library hands them over in a `HashSet`.
+  Taking the first gave different addresses on each run: on the first run a
+  global IPv6 came out, on the next another could. Now IPv4 is picked first,
+  with a textual tie-break: on a home network IPv4 always works, while IPv6
+  depends on the router and the firewall. `loopback` is dropped, because a
+  device announcing `127.0.0.1` is talking about itself.
+  Test: `a_escolha_nao_depende_da_ordem_de_entrada`.
+- **The mDNS host name must be unique on the network**, and the readable
+  name does not do because it can repeat. `pombo-<16 fingerprint digits>.local.`
+  is used, which besides being unique has no characters to escape.
+- **The announcement is withdrawn on exit** (`Drop`). Without it, a device
+  that was turned off would keep showing in the others' list for minutes, and
+  whoever sent to it failed without understanding why.
+- **A corrupted known-devices file does not stop receiving.** The memory of
+  who already came by is lost, which is a nuisance and not a failure.

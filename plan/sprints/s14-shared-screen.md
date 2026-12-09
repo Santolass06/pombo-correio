@@ -1,12 +1,10 @@
 ---
-status: planeado
+status: planned
 ---
 
-# S14 — Ecrã partilhado e voz
+# S14: shared screen and voice
 
-### S14 — Ecrã partilhado e voz
-
-Ver na rede local · partilhar a partir do Android · voz e acesso fora de casa
-(WebRTC, com servidor TURN junto do relay). Consentimento visível de quem é
-visto e botão para parar sempre à mão. Controlar o aparelho do outro é decisão
-à parte.
+Watch on the local network · share from Android · voice and access away from
+home (WebRTC, with a TURN server beside the relay). Visible consent from
+whoever is watched and a stop button always at hand. Controlling the other's
+device is a separate decision.

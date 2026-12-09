@@ -1,11 +1,9 @@
 ---
-status: planeado
+status: planned
 ---
 
-# S13 — Apoio à distância
+# S13: remote help
 
-### S13 — Apoio à distância
-
-Encontrar o telemóvel · estado do aparelho (bateria, rede, espaço) · comandos
-remotos. Só de administrador, assinados, com instante e proteção contra
-repetição, a partir de uma **lista fechada de ações** (nunca uma consola livre).
+Find the phone · device status (battery, network, space) · remote commands.
+Admin only, signed, with a timestamp and replay protection, from a **closed
+list of actions** (never a free console).

@@ -1,143 +1,145 @@
 ---
-status: feito
+status: closed
 ---
 
-# Revisão do `nucleo`: o que muda (desenho, 2026-12-06, ramo `s7b-review`)
+# Review of `nucleo`: what changes (design, 2026-12-06, branch `s7b-review`)
 
-Parte do [S7](CONTEXT.md). A revisão externa de 2026-12-04 deixou doze
-achados (P1–P12) que ficaram por tratar quando se passou ao S7b; a revisão do
-S7b confirmou que continuam. Os P1–P5 impediam juntar e foram primeiro; os P6–P12
-vieram a seguir.
+Part of [S7](CONTEXT.md). The external review of 2026-12-04 left twelve
+findings (P1–P12) that were not handled when moving on to S7b; the S7b review
+confirmed they remain. P1–P5 blocked the merge and went first; P6–P12 came
+after.
 
-## P1 — um aparelho de administração revogado ainda inscreve pela troca
+## P1: a revoked admin device still enrolls through the exchange
 
-**O que acontece.** A troca aceita quem está `Fora` se a lista que traz, junta
-à de A, o tornar membro. Uma `Enroll` é assinada por uma chave em funções e não
-diz em que aparelho a chave está. Se a raiz revogou o aparelho B mas ainda não
-retirou a chave K que lá estava, quem tiver a cópia de B assina `Enroll X` com
-K e entrega-a pela troca; A aceita. Pelo convite, a mesma lista é recusada
-(quem entrega tem de ser o aparelho da chave).
+**What happens.** The exchange accepts an outsider if the list it brings,
+merged with A's, makes it a member. An `Enroll` is signed by a key in office
+and does not say which device the key is on. If the root revoked device B but
+has not yet removed the key K that was there, whoever has B's copy signs
+`Enroll X` with K and delivers it through the exchange; A accepts. Through the
+invitation, the same list is refused (the deliverer must be the key's device).
 
-**Decisão.** Na troca, quem está `Fora` só entra se uma `Enroll` que o admite,
-das que contam na lista junta, for da raiz ou de uma chave cujo aparelho
-(se a nomeação o disser) não esteja revogado. É a mesma regra que o `renews`
-já usa: um aparelho de administração revogado não renova a lista, e passa
-também a não admitir pela troca.
+**Decision.** At the exchange, an outsider only gets in if an `Enroll` that
+admits it, among those that count in the merged list, is the root's or a key's
+whose device (if the appointment says so) is not revoked. It is the same rule
+`renews` already uses: a revoked admin device does not renew the list, and now
+also does not admit through the exchange.
 
-**Considerado e posto de lado.** Aceitar só as inscrições que o próprio A
-assinou (a sugestão da revisão). Fecha o caso, mas abre outro: se N foi
-convidado por C e a inscrição ainda não chegou a A, a recusa de A conta para
-«nenhum membro me reconhece», e N veria esse aviso sem razão.
+**Considered and set aside.** Accepting only the enrollments A itself signed
+(the review's suggestion). It closes the case, but opens another: if N was
+invited by C and the enrollment has not reached A yet, A's refusal counts
+towards «no member recognizes me», and N would see that notice for no reason.
 
-**O que cada lado observa.** X (com a `Enroll` de K) recebe a recusa assinada
-do P3 e não entra; A não grava nada. Um N inscrito por uma chave boa entra
-como antes.
+**What each side observes.** X (with K's `Enroll`) gets P3's signed refusal
+and does not get in; A writes nothing. An N enrolled by a good key gets in as
+before.
 
-**Limite que fica.** Uma chave nomeada sem aparelho não se pode ligar a um
-aparelho revogado: se for roubada, só a raiz a retirando a fecha (o painel já
-o diz).
+**The limit that stays.** A key appointed without a device cannot be tied to
+a revoked device: if it is stolen, only the root removing it closes it (the
+panel already says so).
 
-## P2 — a troca responde 200 quando A não grava
+## P2: the exchange answers 200 when A does not write
 
-**Decisão.** Para quem está `Fora`, a troca só responde com a lista depois de
-A gravar a inscrição; se gravar falhar, é `500 internal`. N não conta isso como
-reconhecido nem como recusa, e volta a tentar na troca seguinte. Para quem já é
-membro, A responde como antes: N é membro na vista de A, grave A ou não.
+**Decision.** For an outsider, the exchange only answers with the list after
+A writes the enrollment; if writing fails, it is `500 internal`. N counts that
+neither as recognized nor as a refusal, and tries again at the next exchange.
+For someone already a member, A answers as before: N is a member in A's view,
+whether A writes or not.
 
-## P3 — um 204 sem assinatura marca a família como desconhecida
+## P3: an unsigned 204 marks the family as unknown
 
-**O que acontece.** «Não és membro na minha vista» ia como 204, sem corpo e sem
-assinatura. Um aparelho na LAN que se faça passar por dois membros (o mDNS e o
-`/identity` são públicos) responde 204 e N passa a ver «nenhum membro reconhece
-este aparelho» e o botão para sair.
+**What happens.** «You are not a member in my view» went as a 204, without a
+body and without a signature. A device on the LAN posing as two members (mDNS
+and `/identity` are public) answers 204 and N starts seeing «no member
+recognizes this device» and the button to leave.
 
-**Decisão.** A recusa passa a `403` com corpo
-`{"code": "not_member", "signature": …}`. A assinatura é da identidade de quem
-recusa, sobre `pombo-exchange-refusal-v1\0 ‖ impressão de N ‖ sealed`, em
-que `sealed` é o da lista cifrada que N acabou de enviar (o Ed25519 assina
-mensagens de qualquer tamanho; não é preciso resumir nem uma dependência nova). Como o envelope
-leva uma chave efémera nova em cada envio, o `sealed` nunca se repete e uma
-recusa antiga não se reaproveita. N só conta a recusa se a assinatura verificar
-com a identidade do destino.
+**Decision.** The refusal becomes `403` with the body
+`{"code": "not_member", "signature": …}`. The signature is the refuser's
+identity's, over `pombo-exchange-refusal-v1\0 ‖ N's fingerprint ‖ sealed`,
+where `sealed` is the one of the encrypted list N just sent (Ed25519 signs
+messages of any length; no digest or new dependency is needed). As the
+envelope carries a new ephemeral key on each send, `sealed` never repeats and
+an old refusal cannot be reused. N only counts the refusal if the signature
+verifies with the destination's identity.
 
-**Pré-mortem: se a ligação morrer agora, o que conclui cada lado?** Antes da
-resposta, A pode ter gravado ou não (P2), e N não conta nada: nem reconhecido
-nem recusa. Na pior das hipóteses um aviso verdadeiro chega mais tarde, e um
-falso deixa de ser possível.
+**Pre-mortem: if the connection dies now, what does each side conclude?**
+Before the answer, A may or may not have written (P2), and N counts nothing:
+neither recognized nor a refusal. At worst a true notice arrives later, and a
+false one is no longer possible.
 
-**Compatibilidade.** O fio é o v3 do S7b, ainda não instalado a sério (os
-vetores só se fixam depois do S7c), por isso a versão não sobe.
+**Compatibility.** The wire is S7b's v3, not yet installed for real (the
+vectors are only fixed after S7c), so the version does not go up.
 
-## P4 — a data do cartão conta atos que não contam
+## P4: the card's date counts entries that do not count
 
-**Decisão.** `List::latest` passa a olhar só para os atos que contam na vista
-da própria lista. Uma `Presence` de uma chave retirada já não refresca a data.
-A data continua a ser um indício, não uma prova.
+**Decision.** `List::latest` now only looks at the entries that count in the
+list's own view. A `Presence` from a removed key no longer refreshes the date.
+The date stays a hint, not a proof.
 
-## P5 — um administrador retirado não consegue sair
+## P5: a removed admin cannot leave
 
-**Decisão.** `leave` recusa só se a chave deste aparelho estiver em funções. Um
-aparelho com a chave retirada sai como qualquer membro; o ficheiro da chave
-fica, inofensivo.
+**Decision.** `leave` only refuses if this device's key is in office. A
+device with a removed key leaves like any member; the key file stays,
+harmless.
 
-## Como ficou (P1–P5)
+## How it ended (P1–P5)
 
-Cada um tem um teste em `net/tests/family_rules.rs`, com servidores reais em
-loopback, e falha se a correção se desfizer (as cinco mutações foram
-apanhadas). Provado só em loopback, numa máquina.
+Each has a test in `net/tests/family_rules.rs`, with real servers on
+loopback, and fails if the fix is undone (all five mutations were caught).
+Proven only on loopback, on one machine.
 
-## P6 — a troca de um `Fora` verificava a lista três vezes
+## P6: an outsider's exchange checked the list three times
 
-**Decisão.** `List::merge` deixa de verificar outra vez. As duas listas já
-foram verificadas quando se construíram (`import`, `sign`), e um ato válido
-numa continua válido na união: quem pode assinar o quê depende só das
-nomeações da raiz, e uma união só as acrescenta (`may`). A lista que chega
-verifica-se uma vez, ao ler. E quem está revogado é recusado (403 `revoked`)
-antes de a lista ser lida: quem é vem da assinatura, não da lista.
+**Decision.** `List::merge` stops checking again. Both lists were already
+checked when they were built (`import`, `sign`), and an entry valid in one
+stays valid in the union: who may sign what depends only on the root's
+appointments, and a union only adds them (`may`). The arriving list is checked
+once, on reading. And whoever is revoked is refused (403 `revoked`) before the
+list is read: who they are comes from the signature, not from the list.
 
-## P7 — a volta periódica não corta o trabalho fora do executor
+## P7: the periodic round does not cut work off the executor
 
-**Decisão.** Aceitar e dizê-lo (no código, junto ao prazo). O prazo de 30 s é o
-da rede: uma troca abortada não começa outro passo, mas um passo que já está
-num `spawn_blocking` (abrir e verificar a lista uma vez, juntar, gravar) vai
-até ao fim. São no máximo quatro ao mesmo tempo, cada um limitado pela lista
-de 16 MiB, e com o P6 o passo mais caro é uma única verificação. A volta
-seguinte é dez minutos depois.
+**Decision.** Accept it and say so. The 30 s timeout is the network's: an
+aborted exchange does not start another step, but a step already in a
+`spawn_blocking` (opening and checking the list once, merging, writing) runs to
+the end. There are at most four at a time, each bounded by the 16 MiB list,
+and with P6 the most expensive step is a single check. The next round is ten
+minutes later.
 
-## P8 — a oferta devolvia a ficha antes da reserva
+## P8: the offer gave the token back before the reservation
 
-**Decisão.** A ficha volta só depois de `Standby::for_offer` reservar o
-identificador. Uma oferta que dá `ocupado` ou `cheio` gasta-a, e repeti-la
-esbarra no limite por endereço (503 com `Retry-After`).
+**Decision.** The token only comes back after `Standby::for_offer` reserves
+the identifier. An offer that gives «busy» or «full» spends it, and repeating
+it runs into the per-address limit (503 with `Retry-After`).
 
-## P9 — outra versão: 422, não 400
+## P9: another version: 422, not 400
 
-**Já fechado pelo S7b.** As rotas mudaram de nome, outra versão recebe 404, e
-quem envia ou convida lê «versão diferente» (`another_version_404_says_so`).
-Corrigido o 400 do desenho antigo ([tidying-review.md](tidying-review.md)).
+**Already closed by S7b.** The routes were renamed, another version gets
+404, and whoever sends or invites reads «different version»
+(`another_version_404_says_so`). The old design's 400 was fixed
+([tidying-review.md](tidying-review.md)).
 
-## P10 — a guarda do tamanho não tinha teste próprio
+## P10: the size guard had no test of its own
 
-**Decisão.** Um teste com `size = 2³² × CHUNK_SIZE`, sem blocos e com a raiz
-vazia: a contagem dá a volta a zero e só o `fits` o trava.
+**Decision.** A test with `size = 2³² × CHUNK_SIZE`, without chunks and with
+the empty root: the count wraps to zero and only `fits` stops it.
 
-## P11 — uma identidade antiga numa pasta sem escrita
+## P11: an old identity in a folder without write access
 
-**Decisão.** Se regravar no formato novo (ou com o nome novo) falhar, o
-`load_or_create` usa a identidade lida e tenta outra vez no arranque seguinte.
-A escrita atómica deixa o ficheiro antigo inteiro. A mudança de nome do
-ficheiro já fazia o mesmo (revisão do S7b, `open_identity`).
+**Decision.** If rewriting in the new format (or with the new name) fails,
+`load_or_create` uses the identity it read and tries again at the next
+start-up. The atomic write leaves the old file whole. The file rename already
+did the same (S7b review, `open_identity`).
 
-## P12 — apagar `family.json` e o pino leva a família
+## P12: deleting `family.json` and the pin takes the family
 
-**Decisão.** Documentar, sem cópia de segurança. Se só o `family.json`
-desaparecer com o programa a correr, a lista em memória volta a gravar-se;
-apagar os dois é sair, e voltar pede um convite novo. Uma cópia periódica
-seria mais um ficheiro com a lista da família, e o problema é raro e
-reparável. Escrito no `COMO_CORRER`.
+**Decision.** Document it, without a backup. If only `family.json`
+disappears with the program running, the list in memory is written again;
+deleting both is leaving, and coming back asks for a new invitation. A periodic
+copy would be one more file with the family's list, and the problem is rare and
+repairable. Written in `RUNNING`.
 
-## Como ficou (P6–P12)
+## How it ended (P6–P12)
 
-Cada correção de código tem um teste que falha quando a correção se desfaz
-(P6, P8, P10 e P11, todos confirmados por mutação). P7 e P12 ficam escritos,
-e P9 já estava fechado. Provado só em loopback, numa máquina.
+Each code fix has a test that fails when the fix is undone (P6, P8, P10 and
+P11, all confirmed by mutation). P7 and P12 stay written, and P9 was already
+closed. Proven only on loopback, on one machine.

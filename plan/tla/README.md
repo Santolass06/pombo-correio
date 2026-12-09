@@ -1,28 +1,29 @@
-# Modelos TLA+
+# TLA+ models
 
-O TLC percorre todas as ordens possíveis dos passos de um protocolo, o que um
-teste com temporizadores nunca cobre. Corre-os o `scripts/tla.sh` (também no
-`scripts/test.sh`, se houver `java` e o `tla2tools.jar`).
+TLC walks through every possible order of a protocol's steps, which a test
+with timers never covers. `scripts/tla.sh` runs them (also in
+`scripts/test.sh`, when `java` and `tla2tools.jar` are there).
 
-## Cancel.tla: cancelar uma transferência
+## Cancel.tla: cancelling a transfer
 
-Quem envia e quem recebe, uma pessoa que pode cancelar de qualquer dos lados a
-qualquer momento, avisos assinados que podem perder-se, o corte da ligação e a
-resposta final do recetor. Modela `net/src/send.rs` (o cancelamento consulta-se
-antes da resposta) e `net/src/receive.rs` (o fim do corpo, `End::Cancelled`).
+The sender and the receiver, a person who can cancel from either side at any
+moment, signed notices that can get lost, the connection being cut and the
+receiver's final answer. It models `net/src/send.rs` (cancellation is checked
+before the answer) and `net/src/receive.rs` (the end of the body,
+`End::Cancelled`).
 
-| Propriedade | Diz | Resultado |
+| Property | Says | Result |
 |---|---|---|
-| `SentMeansReceived` | quem envia só diz «enviado» se o ficheiro foi publicado | vale |
-| `ReceivedMeansWhole` | só se publica um ficheiro inteiro | vale |
-| `BothSidesEnd` | os dois lados acabam sempre, mesmo com avisos perdidos | vale |
-| `FinalStaysFinal` | um estado final não muda | vale |
-| `SidesAgree` | nunca «cancelado» de um lado e «chegou» do outro | **não vale**, de propósito |
+| `SentMeansReceived` | the sender only says «sent» if the file was published | holds |
+| `ReceivedMeansWhole` | only a whole file is published | holds |
+| `BothSidesEnd` | both sides always end, even with lost notices | holds |
+| `FinalStaysFinal` | a final state does not change | holds |
+| `SidesAgree` | never «cancelled» on one side and «arrived» on the other | **does not hold**, on purpose |
 
-O contraexemplo de `SidesAgree` é a corrida que o diagrama de estados também
-achou ([statechart.md](../statechart.md)): o recetor publica, e a pessoa
-cancela do lado de quem envia antes de a resposta chegar. Quem envia diz
-«cancelado» e quem recebe tem o ficheiro. É aceitável: o ficheiro está inteiro
-e conferido, e cada lado diz a verdade do que viu. O `scripts/tla.sh` exige que
-o TLC continue a achá-lo; se deixar de achar, o modelo deixou de descrever o
-código.
+The counterexample to `SidesAgree` is the race the state diagram also found
+([statechart.md](../statechart.md)): the receiver publishes, and the person
+cancels on the sender's side before the answer arrives. The sender says
+«cancelled» and the receiver has the file. It is acceptable: the file is whole
+and checked, and each side tells the truth of what it saw. `scripts/tla.sh`
+requires TLC to keep finding it; if it stops finding it, the model stopped
+describing the code.

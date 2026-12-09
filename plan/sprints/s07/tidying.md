@@ -1,84 +1,83 @@
 ---
-status: fechado
+status: closed
 ---
 
-# Arrumações (desenho, 2026-12-03, ramo `arrumacoes`)
+# Tidying (design, 2026-12-03, branch `arrumacoes`)
 
-Parte do [S7](CONTEXT.md).
+Part of [S7](CONTEXT.md). (The names below are the ones of the time.)
 
-#### Arrumações (desenho, 2026-12-03, ramo `arrumacoes`)
+The audit's small findings ([the audit findings](audit-findings.md)), plus
+what was left to do in acceptance: the per-address limit.
 
-Os achados pequenos da auditoria (lista acima), mais o que ficou por fazer na
-aceitação: o limite por endereço.
+**Per-address limit.** A request from someone not accepted costs the
+receiver work before the refusal (checking the signature, opening the envelope,
+decrypting and validating the manifest, so the card shows the file) and a card
+in the window. The cap of 32 cards limits memory, not that work; a stranger's
+invitation and an exchange from a non-member are the same.
 
-**Limite por endereço.** Um pedido de quem não foi aceite custa trabalho a quem
-recebe antes da recusa — conferir a assinatura, abrir o envelope, decifrar e
-validar o manifesto (para o cartão mostrar o ficheiro) — e um cartão na janela.
-O teto de 32 cartões limita a memória, não esse trabalho; um convite de um
-estranho e uma troca de quem não é membro são iguais.
+- One bucket per connecting address (on IPv6, per /64: changing address
+  within the same network is free): **10 requests, refilled at 1 every 6 s**.
+- A request that ends **without accepted work** spends one: at the offer, the
+  refusals before reserving (signature, envelope, manifest, not yet accepted,
+  revoked); an invitation, always (the inviter is nobody to this device yet);
+  an exchange that does not exchange (204) or is refused. An offer from an
+  accepted device, and an exchange between members, do not spend.
+- An empty bucket: refusal `cheio` (full, 503) **at the door, before any
+  cryptography**. *(Before the cryptography, but not before the body nor a
+  concurrent burst; it reserves at the door from the `arrumacoes` review on.)*
+  There is no new code: an earlier app already understands `cheio`, and the
+  text now says «busy — try again shortly».
+- *What each side observes.* The sender: «the destination is busy», as with
+  too many transfers; it tries again later and gets through. The receiver:
+  nothing: no card or event beyond those the bucket let through. The price: an
+  accepted device behind the same address as the attacker (guest NAT) also gets
+  `cheio` while the bucket is empty.
+- *If the connection dies halfway:* the bucket has charged, or not; neither
+  side keeps anything else, and the sender concludes «failed», as before.
+- Memory: at most 1024 addresses; when full, the buckets already full are
+  forgotten first (they keep nothing), then the oldest. A monotonic clock.
 
-- Um balde por endereço de quem liga (no IPv6, pelo /64: mudar de endereço
-  dentro da mesma rede é de graça): **10 pedidos, repostos a 1 a cada 6 s**.
-- Gasta um o pedido que acaba **sem trabalho aceite**: na oferta, as recusas
-  antes de reservar (assinatura, envelope, manifesto, por aceitar, revogado);
-  um convite, sempre (quem convida ainda não é ninguém para este aparelho);
-  uma troca que não troca (204) ou recusada. Uma oferta de um aceite, e uma
-  troca entre membros, não gastam.
-- Balde vazio: recusa `cheio` (503) **à entrada, antes de qualquer cifra**.
-  *(Antes da cifra, mas não antes do corpo nem de uma rajada concorrente;
-  passa a reservar à entrada na revisão de `arrumacoes`.)* Não
-  há código novo: uma app de antes já entende `cheio`, e o texto passa a dizer
-  «ocupado — tenta daqui a pouco».
-- *O que cada lado observa.* Quem envia: «o destino está ocupado», como com
-  transferências a mais; tenta outra vez mais tarde e passa. Quem recebe: nada
-  — nenhum cartão nem evento além dos que o balde deixou. O preço: um aparelho
-  aceite atrás do mesmo endereço que o atacante (NAT de convidados) também
-  leva `cheio` enquanto o balde estiver vazio.
-- *Se a ligação morrer a meio:* o balde já cobrou, ou não; nenhum dos lados
-  guarda mais nada, e quem envia conclui «falhou», como antes.
-- Memória: no máximo 1024 endereços; cheio, esquecem-se primeiro os baldes já
-  cheios (não guardam nada), depois o mais antigo. Relógio monótono.
+**The others:**
+- *descoberta-3, infra-docs-6:* `rede` stops writing to the terminal (the
+  search by name printed «Looking for…»); the terminal says it itself. A test
+  fails if a `println!` comes back.
+- *descoberta-16:* the device name is cut at 63 bytes (without breaking
+  characters) at the source and in the announcement: the mDNS library panics
+  with 64 or more, and the device stopped being discovered without a warning.
+- *enviar-8, descoberta-13, infra-docs-5:* a single port constant, in the
+  terminal and the app. The test scripts keep their own (they test the port,
+  they do not define it).
+- *enviar-7:* the terminal's bar also closes when the transfer fails or is
+  cancelled, and leaves the map.
+- *android-4:* the FileProvider from Tauri's template goes (all external
+  storage and the cache, unused). A test stops it from coming back with whole
+  folders.
+- *descoberta-11:* metrics with the folder `0700` and the file `0600` (also
+  an earlier one), and rotation at 5 MiB (one earlier file stays). Names and
+  addresses stay: they are the owner's, and that is what they are for.
+- *descoberta-14, enviar-9:* the name on macOS already came from `scutil`
+  (shared by the terminal and the app); the macOS paths are already in
+  RUNNING.
+- *receber-7:* anything with the final name (also a broken symbolic link) is
+  a taken name: it moves to the next one, instead of failing forever.
+- *receber-8:* publishing by hard link (atomic, without an empty marker);
+  where there are none (Android, FAT), as before. Then the folder is synced.
+- The receiver with the old list in memory (enrollment, «To do») was solved
+  in the panel review (P1).
 
-**Os outros:**
-- *descoberta-3, infra-docs-6:* a `rede` deixa de escrever no terminal (a busca
-  por nome imprimia «À procura de…»); o terminal di-lo ele. Um teste falha se
-  voltar um `println!`.
-- *descoberta-16:* o nome do aparelho corta-se a 63 bytes (sem partir
-  carácteres) na origem e no anúncio: a biblioteca do mDNS entra em pânico com
-  64 ou mais, e o aparelho deixava de ser descoberto sem aviso.
-- *enviar-8, descoberta-13, infra-docs-5:* uma só porta, `PORTA_PADRAO`, no
-  terminal e na app. Os guiões de ensaio ficam com as suas (testam a porta,
-  não a definem).
-- *enviar-7:* a barra do terminal fecha-se também quando a transferência falha
-  ou é cancelada, e sai do mapa.
-- *android-4:* sai o FileProvider do modelo do Tauri (todo o armazenamento
-  externo e a cache, sem uso). Um teste impede que volte com pastas inteiras.
-- *descoberta-11:* métricas com a pasta `0700` e o ficheiro `0600` (também um
-  de antes), e rotação a 5 MiB (fica um anterior). Os nomes e endereços
-  continuam: são do dono, e é para isso que servem.
-- *descoberta-14, enviar-9:* o nome no macOS já vinha do `scutil` (`rede::nome`,
-  partilhado pelo terminal e pela app); os caminhos do macOS já estão no
-  COMO_CORRER.
-- *receber-7:* qualquer coisa com o nome final (também uma ligação simbólica
-  quebrada) é nome tomado: passa ao seguinte, em vez de falhar para sempre.
-- *receber-8:* publica-se por ligação física (atómica, sem marcador vazio);
-  onde não as há (Android, FAT), como antes. Depois, sincroniza-se a pasta.
-- O recetor com a lista antiga em memória (inscrição, «Por fazer») ficou
-  resolvido na revisão do painel (P1).
-
-**Como ficou (2026-12-03, ramo `arrumacoes`).** Tudo o que está acima, com
-testes: o contrato da `rede` sem escrita no terminal, o nome cortado, a barra
-largada, o modelo do Android sem pastas inteiras, as permissões e a rotação
-das métricas, a ligação quebrada no nome final, e o limite por endereço
-(unitário e de ponta a ponta: dez recusas, a 11.ª leva `cheio` sem chegar à
-janela, e as ofertas aceites não gastam).
-- *De passagem, o `conduzir.py` deixou de falhar ao acaso* (cerca de 1 em 5).
-  Três causas: o `tauri-driver` reaproveita a ligação ao `WebKitWebDriver` e,
-  se este a fechou, o pedido cai ao ser enviado (repete-se: não chegou à
-  app); a sessão pedida antes de o `WebKitWebDriver` estar à escuta (espera-se
-  pela porta dele); e o `escrever("Grupo 1")` apanhava o campo «Grupo 1x»
-  (rótulo exato). Os cliques e a escrita passaram a ir pelo DOM. 12 em 12.
-- *Onde está provado:* Linux, numa só máquina, em loopback. A publicação por
-  ligação física e o caminho sem ela (Android, FAT) só se ensaiaram no
-  primeiro; o Windows (onde a métrica não tem modo Unix) fica para a
-  integração contínua do fim do sprint. O clippy para Android arm64 passa.
+**How it ended (2026-12-03, branch `arrumacoes`).** Everything above, with
+tests: `rede`'s contract without writing to the terminal, the cut name, the
+dropped bar, the Android template without whole folders, the metrics'
+permissions and rotation, the broken link on the final name, and the
+per-address limit (unit and end to end: ten refusals, the 11th gets `cheio`
+without reaching the window, and accepted offers do not spend).
+- *On the way, `conduzir.py` stopped failing at random* (about 1 in 5).
+  Three causes: `tauri-driver` reuses the connection to `WebKitWebDriver` and,
+  if that one closed it, the request drops on being sent (it is repeated: it did
+  not reach the app); the session requested before `WebKitWebDriver` was
+  listening (its port is awaited); and typing into «Group 1» caught the «Group
+  1x» field (exact label). Clicks and typing now go through the DOM. 12 of 12.
+- *Where it is proven:* Linux, on one machine, on loopback. Publishing by
+  hard link and the path without it (Android, FAT) were only tried on the
+  first; Windows (where the metrics have no Unix mode) stays for the continuous
+  integration at the end of the sprint. Clippy for Android arm64 passes.

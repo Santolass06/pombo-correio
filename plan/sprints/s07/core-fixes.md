@@ -1,105 +1,106 @@
 ---
-status: fechado
+status: closed
 ---
 
-# Correções do core antes dos vetores (desenho, 2026-12-03, ramo `nucleo`)
+# Core fixes before the vectors (design, 2026-12-03, branch `nucleo`)
 
-Parte do [S7](CONTEXT.md).
+Part of [S7](CONTEXT.md). (The names below are the ones of the time.)
 
-#### Correções do core antes dos vetores (desenho, 2026-12-03, ramo `nucleo`)
+The `core` findings that touch what is written down or the encryption: they
+are handled before the vectors are fixed. CORE-11 (`verify_strict`) is already
+done; a regression test with a weak key stays.
 
-Os achados do `core` que mexem no que fica escrito ou na cifra: tratam-se
-antes de os vetores ficarem fixos. O CORE-11 (`verify_strict`) já está feito;
-fica um teste de regressão com uma chave fraca.
+**Identity with a checksum (CORE-5).** A flipped bit in the keys, or any 64
+bytes, read as another identity, without a warning. New format: `"POMBO-ID"` ‖
+version (1 byte, `2`) ‖ 32 bytes Ed25519 ‖ 32 bytes X25519 ‖ name ‖ a 32-byte
+checksum (BLAKE3 in derivation mode, `"pombo-identidade-v2"`, over everything
+before it).
+- *Reading:* with the marker, it checks the length and the checksum; if they
+  do not match, it is an error («damaged identity») and **it is never written
+  over**: loading or creating already returns the error instead of generating
+  another, and the app and the terminal show it. Without the marker, it is the
+  earlier format (64 bytes and the name): it is read, and loading rewrites it in
+  the new format, under the lock.
+- *What is observed:* nothing. The same identity, the same number. A damaged
+  identity stops the start-up with the error, instead of becoming another
+  device.
+- *Failures:* the rewrite is the usual atomic write (beside it, then
+  `rename`). If it fails halfway, the old one stays, which reads again.
+- The checksum catches accidental damage. It does not stop whoever can write
+  the file: they can also replace it whole. The anchor is still the number.
+- An old file that happens to start with the marker: 1 in 2⁶⁴. Accepted.
 
-**Identidade com soma (CORE-5).** Um bit trocado nas chaves, ou 64 bytes
-quaisquer, liam-se como outra identidade, sem aviso. Formato novo:
-`"POMBO-ID"` ‖ versão (1 byte, `2`) ‖ 32 bytes Ed25519 ‖ 32 bytes X25519 ‖
-nome ‖ soma de 32 bytes (BLAKE3 em modo de derivação,
-`"pombo-identidade-v2"`, sobre tudo o que vem antes).
-- *Ler:* com a marca, confere o tamanho e a soma; se não baterem, é erro
-  («identidade estragada») e **nunca se grava por cima**: o `load_or_create`
-  já devolve o erro em vez de gerar outra, e a app e o terminal mostram-no.
-  Sem a marca, é o formato de antes (64 bytes e o nome): lê-se, e o
-  `load_or_create` regrava-a no formato novo, sob o trinco.
-- *O que se observa:* nada. A mesma identidade, o mesmo número. Uma identidade
-  estragada pára o arranque com o erro, em vez de virar outro aparelho.
-- *Falhas:* a regravação é a escrita atómica de sempre (ao lado, depois
-  `rename`). Se falhar a meio, fica a antiga, que volta a ler-se.
-- A soma apanha estragos acidentais. Não trava quem pode escrever o ficheiro:
-  esse também o substitui por inteiro. A âncora continua a ser o número.
-- Um ficheiro antigo que comece por acaso pela marca: 1 em 2⁶⁴. Aceita-se.
+**The envelope refuses low-order keys (CORE-7).** With a low-order X25519
+key at the destination, the shared secret is zero and anyone opens the
+envelope. Sealing the envelope now returns `Result` and refuses a
+Diffie-Hellman that does not contribute (`was_contributory`); opening refuses
+the same coming from the ephemeral; the shared key too.
+- *What each side observes:* whoever sends to such an identity gets «the
+  destination's encryption key does not serve» before sending the offer.
+  Whoever receives a low-order ephemeral answers as to an envelope that does not
+  open (the refusal that already exists).
+- *Pre-mortem:* it does not change the wire. A normal key never gives a
+  non-contributory secret, and the vectors still open.
+- The root fix is pinning the key (confirmed destination, S7); this is defence
+  in depth, and it still holds with S7c's hybrid envelope.
 
-**Envelope recusa chaves de ordem baixa (CORE-7).** Com uma chave X25519 de
-ordem baixa no destino, o segredo partilhado é zero e qualquer um abre o
-envelope. `Envelope::seal` passa a devolver `Result` e recusa um Diffie-Hellman
-que não contribui (`was_contributory`); `Envelope::open` recusa o mesmo
-vindo do efémero; `shared_key` também.
-- *O que cada lado observa:* quem envia para uma identidade assim recebe
-  «a chave de cifra do destino não serve» antes de mandar a oferta. Quem
-  recebe um efémero de ordem baixa responde como a um envelope que não abre
-  (a recusa que já existe).
-- *Pré-mortem:* não muda o fio. Uma chave normal nunca dá um segredo
-  não-contributivo, e os vetores continuam a abrir.
-- A correção de raiz é fixar a chave (destino confirmado, S7); isto é defesa
-  em profundidade, e continua a valer com o envelope híbrido do S7c.
+**A chunk limit in the core (CORE-9).** A maximum of `1 << 17` chunks
+(128 GiB with 1 MiB chunks), in `core`:
+- Manifest validation refuses more than that. Reading from a reader stops on
+  passing the limit, without reading the rest.
+- The sender checks the file's size before reading it: «larger than 128 GiB:
+  not sent».
+- Hashing the file runs off the executor (`spawn_blocking`), with a reader
+  that checks for cancellation: cancelling during hashing stops it.
+- A test in `rede` proves an offer with the maximum fits in the offer limit
+  (64 MiB). It is what keeps the two limits aligned.
+- *What each side observes:* up to 128 GiB, nothing changes. Above, the
+  sender knows at once, and the receiver refuses the manifest as bad, before
+  allocating the tree.
 
-**Limite de blocos no core (CORE-9).** `MAIS_BLOCOS = 1 << 17` (128 GiB com
-blocos de 1 MiB), no `core`:
-- `Manifest::validate` recusa mais do que isso. `from_reader` pára ao passar o
-  limite, sem ler o resto.
-- Quem envia confere o tamanho do ficheiro antes de o ler
-  (`Manifest::cabe(tamanho)`): «maior do que 128 GiB: não se envia».
-- O resumo do ficheiro corre fora do executor (`spawn_blocking`), com um
-  leitor que consulta o cancelamento: cancelar durante o resumo pára-o.
-- Um teste no `rede` prova que uma oferta com `MAIS_BLOCOS` cabe no
-  `LIMITE_DA_OFERTA` (64 MiB). É o que mantém os dois limites alinhados.
-- *O que cada lado observa:* até 128 GiB, nada muda. Acima, quem envia sabe-o
-  logo, e quem recebe recusa o manifesto como mau, antes de alocar a árvore.
-
-**Segredos apagados da memória (CORE-10).**
-- `TransferKey` apaga-se ao largar (`ZeroizeOnDrop`) e deixa de ser `Clone`.
-- O `chacha20poly1305` com a funcionalidade `zeroize`, que já vem com ele
-  (não é dependência nova).
-- O segredo partilhado, a chave de embrulho e o texto do envelope ficam em
+**Secrets wiped from memory (CORE-10).**
+- `TransferKey` is wiped on drop (`ZeroizeOnDrop`) and stops being `Clone`.
+- `chacha20poly1305` with the `zeroize` feature, which already comes with it
+  (not a new dependency).
+- The shared secret, the wrapping key and the envelope's plaintext stay in
   `Zeroizing`.
-- `Identity` passa a ser `Clone` (as chaves dela já se apagam sozinhas): as
-  cópias deixam de passar por `secret_bytes`, que fica só para gravar e
-  devolve `Zeroizing`.
-- O conteúdo decifrado dos blocos não se apaga: vai para o disco na mesma.
+- `Identity` becomes `Clone` (its keys already wipe themselves): copies stop
+  going through `secret_bytes`, which stays only for writing and returns
+  `Zeroizing`.
+- The chunks' decrypted content is not wiped: it goes to disk anyway.
 
-**Vetores (CORE-12).** Os de agora têm um bloco só. Acrescenta-se, com
-conteúdo determinístico (sem ficheiros grandes no repositório):
-- os manifestos de um ficheiro vazio, de 2 MiB exatos e de 2 MiB + 7 bytes;
-- o último bloco selado deste (índice 2, 7 bytes);
-- `identidade-v2` ao lado de `identidade`: as duas têm de abrir, com o mesmo
-  número.
+**Vectors (CORE-12).** The current ones have a single chunk. Added, with
+deterministic content (no large files in the repository):
+- the manifests of an empty file, of exactly 2 MiB and of 2 MiB + 7 bytes;
+- the last sealed chunk of that one (index 2, 7 bytes);
+- `identidade-v2` beside `identidade`: both must open, with the same number.
 
-O `gerar` passa a escrever cada ficheiro que falte, em vez de desistir por a
-pasta existir. O teste confere que a `sessao` do aceite é o início da
-assinatura da oferta.
+The generator now writes each missing file, instead of giving up because the
+folder exists. The test checks that the acceptance's session is the start of
+the offer's signature.
 
-**Como ficou (2026-12-03, ramo `nucleo`).** Verificado em loopback, numa só
-máquina. Não muda o fio, por isso não há nada a validar entre máquinas além
-do que o fim do S7 já valida.
-- `core::identity`: formato com marca, versão e soma. O de antes lê-se, e o
-  `load_or_create` regrava-o (provado também com o binário: o mesmo número, e
-  o ficheiro passou a `POMBO-ID`). Uma identidade estragada é erro e não se
-  substitui. `Identity: Clone`; `secret_bytes` só para gravar, em `Zeroizing`
-  (a cópia `copiar` da app e as do terminal passaram a `clone`).
-  `shared_key` devolve `Result` e recusa uma chave de ordem baixa.
-- `core::crypto`: `Envelope::seal` devolve `Result` e recusa um destino de
-  ordem baixa; `open` recusa um efémero de ordem baixa. `TransferKey` apaga-se
-  ao largar e não se copia (com `Drop` à mão: a derivação traria uma
-  dependência nova). `chacha20poly1305` com `zeroize`.
-- `core::chunk`: `MAIS_BLOCOS = 1 << 17`, `Manifest::cabe`; `validate` e
-  `from_reader` respeitam-no.
-- `rede::enviar`: confere o tamanho antes de ler; o resumo corre em
-  `spawn_blocking`, com um leitor que pára ao cancelar (e o envio acaba como
-  cancelado, sem oferta).
-- `rede::protocolo`: teste de que a oferta com `MAIS_BLOCOS` e um nome de 255
-  bytes cabe nos 64 MiB.
-- Vetores: `identidade-v2`; manifestos vazio, de 2 MiB e de 2 MiB + 7; o último
-  bloco selado deste. O `gerar` escreve cada ficheiro que falte e recupera a
-  chave da oferta já escrita (abre-a com a chave de teste de quem recebe).
-- Mutações: tirar cada correção faz falhar o seu teste.
+**How it ended (2026-12-03, branch `nucleo`).** Checked on loopback, on one
+machine. It does not change the wire, so there is nothing to validate between
+machines beyond what the end of S7 already validates.
+- `core::identity`: a format with a marker, version and checksum. The earlier
+  one reads, and loading rewrites it (also proven with the binary: the same
+  number, and the file became `POMBO-ID`). A damaged identity is an error and
+  is not replaced. `Identity: Clone`; `secret_bytes` only for writing, in
+  `Zeroizing` (the app's copy helper and the terminal's became `clone`). The
+  shared key returns `Result` and refuses a low-order key.
+- `core::crypto`: sealing returns `Result` and refuses a low-order
+  destination; opening refuses a low-order ephemeral. `TransferKey` is wiped on
+  drop and is not copied (with a hand-written `Drop`: deriving would bring a new
+  dependency). `chacha20poly1305` with `zeroize`.
+- `core::chunk`: the chunk maximum and the size check; validation and reading
+  respect it.
+- `rede::enviar`: checks the size before reading; hashing runs in
+  `spawn_blocking`, with a reader that stops on cancelling (and the send ends as
+  cancelled, without an offer).
+- `rede::protocolo`: a test that the offer with the maximum and a 255-byte
+  name fits in 64 MiB.
+- Vectors: `identidade-v2`; the empty, 2 MiB and 2 MiB + 7 manifests; the
+  latter's last sealed chunk. The generator writes each missing file and
+  recovers the offer's key already written (it opens it with the receiver's
+  test key).
+- Mutations: removing each fix makes its test fail.

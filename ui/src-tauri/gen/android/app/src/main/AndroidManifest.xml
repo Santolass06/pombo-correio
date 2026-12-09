@@ -62,7 +62,7 @@
             android:stopWithTask="true">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Receber ficheiros dos dispositivos de casa na rede local" />
+                android:value="Receive files from the home devices on the local network" />
         </service>
 
     </application>

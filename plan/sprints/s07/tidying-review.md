@@ -1,147 +1,154 @@
 ---
-status: fechado
+status: closed
 ---
 
-# Revisão de `arrumacoes`: o que muda (desenho, 2026-12-04, ramo `nucleo`)
+# Review of `arrumacoes`: what changes (design, 2026-12-04, branch `nucleo`)
 
-Parte do [S7](CONTEXT.md).
+Part of [S7](CONTEXT.md). (The names below are the ones of the time.)
 
-#### Revisão de `arrumacoes`: o que muda (desenho, 2026-12-04, ramo `nucleo`)
+No cryptographic break, but two major findings. Decided with the owner
+(2026-12-04): the lost 202 is closed at the exchange, merging when the
+deliverer becomes a member; a removed admin's old copy stays stated and warned
+about.
 
-Sem quebra criptográfica, mas dois achados maiores. Decidido com o dono
-(2026-12-04): o 202 perdido fecha-se na troca, juntando quando quem entrega
-passa a membro; a cópia velha de um retirado fica dita e avisada.
+*The lost 202 (P1).* If the 202 is lost, N joins and A does not write. Until
+now, N's exchange with A gave 204, because A does not have it as a member. Now:
+on an exchange from someone A has as an outsider, A checks the list that
+arrived, merges it on a **copy** and sees whether the deliverer becomes a
+member in A's view. If so, it writes and answers as to a member. If not, it
+discards and answers 204.
+- It is safe because the list is the union of signed entries, and the view is
+  A's after the union. An old copy does not undo a revocation. An entry of a
+  removed key, signed after the removal, does not count.
+- *What each side observes:* N sees the exchange run (200) and A's list
+  reaches it. A now has N as a member. Whoever does not become a member sees
+  204, as before.
+- *Cost:* checking a list from someone who is not a member. It spends a token
+  of the per-address limit (below), and gives it back if they become a member.
+- *Pre-mortem:* if the connection dies halfway, A wrote or did not. If it did
+  not, N's next exchange repeats.
 
-*O 202 perdido (P1).* Se o 202 se perder, N entra e A não grava. Até aqui, a
-troca de N com A dava 204, porque A não o tem como membro. Passa a ser assim:
-numa troca de quem A tem como `Fora`, A confere a lista que chegou, junta-a
-numa **cópia** e vê se quem a entrega passa a membro na vista de A. Se
-passar, grava e responde como a um membro. Se não, descarta e responde 204.
-- É seguro porque a lista é a união de atos assinados, e a vista é a de A
-  depois da união. Uma cópia velha não desfaz uma revogação. Um ato de uma
-  chave retirada, assinado depois da retirada, não conta.
-- *O que cada lado observa:* N vê a troca correr (200) e a lista de A chega-lhe.
-  A passa a ter N como membro. Quem não passa a membro vê 204, como antes.
-- *Custo:* a verificação de uma lista de alguém que não é membro. Gasta uma
-  ficha do limite por endereço (abaixo), e devolve-a se passar a membro.
-- *Pré-mortem:* se a ligação morrer a meio, A gravou ou não. Se não gravou, a
-  troca seguinte de N repete.
+*An invitation from a removed admin, or from a revoked device (P2).*
+- Checking the invitation now requires the deliverer to be a member of the
+  list it brings. If the key's appointment names the device, it must be that
+  one, and it cannot be revoked.
+- That closes the revoked admin device and the key used by another identity.
+- *Not closed offline:* a removed admin, with a copy from before the removal
+  and their own device. N does not have the current list.
+  - The card now states the date of the list's most recent entry («list of 3
+    Dec»): an old date is a sign.
+  - N, once in, marks the family as **unknown** when members it exchanges
+    with answer 204 and none has answered 200 yet: two, or the only other member
+    if there is just one. With P1 closed, a 204 means «in my current view you
+    are not a member». It stays only in memory (since the app started).
+  - The panel warns («no member recognizes this device: ask for a new
+    invitation») and offers **leaving the family**. Leaving keeps `familia.json`
+    and the pin beside them (`.saida-<instant>`), without deleting, and only on
+    a device without an admin key of this family.
 
-*Convite de um retirado, ou de um aparelho revogado (P2).*
-- `conferir_convite` passa a exigir que quem entrega (`de`) seja membro na
-  lista que traz. Se a nomeação da chave diz o aparelho, tem de ser esse, e
-  não pode estar revogado.
-- Isto fecha o aparelho de administração revogado e a chave usada por outra
-  identidade.
-- *Não se fecha offline:* um administrador retirado, com uma cópia de antes
-  da retirada e o próprio aparelho. N não tem a lista atual.
-  - O cartão passa a dizer a data do ato mais recente da lista («lista de
-    3 dez»): uma data velha é sinal.
-  - N, já dentro, marca a família como **desconhecida** quando membros com
-    quem troca respondem 204 e nenhum ainda respondeu 200: dois, ou o único
-    outro membro se só houver um. Com o P1 fechado, um 204 quer dizer «na
-    minha vista atual não és membro». Fica só em memória (desde que a app
-    arrancou).
-  - O painel avisa («nenhum membro reconhece este aparelho: pede um convite
-    novo») e oferece **sair da família**. Sair guarda o `familia.json` e o
-    pino ao lado (`.saida-<instante>`), sem apagar, e só num aparelho sem
-    chave de administração desta família.
+*The list goes encrypted to its receiver (P3).* The announcement's short
+fingerprint is public and `/identidade` is not authenticated: an impostor with
+a member's public identity received the list. The exchange's and the
+invitation's list now go in an envelope for the recipient's key: the same
+encryption as the transfers, with the domain `pombo-lista-v1`.
+- On the wire: the sender, the envelope, the sealed list (in hexadecimal)
+  and, in the invitation, the admin part.
+- The signatures do not change: they are over the plaintext list and the
+  recipient. The receiver decrypts and only then checks.
+- An impostor receives bytes it cannot open. Whoever receives from an
+  impostor cannot open the envelope (`nao_e_para_mim`, not for me).
+- The delivery limit becomes 34 MiB: 16 MiB of list, in hexadecimal.
+- *Transition:* an earlier app sends the list in the clear and the new one
+  does not read it (400). *(It was 422, not 400. Since S7b the routes were
+  renamed: another version gets 404, which is stated as «different version»;
+  see [core-review.md](core-review.md), P9.)* No real family exists before the
+  single reinstall.
 
-*A lista vai cifrada para quem a recebe (P3).* A impressão curta do anúncio é
-pública e a `/identidade` não se autentica: um impostor com a identidade
-pública de um membro recebia a lista. A lista da troca e do convite passa a ir
-num envelope para a chave do destinatário: a mesma cifra das transferências,
-com o domínio `pombo-lista-v1`.
-- No fio: `de`, `envelope`, `selada` (em hexadecimal) e, no convite, `admin`.
-- As assinaturas não mudam: são sobre a lista em claro e o destinatário. Quem
-  recebe decifra e só depois confere.
-- Um impostor recebe bytes que não abre. Quem recebe de um impostor não
-  consegue abrir o envelope (`nao_e_para_mim`).
-- `LIMITE_DA_ENTREGA` passa a 34 MiB: 16 MiB de lista, em hexadecimal.
-- *Transição:* uma app de antes manda a lista em claro e a nova não a lê (400).
-  *(Era 422, não 400. Desde o S7b as rotas mudaram de nome: outra versão
-  recebe 404, que se diz «versão diferente»; ver [core-review.md](core-review.md), P9.)*
-  Nenhuma família real existe antes da reinstalação única.
+*The periodic round with a budget (P4).*
+- Before any request, only the announcements whose short fingerprint is a
+  (not revoked) member of this device's list are considered, up to 16 per
+  round.
+- The identities are fetched in parallel (up to 4 at a time), with a 3 s
+  timeout each and 30 s for the whole round.
+- The interval counts from the start of the round, and a late round does not
+  push the next.
+- *What is observed:* a silent announcement costs at most 3 s, within the
+  round's 30 s. Copying a member's fingerprint is still possible, but no longer
+  gets the list (P3).
 
-*A volta periódica com orçamento (P4).*
-- Antes de qualquer pedido, só se consideram os anúncios cuja impressão curta
-  é a de um membro (não revogado) da lista deste aparelho, até 16 por volta.
-- As identidades buscam-se em paralelo (até 4 de cada vez), com prazo de 3 s
-  cada e 30 s para a volta inteira.
-- O intervalo conta-se do início da volta, e uma volta atrasada não empurra a
-  seguinte.
-- *O que se observa:* um anúncio mudo custa no máximo 3 s, dentro dos 30 s
-  da volta. Copiar a impressão de um membro continua possível, mas já não leva
-  a lista (P3).
+*The per-address limit admits at the door (P5).*
+- A layer before reading the body, on the three routes, **reserves** a
+  token. Without a token, it answers 503 `cheio` with `Retry-After: 6`, without
+  reading the body.
+- The token is given back when the request ends in accepted work: an offer
+  from an accepted device, an exchange between members (or that ends up between
+  members, P1).
+- A burst of 64 concurrent requests lets 10 through.
 
-*O limite por endereço admite à entrada (P5).*
-- Uma camada antes da leitura do corpo, nas três rotas, **reserva** uma ficha.
-  Sem ficha, responde 503 `cheio` com `Retry-After: 6`, sem ler o corpo.
-- Devolve-se a ficha quando o pedido acaba em trabalho aceite: uma oferta de
-  quem foi aceite, uma troca entre membros (ou que fica entre membros, P1).
-- Uma rajada de 64 pedidos concorrentes deixa passar 10.
+*Off the executor, and without checking twice (P6).*
+- The exchange client and the invitation sign and merge in `spawn_blocking`
+  (the functions now take an `Arc` of the family).
+- Merging returns at once, without checking anything, when the other list
+  brings no new entries: the case of almost every exchange.
 
-*Fora do executor, e sem verificar duas vezes (P6).*
-- O cliente da troca e o convite assinam e juntam em `spawn_blocking` (as
-  funções passam a receber `Arc<Familia>`).
-- `Lista::juntar` sai logo, sem verificar nada, quando a outra não traz atos
-  novos: é o caso de quase todas as trocas.
+*Touch-ups.*
+- P7: the app says, like the terminal, that nothing changed on «already in a
+  family».
+- P8: a final name that is a symbolic link, valid or not, moves to the next
+  name.
+- P9: the app also revokes by name or fingerprint, for the members the panel
+  does not show.
+- O3: a `familia.json` that disappears with the app open is rewritten with the
+  list in memory (leaving the family is done through the app or the terminal,
+  not by deleting the file).
+- O4: the exchange now has 5 s without receiving anything and 60 s in total,
+  instead of 5 s in total.
+- O5: the revoked in the panel also stop at 500, with the total.
+- Stated: O1 (an earlier appointment, without a device, renews as always) and
+  O6 (no list version; an earlier binary accepts an invitation without checking
+  the admin key; it only exists in testing). O2 (a FIFO or link in the lock's
+  place) was already stated. O7 (`terminal.py` sometimes fails on Ctrl+C)
+  predates this branch and stays for when the terminal is touched.
 
-*Retoques.*
-- P7: a app diz, como o terminal, que nada mudou no `JaEmFamilia`.
-- P8: um nome final que seja ligação simbólica, válida ou não, passa ao nome
-  seguinte.
-- P9: a app revoga também por nome ou impressão, para os membros que o painel
-  não mostra.
-- O3: um `familia.json` que desaparece com a app aberta é regravado com a
-  lista da memória (sair da família faz-se pela app ou pelo terminal, não
-  apagando o ficheiro).
-- O4: a troca passa a ter 5 s sem receber nada e 60 s no total, em vez de 5 s
-  no total.
-- O5: os revogados no painel também param em 500, com o total.
-- Ficam ditos: O1 (uma nomeação de antes, sem aparelho, renova como sempre) e
-  O6 (sem versão da lista; um binário de antes aceita um convite sem conferir
-  a chave de administração; só existe em ensaio). O2 (FIFO ou ligação no
-  lugar da trava) já estava dito. O7 (o `terminal.py` falha às vezes no
-  Ctrl+C) é anterior a este ramo e fica para quando se mexer no terminal.
-
-**Como ficou (2026-12-04, ramo `nucleo`).** Verificado em loopback, com o
-`testar.sh` e com a app em build debug numa só máquina (o convite cifrado do
-`pombo` para a app passa no `conduzir.py`). Entre máquinas reais fica para a
-validação do fim do S7.
-- `core`: `Lista::juntar` sai sem verificar quando não há atos novos;
-  `Lista::mais_recente`; `seal_list`/`open_list` (domínio `pombo-lista-v1`).
-- `rede::protocolo`: `ListaCifrada` (`ListaEntregue::cifrar`,
-  `ListaCifrada::abrir`).
-- `rede::troca`: convite e troca vão cifrados; `conferir_convite` exige que
-  quem entrega seja membro e, se a nomeação o diz, o aparelho da chave;
-  `atender_troca` junta a lista de quem passa a membro; `convidar` e
-  `trocar` recebem `Arc<Familia>` e assinam, cifram, decifram e juntam em
-  `spawn_blocking`; o cliente da troca tem 5 s de leitura e 60 s no total;
-  a volta periódica filtra pelos membros (até 16), 4 de cada vez, 3 s por
-  identidade e 30 s por volta, com `interval` que salta voltas perdidas;
-  `Convite::atualizada`.
-- `rede::familia`: `reconhecido`, `nao_me_reconhece`, `desconhecida`, `sair`
-  (guarda o ficheiro e o pino ao lado); `fundir` guarda a lista da memória se
-  o ficheiro desaparecer com o pino lá; depois de sair noutro processo, a
-  escrita seguinte recusa-se em vez de ressuscitar a família.
-- `rede::limite`: `reservar` (ver e gastar sob o mesmo trinco) e `devolver`.
-- `rede::receber`: a camada `por_endereco` reserva antes do corpo (503 com
-  `Retry-After: 6`); oferta aceite e troca entre membros devolvem a ficha;
-  uma ligação simbólica no nome final nunca conta como o mesmo ficheiro.
-- `rede::painel`: `revogados` até 500 (os que guardam chave primeiro) e
-  `revogados_total`; `desconhecida`; `revogar_por_nome` e `escolher`
-  (passaram do CLI para aqui).
-- App: data da lista no cartão; aviso de família desconhecida com «Sair da
-  família» (dois toques); revogar por nome quando os membros estão cortados;
-  `JaEmFamilia` diz que nada mudou; nota dos revogados cortados.
-- CLI: `pombo familia sair`; data da lista no aviso do convite; o `estado`
-  avisa da família desconhecida e dos revogados cortados.
-- Testes novos: cada condição do convite isolada (chave retirada, chave de
-  outro aparelho, quem entrega não é membro, quem entrega revogado); o 202
-  perdido fecha na troca; a cópia velha de um retirado avisa e deixa sair;
-  limite antes do corpo (503 e `Retry-After`); rajada de 64 passa 10; as
-  trocas entre membros não esgotam o limite; volta com 50 anúncios mudos
-  acaba em menos de 6 s e só contacta o membro; o ficheiro que desaparece;
-  `desconhecida`; a lista cifrada só abre quem a recebe; ligação válida no
-  nome final. Mutações nas condições novas: todas partem um teste.
+**How it ended (2026-12-04, branch `nucleo`).** Checked on loopback, with
+`testar.sh` and with the app in a debug build on one machine (the encrypted
+invitation from `pombo` to the app passes in `conduzir.py`). Between real
+machines stays for the validation at the end of S7.
+- `core`: merging returns without checking when there are no new entries; the
+  most recent entry; sealing and opening the list (domain `pombo-lista-v1`).
+- `rede::protocolo`: the encrypted list (encrypting the delivered list and
+  opening it).
+- `rede::troca`: invitation and exchange go encrypted; checking the
+  invitation requires the deliverer to be a member and, if the appointment says
+  so, the key's device; serving the exchange merges the list of whoever becomes
+  a member; inviting and exchanging take an `Arc` of the family and sign,
+  encrypt, decrypt and merge in `spawn_blocking`; the exchange client has 5 s
+  of reading and 60 s in total; the periodic round filters by members (up to
+  16), 4 at a time, 3 s per identity and 30 s per round, with an `interval`
+  that skips lost rounds; the invitation knows its list's date.
+- `rede::familia`: recognized, does not recognize me, unknown, leave (keeps
+  the file and the pin beside them); merging keeps the list in memory if the
+  file disappears with the pin there; after leaving in another process, the
+  next write is refused instead of reviving the family.
+- `rede::limite`: reserve (check and spend under the same lock) and give
+  back.
+- `rede::receber`: the per-address layer reserves before the body (503 with
+  `Retry-After: 6`); an accepted offer and an exchange between members give the
+  token back; a symbolic link on the final name never counts as the same file.
+- `rede::painel`: revoked up to 500 (those keeping a key first) and the
+  revoked total; unknown; revoking by name and choosing (moved here from the
+  CLI).
+- App: the list's date on the card; the unknown-family notice with «Leave the
+  family» (two taps); revoking by name when the members are cut; «already in a
+  family» says nothing changed; a note about the cut revoked.
+- CLI: `pombo familia sair`; the list's date in the invitation notice; the
+  status warns of the unknown family and of the cut revoked.
+- New tests: each invitation condition isolated (removed key, another
+  device's key, the deliverer not a member, the deliverer revoked); the lost 202
+  closes at the exchange; a removed admin's old copy warns and lets one leave;
+  the limit before the body (503 and `Retry-After`); a burst of 64 lets 10
+  through; exchanges between members do not exhaust the limit; a round with 50
+  silent announcements ends in under 6 s and only contacts the member; the file
+  that disappears; unknown; the encrypted list only opens for its receiver; a
+  valid link on the final name. Mutations on the new conditions: every one
+  breaks a test.

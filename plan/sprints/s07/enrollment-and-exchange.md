@@ -1,155 +1,160 @@
 ---
-status: fechado
+status: closed
 ---
 
-# Inscrição, troca de listas e renovação (desenho, 2026-12-03, ramo `inscricao`)
+# Enrollment, list exchange and renewal (design, 2026-12-03, branch `inscricao`)
 
-Parte do [S7](CONTEXT.md).
+Part of [S7](CONTEXT.md). (The names below are the ones of the time.)
 
-#### Inscrição, troca de listas e renovação (desenho, 2026-12-03, ramo `inscricao`)
+Decided with the owner: enrollment in person by the **safety number** (the
+QR stays for the remote invitation, in S9); lists are exchanged **at every
+transfer**; validity renews with **an admin's presence**.
 
-Decidido com o dono: inscrição em pessoa pelo **número de segurança** (o QR
-fica para o convite à distância, no S9); as listas trocam-se **a cada
-transferência**; a validade renova-se com **presença de um administrador**.
+*Enrolling (happy path).* The new device N is on, without a family. On an
+admin's device A: «Enroll a device» lists those on the network (the ones on
+the devices screen); N is chosen. A fetches N's identity (`/identidade`,
+checked against the announcement's fingerprint) and shows N's number; it is
+compared with the one N shows in Settings. «They match»: A signs the enroll
+entry (with the admin key) and sends N an **invitation**,
+`POST /familia/convite`, with the list, A's identity and A's (identity)
+signature over `"pombo-convite-v1\0" ‖ sha256(list) ‖ N's fingerprint` (since
+the enrollment review, also A's admin key's, which must be in office). N checks
+the signature, that the list has an enrollment of N that counts, and that N is
+not in another family; it shows «A invites this device to the family <start of
+the root>» with **A's number**, to compare, and answers 202. N accepts: it
+follows the list and **pins the root** (`familia-raiz`, beside it). In the
+terminal, `pombo receber` refuses invitations and shows the number;
+`--entrar "<A's number>"` accepts that device's invitation.
 
-*Inscrever (caminho feliz).* O aparelho novo N está ligado, sem família. No
-aparelho A de um administrador: «Inscrever um aparelho» lista os da rede (os
-do ecrã de dispositivos); escolhe-se N. A vai buscar a identidade de N
-(`/identidade`, conferida com a impressão digital do anúncio) e mostra o
-número de N; compara-se com o que N mostra nas Definições. «São iguais»: A
-assina `inscrever` (com a chave de administração) e manda a N um **convite**,
-`POST /familia/convite`, com a lista, a identidade de A e a assinatura de A
-(identidade) sobre `"pombo-convite-v1\0" ‖ sha256(lista) ‖ impressão de N`
-(desde a revisão da inscrição, também a da chave de administração de A, que
-tem de estar em funções).
-N confere a assinatura, que a lista tem uma inscrição de N que vale, e que N
-não está noutra família; mostra «A convida este aparelho para a família
-<início da raiz>» com o **número de A**, para comparar, e responde 202. N
-aceita: segue a lista e **fixa a raiz** (`familia-raiz`, ao lado). No
-terminal, `pombo receber` recusa convites e mostra o número;
-`--entrar "<número de A>"` aceita o convite desse aparelho.
+*What each side observes:* A sees «invitation delivered; accept on the other
+device» (202), and N is already on A's list. N sees the invitation card; after
+accepting, the Family tab with the list. If N refuses, or never answers, it
+stays enrolled on A's list without having joined: A sees it as a member and can
+revoke it. For N, a refused invitation leaves nothing.
 
-*O que cada lado observa:* A vê «convite entregue; aceita no outro aparelho»
-(202), e N já está na lista de A. N vê o cartão do convite; depois de aceitar,
-a aba Família com a lista. Se N recusar, ou nunca responder, fica inscrito na
-lista de A sem ter entrado: A vê-o como membro e pode revogá-lo. Para N, um
-convite recusado não deixa nada.
+*Invitation failures:*
+- N does not answer, or the connection drops before the 202: A says the
+  invitation did not arrive; the enrollment stays on A's list (repeating does
+  not sign again, «why not» sees it; the invitation is resent).
+- N is already in a family: 409 `ja_em_familia` (already in a family); A says
+  so.
+- A signature that does not check, a list without a valid enrollment of N, or
+  a list without admins: 403 `assinatura_invalida` (no separate code was
+  created); N shows nothing.
+- A repeated invitation: N's card is one per inviting device (it replaces).
+- N accepts after A revoked N in another copy: N follows the list it has; the
+  revocation arrives at the next exchange and cuts.
 
-*Falhas do convite:*
-- N não responde, ou a ligação cai antes do 202: A diz que o convite não
-  chegou; a inscrição fica na lista de A (repetir não assina outra vez, o
-  `porque_nao` vê-a; reenvia-se o convite).
-- N já está numa família: 409 `ja_em_familia`; A di-lo.
-- Assinatura que não confere, lista sem inscrição válida de N, ou lista sem
-  administradores: 403 `assinatura_invalida` (não se criou um código à parte);
-  N não mostra nada.
-- Convite repetido: o cartão de N é um por aparelho que convida (substitui).
-- N aceita depois de A ter revogado N noutra cópia: N segue a lista que tem;
-  a revogação chega na troca seguinte e corta.
+*Pinning the root (closes L7).* On joining (accepting the invitation) or on
+creating, `familia-raiz` is written with the root's public key. On opening, a
+`familia.json` of another root is not followed and gives the usual problem (as
+it already does with the admin key). Exchanges and invitations of another root
+are ignored.
 
-*Fixar a raiz (fecha o L7).* Ao entrar (aceitar o convite) ou ao criar,
-grava-se `familia-raiz` com a chave pública da raiz. Ao abrir, um
-`familia.json` de outra raiz não se segue e dá o problema de sempre (como já
-faz com a chave de administração). A troca e os convites de outra raiz
-ignoram-se.
+*Exchanging lists.* After a send that ended well, the sender makes
+`POST /familia/troca` to the destination with its list; the destination merges
+it if it is of the same root and answers with its own; the sender merges the
+answer. Merging is a union of signed entries, checked one by one: it does not
+need to know who is in charge. Whoever has no family, or is of another, answers
+204 and merges nothing. *Privacy:* the list is given to whoever presents a list
+of the same root: any device that was ever in the family. It is written down.
 
-*Trocar listas.* Depois de um envio que acabou bem, quem enviou faz
-`POST /familia/troca` ao destino com a sua lista; o destino junta-a se for da
-mesma raiz e responde com a sua; quem enviou junta a resposta. A junção é
-união de atos assinados, conferidos um a um: não precisa de saber quem
-manda. Quem não tem família, ou é de outra, responde 204 e não junta nada.
-*Privacidade:* responde-se com a lista a quem apresentar uma lista da mesma
-raiz — qualquer aparelho que já tenha sido da família. Fica escrito.
+*Renewing (closes L1).* Validity restarts when a **new entry that counts**,
+signed by the root or by an admin in office, comes in, through an exchange or
+one's own signature. Contact with a member, alone, no longer renews. Admin
+devices sign a presence entry when their last one is more than 7 days old (by
+the signer's clock; on start-up and before each exchange). A quiet family
+renews like this as long as an admin turns the device on; a device revoked
+elsewhere renews nobody.
 
-*Renovar (fecha o L1).* A validade recomeça quando entra, por troca ou por
-assinatura própria, um **ato novo que conta** assinado pela raiz ou por um
-administrador em funções. O contacto com um membro, sozinho, já não renova.
-Os aparelhos de administração assinam um ato `presenca` quando o último seu
-tem mais de 7 dias (pelo relógio de quem assina; ao arrancar e antes de cada
-troca). Uma família parada renova-se assim enquanto um administrador ligar o
-aparelho; um revogado noutro lado não renova ninguém.
+*Pre-mortem (if the connection dies now):* halfway through the exchange,
+each side keeps its own list or the complete merge (applied in one go); the
+exchange is after the transfer, which already ended and does not change.
+Halfway through the invitation: N shows nothing or shows the card; A does not
+know and says it did not arrive; it is repeated.
 
-*Pré-mortem (se a ligação morrer agora):* a meio da troca, cada lado fica com
-a sua lista ou com a junção completa (aplica-se de uma vez); a troca é depois
-da transferência, que já acabou e não muda. A meio do convite: N não mostra
-nada ou mostra o cartão; A não sabe e diz que não chegou; repete-se.
+*Left out:* the QR and the remote invitation (S9); exchanging without a
+transfer (periodic, with whoever is seen on the network); the «revoked; N of M
+devices already know» notice needs to know what the others have, and stays for
+S8 (relay).
 
-*Fica de fora:* o QR e o convite à distância (S9); a troca sem transferência
-(periódica, com quem se vê na rede); o aviso «revogado; N de M aparelhos já
-sabem» precisa de saber o que os outros têm, e fica para o S8 (relay).
+**How it ended (2026-12-03, branch `inscricao`).**
+- `core`: a presence entry (only from appointed admins; the root does not need
+  it), which does not change the state and does not show in the panel's log.
+  The list says whether any new entry counts and is the root's or an admin's in
+  office; the last presence; the ids.
+- `rede::familia`: merging and signing renew only through that; renewing by
+  contact went (L1 closed). Presence signs when the last one is 7 days old or
+  more. Following writes `familia-raiz` before the list, and loading checks it
+  as it already checked the admin key (L7 closed for whoever joins by
+  invitation; whoever already followed a list without a pin only got it pinned
+  from the next review on, at the first start-up).
+- The delivered list on the wire: the list, the deliverer's identity and the
+  signature over a domain (`pombo-convite-v1\0` or `pombo-troca-v1\0`) ‖
+  receiver's fingerprint ‖ list. An invitation does not serve as an exchange,
+  nor for another device. A new refusal `ja_em_familia` (409).
+- `rede::troca`: checking the invitation, serving the exchange, inviting,
+  exchanging, accepting, the identity at an address. **Tighter than the
+  design:** the exchange is signed too, and it only answers and merges when the
+  requester is a member of the answerer's list; a revoked device gets 403
+  `revogado`, an outsider 204. That way an ex-member does not pull fresh lists.
+- Server: `POST /familia/convite` (202, and an invitation event) and
+  `POST /familia/troca` (200 with the list or 204).
+- CLI: `pombo familia inscrever <destination> [--confirmar N]` (without a
+  number it shows it and exits with 3; already in a family, 5);
+  `pombo receber --entrar "<number>"`; an exchange after each successful send;
+  presence on starting `receber`.
+- App: the invitation card in the Family tab (accept/refuse; in memory, one
+  per inviter, up to 8), «Enroll a device» with the devices in sight and the
+  number to compare; an exchange at the end of each batch of sends; presence
+  on start-up.
+- Tests: `core` (renewing only with admin entries; a removed admin's presence
+  does not renew), `rede::familia` (weekly presence, renewing whoever receives
+  it, pin), `rede::troca` and `rede/tests/convite.rs` (two servers on loopback:
+  invitation, accepting, repeated invitation, exchange in both directions, a
+  revoked device without an exchange), `scripts/familia.sh` (two `pombo` on
+  loopback) and `scripts/conduzir.py` (an admin `pombo` invites the app, which
+  accepts through the card).
+- **Where it is proven:** only on loopback, on this machine, with the app in
+  debug. Between machines stays for validation.
+- **To do, known:** suggesting to revoke the old identity when a reinstalled
+  device joins again; the list-expiring notice to admins; the app's invitations
+  are lost on closing it. In the terminal, running `pombo familia …` with a
+  `pombo receber` open on the same data folder leaves the receiver with the old
+  list in memory, and its next exchange writes it over: close the receiver first
+  (it goes to the tidying).
 
-**Como ficou (2026-12-03, ramo `inscricao`).**
-- `core`: ato `presenca` (só de nomeados; a raiz não precisa), que não muda o
-  estado e não aparece no registo do painel. `Lista::renova(novos, cumpridos)`
-  diz se algum ato novo conta e é da raiz ou de um administrador em funções;
-  `Lista::ultima_presenca`, `Lista::ids`.
-- `rede::familia`: `juntar` e `assinar` renovam só por `renova`; o `renovar`
-  por contacto saiu (L1 fechado). `presenca(caminho_admin)` assina quando a
-  última tem 7 dias ou mais. `seguir` grava `familia-raiz` antes da lista, e
-  `carregar` confere-a como já conferia a chave de administração (L7 fechado
-  para quem entra por convite; quem já seguia uma lista sem pino só a fixou a
-  partir da revisão seguinte, no primeiro arranque).
-- `rede::protocolo::ListaEntregue`: a lista, a identidade de quem a entrega e
-  a assinatura sobre domínio (`pombo-convite-v1\0` ou `pombo-troca-v1\0`) ‖
-  impressão de quem recebe ‖ lista. Um convite não serve de troca, nem para
-  outro aparelho. Recusa nova `ja_em_familia` (409).
-- `rede::troca`: `conferir_convite`, `atender_troca`, `convidar`, `trocar`,
-  `aceitar`, `identidade_em`. **Mais apertado do que o desenho:** a troca
-  também é assinada, e só se responde e junta quando quem pede é membro da
-  lista de quem responde; um revogado leva 403 `revogado`, quem está fora 204.
-  Assim um ex-membro não tira listas frescas.
-- Servidor: `POST /familia/convite` (202, e `Evento::Convite`) e
-  `POST /familia/troca` (200 com a lista ou 204); `servir_em_familia`.
-- CLI: `pombo familia inscrever <destino> [--confirmar N]` (sem número mostra-o
-  e sai com 3; já numa família, 5); `pombo receber --entrar "<número>"`;
-  troca depois de cada envio bem-sucedido; presença ao arrancar o `receber`.
-- App: cartão do convite na aba Família (aceitar/recusar; em memória, um por
-  quem convida, até 8), «Inscrever um aparelho» com os aparelhos à vista e o
-  número a comparar; troca no fim de cada lote de envios; presença ao arrancar.
-- Testes: `core` (renovar só com atos de quem administra; presença de
-  retirado não renova), `rede::familia` (presença semanal, renovar quem a
-  recebe, pino), `rede::troca` e `rede/tests/convite.rs` (dois servidores em
-  loopback: convite, aceitar, convite repetido, troca nos dois sentidos,
-  revogado sem troca), `scripts/familia.sh` (dois `pombo` em loopback) e
-  `scripts/conduzir.py` (um `pombo` administrador convida a app, que aceita
-  pelo cartão).
-- **Onde está provado:** só em loopback, nesta máquina, com a app em debug.
-  Entre máquinas fica para a validação.
-- **Por fazer, sabido:** a sugestão de revogar a identidade antiga quando um
-  aparelho reinstalado volta a entrar; o aviso de lista a expirar aos
-  administradores; os convites da app perdem-se ao fechá-la. No terminal,
-  correr `pombo familia …` com um `pombo receber` aberto na mesma pasta de
-  dados deixa o recetor com a lista antiga em memória, e a próxima troca dele
-  grava-a por cima — fechar o recetor antes (vai para as arrumações).
+#### What each side observes
 
-#### O que cada lado observa
+- **The sender** to an unknown device opens no transfer: it sees the number
+  to compare.
+- **The receiver** from an unknown device sees «accept this device?» with the
+  number; from a member, receives without a question; from a revoked device,
+  always refuses.
+- **The revoked device** gets a refusal by code («revoked»), which it shows as
+  text in its language.
+- **The admin** sees «revoked; N of M devices already know».
+- **Whoever joins** sees the request, the number and a button; the texts of
+  these screens are written before the code.
+- **A list about to expire:** a notice to the admins 30 days before.
 
-- **Quem envia** a um desconhecido não abre transferência nenhuma: vê o número
-  para comparar.
-- **Quem recebe** de um desconhecido vê «aceitar este aparelho?» com o número; de
-  um membro, recebe sem pergunta; de um revogado, recusa sempre.
-- **O revogado** recebe uma recusa por código («revogado»), que mostra como
-  texto na sua língua.
-- **O administrador** vê «revogado; N de M aparelhos já sabem».
-- **Quem entra** vê o pedido, o número e um botão; os textos destes ecrãs escrevem-se
-  antes do código.
-- **Lista prestes a expirar:** aviso aos administradores 30 dias antes.
+#### Pre-mortem
 
-#### Pré-mortem
+- The revoked device is off: it does not matter, the others are the ones who
+  refuse it.
+- Two members only on the local network, without the new list: they accept
+  the revoked device until the revocation reaches them through any member who
+  has it. Validity limits the grant; local acceptance made before the revocation
+  also falls when it arrives.
+- The connection drops halfway through the list exchange: each side keeps its
+  own or the complete merge, never halfway (the merge applies in one go).
+- An admin and the root are lost together: the family is recreated and the
+  devices pair again. Whoever steals the paper is the root: keep it like a
+  passport. The stolen file only counts with the password.
+- The device's clock very wrong: it does not affect validity (counted by
+  duration); only the log shows wrong times.
 
-- O revogado está desligado: não interessa, quem o recusa são os outros.
-- Dois membros só na rede local, sem a lista nova: aceitam o revogado até a
-  revogação lhes chegar por qualquer membro que a tenha. A validade limita a
-  concessão; a aceitação local feita antes da revogação também cai quando ela
-  chega.
-- A ligação cai a meio da troca de listas: cada lado fica com a sua ou com a
-  junção completa, nunca a meio (a junção aplica-se de uma vez).
-- Um administrador e a raiz perdem-se juntos: a família recria-se e os aparelhos
-  voltam a emparelhar. Quem roubar o papel é raiz: guarda-se como um passaporte.
-  O ficheiro roubado só vale com a palavra-passe.
-- Relógio do aparelho muito errado: não afeta a validade (conta-se por duração);
-  só o registo mostra horas erradas.
-
-**O que a revogação não faz.** Não apaga ficheiros já recebidos. A ordem «apaga a
-identidade» só é cumprida se o aparelho ainda correr a app verdadeira; num
-aparelho comprometido não há garantia. A proteção real é os outros recusarem.
+**What revocation does not do.** It does not delete files already received.
+The «delete the identity» order is only carried out if the device still runs
+the real app; on a compromised device there is no guarantee. The real
+protection is the others refusing.

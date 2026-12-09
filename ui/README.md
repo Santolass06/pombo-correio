@@ -12,4 +12,4 @@ npm run check      # types
 ```
 
 Always build with these commands, not with `cargo`: see
-[COMO_CORRER.md](../COMO_CORRER.md).
+[RUNNING.md](../RUNNING.md).

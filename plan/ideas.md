@@ -1,111 +1,109 @@
-# Ideias por implementar
+# Ideas not yet implemented
 
-Propostas ainda sem sprint, ou à espera de um.
+Proposals still without a sprint, or waiting for one.
 
-## Ideias por implementar
+These are not sprints. They are directions discussed and judged feasible,
+kept so they are not lost, with the traps already marked, so the idea does not
+come back prettier than it is.
 
-Não são sprints. São direções discutidas e consideradas fazíveis, guardadas
-para não se perderem — com as armadilhas já marcadas, para a ideia não voltar
-mais bonita do que é.
+### Near me: find and pair over Bluetooth (proposed on 2026-12-02)
 
-### Perto de mim: encontrar e emparelhar por Bluetooth (proposto a 2026-12-02)
+Like phones' quick sharing (Quick Share, AirDrop): see who is near, even
+without a network in common, and send with a tap. Bluetooth only **finds and
+pairs**; the bytes go through the paths that already exist: the local network
+if there is one, otherwise the relay, as a **single-use link** (S9's) handed
+over Bluetooth instead of by message. That way the switch to Wi-Fi Direct,
+where Quick Share's flaws showed up (CVE-2024-38271), is not inherited.
 
-Como a partilha rápida dos telemóveis (Quick Share, AirDrop): ver quem está ao
-pé, mesmo sem rede em comum, e enviar com um toque. O Bluetooth só **encontra e
-emparelha**; os bytes vão pelos caminhos que já existem: a rede local se houver,
-senão o relay, como um **link de uso único** (o do S9) entregue por Bluetooth em
-vez de por mensagem. Assim não se herda a passagem para Wi-Fi Direct, onde
-apareceram as falhas do Quick Share (CVE-2024-38271).
+What is taken from Quick Share and Samsung Quick Share:
 
-O que se aproveita do Quick Share e do Samsung Quick Share:
+- **Visibility in levels:** the family's devices always see each other; for
+  the others, «visible to everyone for 10 minutes», which goes back on its own.
+- **Between one's own devices nobody is asked:** in the family, files are
+  received without a question (already so in S7).
+- **A QR for whoever cannot use Bluetooth:** Quick Share sends to an iPhone
+  by QR with the file encrypted in the cloud for up to 24 h. Here, S9's QR
+  through the relay.
+- **A link with a deadline and limits** (Samsung's lasts 2 days): already in
+  S9.
+- Not taken: the link to AirDrop (Apple's closed protocol) or Samsung's
+  «private sharing», which Samsung itself is withdrawing.
 
-- **Visibilidade por níveis:** os aparelhos da família veem-se sempre; para os
-  outros, «visível para todos durante 10 minutos», que volta sozinho ao
-  anterior.
-- **Entre os próprios aparelhos não se pergunta:** na família, recebe-se sem
-  pergunta (já é assim no S7).
-- **QR para quem não pode usar Bluetooth:** o Quick Share envia para iPhone por QR
-  com o ficheiro cifrado na nuvem até 24 h. Aqui, o QR do S9 pelo relay.
-- **Link com prazo e limites** (o da Samsung dura 2 dias): já está no S9.
-- Não se aproveita: a ligação ao AirDrop (protocolo fechado da Apple) nem a
-  «partilha privada» da Samsung, que ela própria está a retirar.
+Per platform (to confirm with a run, like everything in «Limits per
+platform»):
 
-Por plataforma (a confirmar com ensaio, como tudo em «Limites por plataforma»):
-
-| | Anunciar | Procurar |
+| | Advertise | Scan |
 |---|---|---|
-| Android | sim (permissões de Bluetooth do Android 12+) | sim |
-| Linux | sim, BlueZ (crate `bluer`) | sim |
-| macOS | sim em primeiro plano; em segundo plano o anúncio só é legível por aparelhos Apple | sim |
-| Windows | API de anúncio existe; dados próprios por confirmar | sim |
-| iPhone (app web) | **não**: o Safari não tem Web Bluetooth | **não**: usa o QR |
+| Android | yes (Android 12+ Bluetooth permissions) | yes |
+| Linux | yes, BlueZ (crate `bluer`) | yes |
+| macOS | yes in the foreground; in the background the advertisement is only readable by Apple devices | yes |
+| Windows | an advertising API exists; custom data to be confirmed | yes |
+| iPhone (web app) | **no**: Safari has no Web Bluetooth | **no**: uses the QR |
 
-Riscos: anúncios por Bluetooth deixam seguir um aparelho de perto (por isso
-identificadores que mudam e só no modo visível); emparelhar à distância de um
-quarto não prova quem é (mostra-se o número, como no S7). Depende do S9 (link de
-uso único) e da camada local do S7. Entra **logo a seguir ao S9**, como S9b
-(decidido a 2026-12-02): reaproveita quase todo o link.
+Risks: Bluetooth advertisements let a device be followed up close (hence
+identifiers that change, and only in visible mode); pairing at a room's
+distance does not prove who it is (the number is shown, as in S7). It depends
+on S9 (the single-use link) and on S7's local layer. It comes **right after
+S9**, as S9b (decided on 2026-12-02): it reuses almost all of the link.
 
-### Sigilo futuro para as transferências (proposto a 2026-12-07)
+### Forward secrecy for transfers (proposed on 2026-12-07)
 
-Com o envelope do S7c, quem roubar um dia a semente X-Wing de um aparelho abre
-as transferências que gravou antes. Uma chave de cifra que roda (por exemplo
-diária), assinada pela identidade e publicada no `/identity`, limita isso ao
-período dela; apagar as antigas fecha a janela. Decidir antes do relay (S8),
-que é onde a gravação de tráfego fica mais fácil.
+With S7c's envelope, whoever one day steals a device's X-Wing seed opens the
+transfers they recorded before. An encryption key that rotates (daily, for
+example), signed by the identity and published at `/identity`, limits that to
+its period; deleting the old ones closes the window. Decide before the relay
+(S8), which is where recording traffic gets easiest.
 
-### Relay como capacidade, não como dispositivo
+### The relay as a capability, not a device
 
-Hoje o relay são servidores fixos. A generalização certa: **qualquer
-nó estável e alcançável anuncia a capacidade de relay**, e a rede escolhe quem
-está de pé. Os servidores sempre ligados são só os que mais provavelmente qualificam. Encaixa no
-desenho ativo-ativo que o S8 já tem — é a forma certa de o desenhar, não uma
-funcionalidade à parte.
+Today the relay is fixed servers. The right generalization: **any stable,
+reachable node advertises the relay capability**, and the network picks
+whoever is up. The always-on servers are just the ones most likely to qualify.
+It fits the active-active design S8 already has: it is the right way to design
+it, not a separate feature.
 
-- **Ranquear por adequação**, não aceitar qualquer voluntário: tempo de
-  atividade, alcançabilidade, e *não estar a bateria*.
-- **Telemóvel-como-relay é permitido em último recurso, mas não se desenha a UX
-  à volta dele.** Falha exatamente no cenário que o motiva — "sem energia em
-  casa, dou host no Android" é o telemóvel a bateria, em dados móveis atrás de
-  CGNAT, com o SO a matar processos em segundo plano. No iOS nem servidor pode
-  correr. É o pior nó possível precisamente quando lhe pegarias.
+- **Rank by suitability**, do not accept any volunteer: uptime, reachability,
+  and *not being on battery*.
+- **Phone-as-relay is allowed as a last resort, but the UX is not designed
+  around it.** It fails exactly in the scenario that motivates it: "no power at
+  home, I host on the Android" is the phone on battery, on mobile data behind
+  CGNAT, with the OS killing background processes. On iOS a server cannot even
+  run. It is the worst possible node precisely when you would reach for it.
 
-### Mandar remotamente um dispositivo de confiança começar a dar host
+### Remotely telling a trusted device to start hosting
 
-Anda em cima do canal de notificações autenticado que o S8 precisa de ter, por
-isso não é grátis mas está no caminho. **Inegociável: o comando tem de ser
-assinado por um dispositivo de confiança.** Abrir serviços por ordem remota é
-uma superfície de ataque apetitosa; a assinatura Ed25519 que já temos resolve.
-É o S13.
+It rides on the authenticated notification channel S8 needs to have, so it is
+not free but it is on the way. **Not negotiable: the command must be signed by
+a trusted device.** Opening services on a remote order is a tempting attack
+surface; the Ed25519 signature we already have solves it. It is S13.
 
-### Suporte remoto: ver o ecrã + voz
+### Remote support: seeing the screen + voice
 
-Caso de uso concreto e valioso: **ver o ecrã de outra pessoa e falar com ela para
-a ajudar**. É um segundo produto, mas reutiliza a base de identidade,
-emparelhamento e descoberta (`core/` e parte do `rede/`) — só a camada de
-transporte é que muda.
+A concrete, valuable use case: **seeing another person's screen and talking
+to them to help**. It is a second product, but it reuses the identity, pairing
+and discovery base (`core/` and part of `net/`): only the transport layer
+changes.
 
-- **Precisa de WebRTC** (o mesmo que adiámos no furo de NAT — passa a ter dois
-  motivos para existir) e de plugins nativos de captura de ecrã no Android.
-- **A voz é quase de borla** depois de haver vídeo: é mais uma faixa na mesma
-  ligação. O instinto de juntar voice chat está certo.
-- **Vários a assistir funciona para números pequenos.** Um emissor para N
-  participantes são N ligações diretas; para poucos chega. Só dezenas de
-  espetadores exigiriam um servidor a redistribuir, que uma máquina modesta não
-aguentaria — mas não é o caso.
-- **O muro é o iPhone.** Uma PWA no iOS **não captura o próprio ecrã** — o Safari
-  deixa *ver* um ecrã partilhado, não *partilhar* o dele. Ajudar com o Windows
-  ou o Android de alguém: fácil. Ajudar com o *iPhone* dele: exige app iOS
-  nativa (99 €/ano). É o dispositivo onde mais se precisa de ajuda e o único que
-  a PWA não alcança — e é isto, não a partilha de ficheiros, que justificaria a
-  conta Apple.
+- **It needs WebRTC** (the same we postponed for NAT hole punching: it gets
+  two reasons to exist) and native screen-capture plugins on Android.
+- **Voice is almost free** once there is video: it is one more track on the
+  same connection. The instinct to add voice chat is right.
+- **Several watching works for small numbers.** One sender to N participants
+  is N direct connections; for a few it is enough. Only dozens of viewers would
+  need a server redistributing, which a modest machine would not handle, but
+  that is not the case.
+- **The wall is the iPhone.** A PWA on iOS **does not capture its own
+  screen**: Safari lets you *see* a shared screen, not *share* its own. Helping
+  with someone's Windows or Android: easy. Helping with their *iPhone*: needs a
+  native iOS app (99 €/year). It is the device where help is most needed and
+  the only one the PWA does not reach, and that, not file sharing, is what
+  would justify the Apple account.
 
-### Controlo remoto — decisão separada, marcada de propósito
+### Remote control: a separate decision, marked on purpose
 
-"Ajudar alguém" tende a virar *"clicar por ele"*, e isso é **controlo remoto**,
-não partilha de ecrã. Salto enorme de complexidade e de superfície de segurança,
-e proibido pela raiz no iOS. Ver+voz resolve ~70% dos casos ("carrega no botão
-azul em cima"); controlar resolve o resto mas é outro monstro. Fica marcado à
-parte para não entrar disfarçado de screen sharing.
-
----
+"Helping someone" tends to turn into *"clicking for them"*, and that is
+**remote control**, not screen sharing. A huge jump in complexity and security
+surface, and forbidden at the root on iOS. Seeing + voice solves ~70% of the
+cases ("press the blue button at the top"); controlling solves the rest but is
+another monster. It stays marked apart so it does not come in disguised as
+screen sharing.

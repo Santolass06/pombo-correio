@@ -1,53 +1,54 @@
-# Pombo-Correio — onde estou e para onde ir
+# Pombo-Correio: where things are and where to go
 
-Partilha de ficheiros entre os dispositivos de casa, byte a byte, sem entregar
-conteúdo a terceiros. Android, iOS (PWA), macOS, Windows, Linux x64 e arm64:
-nenhuma plataforma fica para trás. Repositório público: nenhum segredo nem nada
-pessoal entra nele.
+File sharing between the devices at home, byte for byte, without handing
+content to third parties. Android, iOS (PWA), macOS, Windows, Linux x64 and
+arm64: no platform is left behind. Public repository: no secret and nothing
+personal goes into it.
 
-## Onde vive cada coisa
+## Where each thing lives
 
-| Pasta | O quê |
+| Folder | What |
 |---|---|
-| `core/` | Rust puro: protocolo, identidade, cifra, blocos Merkle |
-| `net/` | descoberta, envio, receção; não escreve no terminal, comunica por `Event` |
-| `cli/` | o binário `pombo`: um ouvinte que imprime os eventos |
-| `ui/` | a app, Tauri v2 + Svelte 5; `src-tauri/` é a ponte para a rede |
-| `scripts/` | ensaios reais (`test.sh` corre tudo o que esta máquina prova) |
-| `plan/` | o plano: rumo, sprints, regras, arquitetura ([CONTEXT.md](plan/CONTEXT.md)) |
+| `core/` | pure Rust: protocol, identity, encryption, Merkle chunks |
+| `net/` | discovery, sending, receiving; it does not write to the terminal, it talks through `Event` |
+| `cli/` | the `pombo` binary: a listener that prints the events |
+| `ui/` | the app, Tauri v2 + Svelte 5; `src-tauri/` is the bridge to the network |
+| `scripts/` | real runs (`test.sh` runs everything this machine can prove) |
+| `plan/` | the plan: direction, sprints, rules, architecture ([CONTEXT.md](plan/CONTEXT.md)) |
 
-## Comandos
+## Commands
 
-Ficam aqui, contra a regra de a entrada só encaminhar, porque se usam em
-quase todas as sessões.
+They live here, against the rule that the entry only routes, because almost
+every session uses them.
 
 ```sh
-cd ui && npm run app          # a app em dev; compila-se pela CLI do Tauri, NUNCA por cargo
-cd ui && npm run app:build    # release, o que se usa a sério
-cargo build --release -p pombo-correio     # o terminal; -p, senão arrasta o Tauri
-cargo test --workspace && cargo clippy --workspace --all-targets   # o clippy tem de dar zero
+cd ui && npm run app          # the app in dev; built through the Tauri CLI, NEVER through cargo
+cd ui && npm run app:build    # release, what is used for real
+cargo build --release -p pombo-correio     # the terminal; -p, or it drags Tauri in
+cargo test --workspace && cargo clippy --workspace --all-targets   # clippy must give zero
 cd ui && npm run check && npm test
-scripts/test.sh               # tudo o que se prova nesta máquina
+scripts/test.sh               # everything this machine proves
 ```
 
-## Para onde ir
+## Where to go
 
-| Se vais… | Lê | E para em |
+| If you are going to… | Read | And stop at |
 |---|---|---|
-| saber o que vem a seguir | [plan/CONTEXT.md](plan/CONTEXT.md) | o sprint em curso |
-| desenhar ou implementar uma funcionalidade | [plan/rules.md](plan/rules.md) (8 a 10) e o ficheiro do sprint | o desenho escrito, com os caminhos de falha |
-| mexer no Android, em testes com timing ou na rede | [plan/pitfalls.md](plan/pitfalls.md) | a armadilha que se aplica |
-| perceber uma decisão de arquitetura | [plan/architecture.md](plan/architecture.md) | a secção dela |
-| correr ou ensaiar à mão | [COMO_CORRER.md](COMO_CORRER.md) | o comando |
-| fechar um sprint | [plan/rules.md](plan/rules.md) (3, 10, 11 e a CI) | a CI verde e a validação entre máquinas |
+| find out what comes next | [plan/CONTEXT.md](plan/CONTEXT.md) | the current sprint |
+| design or implement a feature | [plan/rules.md](plan/rules.md) (8 to 10) and the sprint file | the written design, with its failure paths |
+| touch Android, timing-sensitive tests or the network | [plan/pitfalls.md](plan/pitfalls.md) | the pitfall that applies |
+| understand an architecture decision | [plan/architecture.md](plan/architecture.md) | its section |
+| run or try something by hand | [RUNNING.md](RUNNING.md) | the command |
+| close a sprint | [plan/rules.md](plan/rules.md) (3, 10, 11 and the CI) | a green CI and the validation between machines |
 
-## O que não se negocia
+## Not negotiable
 
-- Desenhar antes de implementar o que tem duas pontas; pré-mortem para mudanças
-  de protocolo; dizer onde algo foi provado (loopback não é entre máquinas).
-- Cada lógica não-trivial deixa um teste que falha se ela partir.
-- Um erro que já aconteceu trava-se com uma API, uma lint ou um teste, não com
-  prosa; o código não tem comentários ([regra 14](plan/rules.md)).
-- Código em inglês; o que uma pessoa lê, commits e `plan/` em pt-PT
-  ([regras](plan/rules.md)).
-- Sem subagentes; push e merge só depois de perguntar.
+- Design before implementing anything with two ends; a pre-mortem for
+  protocol changes; say where something was proven (loopback is not between
+  machines).
+- Every non-trivial piece of logic leaves a test that fails if it breaks.
+- A mistake that already happened is locked with an API, a lint or a test,
+  not with prose; the code has no comments ([rule 14](plan/rules.md)).
+- Everything in the repository is in English: code, texts a person reads,
+  commits and `plan/` ([rules](plan/rules.md)); a guard keeps it so.
+- No subagents; push and merge only after asking.

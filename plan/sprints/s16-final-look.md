@@ -1,14 +1,12 @@
 ---
-status: planeado
+status: planned
 ---
 
-# S16 — Aspeto final: visual e animações
+# S16: final look: visuals and animations
 
-### S16 — Aspeto final: visual e animações
-
-A interface funciona mas não é bonita. Redesenho visual e animações (respeitando
-«reduzir movimento») nos dois modos, em todas as plataformas, com revisão de
-acessibilidade. Tradução para inglês e escolha da língua (ver «App em inglês»). Fica para o fim, quando existirem os ecrãs todos; as mudanças são
-sobretudo estéticas. Escolhe-se o visual em maquetes, na sessão de detalhe.
-
----
+The interface works but is not pretty. A visual redesign and animations
+(respecting «reduce motion») in both modes, on every platform, with an
+accessibility review. A Portuguese translation and the choice of language
+(see «The app's languages» in the [roadmap](../roadmap.md)). It stays for the
+end, when all the screens exist; the changes are mostly aesthetic. The look is
+chosen from mock-ups, in the detail session.

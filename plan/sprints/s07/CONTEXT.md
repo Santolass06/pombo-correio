@@ -1,142 +1,143 @@
 ---
-description: Pertença e administração (duas camadas, papéis, lista assinada)
-status: fechado
+description: Membership and administration (two layers, roles, a signed list)
+status: closed
 ---
 
-# S7 — Pertença e administração
+# S7: membership and administration
 
-O S7 é grande: aqui ficam a visão geral, a transição e as peças; cada bloco de desenho tem o seu ficheiro.
+S7 is big: here are the overview, the transition and the pieces; each design
+block has its own file. (The names below are the ones of the time; S7b put
+the code, the protocol and the commands in English.)
 
-- [A lista assinada: atos, ordem, validade](the-list.md)
-- [Raiz em papel e em ficheiro cifrado](root-on-paper.md)
-- [Administradores: nomear, retirar, espera de 48 h](admins.md)
-- [Painel da família na app](family-panel.md)
-- [Inscrição, troca de listas e renovação](enrollment-and-exchange.md)
-- [Cancelamento assinado](signed-cancellation.md)
-- [Recusas por código e textos num só sítio](rejection-codes.md)
-- [Revisão da inscrição](enrollment-review.md)
-- [Arrumações](tidying.md)
-- [Revisão de `arrumacoes`](tidying-review.md)
-- [Correções do core antes dos vetores](core-fixes.md)
-- [Revisão do `nucleo`: o que muda](core-review.md)
-- [Achados da auditoria: onde ficam](audit-findings.md)
-- [Aceitação na receção](reception-acceptance.md)
-- O código em inglês (S7b): [../s07b-english-code.md](../s07b-english-code.md)
+- [The signed list: entries, order, validity](the-list.md)
+- [Root on paper and in an encrypted file](root-on-paper.md)
+- [Admins: appoint, remove, the 48 h wait](admins.md)
+- [The family panel in the app](family-panel.md)
+- [Enrollment, list exchange and renewal](enrollment-and-exchange.md)
+- [Signed cancellation](signed-cancellation.md)
+- [Rejections by code and texts in one place](rejection-codes.md)
+- [Enrollment review](enrollment-review.md)
+- [Tidying](tidying.md)
+- [Review of `arrumacoes`](tidying-review.md)
+- [Core fixes before the vectors](core-fixes.md)
+- [Review of `nucleo`: what changes](core-review.md)
+- [The audit findings: where they go](audit-findings.md)
+- [Acceptance on reception](reception-acceptance.md)
+- The code in English (S7b): [../s07b-english-code.md](../s07b-english-code.md)
 
-### S7 — Pertença e administração
+Design decided in the detail session of 2026-12-02. It replaces the earlier
+proposal (a single admin with a list that rules everything).
 
-Desenho decidido na sessão de detalhe de 2026-12-02. Substitui a proposta
-anterior (um só administrador com uma lista que manda em tudo).
+**First point.** «Confirmed destination» (in [the audit](../../audit-2026-12-01.md)):
+it closes sending to an impostor. It is no longer provisional: it is half of
+the local layer below.
 
-**Primeiro ponto.** «Destino confirmado» (em «Auditoria de 2026-12-01»): fecha o
-envio para um impostor. Já não é provisório: é metade da camada local abaixo.
+#### Two layers
 
-#### Duas camadas
+1. **Local, without an admin (the default).** Like phones' quick sharing:
+   two devices trust each other when they accept each other, face to face or by
+   phone, comparing the safety number. The sender confirms the destination
+   («Confirmed destination»); the receiver asks on the first reception «accept
+   this device?», with the number in sight. It works on the local network,
+   without a relay and without a family created. In the terminal, a reception
+   from an unknown device refuses and shows the number; it is accepted with
+   `--aceitar "<number>"`.
+2. **Family, managed.** A member list signed by the admins. Whoever is on the
+   list is accepted by every member without local acceptance. It is what allows
+   managing from a distance and, with the relay (S8), using it away from home.
 
-1. **Local, sem administrador (o padrão).** Como a partilha rápida dos
-   telemóveis: dois aparelhos confiam um no outro quando se aceitam, frente a
-   frente ou por telefone, comparando o número de segurança. Quem envia confirma
-   o destino («Destino confirmado»); quem recebe pergunta na primeira receção
-   «aceitar este aparelho?», com o número à vista. Funciona na rede local, sem
-   relay e sem família criada. No terminal, a receção de um desconhecido recusa
-   e mostra o número; aceita-se com `--aceitar "<número>"`.
-2. **Família, gerida.** Uma lista de membros assinada pelos administradores.
-   Quem está na lista é aceite por todos os membros sem aceitação local. É o que
-   permite gerir à distância e, com o relay (S8), usá-lo fora de casa.
+**Revocation always wins.** A revocation signed by an admin overrides local
+acceptance: a stolen and revoked phone stops being accepted also by whoever had
+accepted it by hand. Revoked fingerprints are kept **forever** once seen and
+never expire with the list. Only the **grant** expires.
 
-**A revogação ganha sempre.** Uma revogação assinada por um administrador
-sobrepõe-se à aceitação local: um telemóvel roubado e revogado deixa de ser
-aceite também por quem o tinha aceitado à mão. As impressões revogadas
-guardam-se **para sempre** depois de vistas e nunca expiram com a lista. Só a
-**concessão** expira.
+#### Roles
 
-#### Papéis
+- **Root.** An Ed25519 key that **only exists on paper**. On creating the
+  family, the app generates it, shows it as a code to print or write down (32
+  bytes in readable groups, with error checking; format to be fixed), confirms
+  it was kept by asking for part of it, and deletes it from the device. It
+  appoints and removes admins. Used only to recover.
+  - **Also in a file, but always encrypted** with a password (the app
+    suggests a generated one, 5 to 6 random words, and refuses weak ones);
+    never in the clear. Whoever steals the file can try to guess it with time
+    and without limit, hence the demand. The app recommends keeping it on a USB
+    stick away from the computer and warns against folders synced with the
+    cloud (it cannot prevent it). Recovering: open the file and type the
+    password, the same as typing the paper code.
+  - This password is not the «family password» refused below: it only
+    protects your file and only you know it. Forgetting it makes the file
+    useless, so paper stays recommended as a second copy.
+- **Admins, 1 to 3.** Each signs with its own admin key, generated on its
+  device and separate from the device's identity. They enroll and revoke
+  members. The app suggests, without forcing, a second admin.
+- **Members.** Enrolled devices.
+- **Guests** (S9): they are not members.
 
-- **Raiz.** Uma chave Ed25519 que **só existe em papel**. Ao criar a família, a
-  app gera-a, mostra-a como código para imprimir ou escrever (32 bytes em grupos
-  legíveis, com controlo de erros; formato a fixar), confirma que ficou guardada
-  pedindo parte dele, e apaga-a do aparelho. Nomeia e retira administradores.
-  Usa-se só para recuperar.
-  - **Também em ficheiro, mas sempre cifrado** com uma palavra-passe (a app
-    sugere uma gerada, 5 a 6 palavras ao acaso, e recusa as fracas); nunca em
-    claro. Quem roubar o ficheiro pode tentar adivinhá-la com tempo e sem
-    limite, daí a exigência. A app recomenda guardá-lo numa pen fora do
-    computador e avisa contra pastas sincronizadas com a nuvem (não o consegue
-    impedir). Recuperar: abrir o ficheiro e escrever a palavra-passe, o mesmo
-    que escrever o código do papel.
-  - Esta palavra-passe não é a «da família» recusada abaixo: só protege o teu
-    ficheiro e só tu a sabes. Esquecê-la torna o ficheiro inútil, por isso o
-    papel continua recomendado como segunda cópia.
-- **Administradores, de 1 a 3.** Cada um assina com uma chave de administração
-  própria, gerada no seu aparelho e separada da identidade do aparelho.
-  Inscrevem e revogam membros. A app sugere, sem obrigar, um segundo
-  administrador.
-- **Membros.** Aparelhos inscritos.
-- **Convidados** (S9): não são membros.
+**Removing an admin:**
 
-**Retirar um administrador:**
+- By another admin: a signed request, with a **48 h wait** (with a test).
+  Every admin is notified and the target can cancel **at any time**, also after
+  the 48 h. It is a **negotiated exit**: it serves whoever leaves by agreement,
+  or whoever is not using the device. **Against the target's will, only the
+  root removes**: also a dishonest admin or a stolen admin device (which can
+  always cancel the request).
+- By the root: **at once**, without a wait. It is the path for a stolen phone
+  or a broken computer: on a new device, with the paper code, the lost admin is
+  removed and the new device appointed.
+- **The last admin is never removed** (Tailscale started preventing the same
+  after a customer ended up with a frozen network).
+- There is no family password: every admin would know it (it stops none of
+  them) and anything derived from it kept at the relay would let whoever
+  compromised it guess it with time and become an admin.
 
-- Por outro administrador: pedido assinado, com **espera de 48 h** (com teste).
-  Todos os administradores são avisados e o visado pode cancelar **em qualquer
-  altura**, também depois das 48 h. É uma **saída negociada**: serve para quem
-  sai de acordo, ou para quem não está a usar o aparelho. **Contra a vontade do
-  visado, só a raiz retira** — também um administrador desonesto ou um aparelho
-  de administração roubado (que pode sempre cancelar o pedido).
-- Pela raiz: **na hora**, sem espera. É o caminho para um telemóvel roubado ou um
-  computador avariado: num aparelho novo, com o código em papel, retira-se o
-  administrador perdido e nomeia-se o aparelho novo.
-- **O último administrador nunca se retira** (o Tailscale passou a impedir o
-  mesmo depois de um cliente ficar com a rede congelada).
-- Não há palavra-passe da família: todos os administradores a saberiam (não
-  trava nenhum deles) e qualquer coisa derivada dela guardada no relay deixava
-  quem o comprometesse adivinhá-la com tempo e tornar-se administrador.
+#### Joining the family
 
-#### Entrar na família
+In S7, in person or by phone: the new device shows a QR or the number; the
+admin confirms, signs the enrollment and hands over the list, which the device
+then follows (it pins the root's key at that moment). Inviting from a distance
+by link or code is S9's.
 
-No S7, em pessoa ou por telefone: o aparelho novo mostra um QR ou o número; o
-administrador confirma, assina a inscrição e entrega a lista, que o aparelho
-passa a seguir (fixa nesse momento a chave da raiz). O convite à distância por
-link ou código é do S9.
+**Reinstalling the app creates a new identity.** The device becomes a guest
+again, and the app suggests the admin revoke the old one.
 
-**Reinstalar a app cria uma identidade nova.** O aparelho volta a ser
-convidado, e a app sugere ao administrador revogar a antiga.
+#### Transition
 
-#### Transição
+The devices in real use stay as they are until the end of S7; then there is
+**a single** reinstall (new identities, new signing) and the compatibility
+vectors are fixed at that time: after S7b (names in English) and S7c (the
+post-quantum hybrid envelope), which change the wire and the identity.
 
-Os aparelhos em uso real ficam como estão até ao fim do S7; depois há **uma
-única** reinstalação (identidades novas, assinatura nova) e os vetores de
-compatibilidade fixam-se nessa altura — depois do S7b (nomes em inglês) e do
-S7c (envelope híbrido pós-quântico), que mudam o fio e a identidade.
+On the reinstall, the compatibility that only served today's devices goes:
+the 401 without a code for «not yet accepted» (RFC 9110 keeps 401 for
+credentials; it becomes 403 with the code). A tripwire test
+(`o_401_antigo_sai_na_reinstalacao`) fails when the protocol version changes.
+*Done in S7b:* the version became 3, the tripwire fired and the 401 went; the
+sender decides by the code alone.
 
-Na reinstalação sai a compatibilidade que só servia os aparelhos de agora: o
-401 sem código para «por aceitar» (o RFC 9110 guarda o 401 para credenciais;
-passa a 403 com o código). Um teste-arame
-(`o_401_antigo_sai_na_reinstalacao`) falha quando a versão do protocolo mudar.
-*Feito no S7b:* a versão passou a 3, o arame disparou e o 401 saiu; quem envia
-decide só pelo código.
+#### Left for later
 
-#### Fica para depois
+- **S8:** the list distributed and renewed through the relay; the relay only
+  serves members.
+- **S9:** inviting to the family by link or code, and a file by link for
+  whoever does not have the app.
 
-- **S8:** a lista distribuída e renovada pelo relay; o relay só serve membros.
-- **S9:** convite à família por link ou código, e ficheiro por link para quem não
-  tem a app.
+#### Pieces
 
-#### Peças
-
-- [x] Destino confirmado (desenho em «Auditoria de 2026-12-01»; validação entre
-      máquinas por fazer).
-- [x] Aceitação na receção, na app e no terminal (validação entre máquinas
-      por fazer).
-- [x] Recusas por código; catálogo de textos.
-- [x] Lista: formato, assinaturas, junção, validade por duração, revogações
-      permanentes; verificação no `core`/`rede`, também na rede local.
-- [x] Cancelamento assinado.
-- [x] Raiz em papel: gerar, confirmar, apagar, recuperar; ficheiro cifrado com
-      palavra-passe (gerar, exportar, importar). Só no terminal; os ecrãs são
-      do painel.
-- [x] Administradores: nomear, retirar com espera, cancelar, último protegido.
-      Só no terminal; a lista ainda não viaja (ramo da inscrição).
-- [x] Painel de administração na app (não no relay: um relay comprometido não
-      pode inscrever ninguém) e registo de ações.
-- [x] Inscrição por número (o QR vai para o S9); troca de listas depois de
-      cada envio; renovação por presença de um administrador.
+- [x] Confirmed destination (design in the audit; validation between machines
+      to do).
+- [x] Acceptance on reception, in the app and the terminal (validation between
+      machines to do).
+- [x] Rejections by code; the text catalogue.
+- [x] List: format, signatures, merge, validity by duration, permanent
+      revocations; checked in `core`/`rede`, also on the local network.
+- [x] Signed cancellation.
+- [x] Root on paper: generate, confirm, delete, recover; a file encrypted with
+      a password (generate, export, import). Only in the terminal; the screens
+      are the panel's.
+- [x] Admins: appoint, remove with a wait, cancel, the last one protected.
+      Only in the terminal; the list does not travel yet (enrollment branch).
+- [x] The admin panel in the app (not at the relay: a compromised relay cannot
+      enroll anyone) and the action log.
+- [x] Enrollment by number (the QR goes to S9); list exchange after each send;
+      renewal by an admin's presence.

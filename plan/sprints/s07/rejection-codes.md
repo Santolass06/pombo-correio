@@ -1,101 +1,111 @@
 ---
-status: fechado
+status: closed
 ---
 
-# Recusas por código e textos num só sítio
+# Rejections by code and texts in one place
 
-Parte do [S7](CONTEXT.md).
+Part of [S7](CONTEXT.md). (The names below are the ones of the time.)
 
-#### Recusas por código e textos num só sítio
+The receiver's refusals become an **error code** on the wire (today they are
+text the sender shows as it arrives), before the compatibility vectors are
+fixed. The app's and the terminal's texts are gathered in a catalogue, so the
+new screens are born translatable (see «The app's languages» in the
+[roadmap](../../roadmap.md)).
 
-As recusas de quem recebe passam a **código de erro** no fio (hoje são texto que
-quem envia mostra tal como chega), antes de os vetores de compatibilidade
-ficarem fixos. Os textos da app e do terminal juntam-se num catálogo, para os
-ecrãs novos nascerem traduzíveis (ver «App em inglês»).
+**How it ended (2026-12-02, branch `recusas-por-codigo`).**
+- A refusal is `{"codigo": "..."}`, the protocol's rejection `enum` (the names
+  on the wire locked by a test). The failure's detail does not travel (it could
+  carry local paths): it stays in the refuser's metrics. The HTTP status still
+  goes with the code, for whoever does not read the body, and is also locked by
+  a test: the 401 is the «not yet accepted» of an app from before the codes.
+- `rede/src/textos.rs` has each code's texts for the receiver and for the
+  sender (the sentences differ: «could not write» / «the destination could not
+  write»), and the sender's connection failures. Failures halfway through
+  receiving carry the code in the error (`context`/`bail!`), and it is the code
+  that picks the text.
+- An unknown code (a newer app) gives a generic text asking to update; an
+  answer with text only (an old app) is shown cleaned, as before.
+- `ui/src/lib/textos.ts` has the texts of S7's new cards; those of the old
+  screens stay in the component until S16.
+- The «not yet accepted» refusal moved from the bare 401 to the `por_aceitar`
+  code.
 
-**Como ficou (2026-12-02, ramo `recusas-por-codigo`).**
-- Uma recusa é `{"codigo": "..."}`, o `enum` `protocolo::Recusa` (nomes no fio
-  presos por teste). O pormenor da falha não viaja (podia levar caminhos
-  locais): fica nas métricas de quem recusa. O estado HTTP continua a
-  acompanhar o código, para quem não leia o corpo, e também está preso por
-  teste: o 401 é o «por aceitar» de uma app de antes dos códigos.
-- `rede/src/textos.rs` tem os textos de cada código para quem recebe e para quem
-  envia (as frases diferem: «não consegui gravar» / «o destino não conseguiu
-  gravar»), e as falhas de ligação de quem envia. As falhas a meio da receção
-  levam o código no erro (`context`/`bail!`), e é ele que escolhe o texto.
-- Um código desconhecido (app mais nova) dá um texto genérico que pede para
-  atualizar; uma resposta só com texto (app antiga) mostra-se limpa, como antes.
-- `ui/src/lib/textos.ts` tem os textos dos cartões novos do S7; os dos ecrãs
-  antigos ficam no componente até ao S16.
-- A recusa «por aceitar» passou do 401 sozinho para o código `por_aceitar`.
+**Review of «Confirmed destination» (2026-12-02), fixed on the
+`recusas-por-codigo` branch.** An agent reviewed `acdc610`; no security
+blocker. Fixed:
+- The waiting cards (confirm destination, waiting for acceptance, acceptance
+  requests) were lost if the window reloaded: the bridge keeps each one's
+  notice and the window asks for them on start-up (the pending ones).
+- Two sends to the same unknown destination gave two cards, and confirming one
+  left the other stuck: the waits group by destination and leave together.
+- The registries changed memory before writing: if writing failed, the device
+  passed only in that session. Now it writes first.
+- `destinos.json` was born `0644` and writing followed symbolic links: see the
+  line about writing to disk in [the audit findings](audit-findings.md).
+- The README promised the key-change warning in every case; it only shows when
+  the name stays (the comparison is always asked).
+- The file was read whole before asking for confirmation; now the identity is
+  asked first.
+- The bridge's wait got tests.
 
-**Revisão do «Destino confirmado» (2026-12-02), corrigida no ramo
-`recusas-por-codigo`.** Um agente reviu `acdc610`; sem bloqueador de segurança.
-Corrigido:
-- Os cartões à espera (confirmar destino, à espera de aceitação, pedidos de
-  aceitação) perdiam-se se a janela recarregasse: a ponte guarda o aviso de
-  cada um e a janela pede-os ao arrancar (`pendencias`).
-- Dois envios para o mesmo destino desconhecido davam dois cartões, e confirmar
-  um deixava o outro preso: as esperas agrupam-se por destino e saem juntas.
-- Os registos mudavam a memória antes de gravar: se a gravação falhasse, o
-  aparelho passava só nessa sessão. Agora grava-se primeiro.
-- `destinos.json` nascia `0644` e a gravação seguia ligações simbólicas: ver a
-  linha da gravação em disco, acima.
-- O README prometia o aviso de mudança de chave em todos os casos; só aparece
-  quando o nome se mantém (a comparação é sempre pedida).
-- O ficheiro era lido por inteiro antes de pedir a confirmação; agora pede-se a
-  identidade primeiro.
-- A espera da ponte ganhou testes (`Esperas`).
+**Review of `lista-assinada` (2026-12-03), fixed on the
+`cancelamento-assinado` branch.** An agent reviewed `dbe3198`; no blocker in
+what is wired. Fixed:
+- Following renewed with any list of the same root, even an empty one, with no
+  signature at all. Now joining is only without a family and with an admin;
+  merging does not renew; renewing with a peer requires the peer to be a member
+  of this list, up to date, and an expired list is not revived by contact.
+- The name of a revoked destination reached the terminal and the window raw:
+  the displayable helper moved to `rede` and serves the errors, the terminal
+  and the window.
+- `familia.json` had the other registries' 1 MiB limit, and on top of that was
+  read as «no family», silently. Now it has its own limit (16 MiB), each entry
+  name has at most 120 characters, what would not be read is never written, and
+  a file that exists and cannot be read gives a notice on start-up and is not
+  written over. In the app the notice only goes to the log: the screen is the
+  panel's.
+- Sums without saturation with extreme values; the entries' order at the end
+  gives an error.
+- A test that locks `verify_strict` (the lenient one would accept a neutral
+  key).
+- Signing re-verified the whole list on each entry; it checks only the new
+  one.
+- RUNNING and README updated.
 
-**Revisão de `lista-assinada` (2026-12-03), corrigida no ramo
-`cancelamento-assinado`.** Um agente reviu `dbe3198`; sem bloqueador no que está
-ligado. Corrigido:
-- `seguir` renovava com qualquer lista da mesma raiz, até uma vazia, sem
-  assinatura nenhuma. Agora entrar é só sem família e com administrador;
-  `juntar` não renova; `renovar(par)` exige que `par` seja membro desta lista,
-  em dia, e uma lista expirada não se ressuscita por contacto.
-- O nome de um destino revogado chegava cru ao terminal e à janela: o
-  `mostravel` passou para a `rede` e serve os erros, o terminal e a janela.
-- `familia.json` tinha o limite de 1 MiB dos outros registos, e por cima disso
-  lia-se como «sem família», calado. Agora tem limite próprio (16 MiB), cada
-  nome de ato tem no máximo 120 caracteres, nunca se grava o que não se leria,
-  e um ficheiro que existe e não se lê dá um aviso ao arrancar e não se
-  escreve por cima. Na app o aviso só vai para o registo: o ecrã é do painel.
-- Somas sem saturação com valores extremos; a ordem dos atos no fim dá erro.
-- Teste que prende o `verify_strict` (a branda aceitaria uma chave neutra).
-- `assinar` voltava a verificar a lista inteira a cada ato; confere só o novo.
-- COMO_CORRER e README atualizados.
+**To decide on the enrollment branch:**
+- Renewing by contact with an up-to-date member lets a device revoked
+  elsewhere (but still a member in our list, which does not know of the
+  revocation) renew our list at each encounter, and validity stops cutting it.
+  Alternatives: renewing only with new admin entries, or a «presence» entry an
+  admin's device signs from time to time.
+- The root stays only in `familia.json`: another file at start-up switches
+  family without ceremony. Enrollment must pin it somewhere else and say what it
+  does to a `familia.json` of another family.
 
-**Para decidir no ramo da inscrição:**
-- Renovar por contacto com um membro em dia deixa um aparelho revogado noutro
-  lado — mas ainda membro na nossa lista, que não sabe da revogação — renovar
-  a nossa lista a cada encontro, e a validade deixa de o cortar. Alternativas:
-  renovar só com atos novos de administradores, ou um ato de «presença» que o
-  aparelho de um administrador assine de tempos a tempos.
-- A raiz fica-se pelo `familia.json`: outro ficheiro no arranque troca de
-  família sem cerimónia. A inscrição deve fixá-la noutro sítio e dizer o que
-  faz a um `familia.json` de outra família.
+**Review of `recusas-por-codigo` (2026-12-02), fixed on the
+`lista-assinada` branch.** An agent reviewed `ea66059`; no security blocker.
+Fixed:
+- A 401 without a code (text from the earlier version, or an empty body) is
+  again «not yet accepted», with exit code 4 and the waiting card.
+- The acceptance checks the root, that it does not claim more chunks than the
+  file and that the session can go in a URL; otherwise nothing is sent and «sent»
+  is not said. The legitimate «I already have everything» is still without proof
+  (enviar-3, in the audit findings).
+- The refusals' detail stopped travelling (it carried local paths); it stays
+  in the refuser's metrics, and failing to write an acceptance gives a local
+  event.
+- Accepting a device in the window only removes the request after it is
+  written.
+- Names coming from the network go to the window cleaned and with a limit.
+- At most 32 acceptance requests waiting in the window.
+- An old registry readable by everyone becomes `0600` on reading.
+- README and RUNNING stopped promising too much (the offer's name and size are
+  seen before accepting; the change warning only with the same name).
+- Tests: the HTTP status of each code, the old 401, an invalid acceptance, and
+  in the bridge the cap, the acceptance that does not write, the pending ones
+  and the names.
 
-**Revisão de `recusas-por-codigo` (2026-12-02), corrigida no ramo
-`lista-assinada`.** Um agente reviu `ea66059`; sem bloqueador de segurança.
-Corrigido:
-- Um 401 sem código (texto da versão anterior, ou corpo vazio) volta a ser
-  «por aceitar», com o código de saída 4 e o cartão de espera.
-- O `Aceite` confere a raiz, que não diz ter mais blocos do que o ficheiro e
-  que a sessão pode ir num URL; senão não se envia nada e não se diz
-  «enviado». O «já tenho tudo» legítimo continua sem prova (enviar-3, acima).
-- O `detalhe` das recusas deixou de viajar (levava caminhos locais); fica nas
-  métricas de quem recusa, e a falha de gravar uma aceitação dá um evento local.
-- Aceitar um aparelho na janela só tira o pedido depois de gravado.
-- Os nomes que chegam da rede vão para a janela limpos e com limite.
-- No máximo 32 pedidos de aceitação à espera na janela.
-- Um registo antigo legível por todos fica `0600` ao ler.
-- README e COMO_CORRER deixaram de prometer demais (o nome e o tamanho da
-  oferta veem-se antes de aceitar; o aviso de mudança só com o mesmo nome).
-- Testes: estado HTTP de cada código, 401 antigo, `Aceite` inválido, e na ponte
-  o teto, a aceitação que não grava, as pendências e os nomes.
-
-Ficou por fazer: o trabalho de abrir e validar a oferta de um aparelho por
-aceitar acontece antes da recusa (é preciso para mostrar o ficheiro no
-cartão); o teto na janela limita a memória, não esse trabalho. Junta-se à
-limitação por endereço, nas arrumações.
+Left to do: the work of opening and validating an offer from a device not yet
+accepted happens before the refusal (it is needed to show the file on the
+card); the window's cap limits memory, not that work. It joins the per-address
+limiting, in the tidying.

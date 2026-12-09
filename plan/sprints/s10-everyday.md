@@ -1,11 +1,9 @@
 ---
-status: planeado
+status: planned
 ---
 
-# S10 — Dia-a-dia
+# S10: everyday
 
-### S10 — Dia-a-dia
-
-Histórico · notificações · arrastar e largar · texto e links · pastas e vários
-ficheiros · fila e vários destinos · menu «Enviar com Pombo-Correio» ·
-pré-visualização.
+History · notifications · drag and drop · text and links · folders and
+several files · a queue and several destinations · a «Send with
+Pombo-Correio» menu · preview.

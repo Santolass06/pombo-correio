@@ -17,8 +17,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        maquina: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.maquina }}
+        machine: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -43,12 +43,12 @@ jobs:
       # No discovery: the CI runners do not guarantee multicast.
       - run: cargo build --release -p pombo-correio && NO_DISCOVERY=1 MIB=100 scripts/processes.sh
 
-  windows-e-macos:
+  windows-and-macos:
     strategy:
       fail-fast: false
       matrix:
-        maquina: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.maquina }}
+        machine: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4

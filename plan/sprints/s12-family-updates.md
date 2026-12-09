@@ -1,12 +1,10 @@
 ---
-status: planeado
+status: planned
 ---
 
-# S12 — Família: simplicidade e atualizações
+# S12: family: simplicity and updates
 
-### S12 — Família: simplicidade e atualizações
-
-**Modo fácil e de acessibilidade**, para quem não se entende com tecnologia, à parte do modo normal ·
-retentativa automática · pasta por aparelho · diagnóstico · versões e
-**atualização da app** em cada plataforma. Critério: quem nunca a usou envia uma foto
-sem instruções faladas.
+An **easy and accessibility mode**, for whoever does not get along with
+technology, apart from the normal mode · automatic retry · a folder per device
+· diagnostics · versions and **updating the app** on each platform. Criterion:
+someone who never used it sends a photo without spoken instructions.

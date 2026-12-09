@@ -1,10 +1,7 @@
 ---
-status: planeado
+status: planned
 ---
 
-# S15 — Extras opcionais
+# S15: optional extras
 
-### S15 — Extras opcionais
-
-Pedir um ficheiro a outro aparelho · notificações do telemóvel no PC · cópia de
-segurança de fotos.
+Ask another device for a file · phone notifications on the PC · photo backup.

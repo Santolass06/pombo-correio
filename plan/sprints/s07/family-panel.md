@@ -1,116 +1,120 @@
 ---
-status: fechado
+status: closed
 ---
 
-# Painel da família na app (desenho, 2026-12-03, ramo `painel`)
+# The family panel in the app (design, 2026-12-03, branch `painel`)
 
-Parte do [S7](CONTEXT.md).
+Part of [S7](CONTEXT.md). (The names below are the ones of the time.)
 
-#### Painel da família na app (desenho, 2026-12-03, ramo `painel`)
+A new tab, **Family**. The logic stays in `rede` (like the rest: the app and
+the terminal only differ in what they show): the panel is the picture to show
+(validity, admins, requests and time left, members, revoked, action log,
+whether this device administers and the `familia.json` problem) and the
+actions (appoint this device, request or make the removal, cancel, revoke,
+change the validity) become `rede` functions the terminal uses too.
+`pombo familia estado` now shows the panel; `pombo familia registo` shows the
+log; `revogar` and `validade` come into the terminal.
 
-Uma aba nova, **Família**. A lógica fica na `rede` (como o resto: a app e o
-terminal só diferem no que mostram): `familia::Painel` é o retrato para
-mostrar — validade, administradores, pedidos e quanto falta, membros,
-revogados, registo de ações, se este aparelho administra e o problema do
-`familia.json` — e as ações (nomear este aparelho, pedir ou fazer a retirada,
-cancelar, revogar, mudar a validade) passam a funções da `rede` que o terminal
-também usa. O `pombo familia estado` passa a mostrar o `Painel`; `pombo
-familia registo` mostra o registo; `revogar` e `validade` entram no terminal.
+*Screens:*
+- **No family:** what it is, and «Create family». Creating shows the code (14
+  numbered groups) and the warning; «I've written it down» asks for two random
+  groups; then, optionally, «Also keep it in an encrypted file» (a suggested or
+  chosen password, typed twice). The founding lives in Rust between the steps;
+  giving up drops it and nothing is left.
+- **A problem in `familia.json`:** a notice at the top of the app and in the
+  tab (L11).
+- **With a family:** validity; admins (this device marked); requests with the
+  hours left; members; revoked; log. Whoever administers sees the buttons:
+  request removal, revoke (in two taps: it is forever), validity, cancel a
+  request against oneself. With the root (code typed, or file and password):
+  appoint this device, remove at once, cancel a request.
 
-*Ecrãs:*
-- **Sem família:** o que é, e «Criar família». Criar mostra o código (14
-  grupos numerados) e o aviso; «Já o escrevi» pede dois grupos ao acaso;
-  depois, opcional, «Guardar também num ficheiro cifrado» (palavra-passe
-  sugerida ou escolhida, escrita duas vezes). A fundação vive no Rust entre os
-  passos; desistir larga-a e não fica nada.
-- **Problema no `familia.json`:** aviso no topo da app e na aba (o L11).
-- **Com família:** validade; administradores (este aparelho marcado); pedidos
-  com as horas que faltam; membros; revogados; registo. Quem administra vê os
-  botões: pedir a retirada, revogar (em dois toques: é para sempre), validade,
-  cancelar um pedido contra si. Com a raiz (código escrito, ou ficheiro e
-  palavra-passe): nomear este aparelho, retirar já, cancelar um pedido.
+*The root and the files in the app.* The code and the password go through
+the bridge (they are small text; file bytes still do not go through). Rust
+opens the pickers (the system dialog on the desktop, the Android picker on
+Android) and reads or writes itself: reading the root file keeps it in Rust
+until the password arrives; writing chooses the place **before** creating the
+family, creates, and only then writes (on Android, if creating fails, it deletes
+the empty document the picker created).
 
-*A raiz e os ficheiros na app.* O código e a palavra-passe passam pela ponte
-(são texto pequeno; os bytes de ficheiros continuam a não passar). O Rust
-abre os seletores — o diálogo do sistema no desktop, o seletor do Android no
-Android — e lê ou grava ele próprio: ler o ficheiro da raiz guarda-o no Rust
-até à palavra-passe chegar; gravar escolhe o sítio **antes** de criar a
-família, cria, e só então escreve (no Android, se criar falhar, apaga o
-documento vazio que o seletor criou).
+*What each side observes:* only this device. The others learn about the
+changes when the list reaches them (enrollment branch); the panel says so.
 
-*O que cada lado observa:* só este aparelho. Os outros sabem das mudanças
-quando a lista lhes chegar (ramo da inscrição); o painel di-lo.
+*Failures:*
+- giving up halfway through creating, or closing the app: the founding is
+  lost, nothing written (as in the terminal);
+- the save picker cancelled: it is asked before creating, so nothing changes;
+  the chosen file already exists (desktop): refused, nothing changes;
+- writing the file fails after creating: the family exists, the app says the
+  paper counts and the file was not kept;
+- the root is of another family, or the password is wrong: said, nothing
+  changes;
+- an action that would do nothing: the «why not» message, nothing changes.
 
-*Falhas:*
-- desistir a meio da criação, ou fechar a app: a fundação perde-se, nada
-  gravado (como no terminal);
-- o seletor de gravar cancelado: pergunta-se antes de criar, por isso nada
-  muda; o ficheiro escolhido já existe (desktop): recusa-se, nada muda;
-- a escrita do ficheiro falha depois de criar: a família existe, diz-se que o
-  papel vale e que o ficheiro não ficou;
-- a raiz é de outra família, ou a palavra-passe está errada: diz-se, nada muda;
-- uma ação que não faria nada: a mensagem do `porque_nao`, nada muda.
+*Left out:* enrolling devices and getting the list to the others (enrollment
+branch); exporting the paper root to a file in the app (the terminal does it).
 
-*Fica de fora:* inscrever aparelhos e fazer a lista chegar aos outros (ramo da
-inscrição); exportar a raiz de papel para ficheiro na app (o terminal faz).
+**How it ended (2026-12-03, branch `painel`).**
+- `rede::painel`: the panel and the actions (appoint this one, remove,
+  cancel requests, revoke, change validity, the root from paper or file, reading
+  the file with a limit). The terminal now uses them; `pombo familia revogar`,
+  `validade` and `registo` are new.
+- «Why not» also refuses a validity outside the options or equal to the
+  current one, and revoking or enrolling an already revoked device.
+- The app: the Family tab (`ui/src/lib/Familia.svelte`) and
+  `ui/src-tauri/src/familia.rs`; the `familia.json` problem stays in sight on
+  every tab. Revoking asks for two taps. Leaving the tab drops the family being
+  born and the chosen root file.
+- `scripts/conduzir.py` drives the app through WebDriver (`tauri-driver` with
+  `WebKitWebDriver`), in a test data folder: presses buttons by their text,
+  types, reads the screen. It runs in `testar.sh` when there is a screen. It
+  tries creating (wrong group refused, the code leaves the screen), the
+  validity, the log and the notice of a damaged `familia.json`.
+- *Where it is proven:* Linux desktop, on one machine, debug build. The save
+  and open pickers (native dialog and Android's) cannot be driven by WebDriver:
+  the path with an encrypted file in the app is only built (also for Android),
+  not tried. It stays for the devices.
+- *On the way, a race in cancelling an offer still without chunks:* with the
+  button pressed and the offer's loop yet to see it (100 ms slices), a chunks
+  `PUT` arriving in that interval got the 409 while the sender was sending the
+  body; the connection dropped before it read it, and it concluded «failed».
+  The chunks route now announces (and hands over the signed notice) before
+  answering. The test `cancelar_reflete_nos_dois_lados_pelo_canal` failed about
+  1 time in 10–15; afterwards, 80 of 80 (loopback).
 
-**Como ficou (2026-12-03, ramo `painel`).**
-- `rede::painel`: `Painel` e as ações (`nomear_este`, `retirar`,
-  `cancelar_pedidos`, `revogar`, `mudar_validade`, a raiz do papel ou do
-  ficheiro, a leitura com limite do ficheiro). O terminal passou a usá-las;
-  `pombo familia revogar`, `validade` e `registo` são novos.
-- O `porque_nao` recusa também a validade fora das opções ou igual à atual, e
-  revogar ou inscrever um aparelho já revogado.
-- A app: aba Família (`ui/src/lib/Familia.svelte`) e `ui/src-tauri/src/familia.rs`;
-  o problema do `familia.json` fica à vista em todas as abas. Revogar pede dois
-  toques. Sair da aba larga a família a nascer e o ficheiro da raiz escolhido.
-- `scripts/conduzir.py` conduz a app por WebDriver (`tauri-driver` com o
-  `WebKitWebDriver`), numa pasta de dados de ensaio: carrega em botões pelo
-  texto, escreve, lê o ecrã. Corre no `testar.sh` quando há ecrã. Ensaia criar
-  (grupo errado recusado, o código sai do ecrã), a validade, o registo e o
-  aviso de um `familia.json` estragado.
-- *Onde está provado:* desktop Linux, numa só máquina, build debug. O seletor
-  de gravar e de abrir (diálogo nativo e o do Android) não se conduz por
-  WebDriver: o caminho com ficheiro cifrado na app só está compilado (também
-  para Android), não ensaiado. Fica para os aparelhos.
-- *De passagem, uma corrida no cancelamento de uma oferta ainda sem blocos:*
-  com o botão carregado e o ciclo da oferta por o ver (fatias de 100 ms), o
-  `PUT` dos blocos que chegasse nesse intervalo levava o 409 com quem envia a
-  mandar o corpo; a ligação caía-lhe antes de o ler, e concluía «falhou». O
-  `blocos` passa a anunciar (e a entregar o aviso assinado) antes de
-  responder. O teste `cancelar_reflete_nos_dois_lados_pelo_canal` falhava
-  cerca de 1 vez em 10–15; depois, 80 em 80 (loopback).
-
-**Revisão de `painel` (2026-12-03), corrigida no ramo `inscricao`.** Sem
-quebra criptográfica. Decidido com o dono: as 48 h são uma saída negociada (o
-texto mudou, o protocolo não) e as revogações de um retirado limitam-se ao
-`alcance` (ver «Administradores»; o `alcance` saiu na revisão seguinte).
-Corrigido:
-- *P1 (maior):* app e terminal no mesmo `familia.json` já não perdem atos um do
-  outro. Ao ler, a `Familia` vê se o ficheiro mudou (tamanho, data, inode) e
-  junta-o ao que tem; se a memória tinha atos que o disco não, regrava-o. A
-  escrita faz-se com uma tranca (`familia.trava`) e junta primeiro o disco, se
-  mudou. Teste com duas instâncias no mesmo ficheiro.
-- *P2:* o `quando` mostrado limita-se a 31-12-9999 e a data na interface dá
-  «?» se não se formatar (um `u64::MAX` assinado partia a aba).
-- *P3:* o painel deixou de ser quadrático (revogados por conjunto, pedidos
-  calculados uma vez) e leva só as 200 linhas mais recentes do registo, com o
-  total; a vista lê-se fora da thread da janela. 10 000 revogações: abaixo de
-  3 s em debug (teste).
-- *P4:* «expirada» à vista na app e no terminal, com o que a faz voltar.
-- *P5:* «Reparar» também na app, no cartão do problema.
-- *P6:* no Android, o ficheiro da raiz relê-se depois de escrito; se falhar ou
-  não conferir, apaga-se. *Compilado (clippy para arm64), não provado em
-  aparelho.*
-- *P7:* um pedido cujo autor ou visado saiu, ou que deixaria o último, diz «já
-  não se aplica» e não conta horas.
-- *P8:* «Nunca» mostra o aviso, na app e no terminal.
-- *P9:* a reserva vê-se, e a raiz retira-a antes de entrar.
-- *P10–P12:* revogar avisa que não retira a chave de administração e nomeia o
-  aparelho; o segundo toque desarma com outra ação ou ao fim de 8 s; o
-  terminal escolhe por chave sem duplicados; plurais.
-- *P13:* o `conduzir.py` compila a app com a interface embutida, em vez de
-  carregar a de quem estiver na porta do Vite.
-- *P14:* `quick-xml` atualizado (`cargo update -p plist`).
-- *P16, P17:* testes da chave que não grava depois da lista e do cancelamento
-  pela raiz.
+**Review of `painel` (2026-12-03), fixed on the `inscricao` branch.** No
+cryptographic break. Decided with the owner: the 48 h are a negotiated exit
+(the text changed, the protocol did not) and a removed admin's revocations are
+limited to the «reach» (see [admins](admins.md); the «reach» went in the next
+review). Fixed:
+- *P1 (major):* the app and the terminal on the same `familia.json` no longer
+  lose each other's entries. On reading, the family sees whether the file
+  changed (size, date, inode) and merges it with what it has; if memory had
+  entries the disk did not, it rewrites it. Writing happens under a lock
+  (`familia.trava`) and merges the disk first, if it changed. A test with two
+  instances on the same file.
+- *P2:* the «when» shown is capped at 9999-12-31 and the date in the
+  interface gives «?» if it cannot be formatted (a signed `u64::MAX` broke the
+  tab).
+- *P3:* the panel stopped being quadratic (revoked by set, requests computed
+  once) and carries only the 200 most recent log lines, with the total; the
+  view is read off the window's thread. 10 000 revocations: under 3 s in debug
+  (a test).
+- *P4:* «expired» in sight in the app and the terminal, with what brings it
+  back.
+- *P5:* «Repair» also in the app, on the problem card.
+- *P6:* on Android, the root file is reread after being written; if it fails
+  or does not match, it is deleted. *Built (clippy for arm64), not proven on a
+  device.*
+- *P7:* a request whose author or target left, or that would leave the last
+  one, says «no longer applies» and counts no hours.
+- *P8:* «Never» shows the warning, in the app and the terminal.
+- *P9:* the standby is visible, and the root removes it before getting in.
+- *P10–P12:* revoking warns that it does not remove the admin key and names
+  the device; the second tap disarms with another action or after 8 s; the
+  terminal chooses by key without duplicates; plurals.
+- *P13:* `conduzir.py` builds the app with the interface embedded, instead of
+  loading whatever is on Vite's port.
+- *P14:* `quick-xml` updated (`cargo update -p plist`).
+- *P16, P17:* tests of the key not being written after the list and of
+  cancelling by the root.

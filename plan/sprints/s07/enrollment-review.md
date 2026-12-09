@@ -1,133 +1,129 @@
 ---
-status: fechado
+status: closed
 ---
 
-# Revisão da inscrição: o que muda (desenho, 2026-12-03, ramo `arrumacoes`)
+# Enrollment review: what changes (design, 2026-12-03, branch `arrumacoes`)
 
-Parte do [S7](CONTEXT.md).
+Part of [S7](CONTEXT.md). (The names below are the ones of the time.)
 
-#### Revisão da inscrição: o que muda (desenho, 2026-12-03, ramo `arrumacoes`)
+Decided with the owner (2026-12-03), after the `inscricao` review: the
+«reach» goes (back to the full D3); the invitation is now also signed by the
+admin key; the list exchange also becomes periodic, on the local network; the
+family is only used after the single reinstall (the list gets no version).
 
-Decidido com o dono (2026-12-03), depois da revisão de `inscricao`: sai o
-`alcance` (volta a D3 inteira); o convite passa a ser assinado também pela
-chave de administração; a troca de listas passa a ser também periódica, na
-rede local; a família só se usa depois da reinstalação única (a lista não
-ganha versão).
+*No «reach».* Revocations by whoever was in office always count (D3). The
+«reach» was chosen by whoever removed: a lagging copy undid a revocation, and a
+`familia.json` from before lost all of them. The price goes back to the one
+already accepted: a removed and stolen key also revokes devices enrolled
+later, and those come back with another identity. An entry from the
+`inscricao` branch with the field still reads (the field is ignored).
 
-*Sem `alcance`.* As revogações de quem esteve em funções contam sempre (D3).
-O `alcance` era escolhido por quem retira: uma cópia atrasada desfazia uma
-revogação, e um `familia.json` de antes perdia-as todas. O preço volta a ser o
-já aceite: uma chave retirada e roubada revoga também aparelhos inscritos
-depois, e esses voltam com outra identidade. Um ato do ramo `inscricao` com o
-campo lê-se na mesma (o campo ignora-se).
+*An invitation signed by the admin key.* An invitation's delivered list
+carries, besides A's identity signature (which gives the number to compare),
+A's admin key and its signature over `"pombo-convite-admin-v1\0" ‖ N's
+fingerprint ‖ A's fingerprint ‖ list`. N checks both, and that this key is **in
+office** in the list that arrived. The card shows A's name, «admin <name in
+the list>», the start of the family's root and A's number. An ex-member without
+a key no longer puts up a card. *(The `arrumacoes` review showed that a removed
+admin with an earlier copy, and a revoked admin device with the key still in
+office, did; the second is closed, the first is stated and warned about: see
+[the tidying review](tidying-review.md).)* An invitation without this signature
+is `assinatura_invalida` (there are no apps in use that speak the old format).
+The exchange stays signed only by the identity (it is between members).
 
-*Convite assinado pela chave de administração.* O `ListaEntregue` de um
-convite leva, além da assinatura da identidade de A (que dá o número a
-comparar), a chave de administração de A e a assinatura dela sobre
-`"pombo-convite-admin-v1\0" ‖ impressão de N ‖ impressão de A ‖ lista`. N
-confere as duas, e que essa chave está **em funções** na lista que chegou. O
-cartão mostra o nome de A, «administrador <nome na lista>», o início da raiz
-da família e o número de A. Um ex-membro sem chave já não põe um cartão.
-*(A revisão de `arrumacoes` mostrou que um retirado com uma cópia de antes, e
-um aparelho de administração revogado com a chave ainda em funções, punham;
-o segundo fecha-se, o primeiro diz-se e avisa — ver «Revisão de
-`arrumacoes`».)* Um convite sem esta assinatura é
-`assinatura_invalida` (não há apps em uso que falem o formato antigo). A troca
-continua assinada só pela identidade (é entre membros).
+*Enrolling only after the «yes» (no ghost member).* A signs the enrollment
+on a **copy** of the list and sends the invitation with it; it only writes the
+copy to its list on the 202. With 409 `ja_em_familia`, or without an answer,
+A's list stays as it was.
+- *What each side observes:* with 202, A sees «invitation delivered» and N is
+  already on A's list; with 409, «that device is already in another family» and
+  nothing changed; without an answer, «did not arrive» and nothing changed.
+- *Pre-mortem:* if the connection dies after N receives and before A reads the
+  202, N has the card and A did not write. If N accepts, N's list has the
+  enrollment. *(This was false: A answered 204 to whoever it did not have as a
+  member. Fixed in the `arrumacoes` review: A merges N's list if it makes A a
+  member.)* If A resends before that, it signs another equal enrollment: the
+  list ends up with two, and N is a member anyway.
 
-*Inscrever só depois do «sim» (sem membro fantasma).* A assina a inscrição
-numa **cópia** da lista e manda o convite com ela; só grava a cópia na sua
-lista com o 202. Com 409 `ja_em_familia`, ou sem resposta, a lista de A fica
-como estava.
-- *O que cada lado observa:* com 202, A vê «convite entregue» e N já está na
-  lista de A; com 409, «esse aparelho já está noutra família» e nada mudou;
-  sem resposta, «não chegou» e nada mudou.
-- *Pré-mortem:* se a ligação morrer depois de N receber e antes de A ler o
-  202, N tem o cartão e A não gravou. Se N aceitar, a lista de N tem a
-  inscrição. *(Isto era falso: A respondia 204 a quem não tinha como membro.
-  Corrigido na revisão de `arrumacoes`: A junta a lista de N se ela o fizer
-  membro.)* Se A reenviar
-  antes disso, assina outra inscrição igual: a lista fica com duas, e N é
-  membro na mesma.
+*Periodic exchange on the local network.* The app and `pombo receber`
+exchange lists with the members they see on the network: 30 s after starting
+and then every 10 minutes. Each round searches mDNS (3 s), and for each
+announced device fetches the identity, checks it against the announcement's
+short fingerprint and, if it is a member of this device's list, exchanges (as
+after a send).
+- *What each side observes:* nothing in sight; the lists merge on both sides.
+  A revocation arrives at home, to whoever is on, within 10 minutes (plus the
+  next round of whoever received it), on a network without an adversary.
+  *(With hostile announcements the round could last minutes; the `arrumacoes`
+  review added a cap and a budget.)* A revoked device gets 403 from whoever
+  already knows and learns nothing; whoever does not know yet learns it from the
+  next informed member that sees it. Away from home it still depends on the
+  transfers until S8 (relay).
+- *Failures:* a device that does not answer, or does not have us as a member
+  (204), is skipped until the next round; no failure stops the loop. A
+  member's exchanges do not spend the per-address limit; a 204 spends one token
+  per round.
+- *Pre-mortem:* halfway through an exchange, each side keeps its own list or
+  the complete merge, as in the exchange after a send.
 
-*Troca periódica na rede local.* A app e o `pombo receber` trocam listas com
-os membros que veem na rede: 30 s depois de arrancar e depois a cada 10
-minutos. Cada volta procura no mDNS (3 s), e para cada aparelho anunciado vai
-buscar a identidade, confere-a com a impressão curta do anúncio e, se for
-membro da lista deste aparelho, troca (como depois de um envio).
-- *O que cada lado observa:* nada à vista; as listas juntam-se dos dois lados.
-  Uma revogação chega em casa, a quem estiver ligado, em até 10 minutos (mais
-  a volta seguinte de quem a recebeu), numa rede sem adversário. *(Com
-  anúncios hostis a volta podia durar minutos; a revisão de `arrumacoes` pôs
-  teto e orçamento.)* Um revogado leva 403 de quem já sabe e
-  não aprende nada; quem ainda não sabe aprende-o com o próximo membro
-  informado que o veja. Fora de casa continua a depender das transferências
-  até ao S8 (relay).
-- *Falhas:* um aparelho que não responde, ou que não nos tem como membro (204),
-  salta-se até à volta seguinte; nenhuma falha pára o ciclo. As trocas de um
-  membro não gastam o limite por endereço; um 204 gasta uma ficha por volta.
-- *Pré-mortem:* a meio de uma troca, cada lado fica com a sua lista ou com a
-  junção completa, como na troca depois de um envio.
+*Each admin's device (P14).* Appointing now carries the fingerprint of the
+device that will keep the key (optional: old entries do not have it). The panel
+says which device administers whom. Revoking that device warns that the key
+does not leave with it and points to «Remove» (with the root, or the 48 h
+request); a revoked device that still keeps a key in office gets a notice below
+the members. And a key whose device was revoked **stops renewing** the validity
+(its presences do not count for renewal): a stolen and revoked admin device
+does not keep the family alive.
 
-*O aparelho de cada administrador (P14).* `nomear` passa a levar a impressão
-do aparelho que vai guardar a chave (`aparelho`, opcional: os atos antigos não
-a têm). O painel diz qual aparelho administra quem. Revogar esse aparelho
-avisa que a chave não sai com ele e aponta para «Retirar» (com a raiz, ou o
-pedido de 48 h); um revogado que ainda guarde uma chave em funções fica com
-um aviso por baixo dos membros. E uma chave cujo aparelho foi revogado **deixa de renovar** a
-validade (as presenças dela não contam para a renovação): um aparelho de
-administração roubado e revogado não mantém a família viva.
+*Family only after the single reinstall.* The list has no version; devices
+with different binaries may disagree on who is revoked. No real family exists
+before the single reinstall at the end of S7, and that is when the first one is
+created.
 
-*Família só depois da reinstalação única.* A lista não tem versão; aparelhos
-com binários diferentes podem discordar de quem está revogado. Nenhuma
-família real existe antes da reinstalação única do fim do S7, e é aí que se
-cria a primeira.
+*The other findings* (P6–P13, O3): the invitation is checked off the
+executor (`spawn_blocking`), like the exchange; the `familia.trava` lock only
+opens if it is a regular file (without following links); loading rereads and
+merges under the lock before writing the seen requests; a member without a pin
+pins the root at the first start-up with a list that counts (it trusts that
+file, and only that one); accepting an invitation only removes the card after
+writing; the panel carries at most 500 members (with the total); the exchange
+after a send has 5 s and a 403 is stated; `pombo familia inscrever` checks the
+announcement's fingerprint. *(It was also said that signing and merging on the
+client ran off the executor; only the reading did. Done in the `arrumacoes`
+review. The presence on start-up stays synchronous, once, before serving.)*
 
-*Os outros achados* (P6–P13, O3): o convite confere-se fora do executor
-(`spawn_blocking`), como a troca; a trava `familia.trava` só se abre se for um
-ficheiro normal (sem seguir ligações); o `carregar` relê e junta sob a trava
-antes de gravar os pedidos vistos; um membro sem pino fixa a raiz no primeiro
-arranque com uma lista que vale (confia nesse ficheiro, e só nesse); aceitar
-um convite só tira o cartão depois de gravar; o painel leva no máximo 500
-membros (com o total); a troca depois de um envio tem 5 s e um 403 diz-se; o
-`pombo familia inscrever` confere a impressão do anúncio. *(Dizia-se também
-que assinar e juntar no cliente corria fora do executor; só a leitura corria.
-Fica feito na revisão de `arrumacoes`. A presença ao arrancar continua
-síncrona, uma vez, antes de servir.)*
-
-**Como ficou (2026-12-03, ramo `arrumacoes`).** Verificado em loopback e com
-a app em build debug numa só máquina; a troca periódica entre máquinas reais
-fica para a validação do fim do S7.
-- `core::familia`: sem `alcance` (`contam` volta a D3; um ato com o campo
-  lê-se). `Nomear` ganha `aparelho` opcional; `Lista::aparelho_de`; `renova`
-  ignora as chaves cujo aparelho foi revogado.
-  `ChaveDeFamilia::assinar_mensagem` e `confere_mensagem`.
-- `rede::protocolo`: `ListaEntregue::convite` e `admin: PeloAdmin` (chave e
-  assinatura); `chave_de_quem_convida` confere as duas assinaturas.
-- `rede::troca`: `conferir_convite` exige uma chave em funções e devolve o
-  nome do administrador e o início da raiz; `convidar` assina numa cópia e só
-  grava com o 202; `trocar` tem 5 s, lê a resposta fora do executor e diz o
-  403; `trocar_na_rede` e `trocar_periodicamente` (30 s, depois 10 min), na
-  app e no `pombo receber`.
-- `rede::familia`: trava só num ficheiro normal; `carregar` grava juntando
-  sob a trava (`gravar_juntando`); pino no primeiro arranque.
-- `rede::painel`: `Aparelho.administra`, `membros_total` e no máximo 500
-  membros (este aparelho primeiro, depois por nome).
-- `rede::receber`: o convite confere-se em `spawn_blocking`.
-- App: cartão do convite com o administrador e a família; aceitar só tira o
-  cartão depois de entrar; etiqueta «administra», aviso ao revogar e por
-  baixo dos revogados; nota dos membros cortados.
-- CLI: `--entrar` e o aviso do convite dizem o administrador e a família;
-  `familia inscrever` confere a impressão do anúncio (`descoberta::encontrar`);
-  `revogar` escolhe da lista inteira; `estado` diz quem administra.
-- `scripts/conduzir.py`: as janelas de ensaio abrem no workspace 1, em
-  silêncio.
-- Testes novos: convite sem a chave de administração, com uma chave
-  estranha e de um retirado; convite a quem já tem família ou não responde
-  deixa a lista igual; 403 na troca; troca periódica confere a impressão do
-  anúncio; FIFO na trava; `carregar` não apaga um ato gravado entretanto;
-  pino no primeiro arranque; chave de aparelho revogado não renova; painel
-  com 601 membros.
-- Fica por fazer: o ensaio da app como administrador a inscrever um `pombo`
-  pelo `conduzir.py` (D-I11); a presença ao arrancar continua síncrona no
-  arranque (corre uma vez, antes de servir).
+**How it ended (2026-12-03, branch `arrumacoes`).** Checked on loopback and
+with the app in a debug build on one machine; the periodic exchange between
+real machines stays for the validation at the end of S7.
+- `core::familia`: without «reach» (back to D3; an entry with the field
+  reads). Appointing gets an optional device; the list knows each key's device;
+  renewing ignores the keys whose device was revoked. The family key signs and
+  checks messages.
+- `rede::protocolo`: the delivered list's invitation and admin part (key and
+  signature); the inviter's key checks both signatures.
+- `rede::troca`: checking the invitation requires a key in office and returns
+  the admin's name and the start of the root; inviting signs on a copy and only
+  writes on the 202; exchanging has 5 s, reads the answer off the executor and
+  states the 403; exchanging on the network and periodically (30 s, then 10
+  min), in the app and in `pombo receber`.
+- `rede::familia`: the lock only on a regular file; loading writes merging
+  under the lock; a pin at the first start-up.
+- `rede::painel`: each device says what it administers, the members' total
+  and at most 500 members (this device first, then by name).
+- `rede::receber`: the invitation is checked in `spawn_blocking`.
+- App: the invitation card with the admin and the family; accepting only
+  removes the card after joining; an «administers» tag, a notice when revoking
+  and below the revoked; a note about the members cut.
+- CLI: `--entrar` and the invitation notice state the admin and the family;
+  `familia inscrever` checks the announcement's fingerprint; `revogar` chooses
+  from the whole list; the status says who administers.
+- `scripts/conduzir.py`: the test windows open on workspace 1, silently.
+- New tests: an invitation without the admin key, with a stranger's key and
+  a removed admin's; an invitation to someone who already has a family or does
+  not answer leaves the list the same; 403 on the exchange; the periodic
+  exchange checks the announcement's fingerprint; a FIFO on the lock; loading
+  does not delete an entry written in the meantime; a pin at the first
+  start-up; a revoked device's key does not renew; a panel with 601 members.
+- Left to do: trying the app as an admin enrolling a `pombo` through
+  `conduzir.py` (D-I11); the presence on start-up stays synchronous on
+  start-up (it runs once, before serving).

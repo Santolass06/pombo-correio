@@ -1,98 +1,102 @@
-# Ordem dos sprints e dependências
+# Sprint order and dependencies
 
-A tabela que decide o que vem a seguir, com os limites por plataforma.
+The table that decides what comes next, with the limits per platform.
 
-### Sprints seguintes
+### Next sprints
 
-Numeração nova. Os números S6.1 e S9 a S14 do trabalho descartado, e os do ramo
-`s7-relay`, **não** correspondem a estes.
+New numbering. The numbers S6.1 and S9 to S14 of the discarded work, and
+those of the `s7-relay` branch, do **not** match these.
 
-| Sprint | Conteúdo | Ideia anterior | Depende de |
+| Sprint | Content | Earlier idea | Depends on |
 |---|---|---|---|
-| S7 | Pertença e administração; recusas por código e textos num só sítio | S9 (confiança), refeita | Fases A–D |
-| S7b | Código, protocolo e ficheiros em inglês (os textos da interface ficam) | novo | S7 junto à `main` |
-| S7c | Cifra híbrida pós-quântica no envelope e oferta assinada por inteiro (ver «Cifra pós-quântica») | novo | S7b |
-| S7d | Assinaturas pós-quânticas (ML-DSA) na identidade e na família; depois, vetores fixos e a reinstalação única | novo | S7c |
-| S8 | Relay: funcionar sem Tailscale | S7 | S7d |
-| S9 | Navegador: convidados por link/QR e iPhone | S7-R5 e S8 | S8 |
-| S9b | Perto de mim: encontrar e emparelhar por Bluetooth (ver «Ideias por implementar») | novo | S7, S9 |
-| S10 | Dia-a-dia | S11 | S7 |
-| S11 | Clipboard | S10 | S7; relay no S8 |
-| S12 | Família: simplicidade e atualizações | S12 | S9 |
-| S13 | Apoio à distância | S14 (K1, K2, K6) | S7, S8 |
-| S14 | Ecrã partilhado e voz | S13 | S7, S8 |
-| S15 | Extras opcionais | S14 (K3, K4, K5) | S8 |
-| S16 | Aspeto final: visual e animações; app em português e inglês | novo | todos os anteriores que se façam |
+| S7 | Membership and administration; refusals by code and texts in one place | S9 (trust), redone | Phases A–D |
+| S7b | Code, protocol and files in English | new | S7 merged into `main` |
+| S7c | Post-quantum hybrid encryption in the envelope and an offer signed in full (see «Post-quantum encryption»); the S7/S7b review fixes; everything in the repository in English | new | S7b |
+| S7d | Post-quantum signatures (ML-DSA) in the identity and the family; then fixed vectors and the single reinstall | new | S7c |
+| S8 | Relay: work without Tailscale | S7 | S7d |
+| S9 | Browser: guests by link/QR, and the iPhone | S7-R5 and S8 | S8 |
+| S9b | Near me: find and pair over Bluetooth (see [ideas.md](ideas.md)) | new | S7, S9 |
+| S10 | Everyday | S11 | S7 |
+| S11 | Clipboard | S10 | S7; relay in S8 |
+| S12 | Family: simplicity and updates | S12 | S9 |
+| S13 | Remote help | S14 (K1, K2, K6) | S7, S8 |
+| S14 | Shared screen and voice | S13 | S7, S8 |
+| S15 | Optional extras | S14 (K3, K4, K5) | S8 |
+| S16 | Final look: visuals and animations; the app in English and Portuguese | new | every earlier one that gets done |
 
-A correção de falhas do antigo S6.1 passou para a Fase A.
+Fixing the failures of the old S6.1 moved to Phase A.
 
-#### App em inglês (decidido a 2026-12-01)
+#### The app's languages (decided on 2026-12-01, changed on 2026-12-09)
 
-Abrange a janela, o terminal e a notificação do Android; o português continua.
+It covers the window, the terminal and the Android notification.
 
-- **S7:** as recusas de quem recebe deixam de atravessar a rede como texto, que
-  quem envia mostra tal como chega, e passam a **código de erro**, antes de os
-  vetores de compatibilidade ficarem fixos (primeira instalação a sério). Os
-  textos juntam-se num só sítio, para os ecrãs novos nascerem traduzíveis.
-- **S16 (aspeto final):** tradução e escolha entre português e inglês, que por
-  omissão segue a língua do aparelho. Fica no fim porque é quando os ecrãs
-  existem todos e já não mudam: traduzir antes obrigava a traduzir duas vezes.
-  Até lá o catálogo do S7 mantém os ecrãs prontos a traduzir. Decidido a
-  2026-12-02.
+- **S7:** the receiver's refusals stop crossing the network as text, which
+  the sender showed as it arrived, and become an **error code**, before the
+  compatibility vectors are fixed (the first real install). The texts are
+  gathered in one place, so the new screens are born translatable.
+- **S7c (2026-12-09):** everything in the repository moves to English,
+  including the texts a person reads; English is now the app's language.
+- **S16 (final look):** a Portuguese translation and the choice between
+  English and Portuguese, which by default follows the device's language. It
+  stays at the end because that is when all the screens exist and no longer
+  change: translating earlier would mean translating twice. Until then the
+  catalogue (`ui/src/lib/texts.ts`, `net/src/texts.rs`) keeps the screens
+  ready to translate. Decided on 2026-12-02.
 
-#### Cifra pós-quântica (decidido a 2026-12-03)
+#### Post-quantum encryption (decided on 2026-12-03)
 
-*Porquê.* A 2 de dezembro de 2026, oito empresas (entre elas Apple, Google,
-Microsoft, Cloudflare e Anthropic) apoiaram a orientação do governo dos EUA
-de migrar «o mais depressa possível» para os algoritmos pós-quânticos do
-NIST. O motivo prático é *colher agora, decifrar depois*: quem grava tráfego
-hoje pode lê-lo quando houver capacidade para partir a criptografia de curvas.
-Fontes: a declaração conjunta, publicada pelos signatários, e a imprensa do
-dia. O resultado teórico sobre reticulados (a família do ML-KEM) que veio com
-a notícia foi dado como sem ameaça prática; é razão para **híbrido**, não
-para esperar.
+*Why.* On 2 December 2026, eight companies (among them Apple, Google,
+Microsoft, Cloudflare and Anthropic) backed the US government's guidance to
+migrate «as fast as possible» to NIST's post-quantum algorithms. The practical
+reason is *harvest now, decrypt later*: whoever records traffic today can read
+it when there is the capacity to break elliptic-curve cryptography. Sources:
+the joint statement, published by the signatories, and that day's press. The
+theoretical result on lattices (ML-KEM's family) that came with the news was
+judged to be no practical threat; it is a reason for **hybrid**, not for
+waiting.
 
-*O que nos toca.* O envelope embrulha a chave da transferência com uma X25519
-efémera de quem envia contra a X25519 **fixa** de quem recebe. Quem gravar uma
-transferência (rede de casa, Tailscale, o relay do S8) e um dia partir essa
-X25519 lê o ficheiro, e fotos e documentos de família valem décadas. As
-assinaturas Ed25519 não se colhem: só servem a quem as falsificar quando
-houver capacidade, e mudam-se depois. XChaCha20-Poly1305, BLAKE3 e Argon2id
-ficam.
+*What touches us.* The envelope wrapped the transfer key with the sender's
+ephemeral X25519 against the receiver's **fixed** X25519. Whoever records a
+transfer (home network, Tailscale, S8's relay) and one day breaks that X25519
+reads the file, and family photos and documents are worth decades. Ed25519
+signatures cannot be harvested: they only serve whoever forges them once there
+is the capacity, and they change later. XChaCha20-Poly1305, BLAKE3 and
+Argon2id stay.
 
-*Desenho.* No ficheiro do sprint: [s07c-post-quantum-envelope.md](sprints/s07c-post-quantum-envelope.md).
+*Design.* In the sprint file: [s07c-post-quantum-envelope.md](sprints/s07c-post-quantum-envelope.md).
 
-*Fica para depois.* Assinaturas ML-DSA (identidade e lista da família), no S7d,
-logo a seguir ao S7c e antes de fixar os vetores; a raiz em papel continua possível, porque o
-ML-DSA também nasce de uma semente de 32 bytes. No relay (S8), TLS com troca
-de chaves híbrida (X25519MLKEM768).
+*Left for later.* ML-DSA signatures (identity and family list), in S7d, right
+after S7c and before fixing the vectors; the paper root stays possible,
+because ML-DSA is also born from a 32-byte seed. In the relay (S8), TLS with a
+hybrid key exchange (X25519MLKEM768).
 
-### Limites por plataforma
+### Limits per platform
 
-Do conhecimento atual das plataformas; **cada um confirma-se com um ensaio** no
-sprint respetivo, antes de prometer.
+From what is known of the platforms today; **each is confirmed with a run**
+in its sprint, before promising.
 
-| Capacidade | Android | iPhone/iPad (app web) | Windows, macOS, Linux |
+| Capability | Android | iPhone/iPad (web app) | Windows, macOS, Linux |
 |---|---|---|---|
-| Enviar e receber na rede local | sim | não: sem descoberta nem servidor, passa pelo relay | sim |
-| Receber com a app fechada | com serviço em segundo plano | não, só um aviso | com a app a correr |
-| Tocar para encontrar | por provar | não | não se aplica |
-| Comandos remotos | limitados ao que o sistema permite a uma app | não em segundo plano | sim |
-| Partilhar o ecrã | com consentimento em cada sessão | **não** | sim; Wayland pede aprovação |
-| Ver um ecrã partilhado | sim | sim | sim |
-| Clipboard automático | só receber; enviar com um toque | só com toque | sim; GNOME limitado |
+| Send and receive on the local network | yes | no: no discovery and no server, it goes through the relay | yes |
+| Receive with the app closed | with a background service | no, only a notification | with the app running |
+| Ring to find | to be proven | no | does not apply |
+| Remote commands | limited to what the system allows an app | not in the background | yes |
+| Share the screen | with consent in each session | **no** | yes; Wayland asks for approval |
+| See a shared screen | yes | yes | yes |
+| Automatic clipboard | receive only; send with a tap | only with a tap | yes; GNOME limited |
 
-Uma app nativa para iOS (conta Apple, 99 €/ano) permite partilhar o ecrã e
-trabalhar melhor em rede, mas não elimina todas as restrições em segundo plano.
+A native iOS app (Apple account, 99 €/year) allows sharing the screen and
+working better on the network, but does not remove every background
+restriction.
 
-### Decidido a 2026-11-30 (segunda ronda)
+### Decided on 2026-11-30 (second round)
 
-1. **Sem conta Apple.** O mínimo no Android é o 8.
-2. **O relay corre num servidor próprio.** Um nó só: o R4 (dois nós) fica em
-   aberto. Fica aceite que os convidados veem o IP desse servidor.
-3. **Comandos remotos:** detalham-se no S13.
-4. **Administração:** resolvida no detalhe do S7 (2026-12-02): raiz em papel, de 1
-   a 3 administradores, retirada com espera.
+1. **No Apple account.** The minimum on Android is 8.
+2. **The relay runs on a self-owned server.** A single node: R4 (two nodes)
+   stays open. It is accepted that guests see that server's IP.
+3. **Remote commands:** detailed in S13.
+4. **Administration:** settled in S7's detail session (2026-12-02): a paper
+   root, 1 to 3 admins, removal with a wait.
 
-**Antes de cada sprint há uma sessão de detalhe.** As fases A a D
-estão aprovadas para avançar já.
+**Before each sprint there is a detail session.** Phases A to D are approved
+to go ahead now.

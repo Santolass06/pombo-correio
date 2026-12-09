@@ -1,118 +1,120 @@
 ---
-status: fechado
+status: closed
 ---
 
-# A lista
+# The list
 
-Parte do [S7](CONTEXT.md).
+Part of [S7](CONTEXT.md). (The names below are the ones of the time.)
 
-#### A lista
+Content: the family's identifier, the root's public key, the admins
+(appointed by the root), the members (full fingerprint, name, permissions),
+revocations, validity and the action log (below). Each change is signed by
+whoever makes it.
 
-Conteúdo: identificador da família, chave pública da raiz, administradores
-(nomeados pela raiz), membros (impressão completa, nome, permissões),
-revogações, validade e o registo de ações (abaixo). Cada alteração é assinada
-por quem a faz.
+- **Merged, not replaced.** Two admins can change it at the same time.
+  Keeping the highest version would lose one of the changes; so lists are
+  merged: grants add up, revocations add up and revocation wins over a grant of
+  the same device. Merging is commutative and idempotent (a test with both
+  orders).
+- **Validity chosen by the admins, inside the signed list:** 30, 90 (by
+  default) or 365 days, or «never». Never a per-device setting: a stolen device
+  would be set to «never». «Never» shows the warning that revocation then
+  depends on the other devices connecting.
+- **Counted from when the device received it**, not by dates. That way
+  neither the signer's clock nor a wrong time on the device counts; only a jump
+  backwards would, and the device keeps the largest instant it has seen and
+  never counts back (on Android there is also the time since boot).
+- **Renews itself:** each contact with a member with an up-to-date list (and,
+  in S8, with the relay) restarts the count. Whoever rarely opens the app does
+  not need to.
+- **On expiring:** members who were only accepted through the list stop
+  being so; local acceptance stays; revocations stay. There is no choice
+  between closing and degrading: it degrades by design.
+- **Action log:** who enrolled, revoked, appointed or removed whom, and when
+  (by the signer's clock, only to show). Visible to every admin; it makes a
+  dishonest admin visible.
 
-- **Junta-se, não se substitui.** Dois administradores podem alterar ao mesmo
-  tempo. Ficar com a versão mais alta perderia uma das alterações; por isso as
-  listas juntam-se: concessões somam-se, revogações somam-se e a revogação ganha
-  à concessão do mesmo aparelho. Juntar é comutativo e idempotente (teste com as
-  duas ordens).
-- **Validade escolhida pelos administradores, dentro da lista assinada:** 30, 90
-  (por omissão) ou 365 dias, ou «nunca». Nunca é definição de cada aparelho:
-  um aparelho roubado punha-se em «nunca». «Nunca» mostra o aviso de que a
-  revogação passa a depender de os outros aparelhos se ligarem.
-- **Conta-se a partir de quando o aparelho a recebeu**, não por datas. Assim nem
-  o relógio de quem assina nem uma hora errada no aparelho contam; só um salto
-  para trás contaria, e o aparelho guarda o maior instante que já viu e nunca
-  desconta (no Android há ainda o tempo desde o arranque).
-- **Renova-se sozinha:** cada contacto com um membro com a lista em dia (e, no S8,
-  com o relay) recomeça a contagem. Quem raramente abre a app não precisa de o fazer.
-- **Ao expirar:** os membros que só eram aceites pela lista deixam de o ser; a
-  aceitação local continua; as revogações continuam. Não há escolha entre fechar
-  e degradar: degrada-se por desenho.
-- **Registo de ações:** quem inscreveu, revogou, nomeou ou retirou quem, e quando
-  (pelo relógio de quem assina, só para mostrar). Visível a todos os
-  administradores; torna visível um administrador desonesto.
+**Design of the list (2026-12-02, branch `lista-assinada`).**
 
-**Desenho da lista (2026-12-02, ramo `lista-assinada`).**
+*Shape.* The list **is** the action log: a set of signed entries. Each entry
+carries a body (JSON: family, order, when, action) and an author (Ed25519
+public key), and the signature covers `"pombo-familia-v1\0" ‖ body` exactly as
+it travels: no canonical serialization is needed, because the signed bytes are
+the ones kept. The family is identified by the root's public key; the body
+repeats it, so an entry of one family does not serve in another. An entry's
+identity is the BLAKE3 of author and body. Actions:
 
-*Forma.* A lista **é** o registo de ações: um conjunto de atos assinados. Cada
-ato leva `corpo` (JSON: família, ordem, quando, ação) e `autor` (chave Ed25519
-pública), e a assinatura cobre `"pombo-familia-v1\0" ‖ corpo` tal como viaja —
-não é preciso serialização canónica, porque os bytes assinados são os que se
-guardam. A família identifica-se pela chave pública da raiz; o corpo repete-a,
-para um ato de uma família não servir noutra. A identidade de um ato é o
-BLAKE3 de autor e corpo. Ações:
+- appoint (admin), signed by the root. Removing is the admins' branch.
+- enroll and revoke (the device's full fingerprint, and a name to show),
+  signed by an appointed admin.
+- validity (30, 90, 365 days or never; another value invalidates the entry),
+  signed by an admin.
 
-- `nomear` (administrador), assinada pela raiz. Retirar é do ramo dos
-  administradores.
-- `inscrever` e `revogar` (impressão digital completa do aparelho, e nome para
-  mostrar), assinadas por um administrador nomeado.
-- `validade` (30, 90, 365 dias ou nunca; outro valor invalida o ato), assinada
-  por um administrador.
+*Merge.* Set union: commutative, associative and idempotent by construction.
+The state derives from the entries: member = enrolled and not revoked
+(revocation wins); validity = the one of the entry with the highest order, tied
+by the entry's identity. The order is a Lamport clock (1 + the highest the
+author saw); «when» is the signer's time, only to show.
 
-*Junção.* União de conjuntos: comutativa, associativa e idempotente por
-construção. O estado deriva dos atos: membro = inscrito e não revogado (a
-revogação ganha); validade = a do ato com maior `ordem`, desempatada pela
-identidade do ato. A `ordem` é um relógio de Lamport (1 + a maior que o autor
-viu); `quando` é a hora de quem assina, só para mostrar.
+*Validation.* An entry counts if the signature checks (`verify_strict`), if
+it is of this family and if the author may take that action (the root
+appoints; the appointed do the rest). A list that **arrives** with a single
+invalid entry is refused whole and ours stays as it was. When **reading from
+disk** what counts is kept, so a touched file does not take all the
+revocations with it.
 
-*Validação.* Um ato vale se a assinatura confere (`verify_strict`), se é desta
-família e se o autor pode fazer aquela ação (a raiz nomeia; os nomeados fazem
-o resto). Uma lista que **chega** com um só ato inválido recusa-se inteira e a
-nossa fica como estava. Ao **ler do disco** guarda-se o que valer, para um
-ficheiro tocado não levar as revogações todas.
+*Validity, counted on the device.* When the list was received or renewed is
+kept, by the device's clock, and the largest instant ever seen; «now» is the
+larger of the two, so a clock running late does not stretch the validity
+(running early, it shortens it: the safe side). By default, 90 days. Expired,
+the enrolled stop being accepted through it; revocations stay. Renewing is
+called by the list exchange (enrollment branch) and by the relay (S8), and only
+counts with a peer that is a member of this list, up to date; joining (follow)
+only without a family and with a list that has an admin; merging never renews.
+The time since Android's boot is left to do.
 
-*Validade, contada no aparelho.* Guarda-se quando a lista foi recebida ou
-renovada, pelo relógio do aparelho, e o maior instante já visto; o «agora» é o
-maior dos dois, por isso um relógio atrasado não estica a validade (adiantado,
-encurta-a — o lado seguro). Por omissão, 90 dias. Expirada, os inscritos
-deixam de ser aceites por ela; as revogações continuam. Renovar é chamado pela
-troca de listas (ramo da inscrição) e pelo relay (S8), e só vale com um par que
-seja membro desta lista, em dia; entrar (`seguir`) só sem família e com uma
-lista que tenha administrador; juntar nunca renova. O tempo desde o arranque
-do Android fica por fazer.
+*Revocations forever.* No entry is deleted: merging only adds. Revocation
+overrides local acceptance in both directions: the receiver refuses with the
+`revogado` (revoked) code; the sender does not encrypt for a revoked
+destination, even one confirmed by hand. A member within validity passes
+without comparison in both directions: the admin compared when enrolling.
 
-*Revogações para sempre.* Nenhum ato se apaga: a junção só acrescenta. A
-revogação sobrepõe-se à aceitação local nos dois sentidos: quem recebe recusa
-com o código `revogado`; quem envia não cifra para um destino revogado, mesmo
-confirmado à mão. Um membro dentro da validade passa sem comparação nos dois
-sentidos: o administrador comparou ao inscrever.
+*What each side observes:*
+- receiving from a revoked device: nothing on screen, only the refusal by
+  code; the revoked device sees «this device was revoked by the family»;
+- sending to a revoked device: the send fails before opening a transfer, with
+  the same text on the sender's side;
+- receiving from a member: received without a question, as from an accepted
+  one;
+- expired list: members become unknown again, asked as such.
 
-*O que cada lado observa:*
-- quem recebe de um revogado: nada no ecrã, só a recusa por código; o revogado
-  vê «este aparelho foi revogado pela família»;
-- quem envia para um revogado: o envio falha antes de abrir transferência, com
-  o mesmo texto do lado de quem envia;
-- quem recebe de um membro: recebe sem pergunta, como de um aceite;
-- lista expirada: os membros voltam a ser desconhecidos, perguntados como tal.
+*Failures:*
+- writing fails when merging: memory stays as it was (it writes first);
+- a list of another family: refused;
+- an unreadable file: no family (local acceptance stays; revocations only come
+  back when a member brings them): it is written, not hidden;
+- two admins change the validity at the same time: both sides pick the same,
+  by the rule above;
+- enrolling and revoking the same device at the same time: it stays revoked.
 
-*Falhas:*
-- a gravação falha ao juntar: a memória fica como estava (grava-se primeiro);
-- lista de outra família: recusada;
-- ficheiro ilegível: sem família (a aceitação local continua; as revogações só
-  voltam quando um membro as trouxer) — fica escrito, não escondido;
-- dois administradores mudam a validade ao mesmo tempo: os dois lados escolhem
-  a mesma, pela regra acima;
-- inscrever e revogar o mesmo aparelho ao mesmo tempo: fica revogado.
+*Pre-mortem:* if the connection dies halfway through an exchange, each side
+keeps its own list or the whole merge: merging is a single step, in memory and
+on disk.
 
-*Pré-mortem:* se a ligação morrer a meio de uma troca, cada lado fica com a sua
-lista ou com a junção inteira — juntar é um passo só, em memória e em disco.
+**How it ended.** `core/src/familia.rs` (entries, the list, merge,
+validation, who may do what) and `rede/src/familia.rs` (`familia.json`,
+validity, a clock that does not go back). The trusted and destination
+registries listen to the list; the CLI and the app load it. A new code on the
+wire: `revogado` (403). Tests: merge in both orders and repeated, revocation
+against simultaneous enrollment, entries from someone who may not, a damaged
+entry refuses the list (and on reading from disk the rest stays), an entry of
+another family, an action of a newer version, expiry with a clock going back
+and on reopening, and on the network: a member without a question, a revoked
+device refused even if accepted, a revoked destination without an offer.
+Checked on loopback; the list does not reach any device yet (there is no way to
+create the family), so none of this was seen between machines.
 
-**Como ficou.** `core/src/familia.rs` (atos, `Lista`, junção, validação, quem
-pode o quê) e `rede/src/familia.rs` (`familia.json`, validade, relógio que não
-recua). `Aceites` e `Destinos` ouvem a lista (`com_familia`); o CLI e a app
-carregam-na. Novo código no fio: `revogado` (403). Testes: junção nas duas
-ordens e repetida, revogação contra inscrição simultânea, atos de quem não
-pode, um ato estragado recusa a lista (e ao ler do disco fica o resto), ato de
-outra família, ação de versão mais nova, expiração com relógio para trás e ao
-reabrir, e na rede: membro sem pergunta, revogado recusado mesmo aceite,
-destino revogado sem oferta. Verificado em loopback; a lista ainda não chega a
-aparelho nenhum (não há como criar a família), por isso nada disto foi visto
-entre máquinas.
-
-*Neste ramo não entram:* criar a família e guardar a raiz (ramo da raiz),
-retirar administradores e o limite de três (ramo dos administradores), a troca
-de listas e a inscrição (último ramo). A lista lê-se de `familia.json`, na
-pasta de dados.
+*Not in this branch:* creating the family and keeping the root (root
+branch), removing admins and the limit of three (admins branch), the list
+exchange and enrollment (last branch). The list is read from `familia.json`, in
+the data folder.

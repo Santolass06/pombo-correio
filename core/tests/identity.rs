@@ -50,12 +50,12 @@ fn existing_file_with_loose_mode_is_tightened_to_0600() {
     let dir = Temp::new("mode");
     let path = dir.path("identity");
 
-    let original = Identity::generate("dispositivo");
+    let original = Identity::generate("device");
     original.save(&path).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(mode(&path), 0o644);
 
-    let read_back = Identity::load_or_create(&path, "dispositivo").unwrap();
+    let read_back = Identity::load_or_create(&path, "device").unwrap();
 
     assert_eq!(
         mode(&path),

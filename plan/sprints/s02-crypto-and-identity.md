@@ -1,49 +1,48 @@
 ---
-status: fechado
+status: closed
 ---
 
-# S2 — Cifra e identidade em disco ✅
+# S2: encryption and identity on disk ✅
 
-### S2 — Cifra e identidade em disco ✅
-
-Selagem de blocos, envelope para o destinatário, identidade persistida.
-35 testes no total.
+Chunk sealing, an envelope for the recipient, a persisted identity. 35 tests
+in total. (The names below are the ones of the time.)
 
 `core/src/crypto.rs` · `core/src/identity.rs`
 
-**Feito**
-- Chave aleatória por transferência, com bytes do CSPRNG do sistema.
-- Selagem de blocos com XChaCha20-Poly1305, nonce aleatório por bloco e o
-  índice como dados associados.
-- Envelope com par efémero, à maneira do `age`.
-- Identidade gravada em disco a `0600`, com `load_or_create`.
+**Done**
+- A random key per transfer, with bytes from the system CSPRNG.
+- Chunk sealing with XChaCha20-Poly1305, a random nonce per chunk and the
+  index as associated data.
+- An envelope with an ephemeral pair, in the manner of `age`.
+- The identity saved on disk at `0600`, with `load_or_create`.
 
-**Dificuldades e detalhes**
+**Difficulties and details**
 
-- **Par efémero em vez de DH estático-estático.** Quem envia gera um par novo
-  para cada envelope e destrói-o a seguir. É o desenho do `age`. **Correção de
-  2026-12-01:** isto *não* dá sigilo futuro contra o roubo do destinatário, como
-  aqui se dizia: a chave estática dele reabre qualquer envelope guardado. O que
-  protege é o lado de quem envia. Antes do relay (S8), que guarda envelopes,
-  decidir se é preciso chave por transferência ou apagar após a entrega.
-- **Nonce aleatório por bloco, e não um contador.** É a decisão que mais
-  interage com a retoma. Um contador obrigaria a persistir o seu estado entre
-  sessões, e retomar uma transferência ao fim de dias com o contador errado
-  repetiria um nonce — falha catastrófica num AEAD. Os 192 bits do nonce do
-  XChaCha20 tornam a escolha aleatória segura e eliminam o estado por completo.
-  É esta a razão de ser XChaCha20 e não ChaCha20 simples.
-- **O índice do bloco entra como dados associados**, autenticado sem ser
-  cifrado. É o que impede trocar de posição blocos já selados, sem os conseguir
-  abrir. Teste: `indice_errado_nao_abre`.
-- **As permissões são postas na criação, não depois.** `OpenOptions::mode(0o600)`
-  em vez de gravar e fazer `chmod` a seguir — a segunda ordem deixaria uma
-  janela em que o material secreto esteve legível a toda a gente. Teste:
-  `ficheiro_de_identidade_fica_0600`.
-- **Formato da identidade em disco:** 32 bytes de assinatura, 32 de cifra, e o
-  nome a seguir em bruto. Sem serializador nem cabeçalho — dois campos fixos e
-  um resto. Há teste com acentos, porque os nomes de aparelhos os têm.
-- **API da `chacha20poly1305` 0.11 mudou.** `generate_nonce` e
-  `XNonce::from_slice` deixaram de existir, e a `rand` 0.10 tirou o `OsRng` de
-  `rand::rngs`. Resolvido chamando `getrandom::fill` diretamente: é o CSPRNG do
-  sistema sem camadas pelo meio, e deixa de haver acoplamento entre as versões
-  da `rand` e da `aead`.
+- **An ephemeral pair instead of static-static DH.** The sender generates a
+  new pair for each envelope and destroys it afterwards. It is `age`'s design.
+  **Correction of 2026-12-01:** this does *not* give forward secrecy against
+  theft of the recipient, as was said here: their static key reopens any stored
+  envelope. What it protects is the sender's side. Before the relay (S8), which
+  stores envelopes, decide whether a key per transfer or deleting after
+  delivery is needed.
+- **A random nonce per chunk, not a counter.** It is the decision that
+  interacts most with resumption. A counter would force persisting its state
+  between sessions, and resuming a transfer days later with the wrong counter
+  would repeat a nonce, a catastrophic failure in an AEAD. XChaCha20's 192-bit
+  nonce makes the random choice safe and removes the state entirely. That is
+  why it is XChaCha20 and not plain ChaCha20.
+- **The chunk index goes in as associated data**, authenticated without being
+  encrypted. It is what stops already sealed chunks from swapping positions
+  without being able to open them. Test: `indice_errado_nao_abre`.
+- **Permissions are set on creation, not afterwards.**
+  `OpenOptions::mode(0o600)` instead of writing and then `chmod`: the second
+  order would leave a window in which the secret material was readable by
+  everyone. Test: `ficheiro_de_identidade_fica_0600`.
+- **The identity's format on disk:** 32 bytes of signing, 32 of encryption,
+  and the name after it, raw. No serializer and no header: two fixed fields
+  and a rest. There is a test with accents, because device names have them.
+- **The `chacha20poly1305` 0.11 API changed.** `generate_nonce` and
+  `XNonce::from_slice` stopped existing, and `rand` 0.10 took `OsRng` out of
+  `rand::rngs`. Solved by calling `getrandom::fill` directly: it is the system
+  CSPRNG with no layers in between, and the coupling between the `rand` and
+  `aead` versions goes away.

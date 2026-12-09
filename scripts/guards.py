@@ -15,7 +15,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUST = ["core", "net", "cli", "ui/src-tauri/src"]
-SKIP = {"target", "node_modules", "gen", "generated", "fuzz", ".git"}
+SKIP = {"target", "node_modules", "gen", "generated", "build", "fuzz", ".git"}
 
 
 def files(dirs, exts):
@@ -188,7 +188,7 @@ def named_checks_exist(table):
     test must not leave a pitfall guarded only on paper."""
     problems = []
     for i, line in enumerate(table.splitlines(), 1):
-        if not line.startswith("|") or "Trava-a" in line or line.startswith("|---"):
+        if not line.startswith("|") or "Locked by" in line or line.startswith("|---"):
             continue
         guard = line.rstrip(" |").rsplit("|", 1)[-1]
         names = re.findall(r"`([^`]+)`", guard)
@@ -210,29 +210,37 @@ PORTUGUESE_WORDS = (
     "não nao uma que com para pelo pela pelos pelas dos das ficheiro ficheiros aparelho aparelhos "
     "família familia já ainda quem onde tem está estão esse essa este esta isso outro outra novo nova "
     "depois antes agora cada nada aqui foi são também porque quando mas muito sempre nunca entre "
-    "ligação recebe envia destino número segurança grava gravar lista raiz chave aviso erro falha"
+    "ligação recebe envia destino número segurança grava gravar lista raiz chave aviso erro falha "
+    "dispositivo dispositivos receber enviar maquina linguagem"
 ).split()
 PORTUGUESE = re.compile(
     r"[ãõçâêôàÃÕÇÂÊÔÀ]|[áéíóú]\w|\w[áéíóú]|(?<![\w.\-/:'])(" + "|".join(PORTUGUESE_WORDS) + r")(?![\w\-:.])",
     re.I,
 )
+OLD_SIGNING_NAMES = re.compile(r"([`\"])(assinatura\.properties|ficheiro|senha|alcunha)\1")
 COMPATIBILITY_NAMES = re.compile(
     r"\b(identidade|recebidos|familia|destinos|aceites|administracao|nome-dispositivo|sem-localizacao|partilha-pendente|pombo_rececao)(\.json)?\b"
 )
 
 
+INLINE_CODE = re.compile(r"`[^`]+`")
+
+
 def portuguese(path, text):
     """Everything in the repository is in English: code, tests, test data,
     texts the user reads, plan/ and the scripts. The old data folder names
-    (identidade, familia, ...) stay, since they are read for compatibility."""
+    (identidade, familia, ...) stay, since they are read for compatibility;
+    in Markdown, a name of the time quoted as inline code is history, not prose."""
+    quoted = INLINE_CODE if path.endswith(".md") else OLD_SIGNING_NAMES
     return [
         f"{i}: Portuguese"
         for i, line in enumerate(text.splitlines(), 1)
-        if PORTUGUESE.search(COMPATIBILITY_NAMES.sub("", line))
+        if PORTUGUESE.search(COMPATIBILITY_NAMES.sub("", quoted.sub("", line)))
     ]
 
 
 KOTLIN = "ui/src-tauri/gen/android/app/src/main/java"
+ANDROID = "ui/src-tauri/gen/android/app"
 EVERYWHERE = ["core", "net", "cli", "ui/src", "ui/tests", "ui/src-tauri", "scripts", "plan", "design", ".github"]
 EVERY_TEXT = (".rs", ".ts", ".svelte", ".py", ".sh", ".ps1", ".md", ".kt", ".kts", ".toml", ".json", ".yml", ".html", ".tla", ".cfg", ".xml", ".css")
 
@@ -252,7 +260,8 @@ GUARDS = [
     (script_comments, ["scripts"], (".py", ".sh")),
     (comments, [KOTLIN], (".kt",)),
     (portuguese, [KOTLIN], (".kt",)),
-    (portuguese, ["."], ("AGENTS.md", "README.md", "SECURITY.md", "COMO_CORRER.md", "RUNNING.md", "PLANO.md", "clippy.toml", "deny.toml", "Cargo.toml")),
+    (portuguese, [ANDROID], ("AndroidManifest.xml", "build.gradle.kts")),
+    (portuguese, ["."], ("AGENTS.md", "README.md", "SECURITY.md", "RUNNING.md", "clippy.toml", "deny.toml", "Cargo.toml")),
 ]
 
 
@@ -295,6 +304,12 @@ def self_test():
     assert not portuguese("x.rs", 'let long = "á".repeat(40);')
     assert not portuguese("x.rs", "fn deserialize<'de, D: serde::Deserializer<'de>>(d: D)")
     assert not portuguese("x.md", "See <https://github.com/x> for the list of devices.")
+    assert not portuguese("x.md", "The old route `/transferencia` became `/transfer`.")
+    assert not portuguese("build.gradle.kts", 'signingValue("file", "ficheiro")')
+    assert portuguese("AndroidManifest.xml", 'android:value="Receber ficheiros"')
+    assert portuguese("x.rs", 'const NO_NAME: &str = "dispositivo";')
+    assert portuguese("x.md", "The old route was a transferência.")
+    assert portuguese("x.rs", 'let route = `/transferência`;')
     assert script_comments("x.sh", "#!/bin/bash\nset -u # strict\n")
     assert script_comments("x.sh", "#!/bin/bash\n  # why\necho hi\n")
     assert not script_comments("x.sh", "#!/bin/bash\ncat <<'HELP'\n  x.sh   # usage\nHELP\necho '# not a comment' \"#nor\" $#\n")

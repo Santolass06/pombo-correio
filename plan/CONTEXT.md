@@ -1,28 +1,31 @@
-# O plano — por onde começar
+# The plan: where to start
 
-**Agora:** o S7 (pertença e administração) e o S7b (código em inglês) estão na
-`main` desde 2026-12-06. O próximo é o S7c, o envelope híbrido pós-quântico,
-já desenhado ([s07c-post-quantum-envelope.md](sprints/s07c-post-quantum-envelope.md));
-depois o S7d (assinaturas ML-DSA), os vetores fixos e a reinstalação única
+**Now:** S7 (membership and administration) and S7b (code in English) are on
+`main` since 2026-12-06. S7c, the post-quantum hybrid envelope, is being
+built on the `s7c` branch, together with the fixes from the S7/S7b review and
+the move of everything in the repository to English
+([s07c-post-quantum-envelope.md](sprints/s07c-post-quantum-envelope.md));
+then S7d (ML-DSA signatures), the fixed vectors and the single reinstall
 ([roadmap.md](roadmap.md)).
 
-| Para | Abre |
+| For | Open |
 |---|---|
-| a ordem dos sprints e o que depende de quê | [roadmap.md](roadmap.md) |
-| o estado de cada sprint | [sprints/_index.md](sprints/_index.md) |
-| o desenho de um sprint | `sprints/sNN-….md` (o S7 é uma pasta: [sprints/s07/CONTEXT.md](sprints/s07/CONTEXT.md)) |
-| como se trabalha, com a fundamentação | [rules.md](rules.md) |
-| o que já custou caro | [pitfalls.md](pitfalls.md) |
-| requisitos, arquitetura, riscos | [architecture.md](architecture.md) |
-| ideias ainda sem sprint | [ideas.md](ideas.md) |
-| o rumo de novembro e a auditoria de dezembro | [audit-2026-12-01.md](audit-2026-12-01.md) |
-| o que se descobriu e resolveu pelo caminho | [history.md](history.md) |
+| the order of the sprints and what depends on what | [roadmap.md](roadmap.md) |
+| the status of each sprint | [sprints/_index.md](sprints/_index.md) |
+| the design of a sprint | `sprints/sNN-….md` (S7 is a folder: [sprints/s07/CONTEXT.md](sprints/s07/CONTEXT.md)) |
+| how the work is done, with the reasoning | [rules.md](rules.md) |
+| what already cost dearly | [pitfalls.md](pitfalls.md) |
+| features, how a person reaches them and what proves them | [features.md](features.md) |
+| requirements, architecture, risks | [architecture.md](architecture.md) |
+| the states the window shows, read by a test | [statechart.md](statechart.md) |
+| ideas without a sprint yet | [ideas.md](ideas.md) |
+| November's direction and December's audit | [audit-2026-12-01.md](audit-2026-12-01.md) |
+| what was found and solved along the way | [history.md](history.md) |
 
-Um sprint novo é uma cópia de [_templates/sprint.md](_templates/sprint.md). O
-índice dos sprints gera-se, não se edita: `python3 -I plan/_tools/index.py plan/sprints`.
-`python3 -I plan/_tools/links.py . --skip target` confere que todos os links
-resolvem (corre no `scripts/test.sh`). O código não cita o plano: não tem
-comentários ([rules.md](rules.md), regra 14).
+A new sprint is a copy of [_templates/sprint.md](_templates/sprint.md). The
+sprint index is generated, not edited: `python3 -I plan/_tools/index.py plan/sprints`.
+`python3 -I plan/_tools/links.py . --skip target` checks that every link
+resolves (it runs in `scripts/test.sh`). The code does not quote the plan: it
+has no comments ([rules.md](rules.md), rule 14).
 
-Até 2026-12-06 tudo isto era um só `PLANO.md`; os títulos antigos levam ao
-ficheiro novo pela tabela que lá ficou.
+Until 2026-12-06 all of this was a single `PLANO.md`, in git history.

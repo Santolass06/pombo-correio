@@ -4,8 +4,7 @@ File sharing between your home devices, **byte for byte**, without handing your
 content to third-party services. What arrives is identical to what left: no
 recompression, no conversion.
 
-*Pombo-correio* is Portuguese for "carrier pigeon". The app and the command-line
-tool speak European Portuguese.
+*Pombo-correio* is Portuguese for "carrier pigeon".
 
 > **Work in progress.** There are no releases yet: you build it from source. Only
 > use it on a network you trust (see [Security](#security)).
@@ -35,7 +34,7 @@ address in the command-line tool.
 
 "Validated" means tried between real machines; building or passing the automated
 tests is not enough. The details of each trial, with dates, are in
-[plan/](plan/CONTEXT.md) (in Portuguese).
+[plan/](plan/CONTEXT.md).
 
 | System | Status |
 |---|---|
@@ -96,7 +95,7 @@ npm run app:build
 Open it on both devices, on the same network, pick the destination from the list
 and then the file to send. It only receives while it is open. Received files go to
 the `received` folder inside the app's data directory
-([where that is](COMO_CORRER.md#where-data-is-stored)).
+([where that is](RUNNING.md#where-data-is-stored)).
 
 ### Command line
 
@@ -120,7 +119,7 @@ It sends one file at a time; folders are not supported.
 ### Android
 
 To build, sign and install it, see
-[COMO_CORRER.md](COMO_CORRER.md#android). Before you use it:
+[RUNNING.md](RUNNING.md#android). Before you use it:
 
 - The app asks for access to "photos and videos". Without it Android **strips the
   location** from the photos and videos you send; the app sends them anyway and
@@ -137,7 +136,7 @@ To build, sign and install it, see
 ### If nothing arrives
 
 The receiving device's firewall must let in port 53318 (TCP) and discovery
-(5353 UDP): see [COMO_CORRER.md](COMO_CORRER.md#firewall). On Windows, antivirus
+(5353 UDP): see [RUNNING.md](RUNNING.md#firewall). On Windows, antivirus
 software may block the program, which is not signed yet.
 
 ## Roadmap
@@ -159,7 +158,9 @@ The password suggestions use the EFF large wordlist
 (<https://www.eff.org/dice>), licensed CC BY 3.0; see
 [core/src/words/ORIGIN.md](core/src/words/ORIGIN.md).
 
-Code, comments and the internal development documents are in European Portuguese.
+Everything in the repository is in English: code, the texts a person reads,
+commits and the development documents in `plan/`. The code carries no comments:
+the reasons live in names, tests, lint messages and `plan/`.
 
 | Folder | What it is |
 |---|---|
@@ -174,7 +175,7 @@ Code, comments and the internal development documents are in European Portuguese
 scripts/test.sh   # everything that can be proven on a single machine
 ```
 
-More in [COMO_CORRER.md](COMO_CORRER.md).
+More in [RUNNING.md](RUNNING.md).
 
 ## Licence
 

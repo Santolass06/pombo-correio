@@ -572,9 +572,9 @@ textarea.input { min-height: 90px; resize: vertical; }
     </span>
     <span style="font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 18px;">Pombo-Correio</span>
     <div style="margin-left: auto; display: flex; gap: 4px;">
-      <button class="btn" style="color: {{ navDevicesColor }};" onclick="{{ goDevices }}">Dispositivos</button>
-      <button class="btn" style="color: {{ navHistoryColor }};" onclick="{{ goHistory }}">Histórico</button>
-      <button class="btn" style="color: {{ navSettingsColor }};" onclick="{{ goSettings }}">Definições</button>
+      <button class="btn" style="color: {{ navDevicesColor }};" onclick="{{ goDevices }}">Devices</button>
+      <button class="btn" style="color: {{ navHistoryColor }};" onclick="{{ goHistory }}">History</button>
+      <button class="btn" style="color: {{ navSettingsColor }};" onclick="{{ goSettings }}">Settings</button>
     </div>
   </div>
 
@@ -584,7 +584,7 @@ textarea.input { min-height: 90px; resize: vertical; }
       <div>
         <sc-if value="{{ hasTransfers }}" hint-placeholder-val="{{ false }}">
           <div style="margin-bottom: 28px;">
-            <h6 style="color: var(--color-accent); margin-bottom: 10px;">Transferências</h6>
+            <h6 style="color: var(--color-accent); margin-bottom: 10px;">Transfers</h6>
             <div style="display: flex; flex-direction: column; gap: 10px;">
               <sc-for list="{{ transfersView }}" as="item" hint-placeholder-count="2">
                 <div class="card elev-sm" style="animation: fadeUp .3s ease;">
@@ -599,7 +599,7 @@ textarea.input { min-height: 90px; resize: vertical; }
                   <sc-if value="{{ item.showBar }}" hint-placeholder-val="{{ false }}">
                     <div>
                       <sc-if value="{{ item.resumed }}" hint-placeholder-val="{{ false }}">
-                        <div style="font-size: 11px; color: var(--color-accent-300); margin-bottom: 4px;">Retomada — o progresso anterior foi mantido</div>
+                        <div style="font-size: 11px; color: var(--color-accent-300); margin-bottom: 4px;">Resumed — the earlier progress was kept</div>
                       </sc-if>
                       <div style="height: 6px; border-radius: 4px; background: var(--color-neutral-800); overflow: hidden;">
                         <div style="height: 100%; background: var(--color-accent); width: {{ item.progress }}%; transition: width .8s linear;"></div>
@@ -615,10 +615,10 @@ textarea.input { min-height: 90px; resize: vertical; }
                     <button class="btn btn-ghost" style="font-size: 12px; padding: 2px 4px;" onclick="{{ item.toggleExpand }}">{{ item.pathLine }}</button>
                     <div style="display: flex; gap: 6px;">
                       <sc-if value="{{ item.canCancel }}" hint-placeholder-val="{{ false }}">
-                        <button class="btn btn-secondary" style="font-size: 12px; padding: 4px 10px;" onclick="{{ item.cancel }}">Cancelar</button>
+                        <button class="btn btn-secondary" style="font-size: 12px; padding: 4px 10px;" onclick="{{ item.cancel }}">Cancel</button>
                       </sc-if>
                       <sc-if value="{{ item.canRetry }}" hint-placeholder-val="{{ false }}">
-                        <button class="btn btn-primary" style="font-size: 12px; padding: 4px 10px;" onclick="{{ item.retry }}">Tentar de novo</button>
+                        <button class="btn btn-primary" style="font-size: 12px; padding: 4px 10px;" onclick="{{ item.retry }}">Try again</button>
                       </sc-if>
                     </div>
                   </div>
@@ -634,17 +634,17 @@ textarea.input { min-height: 90px; resize: vertical; }
 
         <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 18px;">
           <div>
-            <h1 style="margin-bottom: 2px;">Os teus dispositivos</h1>
+            <h1 style="margin-bottom: 2px;">Your devices</h1>
             <p class="text-muted" style="margin: 0;">{{ deviceCountLabel }}</p>
           </div>
           <div style="display: flex; gap: 10px;">
             <button class="btn btn-secondary" onclick="{{ openPair }}">
               <svg width="16" height="16" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"></path></svg>
-              Emparelhar
+              Pair
             </button>
             <button class="btn btn-primary" onclick="{{ openSend }}">
               <svg width="16" height="16" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12L21 3L14 21L11 13L3 12Z"></path></svg>
-              Enviar ficheiro
+              Send file
             </button>
           </div>
         </div>
@@ -654,9 +654,9 @@ textarea.input { min-height: 90px; resize: vertical; }
             <div style="width: 48px; height: 48px; border-radius: 999px; background: var(--color-surface); display: flex; align-items: center; justify-content: center; margin: 0 auto 14px;">
               <svg width="22" height="22" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"></path></svg>
             </div>
-            <h3 style="margin-bottom: 6px;">Ainda não tens nenhum dispositivo</h3>
-            <p class="text-muted" style="max-width: 360px; margin: 0 auto 18px;">Junta o telemóvel, o computador ou o tablet de alguém da família para começarem a partilhar.</p>
-            <button class="btn btn-primary" onclick="{{ openPair }}">Emparelhar o primeiro dispositivo</button>
+            <h3 style="margin-bottom: 6px;">You have no devices yet</h3>
+            <p class="text-muted" style="max-width: 360px; margin: 0 auto 18px;">Add the phone, computer or tablet of someone in the family to start sharing.</p>
+            <button class="btn btn-primary" onclick="{{ openPair }}">Pair the first device</button>
           </div>
         </sc-if>
 
@@ -676,7 +676,7 @@ textarea.input { min-height: 90px; resize: vertical; }
                 <div style="display: flex; gap: 6px; flex-wrap: wrap;">
                   <span class="tag {{ item.tagClass }}">{{ item.statusLabel }}</span>
                   <sc-if value="{{ item.trusted }}" hint-placeholder-val="{{ false }}">
-                    <span class="tag tag-outline">De confiança</span>
+                    <span class="tag tag-outline">Trusted</span>
                   </sc-if>
                 </div>
               </button>
@@ -688,10 +688,10 @@ textarea.input { min-height: 90px; resize: vertical; }
 
     <sc-if value="{{ isHistoryScreen }}" hint-placeholder-val="{{ false }}">
       <div>
-        <h1>Histórico</h1>
+        <h1>History</h1>
         <div class="seg" style="margin-bottom: 18px;">
-          <label class="seg-opt"><input type="radio" name="histtab" checked="{{ historyTabIsSent }}" onchange="{{ setHistoryTabSent }}">Enviados</label>
-          <label class="seg-opt"><input type="radio" name="histtab" checked="{{ historyTabIsReceived }}" onchange="{{ setHistoryTabReceived }}">Recebidos</label>
+          <label class="seg-opt"><input type="radio" name="histtab" checked="{{ historyTabIsSent }}" onchange="{{ setHistoryTabSent }}">Sent</label>
+          <label class="seg-opt"><input type="radio" name="histtab" checked="{{ historyTabIsReceived }}" onchange="{{ setHistoryTabReceived }}">Received</label>
         </div>
         <div style="display: flex; flex-direction: column; gap: 8px;">
           <sc-for list="{{ historyView }}" as="item" hint-placeholder-count="5">
@@ -702,7 +702,7 @@ textarea.input { min-height: 90px; resize: vertical; }
               </div>
               <div style="display: flex; align-items: center; gap: 8px; flex: none;">
                 <span class="tag {{ item.tagClass }}">{{ item.statusLabel }}</span>
-                <button class="btn btn-secondary" style="font-size: 12px; padding: 4px 10px;" onclick="{{ item.resend }}">Reenviar</button>
+                <button class="btn btn-secondary" style="font-size: 12px; padding: 4px 10px;" onclick="{{ item.resend }}">Resend</button>
               </div>
             </div>
           </sc-for>
@@ -712,15 +712,15 @@ textarea.input { min-height: 90px; resize: vertical; }
 
     <sc-if value="{{ isSettingsScreen }}" hint-placeholder-val="{{ false }}">
       <div style="max-width: 560px;">
-        <h1 style="margin-bottom: 20px;">Definições</h1>
+        <h1 style="margin-bottom: 20px;">Settings</h1>
 
         <div class="field" style="margin-bottom: 20px;">
-          <label>Nome deste dispositivo</label>
+          <label>This device's name</label>
           <input class="input" value="{{ deviceName }}" onchange="{{ setDeviceName }}">
         </div>
 
-        <h6 style="color: var(--color-accent); margin-bottom: 10px;">Dispositivos de confiança</h6>
-        <p class="text-muted" style="margin-top: 0; font-size: 13px;">Aceitam ficheiros automaticamente, sem perguntar.</p>
+        <h6 style="color: var(--color-accent); margin-bottom: 10px;">Trusted devices</h6>
+        <p class="text-muted" style="margin-top: 0; font-size: 13px;">They accept files automatically, without asking.</p>
         <div style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 24px;">
           <sc-for list="{{ trustedDevicesView }}" as="item" hint-placeholder-count="8">
             <div class="card elev-sm" style="flex-direction: row; align-items: center; justify-content: space-between; padding: 10px 14px;">
@@ -731,29 +731,29 @@ textarea.input { min-height: 90px; resize: vertical; }
         </div>
 
         <div class="field" style="margin-bottom: 20px;">
-          <label>Pasta de receção</label>
+          <label>Receiving folder</label>
           <input class="input" value="{{ receivingFolder }}" onchange="{{ setReceivingFolder }}">
         </div>
 
-        <h6 style="color: var(--color-accent); margin-bottom: 10px;">Prazo de validade dos links, por omissão</h6>
+        <h6 style="color: var(--color-accent); margin-bottom: 10px;">Default link validity</h6>
         <div class="seg" style="margin-bottom: 24px;">
-          <label class="seg-opt"><input type="radio" name="linkexp" checked="{{ expiryIs1 }}" onchange="{{ setExpiry1 }}">1 dia</label>
-          <label class="seg-opt"><input type="radio" name="linkexp" checked="{{ expiryIs3 }}" onchange="{{ setExpiry3 }}">3 dias</label>
-          <label class="seg-opt"><input type="radio" name="linkexp" checked="{{ expiryIs7 }}" onchange="{{ setExpiry7 }}">7 dias</label>
+          <label class="seg-opt"><input type="radio" name="linkexp" checked="{{ expiryIs1 }}" onchange="{{ setExpiry1 }}">1 day</label>
+          <label class="seg-opt"><input type="radio" name="linkexp" checked="{{ expiryIs3 }}" onchange="{{ setExpiry3 }}">3 days</label>
+          <label class="seg-opt"><input type="radio" name="linkexp" checked="{{ expiryIs7 }}" onchange="{{ setExpiry7 }}">7 days</label>
         </div>
 
         <div class="card elev-sm" style="flex-direction: row; align-items: center; justify-content: space-between; margin-bottom: 24px;">
           <div>
-            <div class="card-title" style="font-size: 15px;">Modo simples</div>
-            <div class="card-body">Texto maior e ecrãs mais diretos — pensado para quem prefere o essencial.</div>
+            <div class="card-title" style="font-size: 15px;">Simple mode</div>
+            <div class="card-body">Larger text and more direct screens — made for whoever prefers the essentials.</div>
           </div>
           <button class="btn {{ simpleModeBtnClass }}" onclick="{{ toggleSimpleMode }}">{{ simpleModeLabel }}</button>
         </div>
 
         <details>
-          <summary style="cursor: pointer; font-size: 13px; color: color-mix(in srgb, var(--color-text) 60%, transparent); margin-bottom: 10px;">Detalhes técnicos</summary>
+          <summary style="cursor: pointer; font-size: 13px; color: color-mix(in srgb, var(--color-text) 60%, transparent); margin-bottom: 10px;">Technical details</summary>
           <div class="field">
-            <label>Endereços dos servidores de casa</label>
+            <label>Home server addresses</label>
             <input class="input" value="{{ homeServerAddress }}" readonly="{{ true }}">
           </div>
         </details>
@@ -762,18 +762,18 @@ textarea.input { min-height: 90px; resize: vertical; }
   </div>
 
   <div style="position: fixed; left: 12px; bottom: 12px; z-index: 40; background: var(--color-surface); border: 1px solid var(--color-divider); border-radius: var(--radius-md); padding: 8px; display: flex; flex-wrap: wrap; gap: 6px; max-width: 340px; box-shadow: var(--shadow-md);">
-    <span style="font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: color-mix(in srgb, var(--color-text) 50%, transparent); width: 100%;">Pré-visualizar estados</span>
+    <span style="font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: color-mix(in srgb, var(--color-text) 50%, transparent); width: 100%;">Preview states</span>
     <button class="btn btn-ghost" style="font-size: 11px; padding: 3px 6px;" onclick="{{ scenarioNormal }}">Normal</button>
-    <button class="btn btn-ghost" style="font-size: 11px; padding: 3px 6px;" onclick="{{ scenarioIncoming }}">Receção a chegar</button>
-    <button class="btn btn-ghost" style="font-size: 11px; padding: 3px 6px;" onclick="{{ scenarioTrustedToast }}">Auto-aceite</button>
-    <button class="btn btn-ghost" style="font-size: 11px; padding: 3px 6px;" onclick="{{ scenarioQueued }}">Destino offline</button>
-    <button class="btn btn-ghost" style="font-size: 11px; padding: 3px 6px;" onclick="{{ scenarioBlocked }}">Sem rede</button>
-    <button class="btn btn-ghost" style="font-size: 11px; padding: 3px 6px;" onclick="{{ scenarioDiskFull }}">Disco cheio</button>
-    <button class="btn btn-ghost" style="font-size: 11px; padding: 3px 6px;" onclick="{{ scenarioDeclined }}">Recusado</button>
-    <button class="btn btn-ghost" style="font-size: 11px; padding: 3px 6px;" onclick="{{ scenarioFailed }}">Falhou</button>
-    <button class="btn btn-ghost" style="font-size: 11px; padding: 3px 6px;" onclick="{{ scenarioEmpty }}">Primeira utilização</button>
+    <button class="btn btn-ghost" style="font-size: 11px; padding: 3px 6px;" onclick="{{ scenarioIncoming }}">Incoming reception</button>
+    <button class="btn btn-ghost" style="font-size: 11px; padding: 3px 6px;" onclick="{{ scenarioTrustedToast }}">Auto-accept</button>
+    <button class="btn btn-ghost" style="font-size: 11px; padding: 3px 6px;" onclick="{{ scenarioQueued }}">Destination offline</button>
+    <button class="btn btn-ghost" style="font-size: 11px; padding: 3px 6px;" onclick="{{ scenarioBlocked }}">No network</button>
+    <button class="btn btn-ghost" style="font-size: 11px; padding: 3px 6px;" onclick="{{ scenarioDiskFull }}">Disk full</button>
+    <button class="btn btn-ghost" style="font-size: 11px; padding: 3px 6px;" onclick="{{ scenarioDeclined }}">Declined</button>
+    <button class="btn btn-ghost" style="font-size: 11px; padding: 3px 6px;" onclick="{{ scenarioFailed }}">Failed</button>
+    <button class="btn btn-ghost" style="font-size: 11px; padding: 3px 6px;" onclick="{{ scenarioEmpty }}">First use</button>
     <label style="display: flex; align-items: center; gap: 4px; font-size: 11px; width: 100%; margin-top: 2px; color: color-mix(in srgb, var(--color-text) 70%, transparent);">
-      <input type="checkbox" checked="{{ simulateIOS }}" onchange="{{ toggleSimulateIOS }}"> Simular iPhone (aviso HEIC)
+      <input type="checkbox" checked="{{ simulateIOS }}" onchange="{{ toggleSimulateIOS }}"> Simulate iPhone (HEIC warning)
     </label>
   </div>
 
@@ -787,25 +787,25 @@ textarea.input { min-height: 90px; resize: vertical; }
 
         <sc-if value="{{ sendStepIsType }}" hint-placeholder-val="{{ true }}">
           <div>
-            <div class="dialog-title" style="margin-bottom: 14px;">O que queres enviar?</div>
+            <div class="dialog-title" style="margin-bottom: 14px;">What do you want to send?</div>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-              <button class="btn btn-secondary btn-block" style="justify-content: flex-start; gap: 10px;" onclick="{{ pickFiles }}">Ficheiros</button>
-              <button class="btn btn-secondary btn-block" style="justify-content: flex-start; gap: 10px;" onclick="{{ pickFolder }}">Uma pasta</button>
-              <button class="btn btn-secondary btn-block" style="justify-content: flex-start; gap: 10px;" onclick="{{ pickPhotos }}">Fotos</button>
-              <button class="btn btn-secondary btn-block" style="justify-content: flex-start; gap: 10px;" onclick="{{ pickText }}">Texto</button>
-              <button class="btn btn-secondary btn-block" style="justify-content: flex-start; gap: 10px; grid-column: span 2;" onclick="{{ pickLink }}">Um link</button>
+              <button class="btn btn-secondary btn-block" style="justify-content: flex-start; gap: 10px;" onclick="{{ pickFiles }}">Files</button>
+              <button class="btn btn-secondary btn-block" style="justify-content: flex-start; gap: 10px;" onclick="{{ pickFolder }}">A folder</button>
+              <button class="btn btn-secondary btn-block" style="justify-content: flex-start; gap: 10px;" onclick="{{ pickPhotos }}">Photos</button>
+              <button class="btn btn-secondary btn-block" style="justify-content: flex-start; gap: 10px;" onclick="{{ pickText }}">Text</button>
+              <button class="btn btn-secondary btn-block" style="justify-content: flex-start; gap: 10px; grid-column: span 2;" onclick="{{ pickLink }}">A link</button>
             </div>
-            <div class="dialog-actions"><button class="btn btn-ghost" onclick="{{ closeOverlay }}">Cancelar</button></div>
+            <div class="dialog-actions"><button class="btn btn-ghost" onclick="{{ closeOverlay }}">Cancel</button></div>
           </div>
         </sc-if>
 
         <sc-if value="{{ sendStepIsHeic }}" hint-placeholder-val="{{ false }}">
           <div>
-            <div class="dialog-title" style="margin-bottom: 10px;">Usa a app Ficheiros para esta foto</div>
-            <div class="dialog-body" style="margin-bottom: 16px;">Quando escolhes fotos pela Biblioteca de Fotos do iPhone, a qualidade original perde-se ao enviar. Para manter a foto exatamente como foi tirada, abre a app <strong>Ficheiros</strong> e escolhe-a a partir daí.</div>
+            <div class="dialog-title" style="margin-bottom: 10px;">Use the Files app for this photo</div>
+            <div class="dialog-body" style="margin-bottom: 16px;">When you choose photos from the iPhone's Photo Library, the original quality is lost when sending. To keep the photo exactly as it was taken, open the <strong>Files</strong> and choose it from there.</div>
             <div class="dialog-actions" style="justify-content: space-between;">
-              <button class="btn btn-ghost" onclick="{{ goStepType }}">Voltar</button>
-              <button class="btn btn-primary" onclick="{{ heicContinueAsFiles }}">Abrir a app Ficheiros</button>
+              <button class="btn btn-ghost" onclick="{{ goStepType }}">Back</button>
+              <button class="btn btn-primary" onclick="{{ heicContinueAsFiles }}">Open the Files app</button>
             </div>
           </div>
         </sc-if>
@@ -817,36 +817,36 @@ textarea.input { min-height: 90px; resize: vertical; }
               <textarea class="input" rows="4" placeholder="{{ contentPlaceholder }}" value="{{ sendContent }}" onchange="{{ setSendContent }}"></textarea>
             </div>
             <div class="dialog-actions" style="justify-content: space-between;">
-              <button class="btn btn-ghost" onclick="{{ goStepType }}">Voltar</button>
-              <button class="btn btn-primary" onclick="{{ goStepTarget }}">Continuar</button>
+              <button class="btn btn-ghost" onclick="{{ goStepType }}">Back</button>
+              <button class="btn btn-primary" onclick="{{ goStepTarget }}">Continue</button>
             </div>
           </div>
         </sc-if>
 
         <sc-if value="{{ sendStepIsTarget }}" hint-placeholder-val="{{ false }}">
           <div>
-            <div class="dialog-title" style="margin-bottom: 12px;">Para quem?</div>
+            <div class="dialog-title" style="margin-bottom: 12px;">To whom?</div>
             <div style="display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto;">
               <sc-for list="{{ targetsView }}" as="item" hint-placeholder-count="8">
                 <button class="btn btn-secondary btn-block" style="justify-content: flex-start; margin-top: 0;" onclick="{{ item.select }}">{{ item.name }} <span class="tag {{ item.tagClass }}" style="margin-left: auto;">{{ item.statusLabel }}</span></button>
               </sc-for>
-              <button class="btn btn-ghost btn-block" style="justify-content: flex-start; margin-top: 4px; border-top: 1px solid var(--color-divider); padding-top: 12px; border-radius: 0;" onclick="{{ pickNoApp }}">Alguém sem a aplicação →</button>
+              <button class="btn btn-ghost btn-block" style="justify-content: flex-start; margin-top: 4px; border-top: 1px solid var(--color-divider); padding-top: 12px; border-radius: 0;" onclick="{{ pickNoApp }}">Someone without the app →</button>
             </div>
-            <div class="dialog-actions"><button class="btn btn-ghost" onclick="{{ goStepType }}">Voltar</button></div>
+            <div class="dialog-actions"><button class="btn btn-ghost" onclick="{{ goStepType }}">Back</button></div>
           </div>
         </sc-if>
 
         <sc-if value="{{ sendStepIsConfirm }}" hint-placeholder-val="{{ false }}">
           <div>
-            <div class="dialog-title" style="margin-bottom: 12px;">Confirmar envio</div>
+            <div class="dialog-title" style="margin-bottom: 12px;">Confirm send</div>
             <div class="card elev-sm" style="margin-bottom: 16px;">
-              <div class="card-meta">A enviar</div>
+              <div class="card-meta">Sending</div>
               <div class="card-title" style="font-size: 16px;">{{ sendTypeLabel }}</div>
-              <div class="card-meta">Para {{ selectedTargetName }}</div>
+              <div class="card-meta">To {{ selectedTargetName }}</div>
             </div>
             <div class="dialog-actions" style="justify-content: space-between;">
-              <button class="btn btn-ghost" onclick="{{ goStepTarget }}">Voltar</button>
-              <button class="btn btn-primary" onclick="{{ confirmSend }}">Enviar</button>
+              <button class="btn btn-ghost" onclick="{{ goStepTarget }}">Back</button>
+              <button class="btn btn-primary" onclick="{{ confirmSend }}">Send</button>
             </div>
           </div>
         </sc-if>
@@ -857,38 +857,38 @@ textarea.input { min-height: 90px; resize: vertical; }
   <sc-if value="{{ overlayIsPair }}" hint-placeholder-val="{{ false }}">
     <div class="dialog-backdrop" onclick="{{ closeOverlay }}">
       <div class="dialog" style="width: min(420px,100%);" onclick="{{ stopClick }}">
-        <div class="dialog-title" style="margin-bottom: 14px;">Emparelhar dispositivo</div>
+        <div class="dialog-title" style="margin-bottom: 14px;">Pair device</div>
         <div class="seg" style="margin-bottom: 18px;">
-          <label class="seg-opt"><input type="radio" name="pairtab" checked="{{ pairTabIsQr }}" onchange="{{ setPairTabQr }}">Código QR</label>
-          <label class="seg-opt"><input type="radio" name="pairtab" checked="{{ pairTabIsNumber }}" onchange="{{ setPairTabNumber }}">Número de segurança</label>
+          <label class="seg-opt"><input type="radio" name="pairtab" checked="{{ pairTabIsQr }}" onchange="{{ setPairTabQr }}">QR code</label>
+          <label class="seg-opt"><input type="radio" name="pairtab" checked="{{ pairTabIsNumber }}" onchange="{{ setPairTabNumber }}">Safety number</label>
         </div>
 
         <sc-if value="{{ pairTabIsQr }}" hint-placeholder-val="{{ true }}">
           <div style="text-align: center;">
-            <p class="text-muted" style="margin-top: 0;">Mostra este código ao outro dispositivo, ou aponta a câmara ao código dele.</p>
+            <p class="text-muted" style="margin-top: 0;">Show this code to the other device, or point the camera at its code.</p>
             <div style="display: inline-grid; grid-template-columns: repeat(11, 1fr); width: 180px; height: 180px; background: var(--color-surface); padding: 10px; border-radius: var(--radius-md); gap: 1px;">
               <sc-for list="{{ qrCells }}" as="item" hint-placeholder-count="121">
                 <div style="background: {{ item.bg }};"></div>
               </sc-for>
             </div>
-            <div style="margin-top: 16px;"><button class="btn btn-secondary">Ler código do outro dispositivo</button></div>
+            <div style="margin-top: 16px;"><button class="btn btn-secondary">Scan the other device's code</button></div>
           </div>
         </sc-if>
 
         <sc-if value="{{ pairTabIsNumber }}" hint-placeholder-val="{{ false }}">
           <div>
-            <p class="text-muted" style="margin-top: 0;">Lê estes números em voz alta e confirma que aparecem exatamente iguais no outro dispositivo.</p>
+            <p class="text-muted" style="margin-top: 0;">Read these numbers out loud and confirm they show exactly the same on the other device.</p>
             <div style="display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; font-family: var(--font-heading); font-size: 22px; letter-spacing: .04em; background: var(--color-surface); border-radius: var(--radius-md); padding: 20px; margin: 14px 0;">
               <sc-for list="{{ securityGroups }}" as="grp" hint-placeholder-count="6"><span>{{ grp }}</span></sc-for>
             </div>
             <div style="display: flex; gap: 10px;">
-              <button class="btn btn-secondary btn-block" onclick="{{ confirmMismatch }}">É diferente</button>
-              <button class="btn btn-primary btn-block" onclick="{{ confirmMatch }}">É igual</button>
+              <button class="btn btn-secondary btn-block" onclick="{{ confirmMismatch }}">It's different</button>
+              <button class="btn btn-primary btn-block" onclick="{{ confirmMatch }}">It's the same</button>
             </div>
           </div>
         </sc-if>
 
-        <div class="dialog-actions"><button class="btn btn-ghost" onclick="{{ closeOverlay }}">Fechar</button></div>
+        <div class="dialog-actions"><button class="btn btn-ghost" onclick="{{ closeOverlay }}">Close</button></div>
       </div>
     </div>
   </sc-if>
@@ -896,8 +896,8 @@ textarea.input { min-height: 90px; resize: vertical; }
   <sc-if value="{{ overlayIsShare }}" hint-placeholder-val="{{ false }}">
     <div class="dialog-backdrop" onclick="{{ closeOverlay }}">
       <div class="dialog" style="width: min(420px,100%);" onclick="{{ stopClick }}">
-        <div class="dialog-title" style="margin-bottom: 4px;">Enviar a quem não tem a app</div>
-        <p class="text-muted" style="margin-top: 0;">Cria um link para partilhar por WhatsApp ou SMS.</p>
+        <div class="dialog-title" style="margin-bottom: 4px;">Send to someone without the app</div>
+        <p class="text-muted" style="margin-top: 0;">Create a link to share by WhatsApp or SMS.</p>
 
         <sc-if value="{{ shareHasLink }}" hint-placeholder-val="{{ false }}">
           <div>
@@ -905,10 +905,10 @@ textarea.input { min-height: 90px; resize: vertical; }
             <sc-if value="{{ sharePinEnabled }}" hint-placeholder-val="{{ true }}">
               <p style="font-size: 13px;">PIN a pedir: <strong>{{ sharePin }}</strong></p>
             </sc-if>
-            <p class="text-muted" style="font-size: 12px;">Válido por {{ shareValidityLabel }}.</p>
+            <p class="text-muted" style="font-size: 12px;">Valid for {{ shareValidityLabel }}.</p>
             <div style="display: flex; gap: 8px; margin: 14px 0;">
               <button class="btn btn-secondary btn-block" onclick="{{ copyLink }}">{{ copyLabel }}</button>
-              <button class="btn btn-primary btn-block">Partilhar no WhatsApp</button>
+              <button class="btn btn-primary btn-block">Share on WhatsApp</button>
             </div>
           </div>
         </sc-if>
@@ -916,18 +916,18 @@ textarea.input { min-height: 90px; resize: vertical; }
         <sc-if value="{{ shareNoLink }}" hint-placeholder-val="{{ true }}">
           <div>
             <label style="display: flex; align-items: center; gap: 8px; font-size: 14px; margin-bottom: 14px;">
-              <input type="checkbox" checked="{{ sharePinEnabled }}" onchange="{{ toggleSharePin }}"> Pedir PIN para abrir
+              <input type="checkbox" checked="{{ sharePinEnabled }}" onchange="{{ toggleSharePin }}"> Ask for a PIN to open
             </label>
             <div class="seg" style="margin-bottom: 18px;">
-              <label class="seg-opt"><input type="radio" name="sharevalidity" checked="{{ shareValidityIs1 }}" onchange="{{ setShareValidity1 }}">1 dia</label>
-              <label class="seg-opt"><input type="radio" name="sharevalidity" checked="{{ shareValidityIs3 }}" onchange="{{ setShareValidity3 }}">3 dias</label>
-              <label class="seg-opt"><input type="radio" name="sharevalidity" checked="{{ shareValidityIs7 }}" onchange="{{ setShareValidity7 }}">7 dias</label>
+              <label class="seg-opt"><input type="radio" name="sharevalidity" checked="{{ shareValidityIs1 }}" onchange="{{ setShareValidity1 }}">1 day</label>
+              <label class="seg-opt"><input type="radio" name="sharevalidity" checked="{{ shareValidityIs3 }}" onchange="{{ setShareValidity3 }}">3 days</label>
+              <label class="seg-opt"><input type="radio" name="sharevalidity" checked="{{ shareValidityIs7 }}" onchange="{{ setShareValidity7 }}">7 days</label>
             </div>
-            <button class="btn btn-primary btn-block" onclick="{{ generateLink }}">Gerar link</button>
+            <button class="btn btn-primary btn-block" onclick="{{ generateLink }}">Create link</button>
           </div>
         </sc-if>
 
-        <div class="dialog-actions"><button class="btn btn-ghost" onclick="{{ closeOverlay }}">Fechar</button></div>
+        <div class="dialog-actions"><button class="btn btn-ghost" onclick="{{ closeOverlay }}">Close</button></div>
       </div>
     </div>
   </sc-if>
@@ -935,15 +935,15 @@ textarea.input { min-height: 90px; resize: vertical; }
   <sc-if value="{{ hasIncoming }}" hint-placeholder-val="{{ false }}">
     <div class="dialog-backdrop">
       <div class="dialog" style="width: min(400px,100%);">
-        <div class="dialog-title" style="margin-bottom: 4px;">A receber um ficheiro</div>
-        <p class="text-muted" style="margin-top: 0;">{{ incomingFrom }} quer enviar-te isto:</p>
+        <div class="dialog-title" style="margin-bottom: 4px;">Receiving a file</div>
+        <p class="text-muted" style="margin-top: 0;">{{ incomingFrom }} wants to send you this:</p>
         <div class="card elev-sm">
           <div class="card-title" style="font-size: 15px;">{{ incomingFile }}</div>
           <div class="card-meta">{{ incomingSize }}</div>
         </div>
         <div class="dialog-actions">
-          <button class="btn btn-secondary" onclick="{{ declineIncoming }}">Recusar</button>
-          <button class="btn btn-primary" onclick="{{ acceptIncoming }}">Aceitar</button>
+          <button class="btn btn-secondary" onclick="{{ declineIncoming }}">Decline</button>
+          <button class="btn btn-primary" onclick="{{ acceptIncoming }}">Accept</button>
         </div>
       </div>
     </div>
@@ -954,26 +954,26 @@ textarea.input { min-height: 90px; resize: vertical; }
 </x-dc>
 <script type="text/x-dc" data-dc-script="">
 const DEVICES = [
-  {id:'d1',name:'Telemóvel azul',detail:'Nesta rede',status:'available',trusted:true},
-  {id:'d2',name:'Telemóvel verde',detail:'Nesta rede',status:'available',trusted:true},
-  {id:'d3',name:'PC da sala',detail:'Nesta rede',status:'available',trusted:false},
-  {id:'d4',name:'Portátil da Marta',detail:'Visto há 2 dias',status:'unavailable',trusted:false},
-  {id:'d5',name:'iPad do Tiago',detail:'Por outra rede',status:'internet',trusted:false},
-  {id:'d6',name:'Telemóvel da Marta',detail:'Nesta rede',status:'available',trusted:false},
-  {id:'d7',name:'Servidor de casa',detail:'Sempre ligado',status:'available',trusted:true},
-  {id:'d8',name:'Tablet da cozinha',detail:'Visto há 5 horas',status:'unavailable',trusted:false},
+  {id:'d1',name:'Blue phone',detail:'On this network',status:'available',trusted:true},
+  {id:'d2',name:'Green phone',detail:'On this network',status:'available',trusted:true},
+  {id:'d3',name:'Living room PC',detail:'On this network',status:'available',trusted:false},
+  {id:'d4',name:'Laptop in the study',detail:'Seen 2 days ago',status:'unavailable',trusted:false},
+  {id:'d5',name:'iPad upstairs',detail:'Through another network',status:'internet',trusted:false},
+  {id:'d6',name:'Phone in the hall',detail:'On this network',status:'available',trusted:false},
+  {id:'d7',name:'Home server',detail:'Always on',status:'available',trusted:true},
+  {id:'d8',name:'Kitchen tablet',detail:'Seen 5 hours ago',status:'unavailable',trusted:false},
 ];
 
 const HISTORY = [
-  {id:'h1',fileName:'Fotos_aniversário.zip',deviceName:'Telemóvel azul',date:'ontem',size:'340 MB',direction:'sent',status:'done'},
-  {id:'h2',fileName:'Contrato_renda.pdf',deviceName:'PC da sala',date:'ontem',size:'2,1 MB',direction:'sent',status:'done'},
-  {id:'h3',fileName:'Vídeo_praia.mov',deviceName:'iPad do Tiago',date:'2 dias',size:'1,1 GB',direction:'received',status:'done'},
-  {id:'h4',fileName:'Lista_compras.pdf',deviceName:'Telemóvel verde',date:'3 dias',size:'180 KB',direction:'received',status:'done'},
-  {id:'h5',fileName:'Apresentação.pptx',deviceName:'Portátil da Marta',date:'4 dias',size:'22 MB',direction:'sent',status:'declined'},
-  {id:'h6',fileName:'Fotos_natal.zip',deviceName:'Servidor de casa',date:'1 semana',size:'812 MB',direction:'sent',status:'failed'},
+  {id:'h1',fileName:'Birthday_photos.zip',deviceName:'Blue phone',date:'yesterday',size:'340 MB',direction:'sent',status:'done'},
+  {id:'h2',fileName:'Rent_contract.pdf',deviceName:'Living room PC',date:'yesterday',size:'2.1 MB',direction:'sent',status:'done'},
+  {id:'h3',fileName:'Beach_video.mov',deviceName:'iPad upstairs',date:'2 days',size:'1.1 GB',direction:'received',status:'done'},
+  {id:'h4',fileName:'Shopping_list.pdf',deviceName:'Green phone',date:'3 days',size:'180 KB',direction:'received',status:'done'},
+  {id:'h5',fileName:'Presentation.pptx',deviceName:'Laptop in the study',date:'4 days',size:'22 MB',direction:'sent',status:'declined'},
+  {id:'h6',fileName:'Christmas_photos.zip',deviceName:'Home server',date:'1 week',size:'812 MB',direction:'sent',status:'failed'},
 ];
 
-function statusLabel(s){ return s==='available'?'Disponível':s==='unavailable'?'Indisponível':'Só pela internet'; }
+function statusLabel(s){ return s==='available'?'Available':s==='unavailable'?'Unavailable':'Internet only'; }
 function statusTag(s){ return s==='available'?'tag-accent':s==='unavailable'?'tag-neutral':'tag-outline'; }
 
 class Component extends DCLogic {
@@ -988,21 +988,21 @@ class Component extends DCLogic {
     simulateIOS: false,
     devices: DEVICES,
     transfers: [
-      {id:'t1',fileName:'Fotos_natal.zip',size:'812 MB',deviceName:'Telemóvel azul',status:'active',progress:42,path:'local',speed:'26,1 MB/s',resumed:false,expanded:false},
-      {id:'t2',fileName:'Vídeo_praia.mov',size:'2,3 GB',deviceName:'PC da sala',status:'active',progress:63,path:'tailscale',speed:'6,4 MB/s',resumed:true,expanded:false},
+      {id:'t1',fileName:'Christmas_photos.zip',size:'812 MB',deviceName:'Blue phone',status:'active',progress:42,path:'local',speed:'26.1 MB/s',resumed:false,expanded:false},
+      {id:'t2',fileName:'Beach_video.mov',size:'2.3 GB',deviceName:'Living room PC',status:'active',progress:63,path:'tailscale',speed:'6.4 MB/s',resumed:true,expanded:false},
     ],
     history: HISTORY,
     historyTab: 'sent',
     incoming: null,
     toast: null,
-    deviceName: 'PC da sala',
-    receivingFolder: 'Descarregas/Pombo-Correio',
+    deviceName: 'Living room PC',
+    receivingFolder: 'Downloads/Pombo-Correio',
     linkExpiryDefault: '3',
     simpleMode: false,
-    homeServerAddress: 'casa.familia.pombo-correio.app',
+    homeServerAddress: 'home.family.pombo-correio.app',
     shareForm: {pin: true, validity: '3'},
     generatedLink: null,
-    copyLabel: 'Copiar link',
+    copyLabel: 'Copy link',
   };
 
   qrCells = (() => {
@@ -1051,25 +1051,25 @@ class Component extends DCLogic {
 
     const pathLineFor = (t) => {
       if (t.status === 'active') {
-        if (t.path === 'local') return 'A usar a rede de casa (mais rápido) · Porquê?';
-        if (t.path === 'tailscale') return 'A usar uma ligação privada pela internet · Porquê?';
-        return 'A guardar em casa para entregar depois · Porquê?';
+        if (t.path === 'local') return 'Using the home network (faster) · Why?';
+        if (t.path === 'tailscale') return 'Using a private connection over the internet · Why?';
+        return 'Storing at home to deliver later · Why?';
       }
-      if (t.status === 'queued') return 'Em fila — sem ligação ao dispositivo agora';
-      if (t.status === 'blocked') return 'Sem ligação disponível';
-      if (t.status === 'disk-full') return 'Sem espaço no destino';
-      if (t.status === 'declined') return 'Recusado pelo destinatário';
-      if (t.status === 'failed') return 'Não foi possível concluir';
-      return 'Entregue';
+      if (t.status === 'queued') return 'Queued — no connection to the device right now';
+      if (t.status === 'blocked') return 'No connection available';
+      if (t.status === 'disk-full') return 'No space at the destination';
+      if (t.status === 'declined') return 'Declined by the recipient';
+      if (t.status === 'failed') return 'Could not finish';
+      return 'Delivered';
     };
     const techDetailFor = (t) => {
-      if (t.path === 'tailscale') return 'Mudou da rede local para uma ligação privada pela internet. A transferência continua sem interromper.';
-      if (t.path === 'server') return 'Está a passar pelo servidor de casa porque o destino não está contactável diretamente agora.';
-      return 'A transferir diretamente na rede local — o caminho mais rápido disponível.';
+      if (t.path === 'tailscale') return 'Moved from the local network to a private connection over the internet. The transfer carries on without interruption.';
+      if (t.path === 'server') return 'Going through the home server because the destination cannot be reached directly right now.';
+      return 'Transferring directly on the local network — the fastest path available.';
     };
     const statusLabelFor = (t) => ({
-      active:'A transferir', queued:'Em fila', blocked:'Sem rede', 'disk-full':'Sem espaço',
-      declined:'Recusado', failed:'Falhou', done:'Entregue'
+      active:'Transferring', queued:'Queued', blocked:'No network', 'disk-full':'No space',
+      declined:'Declined', failed:'Failed', done:'Delivered'
     })[t.status];
     const tagClassFor = (t) => ({
       active:'tag-accent', queued:'tag-neutral', blocked:'tag-neutral', 'disk-full':'tag-neutral',
@@ -1098,11 +1098,11 @@ class Component extends DCLogic {
     }));
     const selectedTarget = s.devices.find(d => d.id === s.selectedTargetId);
 
-    const typeLabels = {files:'Ficheiros selecionados', folder:'Uma pasta', photos:'Fotos selecionadas', text:'Uma mensagem de texto', link:'Um link'};
+    const typeLabels = {files:'Files selected', folder:'A folder', photos:'Photos selected', text:'A text message', link:'A link'};
 
     const trustedDevicesView = s.devices.map(d => ({
       ...d,
-      label: d.trusted ? 'De confiança' : 'Tornar de confiança',
+      label: d.trusted ? 'Trusted' : 'Make trusted',
       btnClass: d.trusted ? 'btn-primary' : 'btn-secondary',
       toggle: () => this.setState(st => ({devices: st.devices.map(x => x.id===d.id?{...x,trusted:!x.trusted}:x)})),
     }));
@@ -1110,9 +1110,9 @@ class Component extends DCLogic {
     const historyFiltered = s.history.filter(h => h.direction === s.historyTab);
     const historyView = historyFiltered.map(h => ({
       ...h,
-      statusLabel: h.status==='done'?(h.direction==='sent'?'Entregue':'Recebido'):h.status==='declined'?'Recusado':'Falhou',
+      statusLabel: h.status==='done'?(h.direction==='sent'?'Delivered':'Received'):h.status==='declined'?'Declined':'Failed',
       tagClass: h.status==='done'?'tag-accent':'tag-outline',
-      resend: () => { this.setState({screen:'devices'}); this.toast_(`A reenviar "${h.fileName}"…`); },
+      resend: () => { this.setState({screen:'devices'}); this.toast_(`Resending "${h.fileName}"…`); },
     }));
 
     return {
@@ -1126,7 +1126,7 @@ class Component extends DCLogic {
       goHistory: () => this.setState({screen:'history'}),
       goSettings: () => this.setState({screen:'settings'}),
 
-      deviceCountLabel: `${s.devices.length} dispositivo${s.devices.length===1?'':'s'} emparelhado${s.devices.length===1?'':'s'}`,
+      deviceCountLabel: `${s.devices.length} paired device${s.devices.length===1?'':'s'}`,
       devicesView, devicesEmpty: s.devices.length===0, devicesNotEmpty: s.devices.length>0,
       hasTransfers: s.transfers.length>0, transfersView,
 
@@ -1147,19 +1147,19 @@ class Component extends DCLogic {
       pickText: () => this.setState({sendType:'text', sendStep:'content'}),
       pickLink: () => this.setState({sendType:'link', sendStep:'content'}),
       heicContinueAsFiles: () => this.setState({sendType:'files', sendStep:'target'}),
-      contentStepTitle: s.sendType==='text' ? 'Escreve o texto' : 'Cola o link',
-      contentPlaceholder: s.sendType==='text' ? 'A tua mensagem…' : 'https://…',
+      contentStepTitle: s.sendType==='text' ? 'Type the text' : 'Paste the link',
+      contentPlaceholder: s.sendType==='text' ? 'Your message…' : 'https://…',
       sendContent: s.sendContent,
       setSendContent: (e) => this.setState({sendContent: e.target.value}),
 
       targetsView,
       pickNoApp: () => this.setState({overlay:'share', sendStep:'type'}),
-      sendTypeLabel: typeLabels[s.sendType] || 'Ficheiros selecionados',
+      sendTypeLabel: typeLabels[s.sendType] || 'Files selected',
       selectedTargetName: selectedTarget ? selectedTarget.name : '—',
       confirmSend: () => {
-        const newT = {id:'t'+Date.now(), fileName: typeLabels[s.sendType]||'Ficheiro', size:'—', deviceName: selectedTarget?selectedTarget.name:'—', status:'active', progress:0, path:'local', speed:'a começar…', resumed:false, expanded:false};
+        const newT = {id:'t'+Date.now(), fileName: typeLabels[s.sendType]||'File', size:'—', deviceName: selectedTarget?selectedTarget.name:'—', status:'active', progress:0, path:'local', speed:'starting…', resumed:false, expanded:false};
         this.setState(st => ({overlay:null, transfers:[newT, ...st.transfers]}));
-        this.toast_('Envio iniciado.');
+        this.toast_('Send started.');
       },
 
       simulateIOS: s.simulateIOS,
@@ -1168,8 +1168,8 @@ class Component extends DCLogic {
       pairTabIsQr: s.pairTab==='qr', pairTabIsNumber: s.pairTab==='number',
       setPairTabQr: () => this.setState({pairTab:'qr'}), setPairTabNumber: () => this.setState({pairTab:'number'}),
       qrCells: this.qrCells, securityGroups: this.securityGroups,
-      confirmMatch: () => { this.setState({overlay:null, devices:[...s.devices, {id:'d'+Date.now(), name:'Novo dispositivo', detail:'Nesta rede', status:'available', trusted:false}]}); this.toast_('Dispositivo emparelhado.'); },
-      confirmMismatch: () => this.toast_('Os números não coincidem — não emparelhes este dispositivo.'),
+      confirmMatch: () => { this.setState({overlay:null, devices:[...s.devices, {id:'d'+Date.now(), name:'New device', detail:'On this network', status:'available', trusted:false}]}); this.toast_('Device paired.'); },
+      confirmMismatch: () => this.toast_('The numbers do not match — do not pair this device.'),
 
       shareHasLink: !!s.generatedLink, shareNoLink: !s.generatedLink,
       sharePinEnabled: s.shareForm.pin, toggleSharePin: () => this.setState(st => ({shareForm:{...st.shareForm, pin:!st.shareForm.pin}})),
@@ -1177,18 +1177,18 @@ class Component extends DCLogic {
       setShareValidity1: () => this.setState(st=>({shareForm:{...st.shareForm,validity:'1'}})),
       setShareValidity3: () => this.setState(st=>({shareForm:{...st.shareForm,validity:'3'}})),
       setShareValidity7: () => this.setState(st=>({shareForm:{...st.shareForm,validity:'7'}})),
-      shareValidityLabel: {'1':'1 dia','3':'3 dias','7':'7 dias'}[s.shareForm.validity],
+      shareValidityLabel: {'1':'1 day','3':'3 days','7':'7 days'}[s.shareForm.validity],
       generatedLink: s.generatedLink,
       sharePin: '4471',
       generateLink: () => this.setState({generatedLink:'pombo.link/f/8k2n-vmq1'}),
       copyLabel: s.copyLabel,
-      copyLink: () => { this.setState({copyLabel:'Copiado!'}); setTimeout(() => this.setState({copyLabel:'Copiar link'}), 2000); },
+      copyLink: () => { this.setState({copyLabel:'Copied!'}); setTimeout(() => this.setState({copyLabel:'Copy link'}), 2000); },
 
       hasIncoming: !!s.incoming,
       incomingFrom: s.incoming ? s.incoming.deviceName : '',
       incomingFile: s.incoming ? s.incoming.fileName : '',
       incomingSize: s.incoming ? s.incoming.size : '',
-      acceptIncoming: () => { this.setState({incoming:null}); this.toast_('Ficheiro guardado.'); },
+      acceptIncoming: () => { this.setState({incoming:null}); this.toast_('File saved.'); },
       declineIncoming: () => this.setState({incoming:null}),
 
       historyView, historyTabIsSent: s.historyTab==='sent', historyTabIsReceived: s.historyTab==='received',
@@ -1199,7 +1199,7 @@ class Component extends DCLogic {
       receivingFolder: s.receivingFolder, setReceivingFolder: (e) => this.setState({receivingFolder:e.target.value}),
       expiryIs1: s.linkExpiryDefault==='1', expiryIs3: s.linkExpiryDefault==='3', expiryIs7: s.linkExpiryDefault==='7',
       setExpiry1: () => this.setState({linkExpiryDefault:'1'}), setExpiry3: () => this.setState({linkExpiryDefault:'3'}), setExpiry7: () => this.setState({linkExpiryDefault:'7'}),
-      simpleMode: s.simpleMode, simpleModeLabel: s.simpleMode ? 'Ativo' : 'Inativo', simpleModeBtnClass: s.simpleMode ? 'btn-primary' : 'btn-secondary',
+      simpleMode: s.simpleMode, simpleModeLabel: s.simpleMode ? 'On' : 'Off', simpleModeBtnClass: s.simpleMode ? 'btn-primary' : 'btn-secondary',
       toggleSimpleMode: () => this.setState(st => ({simpleMode: !st.simpleMode})),
       homeServerAddress: s.homeServerAddress,
 
@@ -1208,17 +1208,17 @@ class Component extends DCLogic {
       scenarioNormal: () => this.setState({
         devices: DEVICES, historyTab:'sent',
         transfers: [
-          {id:'t1',fileName:'Fotos_natal.zip',size:'812 MB',deviceName:'Telemóvel azul',status:'active',progress:42,path:'local',speed:'26,1 MB/s',resumed:false,expanded:false},
-          {id:'t2',fileName:'Vídeo_praia.mov',size:'2,3 GB',deviceName:'PC da sala',status:'active',progress:63,path:'tailscale',speed:'6,4 MB/s',resumed:true,expanded:false},
+          {id:'t1',fileName:'Christmas_photos.zip',size:'812 MB',deviceName:'Blue phone',status:'active',progress:42,path:'local',speed:'26.1 MB/s',resumed:false,expanded:false},
+          {id:'t2',fileName:'Beach_video.mov',size:'2.3 GB',deviceName:'Living room PC',status:'active',progress:63,path:'tailscale',speed:'6.4 MB/s',resumed:true,expanded:false},
         ], incoming:null, screen:'devices',
       }),
-      scenarioIncoming: () => this.setState({incoming:{deviceName:'Telemóvel da Marta', fileName:'Vídeo_aniversário.mp4', size:'1,4 GB'}, screen:'devices'}),
-      scenarioTrustedToast: () => { this.setState({screen:'devices'}); this.toast_('Recebeste "Lista_compras.pdf" de Telemóvel azul — guardado automaticamente.'); },
-      scenarioQueued: () => this.setState({transfers:[{id:'tq',fileName:'Receita_médica.pdf',size:'1,2 MB',deviceName:'Portátil da Marta',status:'queued',progress:0,path:'local',speed:'',resumed:false,expanded:false}], screen:'devices'}),
-      scenarioBlocked: () => this.setState({transfers:[{id:'tb',fileName:'Álbum_verão.zip',size:'3,1 GB',deviceName:'iPad do Tiago',status:'blocked',progress:0,path:'local',speed:'',resumed:false,expanded:false}], screen:'devices'}),
-      scenarioDiskFull: () => this.setState({transfers:[{id:'td',fileName:'Backup_fotos.zip',size:'14,2 GB',deviceName:'Tablet da cozinha',status:'disk-full',progress:0,path:'local',speed:'',resumed:false,expanded:false}], screen:'devices'}),
-      scenarioDeclined: () => this.setState({transfers:[{id:'te',fileName:'Fatura_obras.pdf',size:'480 KB',deviceName:'Telemóvel da Marta',status:'declined',progress:0,path:'local',speed:'',resumed:false,expanded:false}], screen:'devices'}),
-      scenarioFailed: () => this.setState({transfers:[{id:'tf',fileName:'Vídeo_casamento.mov',size:'4,7 GB',deviceName:'Servidor de casa',status:'failed',progress:0,path:'local',speed:'',resumed:false,expanded:false}], screen:'devices'}),
+      scenarioIncoming: () => this.setState({incoming:{deviceName:'Phone in the hall', fileName:'Birthday_video.mp4', size:'1.4 GB'}, screen:'devices'}),
+      scenarioTrustedToast: () => { this.setState({screen:'devices'}); this.toast_('You received "Shopping_list.pdf" from Blue phone — saved automatically.'); },
+      scenarioQueued: () => this.setState({transfers:[{id:'tq',fileName:'Prescription.pdf',size:'1.2 MB',deviceName:'Laptop in the study',status:'queued',progress:0,path:'local',speed:'',resumed:false,expanded:false}], screen:'devices'}),
+      scenarioBlocked: () => this.setState({transfers:[{id:'tb',fileName:'Summer_album.zip',size:'3.1 GB',deviceName:'iPad upstairs',status:'blocked',progress:0,path:'local',speed:'',resumed:false,expanded:false}], screen:'devices'}),
+      scenarioDiskFull: () => this.setState({transfers:[{id:'td',fileName:'Backup_fotos.zip',size:'14.2 GB',deviceName:'Kitchen tablet',status:'disk-full',progress:0,path:'local',speed:'',resumed:false,expanded:false}], screen:'devices'}),
+      scenarioDeclined: () => this.setState({transfers:[{id:'te',fileName:'Repairs_invoice.pdf',size:'480 KB',deviceName:'Phone in the hall',status:'declined',progress:0,path:'local',speed:'',resumed:false,expanded:false}], screen:'devices'}),
+      scenarioFailed: () => this.setState({transfers:[{id:'tf',fileName:'Wedding_video.mov',size:'4.7 GB',deviceName:'Home server',status:'failed',progress:0,path:'local',speed:'',resumed:false,expanded:false}], screen:'devices'}),
       scenarioEmpty: () => this.setState({devices:[], transfers:[], screen:'devices'}),
     };
   }
