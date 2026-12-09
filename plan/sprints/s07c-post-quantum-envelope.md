@@ -92,7 +92,7 @@ inteiro na oferta, e a retoma reabre-o como hoje.
 - [x] envelope v2 com o contexto e o AAD; testes: ida e volta, outro destinatário, contexto trocado, cada campo mexido, versão antiga recusada
 - [x] oferta v2 e lista assinadas por inteiro; testes: cada campo mexido recusa, oferta para outro aparelho vista antes de abrir, envelope da lista trocado ou forjado recusado
 - [ ] o ML-KEM confrontado com outra implementação (encapsular num, abrir no outro)
-- [ ] `cargo audit` e `cargo deny` no `scripts/test.sh` e na CI
+- [x] `cargo audit` e `cargo deny` no `scripts/test.sh` e na CI (`deny.toml`; `chrono` sem manutenção vem pelo Tauri, aviso aceite)
 - [ ] vetores de compatibilidade do envelope v2 e da oferta v2 fixados (gerados já em `net/tests/vectors/v4`; voltam a mudar com o ML-DSA do S7d)
 - [ ] `scripts/metrics.py` antes e depois (abrir uma oferta no desktop e no A10)
 - [ ] propostas ao `x-wing`: API determinística atrás de `hazmat`, limpeza dos estados de hash, documentar o `getrandom` em WASM, README no draft-11

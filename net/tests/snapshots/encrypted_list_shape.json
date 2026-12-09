@@ -21,5 +21,6 @@
     ]
   },
   "sealed": "string",
-  "signature": "string"
+  "signature": "string",
+  "version": "number"
 }

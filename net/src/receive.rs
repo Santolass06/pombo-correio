@@ -333,7 +333,7 @@ fn prepare_partial(path: &std::path::Path, manifest: &Manifest) -> std::io::Resu
     if std::fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) {
         std::fs::remove_file(path)?;
     }
-    let file = match std::fs::OpenOptions::new().read(true).write(true).open(path) {
+    let file = match pombo_correio_core::regular::open_with(path, std::fs::OpenOptions::new().read(true).write(true)) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             if manifest.size == 0 {
@@ -427,7 +427,7 @@ fn save_without_replacing(
     destination: &std::path::Path,
     manifest: &Manifest,
 ) -> std::io::Result<std::path::PathBuf> {
-    let partial = std::fs::OpenOptions::new().write(true).open(source_path)?;
+    let partial = pombo_correio_core::regular::open_with(source_path, std::fs::OpenOptions::new().write(true))?;
     if partial.metadata()?.len() != manifest.size {
         return Err(std::io::Error::other("o parcial não tem o tamanho do ficheiro"));
     }
@@ -461,7 +461,7 @@ fn publish_at(source_path: &std::path::Path, target: &std::path::Path) -> std::i
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(e),
         Err(_) => {}
     }
-    std::fs::OpenOptions::new().write(true).create_new(true).open(target)?;
+    pombo_correio_core::regular::open_with(target, std::fs::OpenOptions::new().write(true).create_new(true))?;
     std::fs::rename(source_path, target).inspect_err(|_| {
         let _ = std::fs::remove_file(target);
     })
@@ -678,6 +678,9 @@ async fn invitation(
     State(state): State<Arc<ServerState>>,
     Json(body): Json<crate::protocol::EncryptedList>,
 ) -> Result<StatusCode, Rejected> {
+    if body.version != crate::protocol::VERSION {
+        return Err(rejection(Rejection::DifferentVersion));
+    }
     let e = state.clone();
     let invitation = tokio::task::spawn_blocking(move || {
         let body = body.open(&e.me).ok_or(Rejection::NotForMe)?;
@@ -696,6 +699,9 @@ async fn exchange(
     Json(body): Json<crate::protocol::EncryptedList>,
 ) -> Result<axum::response::Response, Rejected> {
     use axum::response::IntoResponse;
+    if body.version != crate::protocol::VERSION {
+        return Err(rejection(Rejection::DifferentVersion));
+    }
     let e = state.clone();
     let reply = tokio::task::spawn_blocking(move || {
         let sealed = body.sealed.clone();

@@ -15,6 +15,7 @@
     sendShared,
     receptionState,
     identity,
+    startFailure,
     pendingShare,
     pending,
     readableSize,
@@ -30,6 +31,7 @@
   import { apply, type Transfer } from "./lib/transfers";
 
   let me = $state<Me | null>(null);
+  let failedToStart = $state<string | null>(null);
   let neighbors = $state<Neighbor[]>([]);
   let searching = $state(false);
   let reception = $state<Reception>({ state: "starting" });
@@ -52,6 +54,8 @@
     const stop = { fn: () => {} };
 
     (async () => {
+      failedToStart = await startFailure();
+      if (failedToStart) return;
       const off = await onEvent(handle);
       if (!alive) return off();
       stop.fn = off;
@@ -216,6 +220,15 @@
   }
 </script>
 
+{#if failedToStart}
+<div class="app">
+  <div class="card elev-sm" role="alert">
+    <strong>This device's identity cannot be read.</strong>
+    <p>{failedToStart}</p>
+    <p>Nothing was deleted and no new identity was made, because the safety number would change. Restore the identity file from a copy, or delete it to start again as a new device, then open the app again.</p>
+  </div>
+</div>
+{:else}
 <div class="app">
   <nav class="nav row">
     <strong class="nav-brand">Pombo-Correio</strong>
@@ -441,3 +454,4 @@
     </div>
   {/if}
 </div>
+{/if}

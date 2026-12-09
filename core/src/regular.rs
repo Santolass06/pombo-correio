@@ -1,4 +1,8 @@
-use std::{fs::File, io::Read, path::Path};
+use std::{
+    fs::{File, OpenOptions},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
 
 fn not_regular(path: &Path) -> std::io::Error {
     std::io::Error::new(
@@ -17,6 +21,127 @@ pub fn open(path: &Path) -> std::io::Result<File> {
         return Err(not_regular(path));
     }
     Ok(file)
+}
+
+pub fn open_with(path: &Path, options: &OpenOptions) -> std::io::Result<File> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if !m.is_file() => return Err(not_regular(path)),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    #[expect(clippy::disallowed_methods, reason = "this is the one gateway: the type was checked above and again below")]
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(not_regular(path));
+    }
+    Ok(file)
+}
+
+pub fn beside(path: &Path) -> PathBuf {
+    let mut new = path.as_os_str().to_owned();
+    new.push(".new");
+    new.into()
+}
+
+fn link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink())
+}
+
+pub fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if link(path) {
+        return Err(std::io::Error::other("the record is a symbolic link"));
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let new = beside(path);
+    match std::fs::remove_file(&new) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let written = open_with(&new, &options).and_then(|mut f| {
+        f.write_all(bytes)?;
+        f.sync_all()
+    });
+    if let Err(e) = written.and_then(|()| std::fs::rename(&new, path)) {
+        let _ = std::fs::remove_file(&new);
+        return Err(e);
+    }
+    sync_dir(path);
+    Ok(())
+}
+
+pub fn save_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let already_exists = || std::io::Error::from(std::io::ErrorKind::AlreadyExists);
+    if std::fs::symlink_metadata(path).is_ok() {
+        return Err(already_exists());
+    }
+    let new = beside(path);
+    match std::fs::remove_file(&new) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let written = open_with(&new, &options).and_then(|mut f| {
+        f.write_all(bytes)?;
+        f.sync_all()
+    });
+    let published = written.and_then(|()| match std::fs::hard_link(&new, path) {
+        Ok(()) => std::fs::remove_file(&new),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) if std::fs::symlink_metadata(path).is_ok() => Err(already_exists()),
+        Err(_) => std::fs::rename(&new, path),
+    });
+    if let Err(e) = published {
+        let _ = std::fs::remove_file(&new);
+        return Err(e);
+    }
+    sync_dir(path);
+    Ok(())
+}
+
+pub fn set_aside(path: &Path, suffix: &str) -> std::io::Result<PathBuf> {
+    for n in 0..1000 {
+        let mut to = path.as_os_str().to_owned();
+        to.push(suffix);
+        if n > 0 {
+            to.push(format!("-{n}"));
+        }
+        let to = PathBuf::from(to);
+        match std::fs::symlink_metadata(&to) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::rename(path, &to)?;
+                sync_dir(&to);
+                return Ok(to);
+            }
+            Err(e) => return Err(e),
+            Ok(_) => {}
+        }
+    }
+    Err(std::io::Error::other(format!("{} has too many set-aside copies already", path.display())))
+}
+
+pub fn sync_dir(path: &Path) {
+    #[cfg(unix)]
+    if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        #[expect(clippy::disallowed_methods, reason = "a folder is opened only to fsync it")]
+        let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 pub fn read(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
@@ -66,5 +191,43 @@ mod tests {
             assert!(read(&d.join("fifo"), 10).is_err(), "a FIFO was opened");
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_with_refuses_what_is_not_a_regular_file_without_blocking() {
+        let d = dir("open-with");
+        assert!(std::process::Command::new("mkfifo").arg(d.join("fifo")).status().unwrap().success());
+        std::os::unix::fs::symlink(d.join("target"), d.join("link")).unwrap();
+        let mut write = OpenOptions::new();
+        write.write(true).create(true).truncate(false);
+        for name in ["fifo", "link", "."] {
+            assert_eq!(open_with(&d.join(name), &write).unwrap_err().kind(), std::io::ErrorKind::InvalidInput, "{name}");
+        }
+        assert!(!d.join("target").exists(), "a link was followed");
+        assert!(open_with(&d.join("new"), &write).is_ok());
+    }
+
+    #[test]
+    fn set_aside_never_replaces_an_earlier_copy() {
+        let d = dir("set-aside");
+        let f = d.join("family.json");
+        for content in [b"one", b"two"] {
+            std::fs::write(&f, content).unwrap();
+            set_aside(&f, ".old").unwrap();
+        }
+        assert_eq!(read(&d.join("family.json.old"), 10).unwrap(), b"one");
+        assert_eq!(read(&d.join("family.json.old-1"), 10).unwrap(), b"two");
+        assert!(!f.exists());
+    }
+
+    #[test]
+    fn write_whole_replaces_and_leaves_nothing_beside() {
+        let d = dir("write-whole");
+        let f = d.join("sub/record");
+        write_whole(&f, b"one").unwrap();
+        write_whole(&f, b"two").unwrap();
+        assert_eq!(read(&f, 10).unwrap(), b"two");
+        assert!(!beside(&f).exists());
     }
 }

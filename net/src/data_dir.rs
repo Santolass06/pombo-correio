@@ -77,7 +77,11 @@ impl DataDir {
     }
 
     fn set_aside_an_older_identity(&self) -> Vec<String> {
-        if !Identity::is_older_file(&self.identity()) && std::fs::symlink_metadata(self.root.join("identidade")).is_err() {
+        let pre_s7b_name = match std::fs::symlink_metadata(self.root.join("identidade")) {
+            Ok(_) => true,
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        };
+        if !Identity::is_older_file(&self.identity()) && !pre_s7b_name {
             return Vec::new();
         }
         let mut olds: Vec<PathBuf> = std::fs::read_dir(&self.root)
@@ -93,10 +97,8 @@ impl DataDir {
         olds.sort();
         let (mut aside, mut notices) = (Vec::new(), Vec::new());
         for old in olds {
-            let mut to = old.clone().into_os_string();
-            to.push(SET_ASIDE);
-            match std::fs::rename(&old, &to) {
-                Ok(()) => aside.push(PathBuf::from(to).display().to_string()),
+            match pombo_correio_core::regular::set_aside(&old, SET_ASIDE) {
+                Ok(to) => aside.push(to.display().to_string()),
                 Err(e) => notices.push(format!("não consegui pôr de parte {}: {e}", old.display())),
             }
         }
@@ -155,6 +157,23 @@ mod tests {
         let (again, notices) = data.open("Portátil").unwrap();
         assert!(notices.is_empty(), "{notices:?}");
         assert_eq!(again.public(), id.public());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_second_set_aside_keeps_the_first_copy() {
+        let d = dir("twice");
+        older_identity(&d.join("identity"));
+        std::fs::write(d.join("family.json"), b"first").unwrap();
+        let data = DataDir::new(&d);
+        data.open("x").unwrap();
+        std::fs::remove_file(d.join("identity")).unwrap();
+        older_identity(&d.join("identity"));
+        std::fs::write(d.join("family.json"), b"second").unwrap();
+        let (_, notices) = data.open("x").unwrap();
+        assert!(notices[0].contains("family.json.pre-s7c-1"), "{notices:?}");
+        assert_eq!(std::fs::read(d.join("family.json.pre-s7c")).unwrap(), b"first");
+        assert_eq!(std::fs::read(d.join("family.json.pre-s7c-1")).unwrap(), b"second");
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -73,11 +73,7 @@ fn reject_link(path: &std::path::Path) -> Result<()> {
 }
 
 fn lock_file(path: &std::path::Path) -> Result<std::fs::File> {
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(path)?;
+    let file = crate::regular::open_with(path, std::fs::OpenOptions::new().write(true).create(true).truncate(false))?;
     match file.lock() {
         Err(e) if e.kind() != std::io::ErrorKind::Unsupported => Err(e.into()),
         _ => Ok(file),
@@ -144,28 +140,7 @@ impl Identity {
         let check = checksum(&bytes);
         bytes.extend_from_slice(&check);
 
-        let new = beside(path, ".new");
-        match std::fs::remove_file(&new) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
-        }
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-
-        use std::io::Write;
-        let written = opts.open(&new).and_then(|mut f| {
-            f.write_all(&bytes)?;
-            f.sync_all()
-        });
-        if let Err(e) = written.and_then(|()| std::fs::rename(&new, path)) {
-            let _ = std::fs::remove_file(&new);
-            return Err(e.into());
-        }
+        crate::regular::write_whole(path, &bytes)?;
         Ok(())
     }
 
@@ -364,6 +339,8 @@ mod tests {
         assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
         assert!(Identity::load(&fifo).is_err(), "tried to read a FIFO");
         assert!(Identity::load(&real).is_ok());
+        assert!(std::process::Command::new("mkfifo").arg(dir.join("real.lock")).status().unwrap().success());
+        assert!(Identity::load_or_create(&real, "A").is_err(), "a FIFO as the lock must refuse, not hang");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -42,7 +42,8 @@ Cada prova nomeada existe no ficheiro indicado; `scripts/guards.py` confere-o.
 | o aviso «nenhum membro reconhece este aparelho», e sair | Família, quando a cópia é de um administrador retirado | `a_removed_admins_old_copy_warns_and_lets_leave` em `net/tests/invitation.rs` |
 | só uma recusa assinada conta para esse aviso | (por baixo do aviso) | `only_a_signed_refusal_marks_the_family_unknown` em `net/tests/family_rules.rs` |
 | um administrador retirado sai | Família → Sair | `a_removed_admin_key_can_leave` em `net/tests/family_rules.rs` |
-| uma família de uma versão anterior é posta de lado e dito | abrir a app depois de atualizar | `migration_run` em `scripts/drive.py` |
+| uma identidade de uma versão anterior é posta de lado, com o que dependia dela, e dito | abrir a app depois de atualizar | `migration_run` em `scripts/drive.py` |
+| uma identidade que não se lê é explicada na janela, sem a tocar | abrir a app com a identidade estragada | `broken_identity_run` em `scripts/drive.py` |
 
 ## Definições
 

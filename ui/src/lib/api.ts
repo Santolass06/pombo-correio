@@ -64,6 +64,7 @@ export type Event =
   | { kind: "invitation"; name: string };
 
 export const identity = () => invoke<Me>("identity");
+export const startFailure = () => invoke<string | null>("start_failure");
 export const receptionState = () => invoke<Reception>("reception_state");
 export const devices = () => invoke<Neighbor[]>("devices");
 

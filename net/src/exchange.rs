@@ -2,7 +2,7 @@ use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, bail};
 use pombo_correio_core::{
-    family::{List, Transport, Membership, Rigor},
+    family::{Key, List, Transport, Membership, Rigor},
     identity::{Identity, PublicIdentity},
 };
 
@@ -13,8 +13,16 @@ use crate::{
 
 pub(crate) const DELIVERY_LIMIT: usize = 34 << 20;
 
-fn read_list(delivered: &DeliveredList) -> Option<List> {
+pub(crate) const MAX_ENTRIES: usize = 20_000;
+
+fn read_list(delivered: &DeliveredList, expected_root: Option<Key>) -> Option<List> {
+    if delivered.list.len() as u64 > crate::family::LIST_LIMIT {
+        return None;
+    }
     let t: Transport = serde_json::from_str(&delivered.list).ok()?;
+    if t.entries.len() > MAX_ENTRIES || expected_root.is_some_and(|root| root != t.root) {
+        return None;
+    }
     List::import(t, Rigor::WhatCounts).ok()
 }
 
@@ -50,7 +58,7 @@ pub(crate) fn verify_invitation(
     if family.list().is_some() || family.problem().is_some() {
         return Err(Rejection::AlreadyInFamily);
     }
-    let list = read_list(delivered).ok_or(Rejection::InvalidSignature)?;
+    let list = read_list(delivered, None).ok_or(Rejection::InvalidSignature)?;
     let none = Default::default();
     let Some(admin) = list.admins(&none).remove(&key) else {
         return Err(Rejection::InvalidSignature);
@@ -79,10 +87,7 @@ pub(crate) fn serve_exchange(me: &Identity, family: &Family, delivered: &Deliver
     if membership == Membership::Revoked {
         return Err(Rejection::Revoked);
     }
-    let Some(theirs) = read_list(delivered) else { return Ok(None) };
-    if theirs.root() != mine.root() {
-        return Ok(None);
-    }
+    let Some(theirs) = read_list(delivered, Some(mine.root())) else { return Ok(None) };
     if membership == Membership::Outsider {
         let mut merged = mine.clone();
         if merged.merge(&theirs).is_err() || !merged.vouches_for(&delivered.from.fingerprint(), &matured) {
@@ -186,7 +191,7 @@ pub async fn invite(
         _ => match rejection_of(reply).await {
             Some(Rejection::AlreadyInFamily) => Ok(InviteOutcome::AlreadyInFamily),
             Some(r) => bail!("{}", crate::texts::for_sender(r)),
-            None => bail!("o outro aparelho não aceitou o convite (versão diferente?)"),
+            None => bail!("{}", crate::texts::for_sender(Rejection::DifferentVersion)),
         },
     }
 }
@@ -230,7 +235,7 @@ pub async fn exchange(
             }
             return Ok(0);
         }
-        404 => bail!("{}", crate::texts::for_sender(Rejection::DifferentVersion)),
+        404 | 400 | 415 | 422 | 426 => bail!("{}", crate::texts::for_sender(Rejection::DifferentVersion)),
         _ => return Ok(0),
     }
     let theirs: EncryptedList = reply.json().await?;
@@ -241,10 +246,7 @@ pub async fn exchange(
             bail!("a resposta da troca não veio do destino");
         }
         f.recognized();
-        let Some(list) = read_list(&theirs) else { return Ok(0) };
-        if list.root() != mine.root() {
-            return Ok(0);
-        }
+        let Some(list) = read_list(&theirs, Some(mine.root())) else { return Ok(0) };
         f.merge(&list)
     })
     .await?
@@ -352,6 +354,26 @@ mod tests {
     fn enroll(f: &Family, d: &Path, who: &PublicIdentity) {
         let key = f.my_key(&d.join("admin-key")).unwrap();
         f.sign(&key, Action::Enroll { fingerprint: who.fingerprint(), name: who.label.clone() }).unwrap();
+    }
+
+    #[test]
+    fn an_incoming_list_is_bounded_and_checked_for_its_root_before_any_signature() {
+        let d = dir("bounded");
+        let (a, fa) = admin(&d);
+        let mine = fa.list().unwrap();
+        let carried = |list: String| DeliveredList::sign(&a, Purpose::Exchange, list, &a.public());
+        let good = carried(export(&mine).unwrap());
+        assert!(read_list(&good, Some(mine.root())).is_some());
+        assert!(read_list(&good, Some([7; 32])).is_none(), "another family's root was imported");
+
+        let mut t = mine.export();
+        let one = t.entries[0].clone();
+        t.entries = vec![one; MAX_ENTRIES + 1];
+        let crowded = carried(serde_json::to_string(&t).unwrap());
+        assert!(read_list(&crowded, Some(mine.root())).is_none(), "more entries than the limit were verified");
+
+        let huge = carried(export(&mine).unwrap() + &" ".repeat(crate::family::LIST_LIMIT as usize));
+        assert!(read_list(&huge, Some(mine.root())).is_none(), "a list above the limit was parsed");
     }
 
     #[test]

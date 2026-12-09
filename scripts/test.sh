@@ -52,6 +52,12 @@ cargo test --workspace
 step "clippy, without a single warning"
 cargo clippy --workspace --all-targets -- -D warnings
 
+step "dependencies: known vulnerabilities, licences and sources"
+cargo audit --version >/dev/null 2>&1 && cargo deny --version >/dev/null 2>&1 \
+  || { echo "missing: cargo install --locked cargo-audit cargo-deny"; exit 1; }
+cargo audit --deny yanked
+cargo deny check
+
 step "guards: the pitfalls already paid for (plan/pitfalls.md)"
 python3 -I scripts/guards.py --self-test
 python3 -I scripts/guards.py

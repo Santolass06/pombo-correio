@@ -348,3 +348,21 @@ async fn exchanges_between_members_do_not_exhaust_the_limit() {
     a.family.sign(&key, Action::Validity { days: Some(30) }).unwrap();
     assert_eq!(exchange::exchange(&n.me, &n.family, &n.admin(), a.address, &a.me.public()).await.unwrap(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_exchange_with_another_version_says_so_instead_of_staying_silent() {
+    let a = Device::new("version-a").await;
+    let n = Identity::generate("n");
+    a.family.create(Founding::new(&a.me.public()).unwrap(), &a.admin()).unwrap();
+    let key = a.family.my_key(&a.admin()).unwrap();
+    a.family.sign(&key, Action::Enroll { fingerprint: n.public().fingerprint(), name: "n".into() }).unwrap();
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let older = listener.local_addr().unwrap();
+    let cannot_parse = axum::Router::new().fallback(|| async { axum::http::StatusCode::UNPROCESSABLE_ENTITY });
+    tokio::spawn(async move { axum::serve(listener, cannot_parse).await });
+
+    let error = exchange::exchange(&a.me, &a.family, &a.admin(), older, &n.public()).await.unwrap_err();
+    let expected = pombo_correio_net::texts::for_sender(pombo_correio_net::protocol::Rejection::DifferentVersion);
+    assert_eq!(format!("{error:#}"), expected);
+}

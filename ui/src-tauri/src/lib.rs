@@ -151,6 +151,13 @@ pub(crate) struct Neighbor {
     fingerprint: Option<String>,
 }
 
+struct StartFailure(Option<String>);
+
+#[tauri::command]
+fn start_failure(failure: tauri::State<'_, StartFailure>) -> Option<String> {
+    failure.0.clone()
+}
+
 #[tauri::command]
 fn identity(state: tauri::State<'_, State>) -> Me {
     Me {
@@ -689,7 +696,15 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let dirs = DataDir::new(&data_dir);
-            let (me, notices) = dirs.open(device_name_of(&data_dir))?;
+            let (me, notices) = match dirs.open(device_name_of(&data_dir)) {
+                Ok(opened) => opened,
+                Err(e) => {
+                    eprintln!("{e:#}");
+                    app.manage(StartFailure(Some(format!("{e:#}"))));
+                    return Ok(());
+                }
+            };
+            app.manage(StartFailure(None));
             for notice in &notices {
                 eprintln!("Atenção: {notice}.");
             }
@@ -761,6 +776,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            start_failure,
             identity,
             reception_state,
             devices,

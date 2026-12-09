@@ -211,6 +211,8 @@ pub struct DeliveredList {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EncryptedList {
+    #[serde(default)]
+    pub version: u32,
     pub from: PublicIdentity,
     pub envelope: Envelope,
     #[serde(with = "hexa")]
@@ -223,8 +225,9 @@ pub struct EncryptedList {
     pub admin: Option<AdminSignature>,
 }
 
-fn envelope_message(from: &PublicIdentity, to: &XWingPublic, envelope: &Envelope, sealed: &[u8]) -> Vec<u8> {
+fn envelope_message(version: u32, from: &PublicIdentity, to: &XWingPublic, envelope: &Envelope, sealed: &[u8]) -> Vec<u8> {
     let mut m = b"pombo-list-v2\0".to_vec();
+    m.extend_from_slice(&version.to_le_bytes());
     m.extend_from_slice(&from.fingerprint());
     m.extend_from_slice(&envelope.transcript(to, Context::List));
     m.extend_from_slice(&(sealed.len() as u64).to_le_bytes());
@@ -234,7 +237,10 @@ fn envelope_message(from: &PublicIdentity, to: &XWingPublic, envelope: &Envelope
 
 impl EncryptedList {
     pub fn open(self, me: &Identity) -> Option<DeliveredList> {
-        let signed = envelope_message(&self.from, me.encrypting(), &self.envelope, &self.sealed);
+        if self.version != VERSION {
+            return None;
+        }
+        let signed = envelope_message(self.version, &self.from, me.encrypting(), &self.envelope, &self.sealed);
         self.from.verify(&signed, &self.envelope_signature).ok()?;
         let key = self.envelope.open(me, Context::List).ok()?;
         let list = String::from_utf8(pombo_correio_core::crypto::open_list(&key, &self.sealed).ok()?).ok()?;
@@ -309,8 +315,9 @@ impl DeliveredList {
         let key = pombo_correio_core::crypto::TransferKey::generate();
         let envelope = Envelope::seal(&key, to, Context::List);
         let sealed = pombo_correio_core::crypto::seal_list(&key, self.list.as_bytes());
-        let envelope_signature = me.sign(&envelope_message(&self.from, &to.encrypting, &envelope, &sealed));
+        let envelope_signature = me.sign(&envelope_message(VERSION, &self.from, &to.encrypting, &envelope, &sealed));
         EncryptedList {
+            version: VERSION,
             from: self.from.clone(),
             envelope,
             sealed,
@@ -466,7 +473,9 @@ mod encrypted_list_tests {
         let mut wrapped = good.clone();
         wrapped.envelope.nonce[0] ^= 1;
         let forged = e.encrypt(&m, &n.public());
-        for bad in [swapped, resealed, wrapped, forged] {
+        let mut older = good.clone();
+        older.version -= 1;
+        for bad in [swapped, resealed, wrapped, forged, older] {
             assert!(bad.open(&n).is_none());
         }
     }

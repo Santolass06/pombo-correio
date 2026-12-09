@@ -1,94 +1,8 @@
-use std::{
-    io::{Read, Write},
-    path::{Path, PathBuf},
-};
+use std::{io::Read, path::Path};
 
 pub(crate) const LIMIT: u64 = 1 << 20;
 
-fn beside(path: &Path) -> PathBuf {
-    let mut new = path.as_os_str().to_owned();
-    new.push(".new");
-    new.into()
-}
-
-fn link(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink())
-}
-
-pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if link(path) {
-        return Err(std::io::Error::other("o registo é uma ligação simbólica"));
-    }
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let new = beside(path);
-    match std::fs::remove_file(&new) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let written = options.open(&new).and_then(|mut f| {
-        f.write_all(bytes)?;
-        f.sync_all()
-    });
-    if let Err(e) = written.and_then(|()| std::fs::rename(&new, path)) {
-        let _ = std::fs::remove_file(&new);
-        return Err(e);
-    }
-    Ok(())
-}
-
-pub(crate) fn save_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let already_exists = || std::io::Error::from(std::io::ErrorKind::AlreadyExists);
-    if std::fs::symlink_metadata(path).is_ok() {
-        return Err(already_exists());
-    }
-    let new = beside(path);
-    match std::fs::remove_file(&new) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let written = options.open(&new).and_then(|mut f| {
-        f.write_all(bytes)?;
-        f.sync_all()
-    });
-    let published = written.and_then(|()| match std::fs::hard_link(&new, path) {
-        Ok(()) => std::fs::remove_file(&new),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
-        Err(_) if std::fs::symlink_metadata(path).is_ok() => Err(already_exists()),
-        Err(_) => std::fs::rename(&new, path),
-    });
-    if let Err(e) = published {
-        let _ = std::fs::remove_file(&new);
-        return Err(e);
-    }
-    sync_dir(path);
-    Ok(())
-}
-
-pub(crate) fn sync_dir(path: &Path) {
-    #[cfg(unix)]
-    if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        #[expect(clippy::disallowed_methods, reason = "a pasta abre-se só para o fsync")]
-        let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
-    }
-    #[cfg(not(unix))]
-    let _ = path;
-}
+pub(crate) use pombo_correio_core::regular::{save_new, sync_dir, write_whole};
 
 pub(crate) fn read(path: &Path) -> Option<Vec<u8>> {
     read_with_limit(path, LIMIT)
@@ -132,6 +46,8 @@ pub(crate) fn append(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pombo_correio_core::regular::beside;
+    use std::path::PathBuf;
 
     fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("pombo-disco-{name}-{}", std::process::id()));

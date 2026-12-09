@@ -103,8 +103,9 @@ def on_workspace_1():
 class App:
     """A WebDriver session with the app, in a data folder of its own."""
 
-    def __init__(self, data=None):
+    def __init__(self, data=None, ready="Dispositivos"):
         self.data = data or tempfile.mkdtemp(prefix="pombo-app.", dir="/var/tmp")
+        self.ready = ready
         self.processes = []
 
     # --- startup ---
@@ -137,7 +138,7 @@ class App:
         caps = {"capabilities": {"alwaysMatch": {"tauri:options": {"application": BINARY}}}}
         self.session = self._request("POST", "/session", caps)["sessionId"]
         # The proof that the interface loaded: the tabs are there.
-        self.wait_text("Dispositivos", 30)
+        self.wait_text(self.ready, 30)
         return self
 
     def __exit__(self, *_):
@@ -371,9 +372,27 @@ def migration_run():
         check(os.path.exists(os.path.join(old, "family.json.pre-s7c")), "the old family was set aside")
 
 
+def broken_identity_run():
+    """An identity that cannot be read used to abort the app before any window
+    (AUD-P3); now the window opens and says what to do, and nothing is touched."""
+    print("== an identity that cannot be read: the window says so")
+    data = tempfile.mkdtemp(prefix="pombo-app.", dir="/var/tmp")
+    folder = os.path.join(data, "pt.pombo.correio")
+    os.makedirs(folder)
+    broken = b"POMBO-ID\x04" + b"\xaa" * 100
+    path = os.path.join(folder, "identity")
+    with open(path, "wb") as f:
+        f.write(broken)
+    with App(data, ready="cannot be read"):
+        check(True, "the window explains that the identity cannot be read")
+    with open(path, "rb") as f:
+        check(f.read() == broken, "the broken identity was left as it was")
+
+
 if __name__ == "__main__":
     family_run()
     migration_run()
+    broken_identity_run()
     invitation_run()
     print("\nALL GOOD" if failures == 0 else f"\n{failures} checks failed")
     sys.exit(1 if failures else 0)

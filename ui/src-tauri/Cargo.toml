@@ -2,6 +2,7 @@
 name = "pombo-correio-app"
 version.workspace = true
 edition.workspace = true
+publish = false
 license.workspace = true
 description = "Pombo-Correio"
 

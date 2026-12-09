@@ -14,7 +14,7 @@ use pombo_correio_core::{
 use serde::{Deserialize, Serialize};
 
 const DAY: u64 = 24 * 60 * 60;
-const LIST_LIMIT: u64 = 16 << 20;
+pub(crate) const LIST_LIMIT: u64 = 16 << 20;
 const SAVE_SEEN: u64 = 60 * 60;
 pub const REMOVAL_WAIT: Duration = Duration::from_secs(48 * 60 * 60);
 
@@ -103,15 +103,7 @@ fn stamp(path: &Path) -> Option<Stamp> {
 
 fn lock_file(path: &Path) -> Option<std::fs::File> {
     let lock_path = path.with_extension("lock");
-    if std::fs::symlink_metadata(&lock_path).is_ok_and(|m| !m.is_file()) {
-        return None;
-    }
-    let f = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(lock_path)
-        .ok()?;
+    let f = pombo_correio_core::regular::open_with(&lock_path, std::fs::OpenOptions::new().create(true).truncate(false).write(true)).ok()?;
     f.lock().ok()?;
     Some(f)
 }
@@ -392,11 +384,10 @@ impl Family {
         if let Some(path) = &self.path {
             let _lock = lock_file(path);
             let suffix = format!(".left-{}", clock());
-            for c in [path.with_file_name(PIN), path.clone()] {
+            for c in [path.with_file_name(PIN), admin_path.to_path_buf(), path.clone()] {
                 if std::fs::symlink_metadata(&c).is_ok() {
-                    let mut destination = c.clone().into_os_string();
-                    destination.push(&suffix);
-                    std::fs::rename(&c, &destination).with_context(|| format!("não consegui pôr de lado {}", c.display()))?;
+                    pombo_correio_core::regular::set_aside(&c, &suffix)
+                        .with_context(|| format!("não consegui pôr de lado {}", c.display()))?;
                 }
             }
         }
@@ -437,6 +428,7 @@ impl Family {
             bail!("a lista não tem nenhum administrador nomeado pela raiz");
         }
         if let (Some(path), None) = (&self.path, &state.problem) {
+            set_aside_another_family(&path.with_file_name(ADMIN_KEY_FILE), &list.root())?;
             crate::disk::write_whole(&path.with_file_name(PIN), hex::encode(list.root()).as_bytes())
                 .context("não consegui fixar a raiz da família")?;
         }
@@ -559,6 +551,19 @@ struct AdminKeyFile {
     key: String,
 }
 
+fn set_aside_another_family(admin_path: &Path, root: &Key) -> Result<()> {
+    let pin = admin_path.with_file_name(PIN);
+    let suffix = format!(".other-{}", clock());
+    for (c, kept) in [(pin.clone(), read_pin(&pin)), (admin_path.to_path_buf(), admin_key_root(admin_path))] {
+        if std::fs::symlink_metadata(&c).is_err() || kept == Some(*root) {
+            continue;
+        }
+        pombo_correio_core::regular::set_aside(&c, &suffix)
+            .with_context(|| format!("não consegui pôr de lado {}", c.display()))?;
+    }
+    Ok(())
+}
+
 fn admin_key_root(path: &Path) -> Option<Key> {
     let a: AdminKeyFile = serde_json::from_slice(&crate::disk::read(path)?).ok()?;
     hex::decode(&a.root).ok()?.try_into().ok()
@@ -600,8 +605,11 @@ impl Family {
         }
         let Founding { root, admin, list } = founding;
         drop(root);
+        set_aside_another_family(admin_path, &list.root())?;
         save_admin_key(admin_path, &list.root(), &admin)?;
-        self.follow(list)
+        self.follow(list).inspect_err(|_| {
+            let _ = std::fs::remove_file(admin_path);
+        })
     }
 
     pub fn sign(&self, key: &FamilyKey, action: Action) -> Result<()> {
@@ -943,6 +951,57 @@ mod tests {
         f.merge(&list).unwrap();
         let id = list.requests()[0].id;
         assert!(f.missing(&id).unwrap() > REMOVAL_WAIT - Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_removed_admin_who_leaves_can_join_another_family() {
+        let d = dir("removed-admin");
+        let me = Identity::generate("A").public();
+        let (root_a, admin_a, admin_other) = (FamilyKey::generate(), FamilyKey::generate(), FamilyKey::generate());
+        let mut a = List::new(root_a.public());
+        a.sign(&root_a, Action::Appoint { admin: admin_a.public(), name: "A".into(), device: Some(me.fingerprint()) }, 1).unwrap();
+        a.sign(&admin_a, Action::Enroll { fingerprint: me.fingerprint(), name: "A".into() }, 2).unwrap();
+        a.sign(&root_a, Action::Appoint { admin: admin_other.public(), name: "B".into(), device: None }, 3).unwrap();
+        let (path, key_path) = (d.join(FAMILY_FILE), d.join(ADMIN_KEY_FILE));
+        let f = Family::load(path.clone());
+        f.follow(a).unwrap();
+        save_admin_key(&key_path, &root_a.public(), &admin_a).unwrap();
+        let mut removed = f.list().unwrap();
+        removed.sign(&root_a, Action::Remove { admin: admin_a.public(), name: "A".into(), keep: vec![] }, 4).unwrap();
+        f.merge(&removed).unwrap();
+        f.leave(&key_path).unwrap();
+        assert!(!key_path.exists(), "the old admin key stayed in place");
+
+        let (root_b, admin_b) = (FamilyKey::generate(), FamilyKey::generate());
+        let mut b = List::new(root_b.public());
+        b.sign(&root_b, Action::Appoint { admin: admin_b.public(), name: "B".into(), device: None }, 4).unwrap();
+        b.sign(&admin_b, Action::Enroll { fingerprint: me.fingerprint(), name: "B".into() }, 5).unwrap();
+        f.follow(b).unwrap();
+        let reopened = Family::load(path);
+        assert!(reopened.problem().is_none(), "{:?}", reopened.problem());
+        assert_eq!(reopened.list().unwrap().root(), root_b.public());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn joining_sets_aside_the_pin_and_key_of_another_family() {
+        let d = dir("other-pin");
+        let (path, key_path) = (d.join(FAMILY_FILE), d.join(ADMIN_KEY_FILE));
+        let stale = FamilyKey::generate();
+        save_admin_key(&key_path, &FamilyKey::generate().public(), &stale).unwrap();
+        std::fs::write(d.join(PIN), hex::encode([9u8; 32])).unwrap();
+        let me = Identity::generate("A");
+        let f = Family::load(path.clone());
+        f.create(Founding::new(&me.public()).unwrap(), &key_path).unwrap();
+        let reopened = Family::load(path);
+        assert!(reopened.problem().is_none(), "{:?}", reopened.problem());
+        assert!(reopened.my_key(&key_path).is_some(), "the new admin key is not the one in place");
+        let aside: Vec<String> = std::fs::read_dir(&d).unwrap().flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".other-"))
+            .collect();
+        assert_eq!(aside.len(), 2, "{aside:?}");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     fn dir(name: &str) -> PathBuf {

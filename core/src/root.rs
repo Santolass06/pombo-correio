@@ -145,6 +145,8 @@ pub fn groups_to_confirm() -> [usize; 2] {
 
 const FORMAT: &str = "pombo-root-v1";
 const KDF: Kdf = Kdf { memory_kib: 64 * 1024, steps: 3, lanes: 1 };
+const MIN_MEMORY_KIB: u32 = 64 * 1024;
+const MIN_STEPS: u32 = 3;
 const MAX_MEMORY_KIB: u32 = 4 * KDF.memory_kib;
 const MAX_WORK: u64 = 4 * KDF.memory_kib as u64 * KDF.steps as u64;
 const MAX_LANES: u32 = 4;
@@ -236,6 +238,9 @@ fn read(bytes: &[u8]) -> Result<File, FileError> {
         return Err(FileError::Format);
     }
     let k = f.header.kdf;
+    if k.memory_kib < MIN_MEMORY_KIB || k.steps < MIN_STEPS {
+        return Err(FileError::Format);
+    }
     if k.memory_kib > MAX_MEMORY_KIB
         || u64::from(k.memory_kib) * u64::from(k.steps) > MAX_WORK
         || k.lanes > MAX_LANES
@@ -434,7 +439,7 @@ mod tests {
         let root = FamilyKey::generate();
         let file = encrypt(&root, "uma-frase-qualquer-de-teste");
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
-        f["kdf"]["steps"] = 2.into();
+        f["kdf"]["steps"] = 4.into();
         let touched = serde_json::to_vec(&f).unwrap();
         assert_eq!(decrypt(&touched, "uma-frase-qualquer-de-teste").err(), Some(FileError::Password));
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
@@ -453,6 +458,20 @@ mod tests {
         assert_eq!(decrypt(&serde_json::to_vec(&f).unwrap(), "x").err(), Some(FileError::Format));
         assert_eq!(root_from_file(&vec![b' '; MAX_FILE + 1]).err(), Some(FileError::Format));
         assert_eq!(decrypt(b"lixo", "x").err(), Some(FileError::Format));
+    }
+
+    #[test]
+    fn the_file_is_written_and_read_only_with_the_production_cost() {
+        let file = encrypt(&FamilyKey::generate(), "uma-frase-qualquer-de-teste");
+        let f: serde_json::Value = serde_json::from_slice(&file).unwrap();
+        assert_eq!(f["kdf"]["memory_kib"], 64 * 1024);
+        assert_eq!(f["kdf"]["steps"], 3);
+        assert_eq!(f["kdf"]["lanes"], 1);
+        for (field, weak) in [("memory_kib", 8 * 1024), ("steps", 1)] {
+            let mut w = f.clone();
+            w["kdf"][field] = weak.into();
+            assert_eq!(decrypt(&serde_json::to_vec(&w).unwrap(), "x").err(), Some(FileError::Format), "{field} {weak}");
+        }
     }
 
     #[test]

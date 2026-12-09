@@ -2,6 +2,7 @@
 name = "pombo-correio-core"
 version.workspace = true
 edition.workspace = true
+publish = false
 license.workspace = true
 
 [dependencies]
