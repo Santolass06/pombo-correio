@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { slot } from "./timing";
   import {
     familyOpenFile,
     familyAcceptInvitation,
@@ -25,14 +26,13 @@
     type FamilyView,
     type Neighbor,
   } from "./api";
-  import { dateOf, sentence } from "./family";
+  import { dateOf, familyScreen, sentence, type FamilyStep } from "./family";
   import { texts } from "./texts";
 
   let {
     onChange,
     neighbors = [],
-    reload = 0,
-  }: { onChange: (v: FamilyView) => void; neighbors?: Neighbor[]; reload?: number } = $props();
+  }: { onChange: (v: FamilyView) => void; neighbors?: Neighbor[] } = $props();
 
   const t = texts.family;
   const VALIDITIES = [30, 90, 365, null] as const;
@@ -42,7 +42,8 @@
   let notice = $state("");
   let busy = $state(false);
 
-  let step = $state<"start" | "code" | "confirm" | "file">("start");
+  let step = $state<FamilyStep>("start");
+  const screen = $derived(familyScreen(view, step));
   let groups = $state<string[]>([]);
   let ask = $state<[number, number]>([1, 2]);
   let typed = $state<[string, string]>(["", ""]);
@@ -63,10 +64,6 @@
   let leaving = $state(false);
 
   let enrolling = $state<{ destination: Neighbor; name: string; number: string } | null>(null);
-
-  $effect(() => {
-    if (reload > 0) refresh();
-  });
 
   const checkWhoIs = (destination: Neighbor) =>
     run(async () => {
@@ -93,7 +90,7 @@
     onChange(v);
   }
 
-  async function refresh() {
+  export async function refresh() {
     try {
       show(await familyView());
     } catch (e) {
@@ -198,13 +195,12 @@
       show(await f());
     });
 
-  let disarm: ReturnType<typeof setTimeout> | undefined;
+  const confirmation = slot();
 
   function revoke(fingerprint: string) {
     if (revoking !== fingerprint) {
       revoking = fingerprint;
-      clearTimeout(disarm);
-      disarm = setTimeout(() => (revoking = null), 8000);
+      confirmation.arm(8000, () => (revoking = null));
       return;
     }
     act(() => familyRevoke(fingerprint));
@@ -214,8 +210,7 @@
     const name = nameToRevoke.trim();
     if (revoking !== `nome:${name}`) {
       revoking = `nome:${name}`;
-      clearTimeout(disarm);
-      disarm = setTimeout(() => (revoking = null), 8000);
+      confirmation.arm(8000, () => (revoking = null));
       return;
     }
     nameToRevoke = "";
@@ -225,8 +220,7 @@
   function leave() {
     if (!leaving) {
       leaving = true;
-      clearTimeout(disarm);
-      disarm = setTimeout(() => (leaving = false), 8000);
+      confirmation.arm(8000, () => (leaving = false));
       return;
     }
     leaving = false;
@@ -303,7 +297,7 @@
   </div>
 {/if}
 
-{#if view && !view.panel}
+{#if view && screen !== "panel" && screen !== "unknown"}
   {#each view.invitations as c (c.fingerprint)}
     <div class="card elev-sm" style="margin-bottom: var(--space-4)">
       <div class="card-title">{t.invitation.title(c.name)}</div>
@@ -319,7 +313,7 @@
       </div>
     </div>
   {/each}
-  {#if step === "start"}
+  {#if screen === "no_family" || screen === "problem"}
     <div class="card elev-sm empty">
       <h3>{t.noFamily.title}</h3>
       <p class="text-muted">{t.noFamily.body}</p>
@@ -327,7 +321,7 @@
         {t.noFamily.create}
       </button>
     </div>
-  {:else if step === "code"}
+  {:else if screen === "root_code"}
     <div class="card elev-sm">
       <div class="card-title">{t.code.title}</div>
       <p class="text-muted">{t.code.body}</p>
@@ -342,7 +336,7 @@
         <button class="btn btn-primary" onclick={() => (step = "confirm")}>{t.code.written}</button>
       </div>
     </div>
-  {:else if step === "confirm"}
+  {:else if screen === "confirm_paper"}
     <div class="card elev-sm">
       <div class="card-title">{t.confirm.title}</div>
       {#each ask as n, i (n)}
@@ -398,7 +392,7 @@
         </div>
       {/if}
       {#if p.validity === null}<div class="card-meta text-muted">{t.validity.neverWarning}</div>{/if}
-      {#if p.unknown}
+      {#if screen === "unknown"}
         <div class="card-meta" role="alert"><strong>{t.unknown}</strong></div>
         {#if !p.i_administer}
           <div class="row" style="margin-top: var(--space-2)">

@@ -18,7 +18,8 @@ import json
 import os
 import platform
 import shutil
-import socket
+import re
+import threading
 import subprocess
 import sys
 import tempfile
@@ -27,7 +28,6 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BINARY = os.path.join(ROOT, "target/release/pombo")
 HISTORY = "/var/tmp/pombo-metrics.jsonl"
-PORT = 53977
 HIGHER_IS_BETTER = {"large_file_mb_per_s"}
 
 
@@ -40,9 +40,15 @@ def identity(data):
     return lines[0], lines[1].split(": ", 1)[1]
 
 
-def listening(port):
-    with socket.socket() as s:
-        return s.connect_ex(("127.0.0.1", port)) == 0
+def port_announced(process):
+    """The receiver binds port 0 and says which port it got; the rest of its
+    output is drained so a full pipe never stalls it."""
+    for line in process.stdout:
+        found = re.search(r"\bporta? (\d+)\s*$", line)
+        if found:
+            threading.Thread(target=lambda: [None for _ in process.stdout], daemon=True).start()
+            return int(found.group(1))
+    raise SystemExit("the receiver exited before saying its port")
 
 
 def timed(run):
@@ -75,12 +81,9 @@ def measure(mib, app):
     try:
         t0 = time.monotonic()
         process = subprocess.Popen(
-            [BINARY, "--data", receiver, "receive", "--port", str(PORT), "--accept", sender_number],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        while not listening(PORT):
-            if time.monotonic() - t0 > 30:
-                raise SystemExit("the receiver did not start in 30 s")
-            time.sleep(0.01)
+            [BINARY, "--data", receiver, "receive", "--port", "0", "--accept", sender_number],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        port = port_announced(process)
         out["receiver_ready_s"] = time.monotonic() - t0
 
         def send(path, destination, confirm=True):
@@ -89,14 +92,14 @@ def measure(mib, app):
             if r.returncode != 0:
                 raise SystemExit(f"send to {destination} failed: {r.stdout}{r.stderr}")
 
-        out["small_file_by_address_s"], _ = timed(lambda: send(small, f"127.0.0.1:{PORT}"))
+        out["small_file_by_address_s"], _ = timed(lambda: send(small, f"127.0.0.1:{port}"))
         os.remove(os.path.join(receiver, "received", "pequeno.bin"))
         out["small_file_by_name_s"], _ = timed(lambda: send(small, name, confirm=False))
-        seconds, _ = timed(lambda: send(large, f"127.0.0.1:{PORT}", confirm=False))
+        seconds, _ = timed(lambda: send(large, f"127.0.0.1:{port}", confirm=False))
         out["large_file_mb_per_s"] = mib * 1048576 / 1e6 / seconds
         if sha(large) != sha(os.path.join(receiver, "received", "grande.bin")):
             raise SystemExit("the large file arrived different")
-        out["resend_already_there_s"], _ = timed(lambda: send(large, f"127.0.0.1:{PORT}", confirm=False))
+        out["resend_already_there_s"], _ = timed(lambda: send(large, f"127.0.0.1:{port}", confirm=False))
     finally:
         if process:
             process.terminate()
@@ -135,12 +138,12 @@ def main():
     if os.path.exists(HISTORY):
         with open(HISTORY) as f:
             runs = [json.loads(line) for line in f if line.strip()]
-        same = [r for r in runs if r.get("mib") == args.mib]
+        same = [r for r in runs if r.get("mib") == args.mib and r.get("host") == platform.node() and r.get("machine") == platform.machine()]
         previous = same[-1]["metrics"] if same else None
     now = measure(args.mib, args.app)
     commit = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     with open(HISTORY, "a") as f:
-        f.write(json.dumps({"at": int(time.time()), "commit": commit, "machine": platform.machine(), "mib": args.mib, "metrics": now}) + "\n")
+        f.write(json.dumps({"at": int(time.time()), "commit": commit, "host": platform.node(), "machine": platform.machine(), "mib": args.mib, "metrics": now}) + "\n")
     print(f"metrics at {commit} ({args.mib} MiB):")
     report(now, previous)
 

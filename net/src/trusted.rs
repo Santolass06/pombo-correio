@@ -57,10 +57,15 @@ impl Trusted {
             return Ok(Admission::Revoked);
         }
         let key = fingerprint(who);
-        if let Some(name) = self.map.lock().unwrap().get(&key) {
+        let mut map = self.map.lock().unwrap();
+        if let (false, Some(path)) = (map.contains_key(&key), &self.path) {
+            crate::disk::refresh(path, &mut map);
+        }
+        if let Some(name) = map.get(&key) {
             let previous_name = (*name != who.label).then(|| name.clone());
             return Ok(Admission::Acceptance { previous_name });
         }
+        drop(map);
         if let Membership::Member { .. } = membership {
             return Ok(Admission::Acceptance { previous_name: None });
         }
@@ -97,6 +102,23 @@ mod tests {
         assert_eq!(a.item(&renamed).unwrap(), Admission::Acceptance { previous_name: Some("PC".into()) });
 
         assert_eq!(a.item(&Identity::generate("PC").public()).unwrap(), Admission::NotYetAccepted);
+    }
+
+    #[test]
+    fn two_handles_on_the_same_file_keep_each_others_acceptances() {
+        let dir = std::env::temp_dir().join(format!("pombo-trusted-two-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("trusted.json");
+        let (app, terminal) = (Trusted::load(path.clone()), Trusted::load(path.clone()));
+        let (pc, tablet) = (Identity::generate("PC").public(), Identity::generate("Tablet").public());
+        app.accept(&pc).unwrap();
+        terminal.accept(&tablet).unwrap();
+        assert!(matches!(app.item(&tablet).unwrap(), Admission::Acceptance { .. }), "the app did not see the terminal's");
+        let fresh = Trusted::load(path);
+        assert!(matches!(fresh.item(&pc).unwrap(), Admission::Acceptance { .. }), "the terminal wrote over the app's");
+        assert!(matches!(fresh.item(&tablet).unwrap(), Admission::Acceptance { .. }));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

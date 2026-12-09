@@ -49,4 +49,4 @@ Cada prova nomeada existe no ficheiro indicado; `scripts/guards.py` confere-o.
 
 | Funcionalidade | Como se chega | Trava-a |
 |---|---|---|
-| o número de segurança deste aparelho | separador Definições | `family_run` em `scripts/drive.py` |
+| o número de segurança deste aparelho | separador Definições | `invitation_run` em `scripts/drive.py` |

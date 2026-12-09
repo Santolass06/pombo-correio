@@ -48,19 +48,20 @@ stateDiagram-v2
 
 ## O separador Família
 
-Não é lido por um teste unitário: percorre-o o `family_run` em
-[scripts/drive.py](../scripts/drive.py), na app real.
+Lido por `ui/tests/statechart.test.ts` contra `familyScreen` em
+`ui/src/lib/family.ts`, que o componente usa para escolher o ecrã; o percurso
+na app real é o `family_run` em [scripts/drive.py](../scripts/drive.py).
 
 ```mermaid
 stateDiagram-v2
-  [*] --> sem_familia
-  sem_familia --> codigo_da_raiz: Criar família
-  codigo_da_raiz --> confirmar_o_papel: guardei o código
-  confirmar_o_papel --> palavra_passe: o código confere
-  palavra_passe --> painel: criar
-  sem_familia --> painel: aceitar um convite
-  painel --> painel: inscrever, revogar, validade
-  painel --> aviso_desconhecido: nenhum membro reconhece este aparelho
-  aviso_desconhecido --> sem_familia: Sair
-  painel --> problema: family.json ilegível
+  [*] --> no_family
+  no_family --> root_code: create
+  root_code --> confirm_paper: written
+  confirm_paper --> password: confirmed
+  password --> panel: created
+  no_family --> panel: joined
+  panel --> panel: changed
+  panel --> unknown: unrecognised
+  unknown --> no_family: left
+  panel --> problem: unreadable
 ```

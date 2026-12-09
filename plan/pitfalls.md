@@ -19,6 +19,9 @@ Quem repete uma destas vê falhar o `scripts/test.sh`, a CI ou o ensaio.
 | abrir um ficheiro sem confirmar que é normal (um link lê outro sítio, um FIFO prende) | `clippy.toml` (`disallowed-methods`) e `only_a_regular_file_within_the_limit_is_read` em `core/src/regular.rs` |
 | abrir para escrever um lock ou registo que é um FIFO (prendeu o arranque, AUD-P2) | `clippy.toml` (`OpenOptions::open`) e `open_with_refuses_what_is_not_a_regular_file_without_blocking` em `core/src/regular.rs` |
 | pôr de lado por cima de uma cópia anterior (AUD-P1) | `set_aside_never_replaces_an_earlier_copy` em `core/src/regular.rs` |
+| temporizadores e `$effect` espalhados pela interface (AUD-P9) | `timers_outside_their_zone` em `scripts/guards.py` e `ui/tests/timing.test.ts` |
+| uma camada a importar a de cima (AUD-P10) | `crossed_layers` em `scripts/guards.py` |
+| `Trusted`/`Destinations` a gravar por cima do que outro processo aceitou (AUD-P7) | `two_handles_on_the_same_file_keep_each_others_acceptances` em `net/src/trusted.rs` |
 | libertar uma porta nos testes para a usar «fechada»: outro teste em paralelo apanha-a com a porta 0 e recebe o ficheiro errado | `scripts/guards.py`, `freed_ports_in_tests` |
 | esperar um tempo fixo em vez do que acontece (o remendo dos temporizadores) | `clippy.toml` e `scripts/guards.py`, `fixed_sleeps_in_tests` |
 | devolver a ficha do limite antes de haver trabalho aceite | `AcceptedWork` em `net/src/limit.rs` (não compila sem a prova) |

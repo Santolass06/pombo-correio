@@ -161,7 +161,7 @@ if [ -z "${NO_DISCOVERY:-}" ]; then
   head -c 1000000 /dev/urandom >"$D/por-nome.bin"
   "$BINARY" --data "$D/e" send "$D/por-nome.bin" "$NAME" ${CONFIRM:+--confirm "$CONFIRM"} >"$D/send.log" 2>&1; rc=$?
   [ $rc = 0 ] && compare por-nome.bin || fail "send by name: $(tail -n1 "$D/send.log")"
-  there "'$PR' --data '$R/dados' devices" | grep -q ":$PORT" && fail "it listed itself" || pass "it does not list itself"
+  there "'$PR' --data '$R/dados' devices" | grep -F "$NAME" | grep -q ":$PORT" && fail "it listed itself" || pass "it does not list itself"
 fi
 
 echo

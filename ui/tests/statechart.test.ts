@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { merge, type Reception } from "../src/lib/reception.ts";
 import { apply, type Transfer, type TransferEvent } from "../src/lib/transfers.ts";
+import { familyScreen, type FamilyStep } from "../src/lib/family.ts";
+import type { FamilyView, Panel } from "../src/lib/api.ts";
 
 const plan = readFileSync(new URL("../../plan/statechart.md", import.meta.url), "utf8");
 
@@ -61,5 +63,49 @@ test("a receção faz o que o desenho diz, e nada mais", () => {
       if (edges.some(([a, , e]) => a === from && e === event)) continue;
       assert.equal(merge(receptions[from], receptions[event]).state, from, `${from} --${event}--> changed, and the drawing has no arrow`);
     }
+  }
+});
+
+type FamilyInputs = { view: FamilyView | null; step: FamilyStep };
+const panel = (unknown: boolean) => ({ unknown }) as unknown as Panel;
+const withPanel = (unknown: boolean): FamilyView => ({ problem: null, panel: panel(unknown), invitations: [] });
+const empty: FamilyView = { problem: null, panel: null, invitations: [] };
+
+const familyStarts: Record<string, FamilyInputs> = {
+  no_family: { view: empty, step: "start" },
+  root_code: { view: empty, step: "code" },
+  confirm_paper: { view: empty, step: "confirm" },
+  password: { view: empty, step: "file" },
+  panel: { view: withPanel(false), step: "start" },
+  unknown: { view: withPanel(true), step: "start" },
+};
+
+const familyEvents: Record<string, (i: FamilyInputs) => FamilyInputs> = {
+  create: (i) => ({ ...i, step: "code" }),
+  written: (i) => ({ ...i, step: "confirm" }),
+  confirmed: (i) => ({ ...i, step: "file" }),
+  created: () => ({ view: withPanel(false), step: "start" }),
+  joined: () => ({ view: withPanel(false), step: "start" }),
+  changed: (i) => ({ ...i, view: withPanel(false) }),
+  unrecognised: (i) => ({ ...i, view: withPanel(true) }),
+  left: () => ({ view: empty, step: "start" }),
+  unreadable: (i) => ({ ...i, view: { problem: "family.json", panel: null, invitations: [] } }),
+};
+
+test("the family tab shows what the drawing says", () => {
+  const edges = diagram("O separador Família");
+  assert.ok(edges.length >= 9);
+  for (const [from, to, event] of edges) {
+    if (from === "[*]") {
+      assert.equal(familyScreen(null, "start"), to);
+      continue;
+    }
+    const start = familyStarts[from];
+    assert.ok(start, `no starting inputs for ${from}`);
+    assert.equal(familyScreen(start.view, start.step), from, `${from} is not what its inputs show`);
+    const move = familyEvents[event];
+    assert.ok(move, `no event ${event}`);
+    const after = move(start);
+    assert.equal(familyScreen(after.view, after.step), to, `${from} --${event}--> ${to}`);
   }
 });

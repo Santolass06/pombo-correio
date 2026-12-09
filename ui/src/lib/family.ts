@@ -1,4 +1,4 @@
-import type { LogLine } from "./api";
+import type { FamilyView, LogLine } from "./api";
 import type { texts } from "./texts";
 
 export function sentence(l: LogLine, t: typeof texts.family.log): string {
@@ -26,4 +26,20 @@ export function sentence(l: LogLine, t: typeof texts.family.log): string {
 export function dateOf(seconds: number): string {
   const d = new Date(seconds * 1000);
   return Number.isNaN(d.getTime()) ? "?" : d.toISOString().slice(0, 10);
+}
+
+export type FamilyStep = "start" | "code" | "confirm" | "file";
+export type FamilyScreen = "no_family" | "root_code" | "confirm_paper" | "password" | "panel" | "unknown" | "problem";
+
+const creating: Record<FamilyStep, FamilyScreen> = {
+  start: "no_family",
+  code: "root_code",
+  confirm: "confirm_paper",
+  file: "password",
+};
+
+export function familyScreen(view: FamilyView | null, step: FamilyStep): FamilyScreen {
+  if (view?.panel) return view.panel.unknown ? "unknown" : "panel";
+  if (view?.problem) return "problem";
+  return creating[step];
 }

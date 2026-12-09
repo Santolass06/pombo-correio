@@ -116,6 +116,43 @@ def tmp_in_memory(path, text):
     return problems
 
 
+def timers_outside_their_zone(path, text):
+    """Timers and $effect need context to be right (cleanup, ordering): the
+    interface uses only ui/src/lib/timing.ts (every, slot) and direct calls."""
+    if path.endswith(os.path.join("lib", "timing.ts")):
+        return []
+    return [
+        f"{i}: a timer or $effect outside ui/src/lib/timing.ts"
+        for i, line in enumerate(text.splitlines(), 1)
+        if re.search(r"\b(setTimeout|setInterval|clearTimeout|clearInterval)\b|\$effect\b", line)
+    ]
+
+
+LAYERS = {
+    "core": ["pombo-correio-net", "pombo_correio_net", "pombo-correio-app", "pombo_app_lib", "tauri", "pombo-correio = ", "reqwest", "axum", "tokio"],
+    "net": ["pombo-correio-app", "pombo_app_lib", "tauri"],
+    "cli": ["pombo-correio-app", "pombo_app_lib", "tauri"],
+    "ui/src": ["src-tauri"],
+}
+
+
+def crossed_layers(path, text):
+    """Layers depend downwards only: core knows no network or interface, net
+    and cli know no app, and the web interface reaches Rust only through
+    invoke, never by importing src-tauri."""
+    layer = next((l for l in sorted(LAYERS, key=len, reverse=True) if os.path.relpath(path, ROOT).startswith(l + os.sep)), None)
+    if layer is None:
+        return []
+    problems = []
+    for i, line in enumerate(text.splitlines(), 1):
+        code = line.split("#", 1)[0] if path.endswith(".toml") else line
+        if path.endswith(".toml") or re.match(r"\s*(use|import|extern crate)\b|.*\bfrom\s+[\"']", code):
+            for banned in LAYERS[layer]:
+                if re.search(rf"(^|[^\w-]){re.escape(banned)}($|[^\w-])", code):
+                    problems.append(f"{i}: {layer} reaches {banned.strip(' =')}")
+    return problems
+
+
 def named_checks_exist(table):
     """Every check plan/pitfalls.md names exists where it says: a renamed
     test must not leave a pitfall guarded only on paper."""
@@ -148,6 +185,9 @@ GUARDS = [
     (comments, RUST + ["core/tests", "net/tests", "cli/tests"], (".rs",)),
     (freed_ports_in_tests, ["net/tests", "cli/tests", "core/tests"], (".rs",)),
     (comments, ["ui/src", "ui/tests"], (".ts", ".svelte")),
+    (timers_outside_their_zone, ["ui/src"], (".ts", ".svelte")),
+    (crossed_layers, ["core", "net", "cli"], (".rs", "Cargo.toml")),
+    (crossed_layers, ["ui/src"], (".ts", ".svelte")),
 ]
 
 
@@ -174,6 +214,15 @@ def self_test():
     assert comments("x.svelte", "<!-- a note -->")
     assert freed_ports_in_tests("x.rs", "    drop(tcp_listener);")
     assert not freed_ports_in_tests("x.rs", "    reserved.bind(addr).unwrap();")
+    assert timers_outside_their_zone("ui/src/App.svelte", "  const t = setInterval(f, 10);")
+    assert timers_outside_their_zone("ui/src/lib/Family.svelte", "  $effect(() => refresh());")
+    assert not timers_outside_their_zone(os.path.join(ROOT, "ui/src/lib/timing.ts"), "  const id = setInterval(tick, ms);")
+    assert crossed_layers(os.path.join(ROOT, "core/Cargo.toml"), "pombo-correio-net = { workspace = true }")
+    assert crossed_layers(os.path.join(ROOT, "core/src/x.rs"), "use pombo_correio_net::send;")
+    assert crossed_layers(os.path.join(ROOT, "net/src/x.rs"), "use tauri::Manager;")
+    assert crossed_layers(os.path.join(ROOT, "ui/src/x.ts"), 'import x from "../src-tauri/y";')
+    assert not crossed_layers(os.path.join(ROOT, "net/Cargo.toml"), "pombo-correio-core = { workspace = true }")
+    assert not crossed_layers(os.path.join(ROOT, "core/src/x.rs"), 'let s = "tokio is not imported here";')
     good = "| a | `lan_beats_tailscale` em `net/src/discovery.rs` |"
     assert not named_checks_exist(good)
     assert named_checks_exist("| a | `gone_test` em `net/src/discovery.rs` |")

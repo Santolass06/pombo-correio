@@ -26,6 +26,7 @@
     type Neighbor,
   } from "./lib/api";
   import Family from "./lib/Family.svelte";
+  import { every } from "./lib/timing";
   import { merge, type Reception } from "./lib/reception";
   import { texts } from "./lib/texts";
   import { apply, type Transfer } from "./lib/transfers";
@@ -38,7 +39,7 @@
   let transfers = $state<Transfer[]>([]);
   let tab = $state<"devices" | "transfers" | "family" | "settings">("devices");
   let familyProblem = $state<string | null>(null);
-  let invitations = $state(0);
+  let familyPanel = $state<ReturnType<typeof Family> | undefined>();
   let theme = $state<"auto" | "light" | "dark">("auto");
   let notice = $state("");
   let alert = $state("");
@@ -71,13 +72,13 @@
 
     document.addEventListener("visibilitychange", onReturn);
 
-    const timer = setInterval(() => {
+    const stopSearching = every(4000, () => {
       if (tab === "devices" && !searching) search(true);
-    }, 4000);
+    });
 
     return () => {
       alive = false;
-      clearInterval(timer);
+      stopSearching();
       document.removeEventListener("visibilitychange", onReturn);
       stop.fn();
     };
@@ -107,7 +108,7 @@
 
     if (e.kind === "invitation") {
       tab = "family";
-      invitations++;
+      familyPanel?.refresh();
       return;
     }
 
@@ -418,7 +419,7 @@
     {/if}
 
   {:else if tab === "family"}
-    <Family onChange={(v) => (familyProblem = v.problem)} {neighbors} reload={invitations} />
+    <Family bind:this={familyPanel} onChange={(v) => (familyProblem = v.problem)} {neighbors} />
 
   {:else}
     <h2 style="margin-top:0">Definições</h2>

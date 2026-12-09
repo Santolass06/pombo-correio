@@ -70,6 +70,9 @@ impl Destinations {
         }
         let key = hex::encode(who.fingerprint());
         let mut map = self.map.lock().unwrap();
+        if let (false, Some(path)) = (map.contains_key(&key), &self.path) {
+            crate::disk::refresh(path, &mut map);
+        }
         if map.contains_key(&key) {
             return Ok(());
         }
@@ -106,6 +109,23 @@ mod tests {
         let written = tablet.safety_number().replace(' ', "-");
         d.verify(&tablet, Some(&written)).unwrap();
         d.verify(&tablet, None).unwrap();
+    }
+
+    #[test]
+    fn two_handles_on_the_same_file_keep_each_others_confirmations() {
+        let dir = std::env::temp_dir().join(format!("pombo-destinations-two-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("destinations.json");
+        let (app, terminal) = (Destinations::load(path.clone()), Destinations::load(path.clone()));
+        let (pc, tablet) = (Identity::generate("PC").public(), Identity::generate("Tablet").public());
+        app.verify(&pc, Some(&pc.safety_number())).unwrap();
+        terminal.verify(&tablet, Some(&tablet.safety_number())).unwrap();
+        app.verify(&tablet, None).unwrap();
+        let fresh = Destinations::load(path);
+        fresh.verify(&pc, None).unwrap();
+        fresh.verify(&tablet, None).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

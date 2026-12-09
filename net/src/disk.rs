@@ -26,6 +26,12 @@ pub(crate) fn read_record_map(path: &Path) -> Log {
     read(path).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+pub(crate) fn refresh(path: &Path, log: &mut Log) {
+    for (key, name) in read_record_map(path) {
+        log.entry(key).or_insert(name);
+    }
+}
+
 pub(crate) fn append(
     path: Option<&Path>,
     log: &mut Log,
@@ -33,6 +39,9 @@ pub(crate) fn append(
     name: String,
 ) -> anyhow::Result<()> {
     use anyhow::Context;
+    if let Some(path) = path {
+        refresh(path, log);
+    }
     let mut new = log.clone();
     new.insert(key, name);
     if let Some(path) = path {
