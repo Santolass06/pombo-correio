@@ -44,7 +44,7 @@ def port_announced(process):
     """The receiver binds port 0 and says which port it got; the rest of its
     output is drained so a full pipe never stalls it."""
     for line in process.stdout:
-        found = re.search(r"\bporta? (\d+)\s*$", line)
+        found = re.search(r"\bport (\d+)\s*$", line)
         if found:
             threading.Thread(target=lambda: [None for _ in process.stdout], daemon=True).start()
             return int(found.group(1))

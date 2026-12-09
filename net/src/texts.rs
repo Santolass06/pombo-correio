@@ -2,51 +2,51 @@ use crate::protocol::Rejection;
 
 pub fn for_receiver(r: Rejection) -> &'static str {
     match r {
-        Rejection::DifferentVersion => "as duas apps são de versões diferentes — atualiza a mais antiga",
-        Rejection::InvalidSignature => "a assinatura da oferta não confere",
-        Rejection::NotForMe => "a oferta não era para este aparelho",
-        Rejection::InvalidManifest => "a descrição do ficheiro chegou estragada",
-        Rejection::NotYetAccepted => "um aparelho ainda por aceitar quis enviar",
-        Rejection::Busy => "este ficheiro já está a ser recebido noutra ligação — tenta daqui a pouco",
-        Rejection::Full => "há demasiadas transferências a decorrer — tenta daqui a pouco",
-        Rejection::Unknown => "chegaram blocos de uma transferência que já não estava à espera",
-        Rejection::Cancelled => "cancelado",
-        Rejection::NotSaved => "não consegui gravar o ficheiro",
-        Rejection::Changed => "o que já tinha chegado foi alterado ou apagado — envia de novo",
-        Rejection::Mismatch => "chegou um bloco que não confere — tenta enviar de novo",
-        Rejection::OutOfOrder => "os blocos não começaram onde deviam — tenta enviar de novo",
-        Rejection::Dropped => "a ligação a quem enviava caiu — podes pedir de novo",
-        Rejection::WentSilent => "quem enviava deixou de responder — podes pedir de novo",
-        Rejection::Internal => "falhou do lado deste aparelho",
-        Rejection::Revoked => "um aparelho revogado pela família quis enviar",
-        Rejection::AlreadyInFamily => "chegou um convite, mas este aparelho já está numa família",
-        Rejection::NotMember => "um aparelho que não é da família quis trocar a lista",
-        Rejection::UnknownCode => "recusado",
+        Rejection::DifferentVersion => "the two apps are different versions: update the older one",
+        Rejection::InvalidSignature => "the offer's signature does not match",
+        Rejection::NotForMe => "the offer was not for this device",
+        Rejection::InvalidManifest => "the file description arrived damaged",
+        Rejection::NotYetAccepted => "a device not yet accepted tried to send",
+        Rejection::Busy => "this file is already being received on another connection: try again shortly",
+        Rejection::Full => "too many transfers are running: try again shortly",
+        Rejection::Unknown => "chunks arrived for a transfer that was no longer expected",
+        Rejection::Cancelled => "cancelled",
+        Rejection::NotSaved => "could not save the file",
+        Rejection::Changed => "what had already arrived was changed or deleted: send again",
+        Rejection::Mismatch => "a chunk arrived that does not match: try sending again",
+        Rejection::OutOfOrder => "the chunks did not start where they should: try sending again",
+        Rejection::Dropped => "the connection to the sender dropped: you can ask again",
+        Rejection::WentSilent => "the sender stopped responding: you can ask again",
+        Rejection::Internal => "it failed on this device's side",
+        Rejection::Revoked => "a device revoked by the family tried to send",
+        Rejection::AlreadyInFamily => "an invitation arrived, but this device is already in a family",
+        Rejection::NotMember => "a device outside the family tried to exchange the list",
+        Rejection::UnknownCode => "refused",
     }
 }
 
 pub fn for_sender(r: Rejection) -> &'static str {
     match r {
-        Rejection::DifferentVersion => "o destino tem uma versão diferente da app — atualiza a mais antiga",
-        Rejection::InvalidSignature => "o destino não reconheceu a assinatura deste aparelho",
-        Rejection::NotForMe => "o destino diz que a oferta não era para ele — confirma o endereço",
-        Rejection::InvalidManifest => "o destino não conseguiu ler a descrição do ficheiro",
-        Rejection::NotYetAccepted => "o destino ainda não aceitou este aparelho",
-        Rejection::Busy => "o destino já está a receber este ficheiro noutra ligação — tenta daqui a pouco",
-        Rejection::Full => "o destino está ocupado (transferências ou pedidos a mais) — tenta daqui a pouco",
-        Rejection::Unknown => "o destino já não estava à espera — envia de novo",
-        Rejection::Cancelled => "cancelado no destino",
-        Rejection::NotSaved => "o destino não conseguiu gravar o ficheiro — tem espaço?",
-        Rejection::Changed => "o que já tinha chegado ao destino mudou — envia de novo",
-        Rejection::Mismatch => "um bloco chegou estragado ao destino — envia de novo",
-        Rejection::OutOfOrder => "o destino esperava outro bloco — envia de novo",
-        Rejection::Dropped => "a ligação ao destino caiu — podes tentar enviar de novo",
-        Rejection::WentSilent => "o destino deu o envio por parado — podes tentar enviar de novo",
-        Rejection::Internal => "falhou do lado do destino",
-        Rejection::Revoked => "este aparelho foi revogado pela família do destino",
-        Rejection::AlreadyInFamily => "esse aparelho já está numa família",
-        Rejection::NotMember => "esse aparelho não reconhece este como membro da família",
-        Rejection::UnknownCode => "o destino recusou por um motivo que esta versão não conhece — atualiza a app",
+        Rejection::DifferentVersion => "the destination has a different version of the app: update the older one",
+        Rejection::InvalidSignature => "the destination did not recognise this device's signature",
+        Rejection::NotForMe => "the destination says the offer was not for it: check the address",
+        Rejection::InvalidManifest => "the destination could not read the file description",
+        Rejection::NotYetAccepted => "the destination has not accepted this device yet",
+        Rejection::Busy => "the destination is already receiving this file on another connection: try again shortly",
+        Rejection::Full => "the destination is busy (too many transfers or requests): try again shortly",
+        Rejection::Unknown => "the destination was no longer expecting it: send again",
+        Rejection::Cancelled => "cancelled at the destination",
+        Rejection::NotSaved => "the destination could not save the file: does it have space?",
+        Rejection::Changed => "what had already reached the destination changed: send again",
+        Rejection::Mismatch => "a chunk reached the destination damaged: send again",
+        Rejection::OutOfOrder => "the destination expected another chunk: send again",
+        Rejection::Dropped => "the connection to the destination dropped: you can try sending again",
+        Rejection::WentSilent => "the destination considered the send stalled: you can try sending again",
+        Rejection::Internal => "it failed on the destination's side",
+        Rejection::Revoked => "this device was revoked by the destination's family",
+        Rejection::AlreadyInFamily => "that device is already in a family",
+        Rejection::NotMember => "that device does not recognise this one as a family member",
+        Rejection::UnknownCode => "the destination refused for a reason this version does not know: update the app",
     }
 }
 
@@ -58,12 +58,12 @@ impl std::fmt::Display for Rejection {
 
 impl std::error::Error for Rejection {}
 
-pub const NO_CONNECTION: &str = "não consegui ligar-me ao destino — está aberto e na mesma rede?";
-pub const TOOK: &str = "o destino demorou demasiado a responder";
-pub const CONNECTION_ENDED: &str = "a ligação ao destino terminou — podes tentar enviar de novo";
+pub const NO_CONNECTION: &str = "could not connect to the destination: is it open and on the same network?";
+pub const TOOK: &str = "the destination took too long to respond";
+pub const CONNECTION_ENDED: &str = "the connection to the destination ended: you can try sending again";
 pub const INVALID_ACCEPTANCE: &str =
-    "o destino respondeu com uma aceitação que não confere com o ficheiro — não se enviou nada";
-pub const STOPPED: &str = "o destino deixou de responder — podes tentar enviar de novo";
+    "the destination answered with an acceptance that does not match the file: nothing was sent";
+pub const STOPPED: &str = "the destination stopped responding: you can try sending again";
 
 #[cfg(test)]
 mod tests {

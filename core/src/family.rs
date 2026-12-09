@@ -267,15 +267,15 @@ fn error(reason: impl Into<String>) -> Error {
 }
 
 fn open(root: &Key, entry: &Entry) -> Result<Admission> {
-    let key = VerifyingKey::from_bytes(&entry.author).map_err(|_| error("autor não é uma chave"))?;
+    let key = VerifyingKey::from_bytes(&entry.author).map_err(|_| error("the author is not a key"))?;
     let mut message = DOMAIN.to_vec();
     message.extend_from_slice(entry.body.as_bytes());
     key
         .verify_strict(&message, &Signature::from_bytes(&entry.signature))
         .map_err(|_| Error::BadSignature)?;
-    let body: Body = serde_json::from_str(&entry.body).map_err(|e| error(format!("corpo ilegível: {e}")))?;
+    let body: Body = serde_json::from_str(&entry.body).map_err(|e| error(format!("unreadable body: {e}")))?;
     if body.family != *root {
-        return Err(error("ato de outra família"));
+        return Err(error("an act of another family"));
     }
     let mut action = body.action;
     action.cut_name();
@@ -317,7 +317,7 @@ impl List {
         let before = open_ones.len();
         open_ones.retain(|_, (_, e)| may(&t.root, &admins, e));
         if rigor == Rigor::All && open_ones.len() != before {
-            return Err(error("ato de quem não o podia fazer"));
+            return Err(error("an act by someone who could not make it"));
         }
         discarded += before - open_ones.len();
         Ok((Self { root: t.root, entries: open_ones }, discarded))
@@ -329,7 +329,7 @@ impl List {
 
     pub fn merge(&mut self, other: &List) -> Result<usize> {
         if other.root != self.root {
-            return Err(error("lista de outra família"));
+            return Err(error("a list of another family"));
         }
         let before = self.entries.len();
         for (id, entry) in &other.entries {
@@ -354,7 +354,7 @@ impl List {
         let entry = Entry { body, author: key.public(), signature: key.0.sign(&message).to_bytes() };
         let item = open(&self.root, &entry)?;
         if !may(&self.root, &self.appointed(), &item) {
-            return Err(error("ato de quem não o podia fazer"));
+            return Err(error("an act by someone who could not make it"));
         }
         self.entries.insert(entry.id(), (entry.clone(), item));
         Ok(entry)
@@ -600,17 +600,17 @@ impl List {
         let active = |k: &Key| view.admins.iter().any(|(a, _)| a == k);
         let root = *author == self.root;
         if !root && !active(author) && !matches!(action, Action::CancelRemoval { .. }) {
-            return Some("quem assina não é administrador desta família");
+            return Some("the signer is not an admin of this family");
         }
         let last = view.admins.len() == 1;
         match action {
             Action::Appoint { admin, .. } => {
                 if active(admin) {
-                    Some("já é administrador")
+                    Some("already an admin")
                 } else if self.entries.values().any(|(_, e)| e.author == self.root && matches!(&e.action, Action::Remove { admin: a, .. } if a == admin)) {
-                    Some("essa chave foi retirada para sempre; usa outra")
+                    Some("that key was removed for good; use another")
                 } else if view.admins.len() >= MAX_ADMINS {
-                    Some("já há três administradores")
+                    Some("there are already three admins")
                 } else {
                     None
                 }
@@ -618,33 +618,33 @@ impl List {
             Action::Remove { admin, .. } if root && view.standby.iter().any(|(a, _)| a == admin) => None,
             Action::Remove { admin, .. } | Action::RequestRemoval { admin, .. } => {
                 if !active(admin) {
-                    Some("não é administrador")
+                    Some("not an admin")
                 } else if last {
-                    Some("é o último administrador: nomeia outro primeiro")
+                    Some("this is the last admin: appoint another first")
                 } else if matches!(action, Action::RequestRemoval { .. })
                     && self.requests().iter().any(|p| p.admin == *admin && !p.cancelled && !matured.contains(&p.id))
                 {
-                    Some("já há um pedido para retirar esse administrador")
+                    Some("there is already a request to remove that admin")
                 } else {
                     None
                 }
             }
             Action::CancelRemoval { request } => match self.requests().into_iter().find(|p| p.id == *request) {
-                None => Some("não há esse pedido"),
-                Some(p) if p.cancelled => Some("esse pedido já foi cancelado"),
-                Some(p) if !root && p.admin != *author => Some("só o visado ou a raiz cancelam um pedido"),
+                None => Some("there is no such request"),
+                Some(p) if p.cancelled => Some("that request was already cancelled"),
+                Some(p) if !root && p.admin != *author => Some("only the admin named or the root cancels a request"),
                 Some(_) => None,
             },
             Action::Enroll { .. } | Action::Revoke { .. } | Action::Validity { .. } | Action::Presence if root => {
-                Some("a raiz só nomeia e retira administradores")
+                Some("the root only appoints and removes admins")
             }
             Action::Enroll { fingerprint, .. } | Action::Revoke { fingerprint, .. }
                 if self.revoked(matured).contains(fingerprint) =>
             {
-                Some("esse aparelho foi revogado, e é para sempre")
+                Some("that device was revoked, and that is for good")
             }
-            Action::Validity { days: Some(d) } if !VALIDITIES.contains(d) => Some("a validade é 30, 90 ou 365 dias, ou nunca"),
-            Action::Validity { days } if *days == self.validity_days(matured) => Some("a validade já é essa"),
+            Action::Validity { days: Some(d) } if !VALIDITIES.contains(d) => Some("the validity is 30, 90 or 365 days, or never"),
+            Action::Validity { days } if *days == self.validity_days(matured) => Some("the validity is already that"),
             _ => None,
         }
     }
@@ -698,11 +698,11 @@ mod tests {
     }
 
     fn enroll(i: u8) -> Action {
-        Action::Enroll { fingerprint: [i; 32], name: format!("aparelho {i}") }
+        Action::Enroll { fingerprint: [i; 32], name: format!("device {i}") }
     }
 
     fn revoke(i: u8) -> Action {
-        Action::Revoke { fingerprint: [i; 32], name: format!("aparelho {i}") }
+        Action::Revoke { fingerprint: [i; 32], name: format!("device {i}") }
     }
 
     fn merged(a: &List, b: &List) -> List {
@@ -969,7 +969,7 @@ mod tests {
             name: "X".into(),
             device: None,
         };
-        assert!(!serde_json::to_string(&without).unwrap().contains("aparelho"));
+        assert!(!serde_json::to_string(&without).unwrap().contains("device"));
     }
 
     #[test]
@@ -1126,7 +1126,7 @@ mod tests {
             f.list
                 .why_not(&f.ana.public(), &request_against(d.public()), &NOTHING)
                 .is_some(),
-            "só a raiz"
+            "only the root"
         );
         f.list.sign(&f.root, remove(d.public()), 5).unwrap();
         assert!(f.list.standby(&NOTHING).is_empty());
@@ -1512,7 +1512,7 @@ mod tests {
         let mut l = l;
         let request = l.sign(&f.ana, ask(carlos.public()), 60).unwrap().id();
         assert!(l.why_not(&ana, &ask(carlos.public()), &NOTHING).is_some(), "repeated request");
-        assert!(l.why_not(&ana, &Action::CancelRemoval { request }, &NOTHING).is_some(), "só o visado");
+        assert!(l.why_not(&ana, &Action::CancelRemoval { request }, &NOTHING).is_some(), "only the admin named");
         assert!(l.why_not(&carlos.public(), &Action::CancelRemoval { request }, &NOTHING).is_none());
 
         assert!(l.why_not(&ana, &Action::Validity { days: Some(7) }, &NOTHING).is_some());

@@ -60,7 +60,7 @@ impl Progress {
             return;
         }
         println!(
-            "\r  {:.1} MB em {:.1}s · {:.1} MB/s média        ",
+            "\r  {:.1} MB in {:.1}s · {:.1} MB/s average        ",
             self.bytes as f64 / 1e6,
             self.start.elapsed().as_secs_f64(),
             self.throughput()

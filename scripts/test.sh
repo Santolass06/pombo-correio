@@ -1,13 +1,25 @@
 #!/usr/bin/env bash
-# Every check on this machine, in one command.
-#
-#   scripts/test.sh              # tests, clippy, interface, real processes and
-#                                  # simulated network (the latter where the system allows)
-#   scripts/test.sh --quick      # without the real processes or the network
-#   scripts/test.sh --mutation   # mutation only (slow; needs cargo-mutants)
-#   scripts/test.sh --mutation main   # only what this branch changed since main
-#   scripts/test.sh --fuzz [s]   # fuzz only, s seconds per target (needs
-#                                  # cargo-fuzz and nightly Rust)
+if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
+  cat <<'HELP'
+Every check on this machine, in one command.
+
+  scripts/test.sh              # tests, clippy, interface, real processes and
+                                 # simulated network (the latter where the system allows)
+  scripts/test.sh --quick      # without the real processes or the network
+  scripts/test.sh --mutation   # mutation only (slow; needs cargo-mutants)
+  scripts/test.sh --mutation main   # only what this branch changed since main
+  scripts/test.sh --fuzz [s]   # fuzz only, s seconds per target (needs
+                                 # cargo-fuzz and nightly Rust)
+
+Notes:
+  - Seeds: without valid examples the fuzzer barely gets past the first `{`.
+  - The app embeds the built interface, so that comes first.
+  - `npm ci` again when the lock changed (another branch, an update): a
+    node_modules from other versions fails only later, when building the app.
+  - builds the app with the interface embedded
+HELP
+  exit 0
+fi
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -27,7 +39,6 @@ if [ "${1:-}" = --mutation ]; then
 fi
 if [ "${1:-}" = --fuzz ]; then
   cd net
-  # Seeds: without valid examples the fuzzer barely gets past the first `{`.
   mkdir -p fuzz/corpus/offer fuzz/corpus/manifest
   cp tests/vectors/v*/offer.json fuzz/corpus/offer/
   printf '{"name":"f","size":0,"chunk_size":1048576,"root":[%s0],"chunks":[]}' \
@@ -39,10 +50,7 @@ if [ "${1:-}" = --fuzz ]; then
   exit 0
 fi
 
-# The app embeds the built interface, so that comes first.
 step "interface: dependencies, tests, types and build"
-# `npm ci` again when the lock changed (another branch, an update): a
-# node_modules from other versions fails only later, when building the app.
 (cd ui && { [ node_modules/.package-lock.json -nt package-lock.json ] || npm ci; } \
   && npm test && npm run check && npm run build)
 
@@ -84,7 +92,7 @@ if [ "${1:-}" != --quick ]; then
   step "app: the real interface, driven through WebDriver"
   if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && { command -v tauri-driver || [ -x ~/.cargo/bin/tauri-driver ]; } >/dev/null \
      && command -v WebKitWebDriver >/dev/null && command -v python3 >/dev/null; then
-    python3 -I scripts/drive.py   # builds the app with the interface embedded
+    python3 -I scripts/drive.py
   else
     echo "  SKIPPED: needs a display, tauri-driver, WebKitWebDriver and python3"
   fi

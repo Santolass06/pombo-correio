@@ -46,7 +46,7 @@ pub(crate) fn append(
     new.insert(key, name);
     if let Some(path) = path {
         write_whole(path, &serde_json::to_vec_pretty(&new)?)
-            .with_context(|| format!("não consegui gravar {}", path.display()))?;
+            .with_context(|| format!("could not save {}", path.display()))?;
     }
     *log = new;
     Ok(())
@@ -82,7 +82,7 @@ mod tests {
 
     #[test]
     fn if_saving_fails_memory_stays_as_it_was() {
-        let d = dir("falha");
+        let d = dir("failure");
         let f = d.join("r.json");
         std::fs::create_dir_all(f.join("dentro")).unwrap();
         let mut log = Log::new();
@@ -106,8 +106,8 @@ mod tests {
 
     #[test]
     fn save_new_never_overwrites() {
-        let d = dir("novo");
-        let f = d.join("raiz.pombo");
+        let d = dir("new");
+        let f = d.join("root.pombo");
         std::fs::write(beside(&f), b"meio").unwrap();
         save_new(&f, b"primeiro").unwrap();
         assert!(!beside(&f).exists(), "the file alongside was left");

@@ -80,7 +80,7 @@ pub async fn eventually(what: &str, f: impl Fn() -> bool) {
     tokio::time::timeout(PATIENCE, wait).await.unwrap_or_else(|_| panic!("waited {PATIENCE:?} for {what}"));
 }
 
-#[allow(clippy::disallowed_methods, reason = "provar que algo não acontece pede uma janela de tempo")]
+#[allow(clippy::disallowed_methods, reason = "proving something does not happen needs a window of time")]
 pub async fn nothing_within(window: Duration) {
     tokio::time::sleep(window).await;
 }

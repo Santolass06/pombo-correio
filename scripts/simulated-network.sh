@@ -1,12 +1,27 @@
 #!/usr/bin/env bash
-# A network that really fails, on a single machine: sender and receiver in two
-# separate network namespaces, joined by a virtual pair, with delay, loss and
-# silent cuts (no `FIN` or `RST`, like a Wi-Fi that vanishes). Needs no
-# privileges; Linux only, with `unshare`, `ip` and `tc netem`.
-#
-# It is a **simulated** network: it does not replace validation across machines.
-#
-#   scripts/simulated-network.sh        # takes about three minutes
+if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
+  cat <<'HELP'
+A network that really fails, on a single machine: sender and receiver in two
+separate network namespaces, joined by a virtual pair, with delay, loss and
+silent cuts (no `FIN` or `RST`, like a Wi-Fi that vanishes). Needs no
+privileges; Linux only, with `unshare`, `ip` and `tc netem`.
+
+It is a **simulated** network: it does not replace validation across machines.
+
+  scripts/simulated-network.sh        # takes about three minutes
+
+Notes:
+  - setting up the network must succeed in full
+  - Delay, loss and bandwidth in both directions.
+  - Cutting is losing everything: neither side gets any error, only silence.
+    (Bringing the interface down would give an immediate error from the system
+    itself, which is the easy case.)
+  - The receiver accepts the sender by the number it shows.
+  - The number the receiver shows: the one a person would compare.
+  - A cut only proves something if the send was still halfway.
+HELP
+  exit 0
+fi
 set -u
 
 if [ -z "${INSIDE:-}" ]; then
@@ -16,7 +31,7 @@ if [ -z "${INSIDE:-}" ]; then
   exec unshare -rnm env INSIDE=1 BINARY="$BINARY" bash "$0"
 fi
 
-set -e # setting up the network must succeed in full
+set -e
 mount -t tmpfs none /run
 mkdir -p /run/netns
 ip link set lo up
@@ -41,28 +56,21 @@ qdisc() {
   tc qdisc replace dev vhere root netem "$@" &&
     ip netns exec other tc qdisc replace dev vthere root netem "$@" || { echo "no netem"; exit 2; }
 }
-# Delay, loss and bandwidth in both directions.
 CONDITIONS=(delay 1ms)
 conditions() { CONDITIONS=("$@"); qdisc "$@"; }
-# Cutting is losing everything: neither side gets any error, only silence.
-# (Bringing the interface down would give an immediate error from the system
-# itself, which is the easy case.)
 cut_link() { qdisc loss 100%; }
 restore_link() { qdisc "${CONDITIONS[@]}"; }
 
-# The receiver accepts the sender by the number it shows.
-SENDER_NUM=$("$BINARY" --data "$D/e" identity | sed -n 's/^Número de segurança: //p')
+SENDER_NUM=$("$BINARY" --data "$D/e" identity | sed -n 's/^Safety number: //p')
 ip netns exec other "$BINARY" --data "$D/r" receive --port 53911 --accept "$SENDER_NUM" >"$D/r.log" 2>&1 &
 RPID=$!
 for _ in $(seq 100); do ip netns exec other ss -ltn | grep -q ':53911 ' && break; sleep 0.1; done
-# The number the receiver shows: the one a person would compare.
-CONFIRM=$("$BINARY" --data "$D/r" identity | sed -n 's/^Número de segurança: //p')
+CONFIRM=$("$BINARY" --data "$D/r" identity | sed -n 's/^Safety number: //p')
 
 send() { "$BINARY" --data "$D/e" send "$D/$1" 10.9.9.2:53911 ${CONFIRM:+--confirm "$CONFIRM"} >"$D/send.log" 2>&1; }
 partial() { stat -c %s "$D"/r/received/*.partial 2>/dev/null || echo 0; }
 compare() { cmp -s "$D/$1" "$D/r/received/$1" && pass "identical: $1" || fail "different or missing: $1"; }
-receiver_failures() { grep -c 'Falhou' "$D/r.log"; }
-# A cut only proves something if the send was still halfway.
+receiver_failures() { grep -c 'Failed' "$D/r.log"; }
 wait_partial() {
   while kill -0 $SPID 2>/dev/null && [ "$(partial)" -lt "$1" ]; do sleep 0.05; done
   kill -0 $SPID 2>/dev/null && [ "$(partial)" -ge "$1" ] || fail "the cut did not catch the send halfway"
@@ -105,15 +113,15 @@ done
 [ -n "$receiver" ] && pass "the receiver reported failure after $receiver s" || fail "the receiver kept waiting"
 if [ -n "$sender" ]; then
   wait $SPID; rc=$?
-  [ $rc = 1 ] && grep -q 'Falhou' "$D/send.log" \
-    && pass "the sender gave up after $sender s: $(grep -o 'Falhou.*' "$D/send.log")" \
+  [ $rc = 1 ] && grep -q 'Failed' "$D/send.log" \
+    && pass "the sender gave up after $sender s: $(grep -o 'Failed.*' "$D/send.log")" \
     || fail "the sender exited with $rc: $(tail -n1 "$D/send.log")"
 else
   fail "the sender got stuck"; kill -9 $SPID
 fi
 restore_link; sleep 1
 send longo.bin
-grep -q 'A retomar' "$D/send.log" && pass "$(grep -o 'A retomar.*' "$D/send.log" | head -1)" || fail "did not resume: $(tail -n1 "$D/send.log")"
+grep -q 'Resuming' "$D/send.log" && pass "$(grep -o 'Resuming.*' "$D/send.log" | head -1)" || fail "did not resume: $(tail -n1 "$D/send.log")"
 compare longo.bin
 
 echo "== destination unreachable from the start"

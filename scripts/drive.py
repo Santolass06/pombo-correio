@@ -16,8 +16,8 @@ real data is never touched.
 As a module, for other runs:
 
     with App() as app:
-        app.press("Família")
-        app.wait_text("Ainda não há família")
+        app.press("Family")
+        app.wait_text("No family yet")
 """
 import http.client
 import json
@@ -103,22 +103,24 @@ def on_workspace_1():
 class App:
     """A WebDriver session with the app, in a data folder of its own."""
 
-    def __init__(self, data=None, ready="Dispositivos"):
+    def __init__(self, data=None, ready="Devices"):
         self.data = data or tempfile.mkdtemp(prefix="pombo-app.", dir="/var/tmp")
         self.ready = ready
         self.processes = []
 
-    # --- startup ---
-
     def __enter__(self):
+        """A startup failure still stops the driver and the app."""
         try:
             return self._start()
         except BaseException:
-            # Without this, a startup failure left the driver and the app alive.
             self.__exit__()
             raise
 
     def _start(self):
+        """What the driver and the app write stays in the run's data folder
+        (driver.log), to see why a session went down. Both tauri-driver and the
+        WebKitWebDriver it starts must listen, or the session request drops
+        halfway. The tabs on screen are the proof that the interface loaded."""
         self.session = None
         build()
         on_workspace_1()
@@ -126,18 +128,13 @@ class App:
             if not free(port):
                 raise SystemExit(f"port {port} is taken (another tauri-driver?)")
         env = dict(os.environ, XDG_DATA_HOME=self.data)
-        # What the driver and the app write stays in the run's data folder, to
-        # see why a session went down.
         self.log = open(os.path.join(self.data, "driver.log"), "wb")
         self.processes.append(subprocess.Popen(
             [DRIVER, "--port", str(DRIVER_PORT), "--native-port", str(NATIVE_PORT)], env=env,
             stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True))
-        # tauri-driver and the WebKitWebDriver it starts: without the second one
-        # listening, the session request drops halfway.
         wait_for(lambda: listening(DRIVER_PORT) and listening(NATIVE_PORT), 20, "tauri-driver")
         caps = {"capabilities": {"alwaysMatch": {"tauri:options": {"application": BINARY}}}}
         self.session = self._request("POST", "/session", caps)["sessionId"]
-        # The proof that the interface loaded: the tabs are there.
         self.wait_text(self.ready, 30)
         return self
 
@@ -155,14 +152,14 @@ class App:
             p.wait(timeout=10)
 
     def _request(self, method, path, body=None):
+        """tauri-driver reuses its connection to WebKitWebDriver; if that one
+        closed it meanwhile, the request fails **while being sent**
+        ("SendRequest", in driver.log) and comes back as a dropped connection,
+        without having reached the app. Repeating is safe."""
         data = json.dumps(body).encode() if body is not None else None
         request = urllib.request.Request(
             f"http://127.0.0.1:{DRIVER_PORT}{path}", data=data, method=method,
             headers={"Content-Type": "application/json"})
-        # tauri-driver reuses its connection to WebKitWebDriver; if that one
-        # closed it meanwhile, the request fails **while being sent**
-        # ("SendRequest", in driver.log) and comes back as a dropped
-        # connection, without having reached the app. Repeating is safe.
         for attempt in range(3):
             try:
                 with urllib.request.urlopen(request, timeout=120) as r:
@@ -176,8 +173,6 @@ class App:
 
     def _s(self, path, body=None, method="POST"):
         return self._request(method, f"/session/{self.session}{path}", body)
-
-    # --- what gets used ---
 
     def js(self, script, *args):
         """Runs `script` (a function body) in the window and returns the result."""
@@ -205,7 +200,7 @@ class App:
 
     def type(self, label, text, exact=False):
         """Types into the field whose label contains `label` (or is it, with
-        `exact`: «Grupo 1» is also contained in «Grupo 12»).
+        `exact`: «Group 1» is also contained in «Group 12»).
 
         Through the DOM, like `press`: the value and the `input` event, which
         is what Svelte listens to. WebDriver's native typing sometimes did not
@@ -222,8 +217,6 @@ class App:
         wait_for(lambda: self.js(write, xpath, text), 10, xpath)
 
 
-# --- The Family tab run --------------------------------------------------------
-
 failures = 0
 
 
@@ -236,55 +229,56 @@ def check(ok, text):
 def family_run():
     print("== create the family in the app")
     with App() as app:
-        app.press("Família")
-        app.wait_text("Ainda não há família")
-        app.press("Criar família")
-        app.wait_text("Escreve este código em papel")
+        app.press("Family")
+        app.wait_text("No family yet")
+        app.press("Create family")
+        app.wait_text("Write this code on paper")
         groups = app.js("return [...document.querySelectorAll('.groups code')].map(c => c.textContent)")
         check(len(groups) == 14 and all(len(g) == 5 for g in groups), "the code has 14 groups of 5")
-        app.press("Já o escrevi")
+        app.press("I wrote it down")
         asked = app.js("return [...document.querySelectorAll('label[for^=group-]')]"
                        ".map(l => +l.textContent.replace(/\\D/g, ''))")
-        app.type(f"Grupo {asked[0]}", groups[asked[0] - 1], exact=True)
-        app.type(f"Grupo {asked[1]}", "00000", exact=True)
-        app.press("Confirmar")
-        app.wait_text("não confere")
+        app.type(f"Group {asked[0]}", groups[asked[0] - 1], exact=True)
+        app.type(f"Group {asked[1]}", "00000", exact=True)
+        app.press("Confirm")
+        app.wait_text("does not match")
         check(True, "a wrong group does not pass")
-        app.type(f"Grupo {asked[1]}", groups[asked[1] - 1].lower(), exact=True)
-        app.press("Confirmar")
-        app.wait_text("Também num ficheiro cifrado")
+        app.type(f"Group {asked[1]}", groups[asked[1] - 1].lower(), exact=True)
+        app.press("Confirm")
+        app.wait_text("Also in an encrypted file")
         check(not any(g in app.text() for g in groups), "the code is no longer on screen")
-        app.press("Criar família")
-        app.wait_text("Administradores", 30)
+        app.press("Create family")
+        app.wait_text("Admins", 30)
         text = app.text()
-        check("este aparelho" in text, "this device is an admin")
-        check("Vale mais 90 dias" in text, "the list is valid for 90 days")
+        check("this device" in text, "this device is an admin")
+        check("Valid for 90 more days" in text, "the list is valid for 90 days")
         check(os.path.exists(os.path.join(app.data, "pt.pombo.correio", "admin-key")),
               "the admin key was saved (in the run's folder)")
-        app.press("365 dias")
-        app.wait_text("mudou a validade para 365 dias")
+        app.press("365 days")
+        app.wait_text("changed the validity to 365 days")
         check(True, "changing the validity shows up in the log")
-        check("a raiz nomeou" in app.text(), "the log shows the founding")
+        check("the root appointed" in app.text(), "the log shows the founding")
         shutil.rmtree(app.data, ignore_errors=True)
 
     print("== a broken family.json stays visible")
     data = tempfile.mkdtemp(prefix="pombo-app.", dir="/var/tmp")
     os.makedirs(os.path.join(data, "pt.pombo.correio"))
     with open(os.path.join(data, "pt.pombo.correio", "family.json"), "w") as f:
-        f.write("lixo")
+        f.write("garbage")
     with App(data) as app:
-        app.wait_text("Atenção à família")
+        app.wait_text("Family needs attention")
         check(True, "the warning shows outside the tab")
-        app.press("Família")
+        app.press("Family")
         disabled = app.js("return [...document.querySelectorAll('button')]"
-                          ".find(b => b.textContent.includes('Criar família'))?.disabled")
+                          ".find(b => b.textContent.includes('Create family'))?.disabled")
         check(disabled is True, "it does not allow creating over it")
     shutil.rmtree(data, ignore_errors=True)
 
 
 def family_in_cli(data):
     """Creates a family with `pombo` in `data`, answering the groups it asks
-    for (without a root file)."""
+    for (without a root file). The code comes in several columns per line:
+    «   1 ABCDE    8 FGHIJ»."""
     p = subprocess.Popen([CLI, "--data", data, "family", "create"], stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     output = ""
@@ -299,12 +293,11 @@ def family_in_cli(data):
                 output += os.read(p.stdout.fileno(), 4096).decode()
         return m
 
-    question = r"escreve o grupo (\d+) \(vazio desiste\): $"
+    question = r"type group (\d+) \(empty gives up\): $"
     groups = None
     for _ in range(2):
         n = int(expect(question).group(1))
         if groups is None:
-            # Several columns per line: «   1 ABCDE    8 FGHIJ».
             lines = re.findall(r"^ +\d+ [0-9A-Z]{5}(?: |$).*", output, re.M)
             groups = re.findall(r"[0-9A-Z]{5}", " ".join(lines))[:14]
             assert len(groups) == 14, f"pombo showed {len(groups)} groups"
@@ -316,37 +309,38 @@ def family_in_cli(data):
 
 
 def invitation_run():
-    """An admin `pombo` invites the app, which accepts through the card."""
+    """An admin `pombo` invites the app, which accepts through the card. With
+    the app port taken, another app (maybe the real one) would receive the
+    invitation, so the run is skipped."""
     print("== join the family by invitation")
     if not os.path.exists(CLI):
         print(f"  ({CLI} missing: run skipped)")
         return
     if not free(APP_PORT):
-        # It would be another app (maybe the real one) receiving the invitation.
         print(f"  (port {APP_PORT} is taken by another app: run skipped)")
         return
     admin = tempfile.mkdtemp(prefix="pombo-admin.", dir="/var/tmp")
     try:
         family_in_cli(admin)
         with App() as app:
-            app.press("Definições")
+            app.press("Settings")
             app_number = wait_for(lambda: re.search(r"\d{5}(?: \d{5}){5}", app.text()), 10, "the app's number").group(0)
             wait_for(lambda: listening(APP_PORT), 20, "the app's receiver")
             target = f"127.0.0.1:{APP_PORT}"
             r = subprocess.run([CLI, "--data", admin, "family", "enroll", target, "--confirm", app_number],
                                capture_output=True, text=True, timeout=60)
-            check("convite foi entregue" in r.stdout, "pombo enrolled and invited the app")
-            app.wait_text("convidou este aparelho para a família")
+            check("invitation was delivered" in r.stdout, "pombo enrolled and invited the app")
+            app.wait_text("invited this device to the family")
             admin_number = subprocess.run([CLI, "--data", admin, "identity"], capture_output=True,
                                           text=True).stdout.split(": ")[-1].strip()
             check(admin_number in app.text(), "the card shows the inviter's number")
-            check(re.search(r"Família [0-9a-f]{16}, convite do administrador «", app.text()) is not None,
+            check(re.search(r"Family [0-9a-f]{16}, invitation from admin «", app.text()) is not None,
                   "the card shows the family and the admin who signed")
-            check(re.search(r"», lista de \d{4}-\d{2}-\d{2}\.", app.text()) is not None,
+            check(re.search(r"», list of \d{4}-\d{2}-\d{2}\.", app.text()) is not None,
                   "the card shows the list's date")
-            app.press("É igual — entrar")
-            app.wait_text("Administradores", 20)
-            check("este aparelho" in app.text(), "the app joined and shows up as a member")
+            app.press("It matches: join")
+            app.wait_text("Admins", 20)
+            check("this device" in app.text(), "the app joined and shows up as a member")
             check(os.path.exists(os.path.join(app.data, "pt.pombo.correio", "family-root")),
                   "the app pinned the root")
             shutil.rmtree(app.data, ignore_errors=True)
@@ -362,11 +356,11 @@ def migration_run():
     old = os.path.join(data, "pt.pombo.correio")
     os.makedirs(old)
     with open(os.path.join(old, "identity"), "wb") as f:
-        f.write(os.urandom(64) + b"Antigo")
+        f.write(os.urandom(64) + b"Older")
     with open(os.path.join(old, "family.json"), "w") as f:
         f.write("{}")
     with App(data) as app:
-        app.wait_text("versão anterior", 30)
+        app.wait_text("earlier version", 30)
         check(True, "the notice about the old identity is on screen")
         check(os.path.exists(os.path.join(old, "identity.pre-s7c")), "the old identity was set aside")
         check(os.path.exists(os.path.join(old, "family.json.pre-s7c")), "the old family was set aside")

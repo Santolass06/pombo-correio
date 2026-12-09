@@ -1,4 +1,4 @@
-#![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
+#![allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves")]
 
 use std::io::{BufRead, BufReader, Write};
 
@@ -51,7 +51,7 @@ fn start(mut command: std::process::Command, data_dir: &std::path::Path, accept:
     std::thread::spawn(move || {
         let mut announced = false;
         for line in output.lines().map_while(Result::ok) {
-            if !announced && let Some((_, p)) = line.rsplit_once("porta ") {
+            if !announced && let Some((_, p)) = line.rsplit_once("port ") {
                 announced = true;
                 let _ = sends.send(p.trim().parse::<u16>().expect("numeric port"));
             }
@@ -69,9 +69,9 @@ fn number_of(data_dir: &std::path::Path) -> String {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_pombo"))
         .args(["--data", data_dir.to_str().unwrap(), "identity"])
         .output()
-        .expect("correr pombo identity");
+        .expect("run pombo identity");
     let text = String::from_utf8(output.stdout).unwrap();
-    let (_, number) = text.split_once("Número de segurança: ").expect("no number");
+    let (_, number) = text.split_once("Safety number: ").expect("no number");
     number.trim().to_string()
 }
 
@@ -112,10 +112,10 @@ fn a_sender_not_accepted_does_not_deliver_and_the_exit_code_says_why() {
     assert!(send(&sender.0, &source_path, guard.1, &receiver.0).status.success());
     drop(guard);
     let guard = start_receiver(&receiver.0, &[]);
-    let second = sender.join("outra.txt");
-    std::fs::write(&second, b"outra").unwrap();
+    let second = sender.join("another.txt");
+    std::fs::write(&second, b"another").unwrap();
     assert!(send(&sender.0, &second, guard.1, &receiver.0).status.success());
-    assert_eq!(std::fs::read(receiver.join("received/outra.txt")).unwrap(), b"outra");
+    assert_eq!(std::fs::read(receiver.join("received/another.txt")).unwrap(), b"another");
 }
 
 #[test]
@@ -140,13 +140,13 @@ fn unconfirmed_destination_receives_nothing_and_the_exit_code_says_why() {
 
 #[test]
 fn file_crosses_the_network_byte_for_byte() {
-    let sender = Temp::new("emissor");
-    let receiver = Temp::new("recetor");
+    let sender = Temp::new("sender");
+    let receiver = Temp::new("receiver");
 
     let size = pombo_correio_core::chunk::CHUNK_SIZE * 3 + 12_345;
     let content: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
 
-    let source_path = sender.join("ferias.bin");
+    let source_path = sender.join("holidays.bin");
     std::fs::File::create(&source_path)
         .unwrap()
         .write_all(&content)
@@ -156,22 +156,22 @@ fn file_crosses_the_network_byte_for_byte() {
     let output = send(&sender.0, &source_path, port, &receiver.0);
     assert!(
         output.status.success(),
-        "envio falhou: {}",
+        "send failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
 
-    let arrived = std::fs::read(receiver.join("received/ferias.bin")).expect("ficheiro recebido");
-    assert_eq!(arrived.len(), content.len(), "tamanho diferente");
+    let arrived = std::fs::read(receiver.join("received/holidays.bin")).expect("received file");
+    assert_eq!(arrived.len(), content.len(), "different size");
     assert!(arrived == content, "different content");
 }
 
 #[test]
 fn resending_the_same_file_does_not_duplicate_it() {
-    let sender = Temp::new("emissor2");
-    let receiver = Temp::new("recetor2");
+    let sender = Temp::new("sender2");
+    let receiver = Temp::new("receiver2");
 
     let source_path = sender.join("nota.txt");
-    std::fs::write(&source_path, b"conteudo pequeno").unwrap();
+    std::fs::write(&source_path, b"small content").unwrap();
 
     let (_guard, port) = start_receiver(&receiver.0, &[&sender.0]);
     assert!(send(&sender.0, &source_path, port, &receiver.0).status.success());
@@ -179,7 +179,7 @@ fn resending_the_same_file_does_not_duplicate_it() {
 
     assert_eq!(
         std::fs::read(receiver.join("received/nota.txt")).unwrap(),
-        b"conteudo pequeno"
+        b"small content"
     );
 }
 
@@ -188,8 +188,8 @@ fn resending_the_same_file_does_not_duplicate_it() {
 fn full_disk_at_destination_exits_with_error_code() {
     use pombo_correio_core::chunk::CHUNK_SIZE;
 
-    let sender = Temp::new("emissor3");
-    let receiver = Temp::new("recetor3");
+    let sender = Temp::new("sender3");
+    let receiver = Temp::new("receiver3");
     let source_path = sender.join("a.bin");
     std::fs::write(&source_path, vec![5u8; 3 * CHUNK_SIZE]).unwrap();
 
@@ -199,7 +199,7 @@ fn full_disk_at_destination_exits_with_error_code() {
 
     let output = send(&sender.0, &source_path, port, &receiver.0);
     let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.contains("não conseguiu gravar"), "did not fail for lack of space: {text}");
+    assert!(text.contains("could not save"), "did not fail for lack of space: {text}");
     assert_eq!(output.status.code(), Some(1), "a script would take the send as good");
 }
 

@@ -250,14 +250,14 @@
 {#if error}
   <div class="card elev-sm row" role="alert" style="margin-bottom: var(--space-4)">
     <span class="grow">{error}</span>
-    <button class="btn btn-ghost" onclick={() => (error = "")}>Fechar</button>
+    <button class="btn btn-ghost" onclick={() => (error = "")}>Close</button>
   </div>
 {/if}
 
 {#if notice}
   <div class="card elev-sm row" role="alert" style="margin-bottom: var(--space-4)">
     <span class="grow">{notice}</span>
-    <button class="btn btn-ghost" onclick={() => (notice = "")}>Fechar</button>
+    <button class="btn btn-ghost" onclick={() => (notice = "")}>Close</button>
   </div>
 {/if}
 

@@ -1,4 +1,4 @@
-#![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
+#![allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves")]
 
 mod common;
 use std::{
@@ -35,7 +35,7 @@ impl Receiver {
         let decide = trusted.clone();
         let events = common::Events::new();
         tokio::spawn(receive::serve(
-            Identity::generate("recetor"),
+            Identity::generate("receiver"),
             root.join("received"),
             Arc::new(move |who| decide.item(who)),
             0,
@@ -86,11 +86,11 @@ async fn send_from(me: &Identity, r: &Receiver, source_path: &Path) -> anyhow::R
 
 #[tokio::test(flavor = "multi_thread")]
 async fn unknown_is_rejected_until_accepted() {
-    let r = Receiver::new("novo").await;
+    let r = Receiver::new("new").await;
     let source_path = r.root.join("foto.jpg");
     std::fs::create_dir_all(&r.root).unwrap();
     std::fs::write(&source_path, [3u8; 1234]).unwrap();
-    let phone = Identity::generate("Telemóvel");
+    let phone = Identity::generate("Phone");
 
     let error = send_from(&phone, &r, &source_path).await.expect_err("devia ser recusado");
     assert!(error.downcast_ref::<NotYetAccepted>().is_some(), "was not rejected as awaiting acceptance: {error:#}");
@@ -103,47 +103,47 @@ async fn unknown_is_rejected_until_accepted() {
     assert_eq!(send_from(&phone, &r, &source_path).await.unwrap(), send::Outcome::Sent);
     assert_eq!(std::fs::read(r.root.join("received/foto.jpg")).unwrap(), [3u8; 1234]);
 
-    let impostor = Identity::generate("Telemóvel");
+    let impostor = Identity::generate("Phone");
     let error = send_from(&impostor, &r, &source_path).await.expect_err("o impostor passou");
     assert!(error.downcast_ref::<NotYetAccepted>().is_some());
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn trusted_device_that_renames_passes_and_tells_its_old_name() {
-    let r = Receiver::new("nome").await;
+    let r = Receiver::new("name").await;
     std::fs::create_dir_all(&r.root).unwrap();
     let mut before = Identity::generate("x");
-    before.label = "Portátil".into();
+    before.label = "Laptop".into();
     r.trusted.accept(&before.public()).unwrap();
 
-    for (n, name) in ["Portátil", "Portátil da sala"].iter().enumerate() {
+    for (n, name) in ["Laptop", "Living room laptop"].iter().enumerate() {
         let source_path = r.root.join(format!("f{n}.bin"));
         std::fs::write(&source_path, [n as u8; 100]).unwrap();
         let mut me = before.clone();
         me.label = name.to_string();
         send_from(&me, &r, &source_path).await.unwrap();
     }
-    assert_eq!(r.offers(), [None, Some("Portátil".to_string())]);
+    assert_eq!(r.offers(), [None, Some("Laptop".to_string())]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn too_many_rejections_from_one_address_wait() {
-    let r = Receiver::new("limite").await;
+    let r = Receiver::new("limit").await;
     let source_path = r.root.join("x.bin");
     std::fs::create_dir_all(&r.root).unwrap();
     std::fs::write(&source_path, [1u8; 10]).unwrap();
-    let accepted = Identity::generate("Aceite");
+    let accepted = Identity::generate("Accepted");
     r.trusted.accept(&accepted.public()).unwrap();
     for _ in 0..3 {
         assert_eq!(send_from(&accepted, &r, &source_path).await.unwrap(), send::Outcome::Sent);
     }
-    let stranger = Identity::generate("Estranho");
+    let stranger = Identity::generate("Stranger");
     for _ in 0..10 {
         let error = send_from(&stranger, &r, &source_path).await.unwrap_err();
         assert!(error.downcast_ref::<NotYetAccepted>().is_some(), "{error:#}");
     }
     let error = send_from(&stranger, &r, &source_path).await.unwrap_err();
     assert!(error.downcast_ref::<NotYetAccepted>().is_none(), "did not wait: {error:#}");
-    assert!(format!("{error:#}").contains("ocupado"), "{error:#}");
+    assert!(format!("{error:#}").contains("busy"), "{error:#}");
     assert_eq!(r.requests().len(), 10, "the 11th did not reach the window");
 }

@@ -1,4 +1,4 @@
-#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram"))]
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves"))]
 
 use std::sync::Arc;
 
@@ -213,9 +213,9 @@ fn location_alert(no_permission: bool, names: &[String]) -> Option<String> {
             .is_some_and(|e| MULTIMEDIA.iter().any(|m| e.eq_ignore_ascii_case(m)))
     });
     (no_permission && affected).then(|| {
-        "O Android vai retirar a localização destas fotos ou vídeos, por isso não chegam \
-         iguais ao original. Para irem completos, permite «Fotos e vídeos» nas definições \
-         da app e envia de novo."
+        "Android will strip the location from these photos or videos, so they will not arrive \
+         identical to the original. To send them whole, allow «Photos and videos» in the app's \
+         settings and send again."
             .into()
     })
 }
@@ -287,7 +287,7 @@ fn dispatch(
         if sent && let Some(who) = who {
             let state = app.state::<family::FamilyState>();
             if let Err(e) = exchange::exchange(&me, &state.family, &state.admin(), address, &who).await {
-                eprintln!("A troca da lista da família falhou: {e:#}");
+                eprintln!("The family list exchange failed: {e:#}");
             }
         }
     });
@@ -319,7 +319,7 @@ fn all_pending(waits: &Waits, requests: &Requests) -> Vec<ToInterface> {
 fn resume_send(app: tauri::AppHandle, key: String, number: Option<String>) -> Result<(), String> {
     let wait = app.state::<State>().waits.lock().unwrap().take_out(&key);
     let Some(Wait { sources, address, .. }) = wait else {
-        return Err("este envio já não está à espera".into());
+        return Err("this send is no longer waiting".into());
     };
     dispatch(&app, sources, address, number);
     Ok(())
@@ -332,7 +332,7 @@ fn accept_device(state: tauri::State<'_, State>, fingerprint: String) -> Result<
 
 fn accept_request(requests: &Requests, trusted: &Trusted, fingerprint: &str) -> Result<(), String> {
     let Some((who, _)) = requests.lock().unwrap().get(fingerprint).cloned() else {
-        return Err("este pedido já não está à espera".into());
+        return Err("this request is no longer waiting".into());
     };
     trusted.accept(&who).map_err(|e| format!("{e:#}"))?;
     requests.lock().unwrap().remove(fingerprint);
@@ -388,7 +388,7 @@ async fn send_android(app: tauri::AppHandle, destination: Neighbor) -> Result<()
     #[cfg(not(target_os = "android"))]
     {
         let _ = (app, destination);
-        Err("só no Android".into())
+        Err("only on Android".into())
     }
     #[cfg(target_os = "android")]
     {
@@ -405,7 +405,7 @@ async fn send_android(app: tauri::AppHandle, destination: Neighbor) -> Result<()
                 .map_err(|e| e.to_string())?;
             match uri {
                 Some(uri) => {
-                    let name = afs.get_name(&uri).unwrap_or_else(|_| "ficheiro".into());
+                    let name = afs.get_name(&uri).unwrap_or_else(|_| "file".into());
                     Ok::<_, String>(Some((uri, name)))
                 }
                 None => Ok(None),
@@ -468,7 +468,7 @@ fn pending_share(app: tauri::AppHandle) -> Vec<SharedItem> {
             .map(|uri| {
                 let name = afs
                     .get_name(&FsUri::from_uri(uri.clone()))
-                    .unwrap_or_else(|_| "ficheiro".into());
+                    .unwrap_or_else(|_| "file".into());
                 SharedItem { uri, name }
             })
             .collect()
@@ -484,7 +484,7 @@ async fn send_shared(
     #[cfg(not(target_os = "android"))]
     {
         let _ = (app, destination, files);
-        Err("só no Android".into())
+        Err("only on Android".into())
     }
     #[cfg(target_os = "android")]
     {
@@ -492,7 +492,7 @@ async fn send_shared(
             return Ok(());
         }
         if !files.iter().all(|f| shareable(&f.uri)) {
-            return Err("só se enviam ficheiros que outra app tenha partilhado".into());
+            return Err("only files that another app shared are sent".into());
         }
         let address = address_of(&app, &destination).await?;
         let sources = files
@@ -706,7 +706,7 @@ pub fn run() {
             };
             app.manage(StartFailure(None));
             for notice in &notices {
-                eprintln!("Atenção: {notice}.");
+                eprintln!("Warning: {notice}.");
             }
 
             let reception: ReceptionState = Default::default();
@@ -724,7 +724,7 @@ pub fn run() {
             let destination = dirs.received();
             let family = Arc::new(pombo_correio_net::family::Family::load(dirs.family()));
             if let Some(problem) = family.problem() {
-                eprintln!("Atenção: {problem}.");
+                eprintln!("Warning: {problem}.");
             }
             let _ = family.presence(&dirs.admin_key());
             app.manage(family::FamilyState::new(family.clone(), data_dir.clone(), invitations));
@@ -1027,7 +1027,7 @@ mod tests {
 
     #[test]
     fn the_reason_comes_from_the_send_error_and_says_whose_number_it_is() {
-        let me = Identity::generate("Portátil").public();
+        let me = Identity::generate("Laptop").public();
         let who = Identity::generate("Tablet").public();
         let error: Error = Box::new(ToConfirm { who: who.clone(), changed: true });
         let reason = Reason::from(error.as_ref()).unwrap();
@@ -1051,13 +1051,13 @@ mod tests {
                 "my_number": me.safety_number(),
             })
         );
-        let other: Error = "a ligação caiu".into();
+        let other: Error = "the connection dropped".into();
         assert!(Reason::from(other.as_ref()).is_none());
     }
 
     #[test]
     fn two_sends_to_the_same_destination_wait_once_and_leave_together() {
-        let me = Identity::generate("Portátil").public();
+        let me = Identity::generate("Laptop").public();
         let tablet = Identity::generate("Tablet").public();
         let confirm = ToConfirm { who: tablet.clone(), changed: false };
         let mut waits = Waits::default();
@@ -1088,7 +1088,7 @@ mod tests {
     #[test]
     fn one_request_per_device_is_kept_for_acceptance() {
         let requests: Requests = Default::default();
-        let who = Identity::generate("Telemóvel").public();
+        let who = Identity::generate("Phone").public();
         let request = || Event::NotYetAccepted { from: who.clone(), file: "f.jpg".into(), size: 5 };
         let notice = of_receiver(&Default::default(), &requests, &Default::default(), request()).unwrap();
         drop(of_receiver(&Default::default(), &requests, &Default::default(), request()));
@@ -1126,7 +1126,7 @@ mod tests {
         let path = dir.join("trusted.json");
         std::fs::create_dir_all(path.join("dentro")).unwrap();
         let requests: Requests = Default::default();
-        let who = Identity::generate("Telemóvel").public();
+        let who = Identity::generate("Phone").public();
         drop(of_receiver(&Default::default(), &requests, &Default::default(), request_of(&who)));
         let fingerprint = pombo_correio_net::trusted::fingerprint(&who);
 
@@ -1142,7 +1142,7 @@ mod tests {
 
     #[test]
     fn pending_items_combine_waiting_sends_and_requests() {
-        let me = Identity::generate("Portátil").public();
+        let me = Identity::generate("Laptop").public();
         let mut waits = Waits::default();
         let tablet = Identity::generate("Tablet").public();
         let reason = ToConfirm { who: tablet, changed: false };

@@ -177,7 +177,7 @@ mod sig {
         let s = String::deserialize(d)?;
         let v = hex::decode(&s).map_err(serde::de::Error::custom)?;
         v.try_into()
-            .map_err(|_| serde::de::Error::custom(format!("não tem {N} bytes")))
+            .map_err(|_| serde::de::Error::custom(format!("does not have {N} bytes")))
     }
 }
 
@@ -449,10 +449,10 @@ mod encrypted_list_tests {
     #[test]
     fn only_the_recipient_opens_the_list() {
         let (a, n, impostor) = (Identity::generate("a"), Identity::generate("n"), Identity::generate("i"));
-        let list = r#"{"raiz":"segredo-da-familia"}"#.to_string();
+        let list = r#"{"root":"family-secret"}"#.to_string();
         let e = DeliveredList::sign(&a, Purpose::Exchange, list.clone(), &n.public());
         let wire = serde_json::to_string(&e.encrypt(&a, &n.public())).unwrap();
-        assert!(!wire.contains("segredo-da-familia"));
+        assert!(!wire.contains("family-secret"));
         let arrived: EncryptedList = serde_json::from_str(&wire).unwrap();
         assert!(arrived.clone().open(&impostor).is_none());
         let opened = arrived.open(&n).unwrap();
@@ -488,16 +488,16 @@ mod cancellation_tests {
 
     #[test]
     fn only_verifies_who_signed_this_transfer_from_this_side() {
-        let (me, other) = (Identity::generate("emissor"), Identity::generate("outro"));
-        let notice = sign_cancellation(&me, Side::Sending, "raiz", "5e55");
-        assert!(notice.verify(&me.public(), Side::Sending, "raiz", "5e55"));
-        assert!(!notice.verify(&other.public(), Side::Sending, "raiz", "5e55"));
-        assert!(!notice.verify(&me.public(), Side::Sending, "outra", "5e55"));
-        assert!(!notice.verify(&me.public(), Side::Sending, "raiz", "5e56"));
-        assert!(!notice.verify(&me.public(), Side::Reception, "raiz", "5e55"));
+        let (me, other) = (Identity::generate("sender"), Identity::generate("other"));
+        let notice = sign_cancellation(&me, Side::Sending, "root", "5e55");
+        assert!(notice.verify(&me.public(), Side::Sending, "root", "5e55"));
+        assert!(!notice.verify(&other.public(), Side::Sending, "root", "5e55"));
+        assert!(!notice.verify(&me.public(), Side::Sending, "another", "5e55"));
+        assert!(!notice.verify(&me.public(), Side::Sending, "root", "5e56"));
+        assert!(!notice.verify(&me.public(), Side::Reception, "root", "5e55"));
         let together = sign_cancellation(&me, Side::Sending, "ab", "c");
         assert!(!together.verify(&me.public(), Side::Sending, "a", "bc"));
-        assert!(!Cancellation { signature: "zz".into() }.verify(&me.public(), Side::Sending, "raiz", "5e55"));
+        assert!(!Cancellation { signature: "zz".into() }.verify(&me.public(), Side::Sending, "root", "5e55"));
     }
 }
 
@@ -520,12 +520,12 @@ mod refusal_tests {
 
     #[test]
     fn a_refusal_counts_only_for_its_recipient_and_its_request() {
-        let (member, me, other) = (Identity::generate("membro"), Identity::generate("eu"), Identity::generate("outro"));
+        let (member, me, other) = (Identity::generate("member"), Identity::generate("me"), Identity::generate("other"));
         let refusal = ExchangeRefusal::sign(&member, &me.public(), b"pedido");
         assert!(refusal.verify(&member.public(), &me.public(), b"pedido"));
         assert!(!refusal.verify(&other.public(), &me.public(), b"pedido"), "another signer");
         assert!(!refusal.verify(&member.public(), &other.public(), b"pedido"), "replayed to another device");
-        assert!(!refusal.verify(&member.public(), &me.public(), b"outro pedido"), "replayed to another request");
+        assert!(!refusal.verify(&member.public(), &me.public(), b"another request"), "replayed to another request");
         let mut bare = me.public().fingerprint().to_vec();
         bare.extend_from_slice(b"pedido");
         let without_domain = ExchangeRefusal { code: Rejection::NotMember, signature: member.sign(&bare) };

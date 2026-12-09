@@ -28,7 +28,7 @@ fn below_p(u: &[u8; 32]) -> bool {
 }
 
 fn refused(why: &str) -> Error {
-    Error::InvalidKey(format!("a chave de cifra X-Wing não serve ({why})"))
+    Error::InvalidKey(format!("the X-Wing encryption key is not usable ({why})"))
 }
 
 #[derive(Clone)]
@@ -40,15 +40,15 @@ pub struct XWingPublic {
 
 impl XWingPublic {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let bytes: Box<[u8; PUBLIC_LEN]> = Box::new(bytes.try_into().map_err(|_| refused("tamanho errado"))?);
-        let key = EncapsulationKey::try_from(&bytes[..]).map_err(|_| refused("metade ML-KEM inválida"))?;
+        let bytes: Box<[u8; PUBLIC_LEN]> = Box::new(bytes.try_into().map_err(|_| refused("wrong length"))?);
+        let key = EncapsulationKey::try_from(&bytes[..]).map_err(|_| refused("invalid ML-KEM half"))?;
         let u: [u8; 32] = bytes[X25519_AT..].try_into().expect("the last 32 bytes");
         if u[31] & 0x80 != 0 || !below_p(&u) {
-            return Err(refused("X25519 não canónica"));
+            return Err(refused("non-canonical X25519"));
         }
         let probe = StaticSecret::random_from_rng(&mut rand::rng());
         if !probe.diffie_hellman(&XPublicKey::from(u)).was_contributory() {
-            return Err(refused("X25519 de ordem baixa"));
+            return Err(refused("low-order X25519"));
         }
         let hash = blake3::derive_key("pombo-xwing-public", &bytes[..]);
         Ok(Self { bytes, key, hash })
@@ -84,7 +84,7 @@ impl<'de> serde::Deserialize<'de> for XWingPublic {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         let text = <std::borrow::Cow<'de, str>>::deserialize(d)?;
         if text.len() != 2 * PUBLIC_LEN {
-            return Err(serde::de::Error::custom(format!("a chave X-Wing tem {PUBLIC_LEN} bytes")));
+            return Err(serde::de::Error::custom(format!("the X-Wing key has {PUBLIC_LEN} bytes")));
         }
         let bytes = hex::decode(text.as_bytes()).map_err(serde::de::Error::custom)?;
         Self::parse(&bytes).map_err(serde::de::Error::custom)
@@ -140,7 +140,7 @@ impl<'de> serde::Deserialize<'de> for XWingCiphertext {
         let text = <std::borrow::Cow<'de, str>>::deserialize(d)?;
         let mut bytes = Box::new([0u8; CIPHERTEXT_LEN]);
         hex::decode_to_slice(text.as_bytes(), &mut bytes[..])
-            .map_err(|_| serde::de::Error::custom(format!("o texto cifrado X-Wing tem {CIPHERTEXT_LEN} bytes em hexadecimal")))?;
+            .map_err(|_| serde::de::Error::custom(format!("the X-Wing ciphertext has {CIPHERTEXT_LEN} bytes in hexadecimal")))?;
         Ok(Self(bytes))
     }
 }

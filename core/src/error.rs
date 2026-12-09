@@ -2,25 +2,25 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum Error {
-    #[error("chave inválida: {0}")]
+    #[error("invalid key: {0}")]
     InvalidKey(String),
 
-    #[error("assinatura inválida")]
+    #[error("invalid signature")]
     BadSignature,
 
-    #[error("falha ao decifrar — chave errada ou dados corrompidos")]
+    #[error("decryption failed: wrong key or corrupted data")]
     Decrypt,
 
-    #[error("bloco {index} não corresponde ao hash esperado")]
+    #[error("chunk {index} does not match the expected hash")]
     ChunkMismatch { index: u32 },
 
-    #[error("a raiz de Merkle não corresponde ao manifesto")]
+    #[error("the Merkle root does not match the manifest")]
     RootMismatch,
 
-    #[error("manifesto inválido: {0}")]
+    #[error("invalid manifest: {0}")]
     BadManifest(String),
 
-    #[error("lista da família: {0}")]
+    #[error("family list: {0}")]
     Family(String),
 
     #[error(transparent)]

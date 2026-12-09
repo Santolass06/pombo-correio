@@ -223,7 +223,7 @@ fn close_pending(state: &ServerState, id: &str, session: Option<&str>) {
     (state.listener)(if cancelled {
         Event::Cancelled { id }
     } else {
-        Event::Failed { id, error: "quem enviava não chegou a mandar o ficheiro".into() }
+        Event::Failed { id, error: "the sender never sent the file".into() }
     });
 }
 
@@ -429,7 +429,7 @@ fn save_without_replacing(
 ) -> std::io::Result<std::path::PathBuf> {
     let partial = pombo_correio_core::regular::open_with(source_path, std::fs::OpenOptions::new().write(true))?;
     if partial.metadata()?.len() != manifest.size {
-        return Err(std::io::Error::other("o parcial não tem o tamanho do ficheiro"));
+        return Err(std::io::Error::other("the partial file does not have the file's size"));
     }
     partial.sync_all()?;
     drop(partial);
@@ -452,7 +452,7 @@ fn save_without_replacing(
             Err(e) => return Err(e),
         }
     }
-    Err(std::io::Error::other("há demasiados ficheiros com este nome"))
+    Err(std::io::Error::other("there are too many files with this name"))
 }
 
 fn publish_at(source_path: &std::path::Path, target: &std::path::Path) -> std::io::Result<()> {
@@ -582,7 +582,7 @@ async fn prepare(
     .map_err(std::io::Error::other)
     .and_then(|r| r)
     .map_err(|e| {
-        state.metrics.register_it("reception_failed", serde_json::json!({ "id": id, "error": format!("não consegui verificar o que já tinha chegado: {e}") }));
+        state.metrics.register_it("reception_failed", serde_json::json!({ "id": id, "error": format!("could not verify what had already arrived: {e}") }));
         rejection(Rejection::Internal)
     })?;
     let Partial { good: already, stamp, parsed, remember } = found;
@@ -831,7 +831,7 @@ async fn receive_chunks(
             break 'blocos;
         }
 
-        let expected = manifest.plain_len(index).context("índice fora do manifesto")? + SEAL_OVERHEAD;
+        let expected = manifest.plain_len(index).context("index outside the manifest")? + SEAL_OVERHEAD;
 
         let t_network = std::time::Instant::now();
         let mut last_piece = Instant::now();
@@ -995,7 +995,7 @@ pub async fn serve_with_deadlines(
 
     let tcp_listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
         .await
-        .with_context(|| format!("não consegui escutar na porta {port} — já está em uso?"))?;
+        .with_context(|| format!("could not listen on port {port}: is it already in use?"))?;
     let real_port = tcp_listener.local_addr()?.port();
 
     let announcement = crate::discovery::announce(&state.me.public(), real_port).ok();
@@ -1057,7 +1057,7 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let content = vec![7u8; 3000];
         let manifest = Manifest::from_reader("foto.jpg", std::io::Cursor::new(content.clone())).unwrap();
-        std::os::unix::fs::symlink(d.join("nao-existe"), d.join("foto.jpg")).unwrap();
+        std::os::unix::fs::symlink(d.join("missing"), d.join("foto.jpg")).unwrap();
         let source_path = d.join("x.partial");
         std::fs::write(&source_path, &content).unwrap();
         let published = save_without_replacing(&source_path, &d, &manifest).unwrap();
@@ -1069,11 +1069,11 @@ mod tests {
         assert_eq!(save_without_replacing(&source_path, &d, &manifest).unwrap(), published);
         assert!(!source_path.exists());
         std::fs::write(d.join("fora.jpg"), &content).unwrap();
-        std::os::unix::fs::symlink(d.join("fora.jpg"), d.join("outra.jpg")).unwrap();
-        let manifest = Manifest::from_reader("outra.jpg", std::io::Cursor::new(content.clone())).unwrap();
+        std::os::unix::fs::symlink(d.join("outside.jpg"), d.join("another.jpg")).unwrap();
+        let manifest = Manifest::from_reader("another.jpg", std::io::Cursor::new(content.clone())).unwrap();
         std::fs::write(&source_path, &content).unwrap();
         let published = save_without_replacing(&source_path, &d, &manifest).unwrap();
-        assert_eq!(published, d.join("outra (1).jpg"));
+        assert_eq!(published, d.join("another (1).jpg"));
         assert!(std::fs::symlink_metadata(&published).unwrap().is_file());
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1084,13 +1084,13 @@ mod tests {
         assert_eq!(code_of(&io().context(Rejection::NotSaved).unwrap_err()), Rejection::NotSaved);
         let outsider = anyhow::Error::new(Rejection::OutOfOrder).context("pediu o bloco 3");
         assert_eq!(code_of(&outsider), Rejection::OutOfOrder);
-        assert_eq!(code_of(&anyhow::anyhow!("outra coisa")), Rejection::Internal);
+        assert_eq!(code_of(&anyhow::anyhow!("something else")), Rejection::Internal);
     }
 
     #[test]
     fn name_is_reduced_to_the_last_component() {
         assert_eq!(safe_name("ferias.mp4"), "ferias.mp4");
-        assert_eq!(safe_name("com espaços.mkv"), "com espaços.mkv");
+        assert_eq!(safe_name("with spaces.mkv"), "with spaces.mkv");
     }
 
     #[test]
@@ -1113,7 +1113,7 @@ mod tests {
     #[test]
     fn characters_forbidden_on_windows_are_replaced() {
         assert_eq!(acceptable_on_windows(r#"a<b>c:d"e|f?g*h"#), "a_b_c_d_e_f_g_h");
-        assert_eq!(acceptable_on_windows("com\u{1}controlo"), "com_controlo");
+        assert_eq!(acceptable_on_windows("with\u{1}control"), "with_control");
     }
 
     #[test]
@@ -1167,7 +1167,7 @@ mod tests {
         struct Broken;
         impl std::io::Read for Broken {
             fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-                Err(std::io::Error::other("setor ilegível"))
+                Err(std::io::Error::other("unreadable sector"))
             }
         }
         assert!(good_chunks(Broken, &Manifest::from_bytes("f", b"ola")).is_err());

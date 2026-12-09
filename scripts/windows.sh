@@ -1,15 +1,31 @@
 #!/usr/bin/env bash
-# Between this computer (Linux) and a Windows machine on the same network, in
-# both directions. SSH only drives Windows; the files go over the local network.
-#
-#   scripts/windows.sh USER@HOST WINDOWS_IP PATH/pombo.exe
-#   scripts/windows.sh USER@HOST WINDOWS_IP 'remote:C:\path\pombo.exe'
-#
-# `pombo.exe` comes from the CI's `pombo-windows` artifact; with `remote:` one
-# already on Windows is used (for example in a folder excluded from the
-# antivirus), and it is neither copied nor deleted. The data goes into a
-# subfolder next to the program (or in %TEMP%, when it is copied), deleted at
-# the end. Variables: BINARY, PORT, MIB. Both firewalls must let PORT in.
+if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
+  cat <<'HELP'
+Between this computer (Linux) and a Windows machine on the same network, in
+both directions. SSH only drives Windows; the files go over the local network.
+
+  scripts/windows.sh USER@HOST WINDOWS_IP PATH/pombo.exe
+  scripts/windows.sh USER@HOST WINDOWS_IP 'remote:C:\path\pombo.exe'
+
+`pombo.exe` comes from the CI's `pombo-windows` artifact; with `remote:` one
+already on Windows is used (for example in a folder excluded from the
+antivirus), and it is neither copied nor deleted. The data goes into a
+subfolder next to the program (or in %TEMP%, when it is copied), deleted at
+the end. Variables: BINARY, PORT, MIB. Both firewalls must let PORT in.
+
+Notes:
+  - inside %TEMP%
+  - Where the program and the data are, as PowerShell expressions.
+  - A one-line PowerShell command, handed over through the input.
+  - Only this test's processes: they are recognized by the data folder.
+  - Each receiver accepts the sender by the number it shows.
+  - Waits, on the Windows side, until the partial passes $1 bytes. The file has
+    to be opened: the size given by the folder listing lags behind.
+  - If this computer cannot reach Windows, the other direction is still proven.
+  - The number the receiver shows: the one a person would compare.
+HELP
+  exit 0
+fi
 set -u
 
 WIN=${1:?USER@HOST missing}
@@ -29,8 +45,7 @@ fail() { echo "  FAILED: $1"; failures=$((failures + 1)); }
 
 SSH=(-o BatchMode=yes -o ConnectTimeout=20 -o LogLevel=ERROR -o ControlMaster=auto
      -o "ControlPath=$D/ssh" -o ControlPersist=120)
-FOLDER='pombo-teste-automatico' # inside %TEMP%
-# Where the program and the data are, as PowerShell expressions.
+FOLDER='pombo-test-automatic'
 if [[ $EXE == remote:* ]]; then
   PROGRAM="'${EXE#remote:}'"
   BASE="(Split-Path '${EXE#remote:}')"
@@ -38,12 +53,10 @@ else
   PROGRAM="(Join-Path \$env:TEMP '$FOLDER\\pombo.exe')"
   BASE='$env:TEMP'
 fi
-# A one-line PowerShell command, handed over through the input.
 ps_() {
   ssh "${SSH[@]}" "$WIN" 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command -' \
     <<<"\$ProgressPreference='SilentlyContinue'; \$p=Join-Path $BASE '$FOLDER'; $1" | tr -d '\r'
 }
-# Only this test's processes: they are recognized by the data folder.
 stop="Get-CimInstance Win32_Process -Filter \"Name='pombo.exe'\" | Where-Object { \$_.CommandLine -like '*$FOLDER*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force }"
 
 cleanup() {
@@ -62,8 +75,7 @@ else
   scp -q "${SSH[@]}" "$EXE" "$WIN:AppData/Local/Temp/$FOLDER/pombo.exe" || { echo "could not copy"; exit 2; }
 fi
 
-# Each receiver accepts the sender by the number it shows.
-SENDER_NUM=$("$BINARY" --data "$D/e" identity | sed -n 's/^Número de segurança: //p')
+SENDER_NUM=$("$BINARY" --data "$D/e" identity | sed -n 's/^Safety number: //p')
 start() {
   ssh "${SSH[@]}" -o ControlPath=none "$WIN" \
     "powershell -NoProfile -NonInteractive -Command \"& $PROGRAM --data (Join-Path $BASE '$FOLDER\\r') receive --port $PORT --accept '$SENDER_NUM'\"" >>"$D/r.log" 2>&1 &
@@ -82,18 +94,14 @@ compare() {
   here=$(sha256sum <"$D/$1" | cut -d' ' -f1)
   [ "$here" = "$(remote_hash "${2:-$1}")" ] && pass "identical: ${2:-$1}" || fail "different or missing: ${2:-$1}"
 }
-# Waits, on the Windows side, until the partial passes $1 bytes. The file has
-# to be opened: the size given by the folder listing lags behind.
 wait_remote() {
   ps_ "\$end=(Get-Date).AddSeconds(60); while((Get-Date) -lt \$end){ \$f=Get-ChildItem \"\$p\\r\\received\\*.partial\" -ErrorAction SilentlyContinue | Select-Object -First 1; if(\$f){ \$s=[IO.File]::Open(\$f.FullName,'Open','Read','ReadWrite,Delete'); \$n=\$s.Length; \$s.Close(); if(\$n -ge $1){ $2; 'reached'; break } }; Start-Sleep -m 10 }" | grep -q reached
 }
 create() { head -c "$2" /dev/urandom >"$D/$1"; }
 LARGE=$((MIB * 1048576))
 
-# If this computer cannot reach Windows, the other direction is still proven.
 linux_to_windows() {
 start || return
-# The number the receiver shows: the one a person would compare.
 CONFIRM=$(ps_ "& $PROGRAM --data (Join-Path $BASE '$FOLDER\\r') identity" | sed -n 's/^N.*mero de seguran.*: //p')
 "$BINARY" --data "$D/e" devices >"$D/list" 2>&1
 grep -q "$IP:$PORT" "$D/list" && pass "discovered: $(grep "$IP:$PORT" "$D/list" | sed 's/^ *//')" || fail "Windows did not show up in discovery"
@@ -115,11 +123,11 @@ echo "== receiver killed halfway, corrupted partial and resume"
 send grande.bin & SPID=$!
 wait_remote $((LARGE / 3)) "$stop" || fail "did not get halfway"
 wait $SPID; rc=$?; wait $RPID 2>/dev/null
-[ $rc = 1 ] && pass "the sender exited with 1: $(grep -ao 'Falhou.*' "$D/send.log")" || fail "the sender exited with $rc"
+[ $rc = 1 ] && pass "the sender exited with 1: $(grep -ao 'Failed.*' "$D/send.log")" || fail "the sender exited with $rc"
 ps_ "\$f=(Get-ChildItem \"\$p\\r\\received\\*.partial\").FullName; \$s=[IO.File]::Open(\$f,'Open','ReadWrite'); \$s.Position=3000000; \$s.WriteByte(88); \$s.WriteByte(89); \$s.Position=\$s.Length; \$s.Write((New-Object byte[] 12345),0,12345); \$s.Close()" >/dev/null
 start
 send grande.bin
-grep -q 'A retomar' "$D/send.log" && pass "$(grep -ao 'A retomar.*' "$D/send.log" | head -1)" || fail "did not resume"
+grep -q 'Resuming' "$D/send.log" && pass "$(grep -ao 'Resuming.*' "$D/send.log" | head -1)" || fail "did not resume"
 compare grande.bin
 ps_ "Remove-Item \"\$p\\r\\received\\grande.bin\"" >/dev/null
 
@@ -129,7 +137,7 @@ wait_remote $((LARGE / 4)) "\$null" || fail "did not get halfway"
 kill -9 $SPID 2>/dev/null; wait $SPID 2>/dev/null; rc=$?
 [ $rc = 137 ] || fail "the sender had already finished ($rc)"
 sleep 5
-grep -aq 'Falhou' <(tail -n3 "$D/r.log") && pass "Windows reported the reception as failed" || fail "Windows did not notice the drop"
+grep -aq 'Failed' <(tail -n3 "$D/r.log") && pass "Windows reported the reception as failed" || fail "Windows did not notice the drop"
 send grande.bin; compare grande.bin
 kill_receiver; RPID=''
 }
@@ -141,7 +149,7 @@ echo "== Windows → Linux"
 WIN_NUM=$(ps_ "& $PROGRAM --data \"\$p\\e\" identity" | sed -n 's/^N.*mero de seguran.*: //p')
 "$BINARY" --data "$D/here" receive --port "$PORT" --accept "$WIN_NUM" >"$D/here.log" 2>&1 & LPID=$!
 for _ in $(seq 50); do ss -ltn | grep -q ":$PORT " && break; sleep 0.1; done
-HERE_NUM=$("$BINARY" --data "$D/here" identity | sed -n 's/^Número de segurança: //p')
+HERE_NUM=$("$BINARY" --data "$D/here" identity | sed -n 's/^Safety number: //p')
 sum=$(ps_ "\$b=New-Object byte[] (200MB); (New-Object Random).NextBytes(\$b); [IO.File]::WriteAllBytes(\"\$p\\do-windows.bin\",\$b); (Get-FileHash \"\$p\\do-windows.bin\" -Algorithm SHA256).Hash" | tr 'A-F' 'a-f')
 rc=$(ps_ "\$t=Measure-Command { & $PROGRAM --data \"\$p\\e\" send \"\$p\\do-windows.bin\" $MY_IP:$PORT --confirm '$HERE_NUM' | Out-Null }; \"\$LASTEXITCODE \$([math]::Round(200MB/1e6/\$t.TotalSeconds))\"")
 [ "${rc%% *}" = 0 ] && pass "200 MiB sent at ${rc##* } MB/s" || fail "Windows exited with ${rc%% *}"

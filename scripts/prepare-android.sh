@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
-# Installs what is missing to build the Android app, all in your home folder
-# and without `sudo`. Run it **in a terminal**: `sdkmanager` shows Google's
-# licences and you are the one who accepts them.
+if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
+  cat <<'HELP'
+Installs what is missing to build the Android app, all in your home folder
+and without `sudo`. Run it **in a terminal**: `sdkmanager` shows Google's
+licences and you are the one who accepts them.
+
+Notes:
+  - The name and SHA-1 of the latest command-line tools.
+HELP
+  exit 0
+fi
 set -euo pipefail
 
 SDK=${ANDROID_HOME:-$HOME/Android/Sdk}
@@ -18,7 +26,6 @@ if [ ! -x "$MANAGER" ]; then
   tmp=$(mktemp -d /var/tmp/pombo-sdk.XXXXXX)
   trap 'rm -rf "$tmp"' EXIT
   curl -fsSL "$REPOSITORY/repository2-3.xml" -o "$tmp/list.xml"
-  # The name and SHA-1 of the latest command-line tools.
   read -r name sum < <(python3 -I - "$tmp/list.xml" <<'PY'
 import re, sys, xml.etree.ElementTree as ET
 found = []

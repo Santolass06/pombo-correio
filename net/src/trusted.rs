@@ -98,7 +98,7 @@ mod tests {
         assert_eq!(a.item(&pc).unwrap(), Admission::Acceptance { previous_name: None });
 
         let mut renamed = pc.clone();
-        renamed.label = "PC da sala".into();
+        renamed.label = "Living room PC".into();
         assert_eq!(a.item(&renamed).unwrap(), Admission::Acceptance { previous_name: Some("PC".into()) });
 
         assert_eq!(a.item(&Identity::generate("PC").public()).unwrap(), Admission::NotYetAccepted);
@@ -126,7 +126,7 @@ mod tests {
         let a = Trusted::in_memory();
         let tablet = Identity::generate("Tablet").public();
         a.accept_number(&tablet.safety_number().replace(' ', ""));
-        assert_eq!(a.item(&Identity::generate("Outro").public()).unwrap(), Admission::NotYetAccepted);
+        assert_eq!(a.item(&Identity::generate("Other").public()).unwrap(), Admission::NotYetAccepted);
         assert!(matches!(a.item(&tablet).unwrap(), Admission::Acceptance { .. }));
     }
 

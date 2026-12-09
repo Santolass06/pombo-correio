@@ -12,12 +12,15 @@ fails.
 import os
 import pty
 import re
+import select
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BINARY = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "target/release/pombo")
+PATIENCE_S = 60
 failures = 0
 
 
@@ -28,20 +31,26 @@ def check(ok, text):
 
 
 class Terminal:
-    """A process in a pseudo-terminal, with the echo state at the end."""
+    """A process in a pseudo-terminal, with the echo state at the end.
+
+    After the program the shell prints its rc and the terminal state (`echo`
+    or `-echo`). A Ctrl+C that arrives before the program turns echo off is a
+    SIGINT to the whole group: the shell traps it (a handler, unlike ignoring
+    it, is not inherited), so it lives on to print the program's rc."""
 
     def __init__(self, command):
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
-            # After the program, the terminal state: `echo` or `-echo`. A Ctrl+C
-            # that arrives before the program turns echo off is a SIGINT to the
-            # whole group: the shell traps it (a handler, unlike ignoring it, is
-            # not inherited), so it lives on to print the program's rc.
             os.execv("/bin/sh", ["sh", "-c", f'trap true INT; {command}; echo "rc=$?"; stty -a'])
         self.output = b""
 
     def expect(self, pattern):
+        """Reads until `pattern` shows up, under one generous patience, so a
+        changed prompt fails with what came instead of hanging."""
+        end = time.monotonic() + PATIENCE_S
         while not re.search(pattern, self.output):
+            if not select.select([self.fd], [], [], max(0.0, end - time.monotonic()))[0]:
+                raise AssertionError(f"{pattern!r} not in {PATIENCE_S} s; got: {self.output[-300:]!r}")
             try:
                 chunk = os.read(self.fd, 4096)
             except OSError:
@@ -65,14 +74,14 @@ class Terminal:
 
 def confirm_groups(t):
     """Answers the two groups `criar` asks for, with the code it showed."""
-    t.expect(rb"desiste\): $")
+    t.expect(rb"gives up\): $")
     groups = re.findall(rb"\b\d+ ([0-9A-Z]{5})\b", t.output)[:14]
     for turn in range(2):
-        n = int(re.findall(rb"grupo (\d+) \(vazio", t.output)[-1])
+        n = int(re.findall(rb"group (\d+) \(empty", t.output)[-1])
         t.output = b""
         t.write(groups[n - 1] + b"\n")
         if turn == 0:
-            t.expect(rb"desiste\): $")
+            t.expect(rb"gives up\): $")
 
 
 def main():
@@ -80,23 +89,23 @@ def main():
     pombo = lambda data: f"{BINARY} --data {d}/{data}"
 
     print("== create with a file: the password does not show and echo comes back")
-    t = Terminal(f"{pombo('a')} family create --file {d}/raiz.pombo")
+    t = Terminal(f"{pombo('a')} family create --file {d}/root.pombo")
     confirm_groups(t)
-    suggested = t.expect(rb"ficheiro\):\r?\n +([a-z-]+)\r?\n").group(1)
-    t.expect(rb"sugerida\): $")
+    suggested = t.expect(rb"the file\):\r?\n +([a-z-]+)\r?\n").group(1)
+    t.expect(rb"suggested one\): $")
     t.output = b""
     t.write(b"\n")
-    t.expect(rb"vez: $")
+    t.expect(rb"again: $")
     t.write(suggested + b"\n")
     rc, echo = t.finish()
-    check(rc == 0 and b"Fam\xc3\xadlia criada" in t.output, f"family created (rc={rc})")
+    check(rc == 0 and b"Family created" in t.output, f"family created (rc={rc})")
     check(suggested not in t.output, "the typed password does not show on screen")
     check(echo, "echo came back at the end")
 
     print("== Ctrl+C halfway through the password")
     t = Terminal(f"{pombo('b')} family create --file {d}/b.pombo")
     confirm_groups(t)
-    t.expect(rb"sugerida\): $")
+    t.expect(rb"suggested one\): $")
     t.write(b"\x03")
     rc, echo = t.finish()
     check(rc == 130, f"exits with 130 (rc={rc})")

@@ -1,12 +1,12 @@
 # eff_large.txt
 
-A lista longa de palavras da Electronic Frontier Foundation (EFF), só com a
-coluna das palavras (sem os números dos dados), na mesma ordem.
+The Electronic Frontier Foundation (EFF) long word list, with only the column
+of words (without the dice numbers), in the same order.
 
-- Origem: <https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt>
-- Descrita em <https://www.eff.org/dice>
-- Licença: Creative Commons Attribution 3.0 (CC BY 3.0),
+- Source: <https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt>
+- Described at <https://www.eff.org/dice>
+- Licence: Creative Commons Attribution 3.0 (CC BY 3.0),
   <https://creativecommons.org/licenses/by/3.0/>
-- SHA-256 do ficheiro original: `addd35536511597a02fa0a9ff1e5284677b8883b83e986e43f15a3db996b903e`
+- SHA-256 of the original file: `addd35536511597a02fa0a9ff1e5284677b8883b83e986e43f15a3db996b903e`
 
-Serve para sugerir a palavra-passe do ficheiro cifrado da raiz da família.
+It is used to suggest the password of the encrypted file of the family root.

@@ -131,7 +131,7 @@
     }
 
     if (e.kind === "destination") {
-      notice = `A falar com ${e.name}`;
+      notice = `Talking to ${e.name}`;
       return;
     }
 
@@ -163,7 +163,7 @@
         await sendAndroid(destination);
         return;
       }
-      const chosen = await open({ multiple: false, title: "O que queres enviar?" });
+      const chosen = await open({ multiple: false, title: "What do you want to send?" });
       if (typeof chosen !== "string") return;
       await sendFile(chosen, destination);
     } catch (error) {
@@ -234,30 +234,30 @@
   <nav class="nav row">
     <strong class="nav-brand">Pombo-Correio</strong>
     <button class="btn btn-ghost" onclick={switchTheme}>
-      Tema: {theme === "auto" ? "automático" : theme === "dark" ? "escuro" : "claro"}
+      Theme: {theme === "auto" ? "automatic" : theme === "dark" ? "dark" : "light"}
     </button>
   </nav>
 
   <div class="tabs seg" role="tablist">
     <button
       class="seg-opt btn" role="tab" aria-selected={tab === "devices"}
-      onclick={() => (tab = "devices")}>Dispositivos</button>
+      onclick={() => (tab = "devices")}>Devices</button>
     <button
       class="seg-opt btn" role="tab" aria-selected={tab === "transfers"}
       onclick={() => (tab = "transfers")}>
-      Transferências{inProgress.length ? ` (${inProgress.length})` : ""}
+      Transfers{inProgress.length ? ` (${inProgress.length})` : ""}
     </button>
     <button
       class="seg-opt btn" role="tab" aria-selected={tab === "family"}
       onclick={() => (tab = "family")}>{texts.family.tab}</button>
     <button
       class="seg-opt btn" role="tab" aria-selected={tab === "settings"}
-      onclick={() => (tab = "settings")}>Definições</button>
+      onclick={() => (tab = "settings")}>Settings</button>
   </div>
 
   {#if reception.state === "failed"}
     <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
-      <strong>Este dispositivo não está a receber.</strong>
+      <strong>This device is not receiving.</strong>
       <div class="card-meta text-muted">{reception.error}</div>
     </div>
   {/if}
@@ -272,7 +272,7 @@
   {#if alert}
     <div class="card elev-sm row" role="alert" style="margin-bottom: var(--space-4)">
       <span class="grow">{alert}</span>
-      <button class="btn btn-ghost" onclick={() => (alert = "")}>Fechar</button>
+      <button class="btn btn-ghost" onclick={() => (alert = "")}>Close</button>
     </div>
   {/if}
 
@@ -323,7 +323,7 @@
   {#if notice}
     <div class="card elev-sm row" style="margin-bottom: var(--space-4)">
       <span class="grow">{notice}</span>
-      <button class="btn btn-ghost" onclick={() => (notice = "")}>Fechar</button>
+      <button class="btn btn-ghost" onclick={() => (notice = "")}>Close</button>
     </div>
   {/if}
 
@@ -332,26 +332,26 @@
       <div class="card elev-sm row" style="margin-bottom: var(--space-4)">
         <div class="grow">
           <div class="card-title truncate">
-            {share.length === 1 ? share[0].name : `${share.length} ficheiros`}
+            {share.length === 1 ? share[0].name : `${share.length} files`}
           </div>
-          <div class="card-meta text-muted">Escolhe para onde enviar.</div>
+          <div class="card-meta text-muted">Choose where to send.</div>
         </div>
-        <button class="btn btn-ghost" onclick={() => (share = [])}>Cancelar</button>
+        <button class="btn btn-ghost" onclick={() => (share = [])}>Cancel</button>
       </div>
     {/if}
 
     <div class="row" style="margin-bottom: var(--space-4)">
-      <h2 class="grow" style="margin:0">Os teus dispositivos</h2>
+      <h2 class="grow" style="margin:0">Your devices</h2>
       <button class="btn btn-secondary" onclick={() => search()} disabled={searching}>
-        {searching ? "À procura..." : "Procurar"}
+        {searching ? "Searching..." : "Search"}
       </button>
     </div>
 
     {#if neighbors.length === 0}
       <div class="card elev-sm empty">
-        <h3>Ainda não há nenhum dispositivo à espera</h3>
+        <h3>No device waiting yet</h3>
         <p class="text-muted">
-          Abre o Pombo-Correio noutro aparelho, na mesma rede. Aparece aqui sozinho.
+          Open Pombo-Correio on another device, on the same network. It shows up here by itself.
         </p>
       </div>
     {:else}
@@ -363,7 +363,7 @@
               <div class="card-meta text-muted truncate">{v.address}</div>
             </div>
             <button class="btn btn-primary btn-block-mobile" onclick={() => sendTo(v)}>
-              {share.length > 0 ? "Enviar aqui" : "Enviar ficheiro"}
+              {share.length > 0 ? "Send here" : "Send file"}
             </button>
           </div>
         {/each}
@@ -373,8 +373,8 @@
   {:else if tab === "transfers"}
     {#if transfers.length === 0}
       <div class="card elev-sm empty">
-        <h3>Nada a acontecer</h3>
-        <p class="text-muted">Os envios e as receções aparecem aqui.</p>
+        <h3>Nothing happening</h3>
+        <p class="text-muted">Sends and receptions show up here.</p>
       </div>
     {:else}
       <div class="list">
@@ -387,12 +387,12 @@
               </div>
               <span class="tag {t.status === 'running' || t.status === 'done' ? 'tag-accent' : 'tag-outline'}">
                 {t.status === "done"
-                  ? "Concluído"
+                  ? "Done"
                   : t.status === "failed"
-                    ? "Falhou"
+                    ? "Failed"
                     : t.status === "cancelled"
-                      ? "Cancelado"
-                      : "A passar"}
+                      ? "Cancelled"
+                      : "Running"}
               </span>
             </div>
 
@@ -402,9 +402,9 @@
               </div>
               <div class="row" style="margin-top: var(--space-2)">
                 <div class="card-meta text-muted grow">
-                  {percentage(t)}% · {t.done}/{t.total} blocos{throughput(t) ? ` · ${throughput(t)}` : ""}
+                  {percentage(t)}% · {t.done}/{t.total} chunks{throughput(t) ? ` · ${throughput(t)}` : ""}
                 </div>
-                <button class="btn btn-ghost" onclick={() => cancel(t.key)}>Cancelar</button>
+                <button class="btn btn-ghost" onclick={() => cancel(t.key)}>Cancel</button>
               </div>
             {/if}
 
@@ -422,33 +422,33 @@
     <Family bind:this={familyPanel} onChange={(v) => (familyProblem = v.problem)} {neighbors} />
 
   {:else}
-    <h2 style="margin-top:0">Definições</h2>
+    <h2 style="margin-top:0">Settings</h2>
     <div class="list">
       <div class="card elev-sm">
-        <div class="card-title">Este dispositivo</div>
+        <div class="card-title">This device</div>
         <div class="card-meta text-muted">{me?.name ?? "..."}</div>
       </div>
 
       <div class="card elev-sm">
-        <div class="card-title">Número de segurança</div>
+        <div class="card-title">Safety number</div>
         <p class="text-muted" style="margin:var(--space-1) 0">
-          Serve para confirmar, ao telefone, que é mesmo contigo que estão a falar.
+          It confirms, on the phone, that they really are talking to you.
         </p>
         <div class="safety-number">{me?.safety_number ?? ""}</div>
       </div>
 
       <div class="card elev-sm">
-        <div class="card-title">Receção</div>
+        <div class="card-title">Reception</div>
         <div class="card-meta text-muted">
           {#if reception.state === "listening"}
-            À escuta na porta {reception.port}.
+            Listening on port {reception.port}.
             {reception.announced
-              ? "Visível na rede local."
-              : "Sem anúncio na rede — os outros têm de escrever o endereço."}
+              ? "Visible on the local network."
+              : "Not announced on the network: the others have to type the address."}
           {:else if reception.state === "failed"}
-            Parada: {reception.error}
+            Stopped: {reception.error}
           {:else}
-            A arrancar...
+            Starting...
           {/if}
         </div>
       </div>

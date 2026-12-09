@@ -1,135 +1,135 @@
 ==== pombo 
-Envia ficheiros entre os dispositivos de casa
+Sends files between the devices at home
 
 Usage: pombo [OPTIONS] <COMMAND>
 
 Commands:
-  receive   Fica à espera de ficheiros
-  send      Envia um ficheiro para outro dispositivo
-  devices   Lista os dispositivos à espera na rede local
-  identity  Mostra a identidade deste dispositivo
-  family    A família: criar, usar a raiz, ver o estado
+  receive   Waits for files
+  send      Sends a file to another device
+  devices   Lists the devices waiting on the local network
+  identity  Shows this device's identity
+  family    The family: create it, use the root, see its status
   help      Print this message or the help of the given subcommand(s)
 
 Options:
-      --data <DATA>  Pasta com a identidade e os ficheiros recebidos
+      --data <DATA>  Folder with the identity and the received files
   -h, --help         Print help
 
 ==== pombo receive
-Fica à espera de ficheiros
+Waits for files
 
 Usage: pombo receive [OPTIONS]
 
 Options:
-      --data <DATA>      Pasta com a identidade e os ficheiros recebidos
+      --data <DATA>      Folder with the identity and the received files
       --port <PORT>      [default: 53318]
-      --accept <NUMBER>  Aceita o aparelho com este número de segurança, depois de o comparar com o que ele mostra. Pode repetir-se
-      --join <NUMBER>    Aceita o convite para a família do administrador com este número de segurança, depois de o comparar com o que ele mostra
+      --accept <NUMBER>  Accepts the device with this safety number, after comparing it with the one it shows. Can be repeated
+      --join <NUMBER>    Accepts the invitation to the family of the admin with this safety number, after comparing it with the one it shows
   -h, --help             Print help
 
 ==== pombo send
-Envia um ficheiro para outro dispositivo
+Sends a file to another device
 
 Usage: pombo send [OPTIONS] <FILE> <DESTINATION>
 
 Arguments:
   <FILE>         
-  <DESTINATION>  Nome do dispositivo na rede local, ou endereço como `192.168.1.50:53318` para fora dela
+  <DESTINATION>  Name of the device on the local network, or an address like `192.168.1.50:53318` outside it
 
 Options:
-      --confirm <NUMBER>  Número de segurança do destino, depois de o comparar com o que o outro aparelho mostra. Só é preciso da primeira vez
-      --data <DATA>       Pasta com a identidade e os ficheiros recebidos
+      --confirm <NUMBER>  The destination's safety number, after comparing it with the one the other device shows. Only needed the first time
+      --data <DATA>       Folder with the identity and the received files
   -h, --help              Print help
 
 ==== pombo devices
-Lista os dispositivos à espera na rede local
+Lists the devices waiting on the local network
 
 Usage: pombo devices [OPTIONS]
 
 Options:
-      --data <DATA>  Pasta com a identidade e os ficheiros recebidos
+      --data <DATA>  Folder with the identity and the received files
   -h, --help         Print help
 
 ==== pombo identity
-Mostra a identidade deste dispositivo
+Shows this device's identity
 
 Usage: pombo identity [OPTIONS]
 
 Options:
-      --data <DATA>  Pasta com a identidade e os ficheiros recebidos
+      --data <DATA>  Folder with the identity and the received files
   -h, --help         Print help
 
 ==== pombo family
-A família: criar, usar a raiz, ver o estado
+The family: create it, use the root, see its status
 
 Usage: pombo family [OPTIONS] <COMMAND>
 
 Commands:
-  create    Cria uma família com este aparelho como administrador. Mostra o código da raiz para passar a papel
-  root      Confere a raiz, do papel (escrita na entrada) ou de um ficheiro, e pode gravá-la noutro ficheiro cifrado
-  appoint   Nomeia este aparelho administrador, com a raiz (do papel, escrita na entrada, ou de um ficheiro). Serve para substituir um aparelho de administração perdido
-  remove    Retira um administrador. Com a chave deste aparelho é um pedido, que vale 48 h depois de cada aparelho o ver se o visado não o cancelar; com a raiz vale na hora
-  cancel    Cancela os pedidos para retirar este aparelho de administrador. Com a raiz, os pedidos contra NOME
-  revoke    Revoga um membro, para sempre (um aparelho perdido ou de quem saiu)
-  validity  Muda a validade da lista: 30, 90, 365 dias, ou «never» (sem fim)
-  enroll    Inscreve um aparelho na família e manda-lhe o convite. Do outro lado tem de estar `pombo receive --join "<número deste aparelho>"`
-  status    Mostra a família que este aparelho segue
-  log       Mostra o registo de ações da família, do mais recente
-  repair    Repara um family.json com atos que não valem: guarda-o ao lado, tal como está, e grava só o que vale
-  leave     Sai da família (por exemplo, uma em que nenhum membro reconhece este aparelho). O family.json fica guardado ao lado; não se apaga nada. Um aparelho de administração não sai
+  create    Creates a family with this device as admin. Shows the root code to copy onto paper
+  root      Checks the root, from paper (typed in) or from a file, and can save it in another encrypted file
+  appoint   Appoints this device as admin, with the root (from paper, typed in, or from a file). Used to replace a lost admin device
+  remove    Removes an admin. With this device's key it is a request, which applies 48 h after each device sees it unless the admin named cancels it; with the root it applies at once
+  cancel    Cancels the requests to remove this device as admin. With the root, the requests against NAME
+  revoke    Revokes a member, for good (a lost device, or one of someone who left)
+  validity  Changes the list's validity: 30, 90, 365 days, or «never» (no end)
+  enroll    Enrolls a device in the family and sends it the invitation. The other side must be running `pombo receive --join "<this device's number>"`
+  status    Shows the family this device follows
+  log       Shows the family's log of actions, most recent first
+  repair    Repairs a family.json with acts that do not apply: keeps it beside, as it is, and saves only what applies
+  leave     Leaves the family (for example, one in which no member recognises this device). The family.json is kept beside; nothing is deleted. An admin device does not leave
   help      Print this message or the help of the given subcommand(s)
 
 Options:
-      --data <DATA>  Pasta com a identidade e os ficheiros recebidos
+      --data <DATA>  Folder with the identity and the received files
   -h, --help         Print help
 
 ==== pombo family create
-Cria uma família com este aparelho como administrador. Mostra o código da raiz para passar a papel
+Creates a family with this device as admin. Shows the root code to copy onto paper
 
 Usage: pombo family create [OPTIONS]
 
 Options:
-      --data <DATA>  Pasta com a identidade e os ficheiros recebidos
-      --file <FILE>  Grava também a raiz num ficheiro cifrado com uma palavra-passe
+      --data <DATA>  Folder with the identity and the received files
+      --file <FILE>  Also saves the root in a file encrypted with a password
   -h, --help         Print help
 
 ==== pombo family root
-Confere a raiz, do papel (escrita na entrada) ou de um ficheiro, e pode gravá-la noutro ficheiro cifrado
+Checks the root, from paper (typed in) or from a file, and can save it in another encrypted file
 
 Usage: pombo family root [OPTIONS]
 
 Options:
-      --data <DATA>    Pasta com a identidade e os ficheiros recebidos
-      --file <FILE>    Lê a raiz deste ficheiro cifrado em vez do código em papel
-      --export <FILE>  Grava a raiz neste ficheiro novo, cifrado com uma palavra-passe
+      --data <DATA>    Folder with the identity and the received files
+      --file <FILE>    Reads the root from this encrypted file instead of the paper code
+      --export <FILE>  Saves the root in this new file, encrypted with a password
   -h, --help           Print help
 
 ==== pombo family appoint
-Nomeia este aparelho administrador, com a raiz (do papel, escrita na entrada, ou de um ficheiro). Serve para substituir um aparelho de administração perdido
+Appoints this device as admin, with the root (from paper, typed in, or from a file). Used to replace a lost admin device
 
 Usage: pombo family appoint [OPTIONS]
 
 Options:
-      --data <DATA>  Pasta com a identidade e os ficheiros recebidos
-      --file <FILE>  Lê a raiz deste ficheiro cifrado em vez do código em papel
+      --data <DATA>  Folder with the identity and the received files
+      --file <FILE>  Reads the root from this encrypted file instead of the paper code
   -h, --help         Print help
 
 ==== pombo family remove
-Retira um administrador. Com a chave deste aparelho é um pedido, que vale 48 h depois de cada aparelho o ver se o visado não o cancelar; com a raiz vale na hora
+Removes an admin. With this device's key it is a request, which applies 48 h after each device sees it unless the admin named cancels it; with the root it applies at once
 
 Usage: pombo family remove [OPTIONS] <NAME>
 
 Arguments:
-  <NAME>  O nome do administrador, ou o início da chave que o `estado` mostra
+  <NAME>  The admin's name, or the start of the key that `status` shows
 
 Options:
-      --data <DATA>  Pasta com a identidade e os ficheiros recebidos
-      --root         Assina com a raiz (do papel, escrita na entrada)
-      --file <FILE>  Assina com a raiz, lida deste ficheiro cifrado
+      --data <DATA>  Folder with the identity and the received files
+      --root         Signs with the root (from paper, typed in)
+      --file <FILE>  Signs with the root, read from this encrypted file
   -h, --help         Print help
 
 ==== pombo family cancel
-Cancela os pedidos para retirar este aparelho de administrador. Com a raiz, os pedidos contra NOME
+Cancels the requests to remove this device as admin. With the root, the requests against NAME
 
 Usage: pombo family cancel [OPTIONS] [NAME]
 
@@ -137,25 +137,25 @@ Arguments:
   [NAME]  
 
 Options:
-      --data <DATA>  Pasta com a identidade e os ficheiros recebidos
+      --data <DATA>  Folder with the identity and the received files
       --root         
       --file <FILE>  
   -h, --help         Print help
 
 ==== pombo family revoke
-Revoga um membro, para sempre (um aparelho perdido ou de quem saiu)
+Revokes a member, for good (a lost device, or one of someone who left)
 
 Usage: pombo family revoke [OPTIONS] <NAME>
 
 Arguments:
-  <NAME>  O nome do membro, ou o início da impressão digital
+  <NAME>  The member's name, or the start of the fingerprint
 
 Options:
-      --data <DATA>  Pasta com a identidade e os ficheiros recebidos
+      --data <DATA>  Folder with the identity and the received files
   -h, --help         Print help
 
 ==== pombo family validity
-Muda a validade da lista: 30, 90, 365 dias, ou «never» (sem fim)
+Changes the list's validity: 30, 90, 365 days, or «never» (no end)
 
 Usage: pombo family validity [OPTIONS] <DAYS>
 
@@ -163,55 +163,55 @@ Arguments:
   <DAYS>  
 
 Options:
-      --data <DATA>  Pasta com a identidade e os ficheiros recebidos
+      --data <DATA>  Folder with the identity and the received files
   -h, --help         Print help
 
 ==== pombo family enroll
-Inscreve um aparelho na família e manda-lhe o convite. Do outro lado tem de estar `pombo receive --join "<número deste aparelho>"`
+Enrolls a device in the family and sends it the invitation. The other side must be running `pombo receive --join "<this device's number>"`
 
 Usage: pombo family enroll [OPTIONS] <DESTINATION>
 
 Arguments:
-  <DESTINATION>  Nome do dispositivo na rede local, ou endereço (`192.168.1.50:53318`)
+  <DESTINATION>  Name of the device on the local network, or an address (`192.168.1.50:53318`)
 
 Options:
-      --confirm <NUMBER>  Número de segurança do aparelho, depois de o comparar com o que ele mostra
-      --data <DATA>       Pasta com a identidade e os ficheiros recebidos
+      --confirm <NUMBER>  The device's safety number, after comparing it with the one it shows
+      --data <DATA>       Folder with the identity and the received files
   -h, --help              Print help
 
 ==== pombo family status
-Mostra a família que este aparelho segue
+Shows the family this device follows
 
 Usage: pombo family status [OPTIONS]
 
 Options:
-      --data <DATA>  Pasta com a identidade e os ficheiros recebidos
+      --data <DATA>  Folder with the identity and the received files
   -h, --help         Print help
 
 ==== pombo family log
-Mostra o registo de ações da família, do mais recente
+Shows the family's log of actions, most recent first
 
 Usage: pombo family log [OPTIONS]
 
 Options:
-      --data <DATA>  Pasta com a identidade e os ficheiros recebidos
+      --data <DATA>  Folder with the identity and the received files
   -h, --help         Print help
 
 ==== pombo family repair
-Repara um family.json com atos que não valem: guarda-o ao lado, tal como está, e grava só o que vale
+Repairs a family.json with acts that do not apply: keeps it beside, as it is, and saves only what applies
 
 Usage: pombo family repair [OPTIONS]
 
 Options:
-      --data <DATA>  Pasta com a identidade e os ficheiros recebidos
+      --data <DATA>  Folder with the identity and the received files
   -h, --help         Print help
 
 ==== pombo family leave
-Sai da família (por exemplo, uma em que nenhum membro reconhece este aparelho). O family.json fica guardado ao lado; não se apaga nada. Um aparelho de administração não sai
+Leaves the family (for example, one in which no member recognises this device). The family.json is kept beside; nothing is deleted. An admin device does not leave
 
 Usage: pombo family leave [OPTIONS]
 
 Options:
-      --data <DATA>  Pasta com a identidade e os ficheiros recebidos
+      --data <DATA>  Folder with the identity and the received files
   -h, --help         Print help
 

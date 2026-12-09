@@ -41,9 +41,9 @@ export function apply(
       speed: 0,
       detail:
         e.resume > 0
-          ? "Retomada — o progresso anterior foi mantido"
+          ? "Resumed: the earlier progress was kept"
           : e.previous_name
-            ? `Este aparelho chamava-se «${e.previous_name}»`
+            ? `This device used to be called «${e.previous_name}»`
             : undefined,
     };
     const repeatedItem = (t: Transfer) =>
@@ -63,7 +63,7 @@ export function apply(
       case "sent":
         return { ...t, status: "done", done: t.total };
       case "cancelled":
-        return { ...t, status: "cancelled", detail: "Cancelado — o que já passou fica guardado" };
+        return { ...t, status: "cancelled", detail: "Cancelled: what already arrived is kept" };
       case "failed":
         return { ...t, status: "failed", detail: e.error };
     }

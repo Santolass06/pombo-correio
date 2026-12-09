@@ -1,4 +1,4 @@
-#![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
+#![allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves")]
 
 mod common;
 use std::sync::Arc;
@@ -31,13 +31,13 @@ fn kind(e: &Event) -> &'static str {
         Event::Listening { .. } => "a_escutar",
         Event::Offer { .. } => "oferta",
         Event::NotYetAccepted { .. } => "por_aceitar",
-        Event::Destination { .. } => "destino",
+        Event::Destination { .. } => "destination",
         Event::Progress { .. } => "progresso",
         Event::Received { .. } => "recebido",
         Event::Sent { .. } => "enviado",
         Event::Cancelled { .. } => "cancelado",
         Event::Failed { .. } => "falhou",
-        Event::Invitation(_) => "convite",
+        Event::Invitation(_) => "invitation",
     }
 }
 
@@ -61,7 +61,7 @@ impl Log {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancel_stops_and_keeps_what_already_arrived() {
     let dir = Temp::new("meio");
-    let receiver = Identity::generate("recetor");
+    let receiver = Identity::generate("receiver");
     let reg_r = Arc::new(Log::default());
     let reg_e = Arc::new(Log::default());
 
@@ -84,7 +84,7 @@ async fn cancel_stops_and_keeps_what_already_arrived() {
     let source_path = dir.0.join("grande.bin");
     std::fs::write(&source_path, vec![7u8; 150_000_000]).unwrap();
 
-    let sender = Identity::generate("emissor");
+    let sender = Identity::generate("sender");
     let cancel = Cancel::default();
 
     let trigger = cancel.clone();
@@ -124,8 +124,8 @@ async fn cancel_stops_and_keeps_what_already_arrived() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel_on_the_receiver_stops_the_sender() {
-    let dir = Temp::new("recetor");
-    let receiver = Identity::generate("recetor");
+    let dir = Temp::new("receiver");
+    let receiver = Identity::generate("receiver");
     let reg_e = Arc::new(Log::default());
 
     let cancellables: pombo_correio_net::Cancellables = Default::default();

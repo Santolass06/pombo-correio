@@ -1,166 +1,166 @@
 export const texts = {
   confirm: {
-    title: (name: string) => `Confirmar «${name}»`,
+    title: (name: string) => `Confirm «${name}»`,
     body:
-      "Ainda nada foi enviado. Compara este número com o que aparece nas Definições do " +
-      "outro aparelho, frente a frente ou ao telefone:",
-    changedTitle: (name: string) => `Atenção: «${name}» mudou`,
+      "Nothing was sent yet. Compare this number with the one in the other device's Settings, " +
+      "face to face or on the phone:",
+    changedTitle: (name: string) => `Warning: «${name}» changed`,
     changedBody:
-      "Este nome já tinha sido confirmado com outro número. Ou a app foi reinstalada " +
-      "nesse aparelho, ou outro aparelho está a fazer-se passar por ele. Não envies sem comparar.",
-    no: "Não enviar",
-    yes: "São iguais — enviar",
+      "This name was already confirmed with another number. Either the app was reinstalled " +
+      "on that device, or another device is pretending to be it. Do not send without comparing.",
+    no: "Do not send",
+    yes: "They match: send",
   },
   request: {
     title: (name: string, file: string, size: string) =>
-      `«${name}» quer enviar-te «${file}» (${size})`,
+      `«${name}» wants to send you «${file}» (${size})`,
     body:
-      "Aceitar este aparelho? Nada foi recebido. Compara este número com o que aparece no " +
-      "outro aparelho, frente a frente ou ao telefone:",
-    no: "Agora não",
-    yes: "Aceitar",
-    accepted: "Aceite. Pede para enviarem de novo.",
+      "Accept this device? Nothing was received. Compare this number with the one shown on the " +
+      "other device, face to face or on the phone:",
+    no: "Not now",
+    yes: "Accept",
+    accepted: "Accepted. Ask them to send again.",
   },
   waiting: {
-    title: (name: string) => `À espera de que «${name}» aceite este aparelho`,
+    title: (name: string) => `Waiting for «${name}» to accept this device`,
     body:
-      "Ainda nada foi enviado. Do outro lado aparece um pedido com este número, que deve ser igual:",
-    no: "Desistir",
-    yes: "Já aceitou — tentar de novo",
+      "Nothing was sent yet. The other side shows a request with this number, which should match:",
+    no: "Give up",
+    yes: "It accepted: try again",
   },
   family: {
-    tab: "Família",
-    problem: "Atenção à família",
+    tab: "Family",
+    problem: "Family needs attention",
     noFamily: {
-      title: "Ainda não há família",
+      title: "No family yet",
       body:
-        "Numa família, os aparelhos de casa aceitam-se uns aos outros: compara-se o número uma vez, " +
-        "ao inscrever cada aparelho, e não a cada par. Quem cria fica administrador, e recebe um " +
-        "código para guardar em papel: é a raiz, que recupera a família se este aparelho se perder.",
-      create: "Criar família",
+        "In a family, the devices at home accept each other: the number is compared once, " +
+        "when each device is enrolled, not for every pair. Whoever creates it becomes admin, and gets a " +
+        "code to keep on paper: it is the root, which recovers the family if this device is lost.",
+      create: "Create family",
     },
     code: {
-      title: "Escreve este código em papel",
+      title: "Write this code on paper",
       body:
-        "É a raiz da família. Guarda o papel num sítio seguro: quem o tiver manda na família, e " +
-        "sem ele não se recupera um aparelho de administração perdido. Não lhe tires fotografia.",
-      written: "Já o escrevi",
+        "It is the family root. Keep the paper somewhere safe: whoever has it controls the family, and " +
+        "without it a lost admin device cannot be recovered. Do not take a photo of it.",
+      written: "I wrote it down",
     },
     confirm: {
-      title: "Confirma que ficou bem copiado",
-      group: (n: number) => `Grupo ${n}`,
-      button: "Confirmar",
+      title: "Check that it was copied right",
+      group: (n: number) => `Group ${n}`,
+      button: "Confirm",
     },
     file: {
-      title: "Também num ficheiro cifrado? (opcional)",
+      title: "Also in an encrypted file? (optional)",
       body:
-        "Um ficheiro com a raiz, protegido por uma palavra-passe. Serve de segunda cópia, numa pen " +
-        "ou noutro aparelho. Se escolheres, a app pergunta onde o gravar.",
-      want: "Guardar também num ficheiro",
-      suggested: "Palavra-passe sugerida (podes usar outra):",
-      password: "Palavra-passe",
-      repeat: "Outra vez",
-      different: "As duas não são iguais.",
-      create: "Criar família",
-      creating: "A criar...",
+        "A file with the root, protected by a password. It is a second copy, on a USB stick " +
+        "or on another device. If you choose it, the app asks where to save it.",
+      want: "Also save it in a file",
+      suggested: "Suggested password (you can use another):",
+      password: "Password",
+      repeat: "Again",
+      different: "The two are not the same.",
+      create: "Create family",
+      creating: "Creating...",
     },
-    giveUp: "Desistir",
+    giveUp: "Give up",
     validity: {
-      title: "Validade da lista",
-      remaining: (d: number) => `Vale mais ${d} ${d === 1 ? "dia" : "dias"} neste aparelho.`,
+      title: "List validity",
+      remaining: (d: number) => `Valid for ${d} more ${d === 1 ? "day" : "days"} on this device.`,
       expired:
-        "Expirou neste aparelho: os membros já não são aceites (as revogações continuam). " +
-        "Volta a valer quando chegar um ato novo de um administrador — basta um aparelho de " +
-        "administração abrir a app e trocar a lista com este.",
-      neverExpires: "Não expira.",
+        "Expired on this device: members are no longer accepted (revocations still apply). " +
+        "It applies again when a new act from an admin arrives: an admin device only has to " +
+        "open the app and exchange the list with this one.",
+      neverExpires: "Does not expire.",
       neverWarning:
-        "Sem validade, um aparelho que nunca receba uma revogação continua a aceitar o revogado: " +
-        "a revogação passa a depender de os aparelhos trocarem listas.",
-      option: (d: number | null) => (d === null ? "Nunca" : `${d} dias`),
+        "Without a validity, a device that never receives a revocation keeps accepting the revoked one: " +
+        "revocation then depends on the devices exchanging lists.",
+      option: (d: number | null) => (d === null ? "Never" : `${d} days`),
     },
-    admins: "Administradores",
-    standby: "Na reserva (entra quando um dos três sair)",
+    admins: "Admins",
+    standby: "In reserve (joins when one of the three leaves)",
     onlyRootRemoves:
-      "Um pedido sai ao fim de 48 h se o visado não o cancelar; o visado pode cancelá-lo em qualquer " +
-      "altura. Contra a vontade dele, só a raiz retira.",
-    thisDevice: "este aparelho",
-    requests: "Pedidos de retirada",
-    request: (author: string, name: string) => `${author} pediu para retirar ${name}`,
-    hoursLeft: (h: number) => `vale daqui a ${h} h, se ninguém cancelar`,
-    alreadyValid: "já vale neste aparelho",
-    noLongerApplies: "já não se aplica (quem pediu ou o visado saiu entretanto)",
-    cancelled: "cancelado",
-    members: "Membros",
-    membersCut: (n: number, total: number) => `Mostram-se ${n} de ${total} membros.`,
-    revokeByName: "Revogar outro, pelo nome ou pelo início da impressão:",
-    revokedCut: (n: number) => `… e mais ${n}.`,
+      "A request takes effect after 48 h unless the admin named cancels it; that admin can cancel it at any " +
+      "time. Against its will, only the root removes.",
+    thisDevice: "this device",
+    requests: "Removal requests",
+    request: (author: string, name: string) => `${author} asked to remove ${name}`,
+    hoursLeft: (h: number) => `applies in ${h} h, unless someone cancels`,
+    alreadyValid: "already applies on this device",
+    noLongerApplies: "no longer applies (the one who asked or the admin named left in the meantime)",
+    cancelled: "cancelled",
+    members: "Members",
+    membersCut: (n: number, total: number) => `Showing ${n} of ${total} members.`,
+    revokeByName: "Revoke another, by name or by the start of the fingerprint:",
+    revokedCut: (n: number) => `… and ${n} more.`,
     unknown:
-      "Nenhum membro reconhece este aparelho: pode ser um convite de uma cópia velha da lista. " +
-      "Pede um convite novo a um administrador, ou sai desta família.",
-    leave: "Sair da família",
-    leaveConfirm: "Sair? (o ficheiro fica guardado)",
-    administers: (admin: string) => `administra «${admin}»`,
+      "No member recognises this device: it may be an invitation from an old copy of the list. " +
+      "Ask an admin for a new invitation, or leave this family.",
+    leave: "Leave the family",
+    leaveConfirm: "Leave? (the file is kept)",
+    administers: (admin: string) => `administers «${admin}»`,
     revokedAdministers: (name: string, admin: string) =>
-      `${name} foi revogado mas guarda a chave de «${admin}»: retira-a em Administradores.`,
-    revoked: "Revogados",
-    logTitle: "Registo",
-    logCut: (n: number, total: number) => `As ${n} mais recentes de ${total}.`,
-    repair: "Reparar (guarda uma cópia do ficheiro como está)",
-    repaired: (copy: string) => `Reparado. O ficheiro como estava ficou em ${copy}.`,
+      `${name} was revoked but keeps the key of «${admin}»: remove it under Admins.`,
+    revoked: "Revoked",
+    logTitle: "Log",
+    logCut: (n: number, total: number) => `The ${n} most recent of ${total}.`,
+    repair: "Repair (keeps a copy of the file as it is)",
+    repaired: (copy: string) => `Repaired. The file as it was is in ${copy}.`,
     actions: {
-      requestRemoval: "Pedir retirada",
-      removeNow: "Retirar já (com a raiz)",
-      cancel: "Cancelar",
-      cancelWithRoot: "Cancelar (com a raiz)",
-      revoke: "Revogar",
-      revokeConfirm: (name: string) => `Revogar ${name} para sempre?`,
+      requestRemoval: "Request removal",
+      removeNow: "Remove now (with the root)",
+      cancel: "Cancel",
+      cancelWithRoot: "Cancel (with the root)",
+      revoke: "Revoke",
+      revokeConfirm: (name: string) => `Revoke ${name} for good?`,
       revokeNote:
-        "Revogar um aparelho não retira um administrador: a chave de administração é outra, e tira-se com «Retirar».",
+        "Revoking a device does not remove an admin: the admin key is a different one, removed with «Remove».",
       revokeAdmin: (admin: string) =>
-        `Este aparelho guarda a chave de «${admin}». Revogá-lo não a tira: retira também «${admin}» em Administradores.`,
-      appointThis: "Tornar este aparelho administrador (com a raiz)",
+        `This device keeps the key of «${admin}». Revoking it does not remove that: also remove «${admin}» under Admins.`,
+      appointThis: "Make this device an admin (with the root)",
     },
     invitation: {
-      title: (name: string) => `${name} convidou este aparelho para a família`,
+      title: (name: string) => `${name} invited this device to the family`,
       from: (adminName: string, family: string, list: string) =>
-        `Família ${family}, convite do administrador «${adminName}», lista de ${list}.`,
-      body: "Compara este número com o que esse aparelho mostra. Só aceita se for igual.",
-      accept: "É igual — entrar",
-      reject: "Recusar",
+        `Family ${family}, invitation from admin «${adminName}», list of ${list}.`,
+      body: "Compare this number with the one that device shows. Only accept if it matches.",
+      accept: "It matches: join",
+      reject: "Refuse",
     },
     enroll: {
-      title: "Inscrever um aparelho",
+      title: "Enroll a device",
       body:
-        "Escolhe o aparelho. Ele tem de ter a app aberta, e recebe um convite para aceitar do lado dele.",
-      none: "Nenhum aparelho à vista na rede local.",
-      compare: (name: string) => `Compara este número com o que ${name} mostra nas Definições:`,
-      equal: "É igual — inscrever",
-      invited: (name: string) => `${name} ficou inscrito. Falta aceitar o convite nesse aparelho.`,
+        "Choose the device. It must have the app open, and it gets an invitation to accept on its side.",
+      none: "No device in sight on the local network.",
+      compare: (name: string) => `Compare this number with the one ${name} shows in Settings:`,
+      equal: "It matches: enroll",
+      invited: (name: string) => `${name} was enrolled. The invitation still has to be accepted on that device.`,
     },
     others:
-      "As mudanças valem já neste aparelho. Os outros sabem delas quando receberem a lista.",
+      "Changes apply at once on this device. The others learn about them when they receive the list.",
     root: {
-      title: "A raiz da família",
-      paper: "Código em papel",
-      file: "Ficheiro cifrado",
-      code: "Os 14 grupos (espaços e hífenes à vontade)",
-      choose: "Escolher o ficheiro",
-      chosen: "Ficheiro escolhido: é desta família.",
-      password: "Palavra-passe do ficheiro",
-      continue: "Continuar",
-      opening: "A abrir (demora um pouco, de propósito)...",
+      title: "The family root",
+      paper: "Paper code",
+      file: "Encrypted file",
+      code: "The 14 groups (spaces and hyphens as you like)",
+      choose: "Choose the file",
+      chosen: "File chosen: it belongs to this family.",
+      password: "File password",
+      continue: "Continue",
+      opening: "Opening (it takes a while, on purpose)...",
     },
     log: {
-      root: "a raiz",
-      appoint: (q: string, a: string) => `${q} nomeou ${a} administrador`,
-      enroll: (q: string, a: string) => `${q} inscreveu ${a}`,
-      revoke: (q: string, a: string) => `${q} revogou ${a}`,
-      validity: (q: string, d: string) => `${q} mudou a validade para ${d} dias`,
-      neverExpires: (q: string) => `${q} pôs a lista a não expirar`,
-      remove: (q: string, a: string) => `${q} retirou ${a} de administrador`,
-      requestRemoval: (q: string, a: string) => `${q} pediu para retirar ${a}`,
-      cancelRemoval: (q: string, a: string) => `${q} cancelou o pedido contra ${a}`,
-      unknown: (q: string) => `${q} assinou um ato que esta versão não conhece`,
+      root: "the root",
+      appoint: (q: string, a: string) => `${q} appointed ${a} as admin`,
+      enroll: (q: string, a: string) => `${q} enrolled ${a}`,
+      revoke: (q: string, a: string) => `${q} revoked ${a}`,
+      validity: (q: string, d: string) => `${q} changed the validity to ${d} days`,
+      neverExpires: (q: string) => `${q} made the list never expire`,
+      remove: (q: string, a: string) => `${q} removed ${a} as admin`,
+      requestRemoval: (q: string, a: string) => `${q} asked to remove ${a}`,
+      cancelRemoval: (q: string, a: string) => `${q} cancelled the request against ${a}`,
+      unknown: (q: string) => `${q} signed an act this version does not know`,
     },
   },
 };

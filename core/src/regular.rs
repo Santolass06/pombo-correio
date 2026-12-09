@@ -7,7 +7,7 @@ use std::{
 fn not_regular(path: &Path) -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::InvalidInput,
-        format!("{} não é um ficheiro normal (ligação, pasta ou FIFO)", path.display()),
+        format!("{} is not a regular file (link, folder or FIFO)", path.display()),
     )
 }
 
@@ -150,7 +150,7 @@ pub fn read(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
     if bytes.len() as u64 > limit {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            format!("{} passa de {limit} bytes", path.display()),
+            format!("{} is over {limit} bytes", path.display()),
         ));
     }
     Ok(bytes)
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn only_a_regular_file_within_the_limit_is_read() {
-        let d = dir("tipos");
+        let d = dir("kinds");
         let file = d.join("f");
         std::fs::write(&file, b"abc").unwrap();
         assert_eq!(read(&file, 3).unwrap(), b"abc");

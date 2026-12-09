@@ -14,7 +14,7 @@ fn checksum(bytes: &[u8]) -> [u8; CHECKSUM] {
 }
 
 fn broken(why: &str) -> Error {
-    Error::InvalidKey(format!("identidade estragada ({why}); não se substitui por outra"))
+    Error::InvalidKey(format!("damaged identity ({why}); it is not replaced by another"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,7 +66,7 @@ fn beside(path: &std::path::Path, suffix: &str) -> std::path::PathBuf {
 fn reject_link(path: &std::path::Path) -> Result<()> {
     if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink()) {
         return Err(Error::Io(std::io::Error::other(
-            "o ficheiro de identidade é uma ligação simbólica",
+            "the identity file is a symbolic link",
         )));
     }
     Ok(())
@@ -154,27 +154,27 @@ impl Identity {
     pub fn load(path: &std::path::Path) -> Result<Self> {
         let bytes = Zeroizing::new(crate::regular::read(path, 64 * 1024)?);
         let Some(rest) = bytes.strip_prefix(MAGIC.as_slice()) else {
-            return Err(Error::InvalidKey("ficheiro de identidade de uma versão anterior, que esta não lê".into()));
+            return Err(Error::InvalidKey("an identity file from an earlier version, which this one does not read".into()));
         };
         if rest.first() != Some(&FILE_VERSION) {
             return Err(Error::InvalidKey(format!(
-                "ficheiro de identidade da versão {}, que esta não lê",
+                "an identity file of version {}, which this one does not read",
                 rest.first().copied().unwrap_or_default()
             )));
         }
         if bytes.len() < HEADER + CHECKSUM {
-            return Err(broken("curta demais"));
+            return Err(broken("too short"));
         }
         let (body, check) = bytes.split_at(bytes.len() - CHECKSUM);
         if checksum(body) != check {
-            return Err(broken("a soma não bate"));
+            return Err(broken("the checksum does not match"));
         }
         let (keys, name) = (&body[MAGIC.len() + 1..HEADER], &body[HEADER..]);
 
         let signing: [u8; 32] = keys[..32].try_into().expect("32-byte slice");
         let secret: [u8; 32] = keys[32..].try_into().expect("32-byte slice");
         let label = String::from_utf8(name.to_vec())
-            .map_err(|_| Error::InvalidKey("o nome não é UTF-8 válido".into()))?;
+            .map_err(|_| Error::InvalidKey("the name is not valid UTF-8".into()))?;
 
         Ok(Self::from_secret_bytes(signing, secret, label))
     }
@@ -215,13 +215,13 @@ mod tests {
 
     #[test]
     fn signature_verifies_and_detects_tampering() {
-        let id = Identity::generate("portátil");
+        let id = Identity::generate("laptop");
         let pubk = id.public();
-        let sig = id.sign("olá".as_bytes());
+        let sig = id.sign("hello".as_bytes());
 
-        assert!(pubk.verify("olá".as_bytes(), &sig).is_ok());
+        assert!(pubk.verify("hello".as_bytes(), &sig).is_ok());
         assert!(
-            pubk.verify("ola".as_bytes(), &sig).is_err(),
+            pubk.verify("helo".as_bytes(), &sig).is_err(),
             "accepted an altered message"
         );
     }
@@ -245,7 +245,7 @@ mod tests {
 
     #[test]
     fn broken_identity_is_not_replaced_by_another() {
-        let dir = std::env::temp_dir().join(format!("pombo-estragada-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pombo-damaged-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("identity");
         std::fs::write(&file, b"too short").unwrap();
@@ -274,7 +274,7 @@ mod tests {
 
     impl Temp {
         fn new(name: &str) -> Self {
-            let d = std::env::temp_dir().join(format!("pombo-teste-{name}-{}", std::process::id()));
+            let d = std::env::temp_dir().join(format!("pombo-test-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&d);
             std::fs::create_dir_all(&d).unwrap();
             Self(d)
@@ -292,20 +292,20 @@ mod tests {
 
     #[test]
     fn identity_survives_the_round_trip_to_disk() {
-        let dir = Temp::new("disco");
+        let dir = Temp::new("disk");
         let path = dir.join("id");
 
-        let original = Identity::generate("PC da sala");
+        let original = Identity::generate("Living room PC");
         original.save(&path).unwrap();
 
         let read_back = Identity::load(&path).unwrap();
         assert_eq!(original.public(), read_back.public());
-        assert_eq!(read_back.label, "PC da sala");
+        assert_eq!(read_back.label, "Living room PC");
     }
 
     #[test]
     fn name_with_accents_survives() {
-        let dir = Temp::new("acentos");
+        let dir = Temp::new("accents");
         let path = dir.join("id");
 
         Identity::generate("Blue phone").save(&path).unwrap();
@@ -346,7 +346,7 @@ mod tests {
 
     #[test]
     fn load_or_create_reuses_keys_and_updates_the_name() {
-        let dir = Temp::new("criar");
+        let dir = Temp::new("create");
         let path = dir.join("sub/dir/id");
 
         let first = Identity::load_or_create(&path, "antigo").unwrap();
@@ -359,7 +359,7 @@ mod tests {
 
     #[test]
     fn truncated_file_is_rejected() {
-        let dir = Temp::new("truncado");
+        let dir = Temp::new("truncated");
         let path = dir.join("id");
         std::fs::write(&path, b"far too short").unwrap();
 
@@ -368,16 +368,16 @@ mod tests {
 
     #[test]
     fn missing_file_gives_io_error() {
-        let dir = Temp::new("ausente");
+        let dir = Temp::new("absent");
         assert!(matches!(
-            Identity::load(&dir.join("nao-existe")),
+            Identity::load(&dir.join("missing")),
             Err(Error::Io(_))
         ));
     }
 
     #[test]
     fn a_broken_identity_does_not_read_as_another() {
-        let dir = Temp::new("soma");
+        let dir = Temp::new("checksum");
         let path = dir.join("id");
         Identity::generate("x").save(&path).unwrap();
         let good = std::fs::read(&path).unwrap();
@@ -398,13 +398,13 @@ mod tests {
 
     #[test]
     fn an_older_file_is_not_read_and_is_left_alone() {
-        let dir = Temp::new("antigo");
+        let dir = Temp::new("older");
         let path = dir.join("id");
-        let id = Identity::generate("Telemóvel");
+        let id = Identity::generate("Phone");
         let (s, e) = id.secret_bytes();
         let mut raw = s.to_vec();
         raw.extend_from_slice(&*e);
-        raw.extend_from_slice("Telemóvel".as_bytes());
+        raw.extend_from_slice("Phone".as_bytes());
         let mut v3 = MAGIC.to_vec();
         v3.push(3);
         v3.extend_from_slice(&raw);
@@ -413,7 +413,7 @@ mod tests {
             std::fs::write(&path, &old).unwrap();
             assert!(Identity::is_older_file(&path));
             assert!(Identity::load(&path).is_err());
-            assert!(Identity::load_or_create(&path, "Telemóvel").is_err());
+            assert!(Identity::load_or_create(&path, "Phone").is_err());
             assert_eq!(std::fs::read(&path).unwrap(), old, "an older file was replaced");
         }
         id.save(&path).unwrap();

@@ -1,4 +1,4 @@
-#![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
+#![allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves")]
 
 mod common;
 use std::{
@@ -75,7 +75,7 @@ impl Drop for Receiver {
 
 impl Receiver {
     async fn new(name: &str, me: Identity, trusted: Trusted) -> Self {
-        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("familia-{name}-{}", std::process::id()));
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("family-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let trusted = Arc::new(trusted);
@@ -127,7 +127,7 @@ async fn send_from(
 #[tokio::test(flavor = "multi_thread")]
 async fn a_member_passes_without_question_or_comparison() {
     let mut home = Home::new();
-    let (phone, tablet) = (Identity::generate("Telemóvel"), Identity::generate("Tablet"));
+    let (phone, tablet) = (Identity::generate("Phone"), Identity::generate("Tablet"));
     home.enroll(&phone.public());
     home.enroll(&tablet.public());
 
@@ -155,8 +155,8 @@ async fn a_revoked_device_does_not_deliver_even_if_accepted_by_hand() {
 
     let error = send_from(&stolen, &r, &Destinations::in_memory(), Some(&r.me.safety_number()))
         .await
-        .expect_err("o revogado entregou");
-    assert!(error.to_string().contains("revogado pela família"), "{error:#}");
+        .expect_err("the revoked device delivered");
+    assert!(error.to_string().contains("was revoked by"), "{error:#}");
     assert!(!r.was_requested());
     assert_eq!(r.received(), 0);
 }
@@ -164,14 +164,14 @@ async fn a_revoked_device_does_not_deliver_even_if_accepted_by_hand() {
 #[tokio::test(flavor = "multi_thread")]
 async fn no_encryption_for_a_revoked_destination_even_if_confirmed() {
     let mut home = Home::new();
-    let (phone, stolen) = (Identity::generate("Telemóvel"), Identity::generate("Roubado\u{202e}gnp.exe"));
+    let (phone, stolen) = (Identity::generate("Phone"), Identity::generate("Stolen\u{202e}gnp.exe"));
     home.revoke(&stolen.public());
-    let r = Receiver::new("destino-revogado", stolen, Trusted::in_memory()).await;
+    let r = Receiver::new("revoked-destination", stolen, Trusted::in_memory()).await;
 
     let destinations = Destinations::in_memory().with_family(home.family());
     let error = send_from(&phone, &r, &destinations, Some(&r.me.safety_number())).await.unwrap_err();
     assert!(error.downcast_ref::<Revoked>().is_some(), "{error:#}");
-    assert!(error.to_string().contains("«Roubado?gnp.exe»"), "the name arrived raw: {error}");
+    assert!(error.to_string().contains("«Stolen?gnp.exe»"), "the name arrived raw: {error}");
     assert!(!r.events.any(|e| matches!(e, Event::NotYetAccepted { .. } | Event::Offer { .. })));
     assert_eq!(r.received(), 0);
 }

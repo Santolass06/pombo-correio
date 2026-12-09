@@ -80,7 +80,7 @@ impl App {
         let (source_path, reply_port, s) = (self.root.join("origem.bin"), self.port, signal_value.clone());
         let task = tokio::spawn(async move {
             send::send(
-                &Identity::generate("emissor"),
+                &Identity::generate("sender"),
                 &source_path,
                 ([127, 0, 0, 1], port).into(),
                 listener,
@@ -103,7 +103,7 @@ impl App {
             .await
             .unwrap()
             .status();
-        assert!(state.is_success(), "aviso recusado: {state}");
+        assert!(state.is_success(), "notice refused: {state}");
     }
 }
 
@@ -170,7 +170,7 @@ async fn cancel_to_one_destination_does_not_stop_the_send_to_another() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_notice_reaches_the_right_send() {
-    let a = App::new("a-aviso", false).await;
+    let a = App::new("a-notice", false).await;
     let (port_b, _release_b, b) = stuck_destination("5e55b0").await;
     let (port_c, release_c, _) = stuck_destination("5e55c0").await;
     let to_b = a.send_to(port_b);

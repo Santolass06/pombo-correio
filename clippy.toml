@@ -1,8 +1,8 @@
 disallowed-methods = [
-    { path = "std::fs::read", reason = "usa pombo_correio_core::regular::read: só um ficheiro normal e com limite (um link lê outro sítio, um FIFO prende o programa)" },
-    { path = "std::fs::read_to_string", reason = "usa pombo_correio_core::regular::read_text: só um ficheiro normal e com limite (um link lê outro sítio, um FIFO prende o programa)" },
-    { path = "std::fs::File::open", reason = "usa pombo_correio_core::regular::open: só um ficheiro normal (um link abre outro sítio, um FIFO prende o programa)" },
+    { path = "std::fs::read", reason = "use pombo_correio_core::regular::read: only a regular file, with a limit (a link reads somewhere else, a FIFO hangs the program)" },
+    { path = "std::fs::read_to_string", reason = "use pombo_correio_core::regular::read_text: only a regular file, with a limit (a link reads somewhere else, a FIFO hangs the program)" },
+    { path = "std::fs::File::open", reason = "use pombo_correio_core::regular::open: only a regular file (a link opens somewhere else, a FIFO hangs the program)" },
     { path = "std::fs::OpenOptions::open", reason = "use pombo_correio_core::regular::open_with: it refuses a link, folder or FIFO before opening (a FIFO in a lock file hung the start-up)" },
-    { path = "tokio::time::sleep", reason = "não esperes um tempo fixo: espera pelo que acontece (Cancel::cancelled, um Notify, sleep_until de um prazo; nos testes, common::Events::until ou common::eventually)" },
-    { path = "std::thread::sleep", reason = "não esperes um tempo fixo: espera pelo que acontece (nos testes, common::Events::until ou common::eventually)" },
+    { path = "tokio::time::sleep", reason = "do not wait a fixed time: wait for what happens (Cancel::cancelled, a Notify, sleep_until a deadline; in tests, common::Events::until or common::eventually)" },
+    { path = "std::thread::sleep", reason = "do not wait a fixed time: wait for what happens (in tests, common::Events::until or common::eventually)" },
 ]

@@ -22,13 +22,13 @@ pub enum CodeError {
 impl std::fmt::Display for CodeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            CodeError::Letter(c) => write!(f, "«{}» não faz parte do código", c.escape_default()),
+            CodeError::Letter(c) => write!(f, "«{}» is not part of the code", c.escape_default()),
             CodeError::Size { letters } => {
-                write!(f, "o código tem {letters} letras e devia ter {}", GROUPS * 5)
+                write!(f, "the code has {letters} letters and should have {}", GROUPS * 5)
             }
-            CodeError::Group(g) => write!(f, "o grupo {g} não confere: confirma-o letra a letra"),
+            CodeError::Group(g) => write!(f, "group {g} does not match: check it letter by letter"),
             CodeError::Overall => {
-                write!(f, "o código não confere: confirma o grupo {GROUPS}, ou há mais de uma letra trocada")
+                write!(f, "the code does not match: check group {GROUPS}, or more than one letter is wrong")
             }
         }
     }
@@ -70,9 +70,9 @@ pub fn to_paper(key: &FamilyKey) -> Zeroizing<Vec<String>> {
     for (i, four) in letters.chunks(4).enumerate() {
         let mut g = four.to_vec();
         g.push(check_letter(i, four));
-        groups.push(String::from_utf8(g).expect("o alfabeto é ASCII"));
+        groups.push(String::from_utf8(g).expect("the alphabet is ASCII"));
     }
-    groups.push(String::from_utf8(overall_check(&bytes).to_vec()).expect("o alfabeto é ASCII"));
+    groups.push(String::from_utf8(overall_check(&bytes).to_vec()).expect("the alphabet is ASCII"));
     groups
 }
 
@@ -94,7 +94,7 @@ fn normalize(text: &str) -> Result<Zeroizing<Vec<u8>>, CodeError> {
 }
 
 fn value_of(letter: u8) -> u32 {
-    ALPHABET.iter().position(|&a| a == letter).expect("já normalizada") as u32
+    ALPHABET.iter().position(|&a| a == letter).expect("already normalised") as u32
 }
 
 pub fn from_paper(text: &str) -> Result<FamilyKey, CodeError> {
@@ -190,10 +190,10 @@ pub enum FileError {
 impl std::fmt::Display for FileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            FileError::Format => "não é um ficheiro da raiz que esta versão saiba ler",
-            FileError::Excessive => "o ficheiro pede mais memória ou tempo do que se aceita",
-            FileError::OutOfMemory => "não há memória livre para abrir o ficheiro; fecha outras apps e tenta de novo",
-            FileError::Password => "palavra-passe errada, ou o ficheiro foi alterado",
+            FileError::Format => "not a root file this version can read",
+            FileError::Excessive => "the file asks for more memory or time than is accepted",
+            FileError::OutOfMemory => "there is not enough free memory to open the file; close other apps and try again",
+            FileError::Password => "wrong password, or the file was changed",
         })
     }
 }
@@ -342,10 +342,10 @@ pub fn estimated_bits(password: &str) -> f64 {
 
 pub fn acceptable(password: &str) -> Result<(), String> {
     if password.chars().count() < MIN_CHARACTERS {
-        return Err(format!("tem de ter pelo menos {MIN_CHARACTERS} caracteres"));
+        return Err(format!("it needs at least {MIN_CHARACTERS} characters"));
     }
     if estimated_bits(password) < MIN_BITS {
-        return Err("é fácil de adivinhar: usa mais palavras, ou a sugerida".into());
+        return Err("it is easy to guess: use more words, or the suggested one".into());
     }
     Ok(())
 }
@@ -389,9 +389,9 @@ mod tests {
                 }
             }
         }
-        assert!(caught_in_group >= 55, "só {caught_in_group} de 65 disseram o grupo");
+        assert!(caught_in_group >= 55, "only {caught_in_group} of 65 named the group");
         assert_eq!(from_paper("ABCDE").err(), Some(CodeError::Size { letters: 5 }));
-        assert_eq!(CodeError::Size { letters: 5 }.to_string(), "o código tem 5 letras e devia ter 70");
+        assert_eq!(CodeError::Size { letters: 5 }.to_string(), "the code has 5 letters and should have 70");
         assert!(!CodeError::Letter('\u{1b}').to_string().contains('\u{1b}'));
         let mut last: Vec<String> = groups.to_vec();
         let mut letters = last[13].clone().into_bytes();
@@ -427,25 +427,25 @@ mod tests {
     #[test]
     fn the_file_only_opens_with_the_password_and_says_which_family() {
         let root = FamilyKey::generate();
-        let file = encrypt(&root, "uma-frase-qualquer-de-teste");
+        let file = encrypt(&root, "any-test-phrase-at-all");
         assert_eq!(root_from_file(&file).unwrap(), root.public());
-        assert_eq!(decrypt(&file, "uma-frase-qualquer-de-teste").unwrap().public(), root.public());
-        assert_eq!(decrypt(&file, "outra").err(), Some(FileError::Password));
+        assert_eq!(decrypt(&file, "any-test-phrase-at-all").unwrap().public(), root.public());
+        assert_eq!(decrypt(&file, "another").err(), Some(FileError::Password));
         assert!(!String::from_utf8_lossy(&file).contains(&hex::encode(root.bytes())));
     }
 
     #[test]
     fn touching_the_header_breaks_and_excessive_parameters_are_rejected() {
         let root = FamilyKey::generate();
-        let file = encrypt(&root, "uma-frase-qualquer-de-teste");
+        let file = encrypt(&root, "any-test-phrase-at-all");
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
         f["kdf"]["steps"] = 4.into();
         let touched = serde_json::to_vec(&f).unwrap();
-        assert_eq!(decrypt(&touched, "uma-frase-qualquer-de-teste").err(), Some(FileError::Password));
+        assert_eq!(decrypt(&touched, "any-test-phrase-at-all").err(), Some(FileError::Password));
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
         f["root"] = hex::encode(FamilyKey::generate().public()).into();
         let touched = serde_json::to_vec(&f).unwrap();
-        assert_eq!(decrypt(&touched, "uma-frase-qualquer-de-teste").err(), Some(FileError::Password));
+        assert_eq!(decrypt(&touched, "any-test-phrase-at-all").err(), Some(FileError::Password));
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
         f["kdf"]["memory_kib"] = (4u64 * 1024 * 1024).into();
         let excessive = serde_json::to_vec(&f).unwrap();
@@ -462,7 +462,7 @@ mod tests {
 
     #[test]
     fn the_file_is_written_and_read_only_with_the_production_cost() {
-        let file = encrypt(&FamilyKey::generate(), "uma-frase-qualquer-de-teste");
+        let file = encrypt(&FamilyKey::generate(), "any-test-phrase-at-all");
         let f: serde_json::Value = serde_json::from_slice(&file).unwrap();
         assert_eq!(f["kdf"]["memory_kib"], 64 * 1024);
         assert_eq!(f["kdf"]["steps"], 3);

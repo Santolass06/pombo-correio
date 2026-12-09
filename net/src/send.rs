@@ -68,7 +68,7 @@ mod rejection_tests {
         verify_acceptance(&Acceptance { have: total, session: String::new(), ..good.clone() }, &manifest).unwrap();
         for bad in [
             Acceptance { have: total + 1, ..good.clone() },
-            Acceptance { id: "nao-e-a-raiz".into(), ..good.clone() },
+            Acceptance { id: "not-the-root".into(), ..good.clone() },
             Acceptance { session: "../../x".into(), ..good.clone() },
             Acceptance { version: VERSION + 1, ..good.clone() },
         ] {
@@ -81,7 +81,7 @@ mod rejection_tests {
         let (c, t) = read_rejection(r#"{"code":"busy","detail":"x"}"#);
         assert_eq!((c, t.as_str()), (Some(Rejection::Busy), texts::for_sender(Rejection::Busy)));
         assert_eq!(read_rejection(r#"{"code":"from_tomorrow"}"#).0, Some(Rejection::UnknownCode));
-        assert_eq!(read_rejection("assinatura inválida\u{1b}[2J"), (None, "assinatura inválida?[2J".into()));
+        assert_eq!(read_rejection("invalid signature\u{1b}[2J"), (None, "invalid signature?[2J".into()));
         assert_eq!(read_rejection("").1, texts::for_sender(Rejection::UnknownCode));
     }
 }
@@ -116,7 +116,7 @@ pub struct NotYetAccepted {
 
 impl std::fmt::Display for NotYetAccepted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "«{}» ainda não aceitou este aparelho", crate::displayable(&self.destination.label))
+        write!(f, "«{}» has not accepted this device yet", crate::displayable(&self.destination.label))
     }
 }
 
@@ -148,7 +148,7 @@ async fn no_progress(
     };
     let stuck_after_cancel = async {
         cancel.cancelled().await;
-        #[expect(clippy::disallowed_methods, reason = "o prazo que um pedido preso tem depois de cancelado")]
+        #[expect(clippy::disallowed_methods, reason = "the deadline a stuck request has after it is cancelled")]
         tokio::time::sleep(after_cancel).await;
     };
     tokio::select! {
@@ -222,7 +222,7 @@ pub async fn send_source_with_deadlines(
 
     let theirs = crate::read_identity(
         client.get(format!("{base}{ROUTE_IDENTITY}")).timeout(deadlines.reply),
-        "não consegui falar com o destino",
+        "could not reach the destination",
     )
     .await?;
 
@@ -230,9 +230,9 @@ pub async fn send_source_with_deadlines(
     listener(Event::Destination { who: theirs.clone() });
 
     let name = source.name();
-    let opened = source.open().context("não consegui abrir o ficheiro a enviar")?;
+    let opened = source.open().context("could not open the file to send")?;
     if opened.metadata().is_ok_and(|m| !Manifest::fits(m.len())) {
-        bail!("o ficheiro tem mais de 128 GiB: não se envia");
+        bail!("the file is over 128 GiB: it is not sent");
     }
     let reader = CancellableReader { inside: opened, cancel: cancel.clone() };
     let n = name.clone();
@@ -332,7 +332,7 @@ pub async fn send_source_with_deadlines(
             let parsed = read_chunk(&mut source_path, &mut buf[..expected]).await?;
             if parsed != expected {
                 Err(std::io::Error::other(format!(
-                    "o ficheiro mudou de tamanho a meio: esperava {expected} bytes no bloco {index}, li {parsed}"
+                    "the file changed size midway: expected {expected} bytes in chunk {index}, read {parsed}"
                 )))?;
             }
             yield bytes::Bytes::from(seal_chunk(&key, index, &buf[..expected]));
@@ -385,7 +385,7 @@ pub async fn send_source_with_deadlines(
         Ok(Outcome::Failed)
     };
     let Some(outgoing) = outgoing else {
-        metrics.register_it("send_failed", serde_json::json!({ "id": accepted.id, "error": "sem andamento" }));
+        metrics.register_it("send_failed", serde_json::json!({ "id": accepted.id, "error": "no progress" }));
         return failed(accepted.id, texts::STOPPED.into());
     };
     match outgoing {

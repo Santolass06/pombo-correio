@@ -1,4 +1,4 @@
-#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram"))]
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves"))]
 mod family;
 mod progress;
 
@@ -22,9 +22,9 @@ use progress::Bars;
 use pombo_correio_net::DEFAULT_PORT as PORT;
 
 #[derive(Parser)]
-#[command(name = "pombo", bin_name = "pombo", about = "Envia ficheiros entre os dispositivos de casa")]
+#[command(name = "pombo", bin_name = "pombo", about = "Sends files between the devices at home")]
 struct Cli {
-    #[arg(long = "data", value_name = "DATA", global = true, help = "Pasta com a identidade e os ficheiros recebidos")]
+    #[arg(long = "data", value_name = "DATA", global = true, help = "Folder with the identity and the received files")]
     data_dir: Option<std::path::PathBuf>,
 
     #[command(subcommand)]
@@ -33,29 +33,29 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    #[command(name = "receive", about = "Fica à espera de ficheiros")]
+    #[command(name = "receive", about = "Waits for files")]
     Receive {
         #[arg(long = "port", value_name = "PORT", default_value_t = PORT)]
         port: u16,
-        #[arg(long = "accept", value_name = "NUMBER", help = "Aceita o aparelho com este número de segurança, depois de o comparar com o que ele mostra. Pode repetir-se")]
+        #[arg(long = "accept", value_name = "NUMBER", help = "Accepts the device with this safety number, after comparing it with the one it shows. Can be repeated")]
         accept: Vec<String>,
-        #[arg(long = "join", value_name = "NUMBER", help = "Aceita o convite para a família do administrador com este número de segurança, depois de o comparar com o que ele mostra")]
+        #[arg(long = "join", value_name = "NUMBER", help = "Accepts the invitation to the family of the admin with this safety number, after comparing it with the one it shows")]
         join: Option<String>,
     },
-    #[command(name = "send", about = "Envia um ficheiro para outro dispositivo")]
+    #[command(name = "send", about = "Sends a file to another device")]
     Send {
         #[arg(value_name = "FILE")]
         file: std::path::PathBuf,
-        #[arg(value_name = "DESTINATION", help = "Nome do dispositivo na rede local, ou endereço como `192.168.1.50:53318` para fora dela")]
+        #[arg(value_name = "DESTINATION", help = "Name of the device on the local network, or an address like `192.168.1.50:53318` outside it")]
         destination: String,
-        #[arg(long = "confirm", value_name = "NUMBER", help = "Número de segurança do destino, depois de o comparar com o que o outro aparelho mostra. Só é preciso da primeira vez")]
+        #[arg(long = "confirm", value_name = "NUMBER", help = "The destination's safety number, after comparing it with the one the other device shows. Only needed the first time")]
         confirm: Option<String>,
     },
-    #[command(name = "devices", about = "Lista os dispositivos à espera na rede local")]
+    #[command(name = "devices", about = "Lists the devices waiting on the local network")]
     Devices,
-    #[command(name = "identity", about = "Mostra a identidade deste dispositivo")]
+    #[command(name = "identity", about = "Shows this device's identity")]
     Identity,
-    #[command(name = "family", about = "A família: criar, usar a raiz, ver o estado")]
+    #[command(name = "family", about = "The family: create it, use the root, see its status")]
     Family {
         #[command(subcommand)]
         action: family::FamilyAction,
@@ -70,7 +70,7 @@ fn data_folder(chosen: Option<std::path::PathBuf>) -> Result<std::path::PathBuf>
     #[cfg(windows)]
     let base = std::env::var_os("APPDATA")
         .map(std::path::PathBuf::from)
-        .context("APPDATA não está definido")?;
+        .context("APPDATA is not set")?;
 
     #[cfg(not(windows))]
     let base = std::env::var_os("XDG_DATA_HOME")
@@ -78,7 +78,7 @@ fn data_folder(chosen: Option<std::path::PathBuf>) -> Result<std::path::PathBuf>
         .or_else(|| {
             std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share"))
         })
-        .context("nem XDG_DATA_HOME nem HOME estão definidos")?;
+        .context("neither XDG_DATA_HOME nor HOME is set")?;
 
     Ok(base.join("pombo"))
 }
@@ -88,27 +88,27 @@ fn terminal_listener() -> Listener {
 
     Arc::new(move |e| match e {
         Event::Listening { port, announced } => {
-            println!("  A escutar na porta {port}");
+            println!("  Listening on port {port}");
             if !announced {
-                println!("  Sem anúncio na rede local — usa o endereço directamente");
+                println!("  No announcement on the local network: use the address directly");
             }
         }
 
         Event::NotYetAccepted { from, file, size } => {
             let number = from.safety_number();
             println!(
-                "\n  Recusado: \"{}\" quis enviar {} ({:.1} MB), mas ainda não foi aceite.",
+                "\n  Refused: \"{}\" tried to send {} ({:.1} MB), but it is not accepted yet.",
                 displayable(&from.label),
                 displayable(&file),
                 size as f64 / 1e6
             );
-            println!("  Compara este número com o que esse aparelho mostra:");
+            println!("  Compare this number with the one that device shows:");
             println!("    {number}");
-            println!("  Se for igual, arranca de novo com: --accept \"{number}\"");
+            println!("  If it is the same, start again with: --accept \"{number}\"");
         }
 
         Event::Destination { who } => {
-            println!("Destino: {} — {}", displayable(&who.label), who.safety_number());
+            println!("Destination: {} — {}", displayable(&who.label), who.safety_number());
         }
 
         Event::Offer {
@@ -123,10 +123,10 @@ fn terminal_listener() -> Listener {
         } => {
             println!("\n  {} ({:.1} MB)", displayable(&file), size as f64 / 1e6);
             if let Some(before) = previous_name {
-                println!("  (este dispositivo chamava-se \"{}\")", displayable(&before));
+                println!("  (this device used to be called \"{}\")", displayable(&before));
             }
             if resume > 0 {
-                println!("  A retomar: {resume} de {total} blocos já feitos");
+                println!("  Resuming: {resume} of {total} chunks already done");
             }
             bars.open(id, total);
         }
@@ -143,36 +143,36 @@ fn terminal_listener() -> Listener {
 
         Event::Received { id, path } => {
             bars.finish(&id);
-            println!("  Recebido: {}", readable(&path.display().to_string()));
+            println!("  Received: {}", readable(&path.display().to_string()));
         }
 
         Event::Sent { id } => {
             bars.finish(&id);
-            println!("Enviado.");
+            println!("Sent.");
         }
 
         Event::Cancelled { id } => {
             bars.release(&id);
-            println!("  Cancelado. O que já passou fica guardado — retomar continua a valer.");
+            println!("  Cancelled. What already arrived is kept: resuming still works.");
         }
 
         Event::Failed { id, error } => {
             bars.release(&id);
-            println!("  Falhou: {}", readable(&error));
+            println!("  Failed: {}", readable(&error));
         }
 
         Event::Invitation(c) => {
             let number = c.from.safety_number();
             println!(
-                "\n  \"{}\" convidou este aparelho para a família {} (administrador \"{}\", lista de {}).",
+                "\n  \"{}\" invited this device to family {} (admin \"{}\", list of {}).",
                 displayable(&c.from.label),
                 c.family(),
                 c.admin,
                 family::data(c.updated())
             );
-            println!("  Compara este número com o que esse aparelho mostra:");
+            println!("  Compare this number with the one that device shows:");
             println!("    {number}");
-            println!("  Se for igual, arranca de novo com --join \"{number}\" e pede-lhe que reenvie o convite.");
+            println!("  If it is the same, start again with --join \"{number}\" and ask it to send the invitation again.");
         }
     })
 }
@@ -183,13 +183,13 @@ fn join_by_invitation(base: Listener, join: Option<String>, family: Arc<Family>)
         Event::Invitation(c) if digits(&c.from.safety_number()) == number => {
             match exchange::accept(&family, c.clone()) {
                 Ok(()) => println!(
-                    "\n  Entrou na família {} (convite de \"{}\", administrador \"{}\").",
+                    "\n  Joined family {} (invitation from \"{}\", admin \"{}\").",
                     c.family(),
                     displayable(&c.from.label),
                     c.admin
                 ),
                 Err(err) => println!(
-                    "\n  Não entrou na família: {}",
+                    "\n  Did not join the family: {}",
                     readable(&format!("{err:#}"))
                 ),
             }
@@ -202,32 +202,32 @@ fn explain_confirmation(p: &ToConfirm, tried: bool) {
     let name = displayable(&p.who.label);
     let number = p.who.safety_number();
     if p.changed {
-        println!("ATENÇÃO: \"{name}\" já foi confirmado, mas com outra chave.");
-        println!("  Ou a app foi reinstalada nesse aparelho, ou outro aparelho se faz passar por ele.");
+        println!("WARNING: \"{name}\" was already confirmed, but with another key.");
+        println!("  Either the app was reinstalled on that device, or another device is pretending to be it.");
     } else if tried {
-        println!("O número indicado não é o deste destino.");
+        println!("The number given is not this destination's.");
     } else {
-        println!("Ainda não confirmaste \"{name}\". Nada foi enviado.");
+        println!("You have not confirmed \"{name}\" yet. Nothing was sent.");
     }
-    println!("  Compara este número com o que o destino mostra (pombo identity, ou Definições na app):");
+    println!("  Compare this number with the one the destination shows (pombo identity, or Settings in the app):");
     println!("    {number}");
-    println!("  Se for igual, repete com: --confirm \"{number}\"");
+    println!("  If it is the same, repeat with: --confirm \"{number}\"");
 }
 
 fn resolve_reporting(destination: &str, me: &str) -> Result<(std::net::SocketAddr, Option<String>)> {
     if let Some(a) = discovery::literal(destination, PORT) {
         return Ok((a, None));
     }
-    println!("À procura de \"{}\" na rede local...", displayable(destination));
+    println!("Looking for \"{}\" on the local network...", displayable(destination));
     let (address, fingerprint) = discovery::find(destination, PORT, Some(me))?;
-    println!("Encontrado: {} em {address}", displayable(destination));
+    println!("Found: {} at {address}", displayable(destination));
     Ok((address, fingerprint))
 }
 
 fn load_family(data_dir: &std::path::Path) -> Family {
     let family = Family::load(DataDir::new(data_dir).family());
     if let Some(problem) = family.problem() {
-        eprintln!("Atenção: {problem}.");
+        eprintln!("Warning: {problem}.");
     }
     family
 }
@@ -239,16 +239,16 @@ async fn main() -> Result<()> {
     let dirs = DataDir::new(&data_dir);
     let (me, notices) = dirs.open(device_name::from_system())?;
     for notice in notices {
-        eprintln!("Atenção: {notice}.");
+        eprintln!("Warning: {notice}.");
     }
     let listener = terminal_listener();
 
     match cli.command {
         Command::Receive { port, accept, join } => {
-            println!("Pombo-Correio — à espera");
-            println!("  Este dispositivo: {}", me.label);
-            println!("  Número de segurança: {}", me.public().safety_number());
-            println!("  A guardar em {}", dirs.received().display());
+            println!("Pombo-Correio: waiting");
+            println!("  This device: {}", me.label);
+            println!("  Safety number: {}", me.public().safety_number());
+            println!("  Saving to {}", dirs.received().display());
 
             let family = Arc::new(load_family(&data_dir));
             let _ = family.presence(&dirs.admin_key());
@@ -278,7 +278,7 @@ async fn main() -> Result<()> {
         Command::Send { file, destination, confirm } => {
             let fp = discovery::short_fingerprint(&me.public());
             let (address, _) = resolve_reporting(&destination, &fp)?;
-            println!("A preparar {}...", file.display());
+            println!("Preparing {}...", file.display());
             let metrics = Metrics::in_dir(&data_dir);
             let family = Arc::new(load_family(&data_dir));
             let destinations = Destinations::load(dirs.destinations()).with_family(family.clone());
@@ -299,10 +299,10 @@ async fn main() -> Result<()> {
             if let Err(e) = &outgoing
                 && let Some(p) = e.downcast_ref::<NotYetAccepted>()
             {
-                println!("{p}. Nada foi enviado.");
-                println!("  Do outro lado aparece o pedido com o número deste aparelho:");
+                println!("{p}. Nothing was sent.");
+                println!("  The other side shows the request with this device's number:");
                 println!("    {}", me.public().safety_number());
-                println!("  Depois de o aceitarem, envia de novo.");
+                println!("  Once they accept it, send again.");
                 std::process::exit(4);
             }
             let outcome = outgoing?;
@@ -312,8 +312,8 @@ async fn main() -> Result<()> {
                     if let Some(who) = who {
                         match exchange::exchange(&me, &family, &dirs.admin_key(), address, &who).await {
                             Ok(0) => {}
-                            Ok(n) => println!("Lista da família: {n} atos novos."),
-                            Err(e) => eprintln!("A troca da lista da família falhou: {}", readable(&format!("{e:#}"))),
+                            Ok(n) => println!("Family list: {n} new acts."),
+                            Err(e) => eprintln!("The family list exchange failed: {}", readable(&format!("{e:#}"))),
                         }
                     }
                     Ok(())
@@ -324,14 +324,14 @@ async fn main() -> Result<()> {
         }
 
         Command::Devices => {
-            println!("À procura na rede local...");
+            println!("Looking on the local network...");
             let fp = discovery::short_fingerprint(&me.public());
             let found = discovery::search(std::time::Duration::from_secs(3), Some(&fp))?;
 
             if found.is_empty() {
                 println!(
-                    "Nenhum dispositivo à espera.\n\
-                     Do outro lado tem de estar `pombo receive` a correr, na mesma rede."
+                    "No device waiting.\n\
+                     The other side must be running `pombo receive`, on the same network."
                 );
                 return Ok(());
             }
@@ -350,7 +350,7 @@ async fn main() -> Result<()> {
 
         Command::Identity => {
             println!("{}", me.label);
-            println!("Número de segurança: {}", me.public().safety_number());
+            println!("Safety number: {}", me.public().safety_number());
             Ok(())
         }
     }

@@ -1,4 +1,4 @@
-#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram"))]
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves"))]
 
 pub mod trusted;
 pub mod discovery;
@@ -124,7 +124,7 @@ impl Source for PathSource {
         self.0
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "ficheiro".into())
+            .unwrap_or_else(|| "file".into())
     }
     fn open(&self) -> std::io::Result<std::fs::File> {
         pombo_correio_core::regular::open(&self.0)
@@ -182,7 +182,7 @@ pub(crate) async fn read_identity(
     if reply.status() == reqwest::StatusCode::NOT_FOUND {
         anyhow::bail!("{}", texts::for_sender(protocol::Rejection::DifferentVersion));
     }
-    reply.json().await.context("esse aparelho não respondeu como um Pombo-Correio")
+    reply.json().await.context("that device did not answer like a Pombo-Correio")
 }
 
 pub(crate) async fn notify_cancellation(base: &str, id: &str, session: &str, notice: &protocol::Cancellation) {
@@ -199,7 +199,7 @@ pub(crate) async fn notify_cancellation(base: &str, id: &str, session: &str, not
         {
             return;
         }
-        #[expect(clippy::disallowed_methods, reason = "intervalo entre tentativas de avisar o outro lado")]
+        #[expect(clippy::disallowed_methods, reason = "the interval between attempts to notify the other side")]
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
 }
@@ -215,7 +215,7 @@ mod readable_tests {
     #[test]
     fn strips_what_controls_the_terminal_and_keeps_the_rest() {
         assert_eq!(super::readable("a\u{1b}[2Jb\rc\nd\u{202e}e"), "a?[2Jb?c?d?e");
-        assert_eq!(super::readable("férias — praia (1).jpg 📷"), "férias — praia (1).jpg 📷");
+        assert_eq!(super::readable("holidays — beach (1).jpg 📷"), "holidays — beach (1).jpg 📷");
         let long = super::displayable(&"x".repeat(10_000));
         assert_eq!(long.chars().count(), super::MAX_NAME);
         assert!(long.ends_with('…'));

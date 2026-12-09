@@ -65,14 +65,14 @@ impl DataDir {
         let (old, new) = (self.root.join("recebidos"), self.received());
         let Ok(meta) = std::fs::symlink_metadata(&old) else { return Vec::new() };
         if !meta.is_dir() {
-            return vec![format!("{} não é uma pasta e ficou onde estava", old.display())];
+            return vec![format!("{} is not a folder and stayed where it was", old.display())];
         }
         if std::fs::symlink_metadata(&new).is_ok() {
-            return vec![format!("{} ficou onde estava: já existe {}", old.display(), new.display())];
+            return vec![format!("{} stayed where it was: {} already exists", old.display(), new.display())];
         }
         match std::fs::rename(&old, &new) {
             Ok(()) => Vec::new(),
-            Err(e) => vec![format!("não consegui mudar {} para {}: {e}", old.display(), new.display())],
+            Err(e) => vec![format!("could not move {} to {}: {e}", old.display(), new.display())],
         }
     }
 
@@ -99,12 +99,12 @@ impl DataDir {
         for old in olds {
             match pombo_correio_core::regular::set_aside(&old, SET_ASIDE) {
                 Ok(to) => aside.push(to.display().to_string()),
-                Err(e) => notices.push(format!("não consegui pôr de parte {}: {e}", old.display())),
+                Err(e) => notices.push(format!("could not set aside {}: {e}", old.display())),
             }
         }
         notices.push(format!(
-            "a identidade de uma versão anterior já não vale nesta e ficou posta de parte, com o que dependia dela ({}); \
-             este aparelho tem agora um número de segurança novo: aceita outra vez os outros aparelhos e cria a família de novo",
+            "the identity from an earlier version is no longer valid in this one and was set aside, with what depended on it ({}); \
+             this device now has a new safety number: accept the other devices again and create the family again",
             aside.join(", ")
         ));
         notices
@@ -124,7 +124,7 @@ mod tests {
 
     fn older_identity(path: &Path) {
         let mut raw = vec![7u8; 64];
-        raw.extend_from_slice("Portátil".as_bytes());
+        raw.extend_from_slice("Laptop".as_bytes());
         std::fs::write(path, raw).unwrap();
     }
 
@@ -141,9 +141,9 @@ mod tests {
         std::fs::write(d.join("received/foto.jpg"), b"x").unwrap();
 
         let data = DataDir::new(&d);
-        let (id, notices) = data.open("Portátil").unwrap();
+        let (id, notices) = data.open("Laptop").unwrap();
         assert_eq!(notices.len(), 1, "{notices:?}");
-        assert!(notices[0].contains("versão anterior"));
+        assert!(notices[0].contains("earlier version"));
         assert!(Identity::is_older_file(&d.join("identity.pre-s7c")), "the old identity was not kept");
         for name in ["trusted.json", "destinations.json", "family.json", "family-root", "admin-key", "family.json.broken-1"] {
             assert!(d.join(format!("{name}.pre-s7c")).exists(), "{name} was not set aside");
@@ -154,7 +154,7 @@ mod tests {
         assert_eq!(std::fs::read(data.received().join("foto.jpg")).unwrap(), b"x");
         assert_eq!(Identity::load(&data.identity()).unwrap().public(), id.public());
 
-        let (again, notices) = data.open("Portátil").unwrap();
+        let (again, notices) = data.open("Laptop").unwrap();
         assert!(notices.is_empty(), "{notices:?}");
         assert_eq!(again.public(), id.public());
         let _ = std::fs::remove_dir_all(&d);

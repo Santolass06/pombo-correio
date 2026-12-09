@@ -15,7 +15,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUST = ["core", "net", "cli", "ui/src-tauri/src"]
-SKIP = {"target", "node_modules", "gen", "fuzz", ".git"}
+SKIP = {"target", "node_modules", "gen", "generated", "fuzz", ".git"}
 
 
 def files(dirs, exts):
@@ -88,6 +88,36 @@ def comments(path, text):
             m = re.search(r"\s//\s", line)
             if m and all(line[: m.start()].count(q) % 2 == 0 for q in "\"'`") and "://" not in line[m.start() - 6 : m.start() + 3]:
                 problems.append(f"{i}: a comment at the end of the line")
+    return problems
+
+
+def script_comments(path, text):
+    """Scripts carry no comments either: a shell script explains itself in its
+    --help text (HELP heredoc), a Python one in its docstrings."""
+    if path.endswith(".py"):
+        import io
+        import tokenize
+        try:
+            tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+        except (tokenize.TokenError, SyntaxError):
+            return []
+        return [f"{t.start[0]}: a comment" for t in tokens
+                if t.type == tokenize.COMMENT and not (t.start[0] == 1 and t.string.startswith("#!"))]
+    problems = []
+    end = None
+    for i, line in enumerate(text.splitlines(), 1):
+        if end is not None:
+            if line.strip() == end:
+                end = None
+            continue
+        if i == 1 and line.startswith("#!"):
+            continue
+        code = re.sub(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"", "", line)
+        if re.match(r"\s*#", code) or re.search(r"\s#(\s|$)", code):
+            problems.append(f"{i}: a comment")
+        heredoc = re.search(r"<<-?\s*['\"]?(\w+)['\"]?", line)
+        if heredoc:
+            end = heredoc.group(1)
     return problems
 
 
@@ -176,6 +206,36 @@ def named_checks_exist(table):
     return problems
 
 
+PORTUGUESE_WORDS = (
+    "não nao uma que com para pelo pela pelos pelas dos das ficheiro ficheiros aparelho aparelhos "
+    "família familia já ainda quem onde tem está estão esse essa este esta isso outro outra novo nova "
+    "depois antes agora cada nada aqui foi são também porque quando mas muito sempre nunca entre "
+    "ligação recebe envia destino número segurança grava gravar lista raiz chave aviso erro falha"
+).split()
+PORTUGUESE = re.compile(
+    r"[ãõçâêôàÃÕÇÂÊÔÀ]|[áéíóú]\w|\w[áéíóú]|(?<![\w.\-/:'])(" + "|".join(PORTUGUESE_WORDS) + r")(?![\w\-:.])",
+    re.I,
+)
+COMPATIBILITY_NAMES = re.compile(
+    r"\b(identidade|recebidos|familia|destinos|aceites|administracao|nome-dispositivo|sem-localizacao|partilha-pendente|pombo_rececao)(\.json)?\b"
+)
+
+
+def portuguese(path, text):
+    """Everything in the repository is in English: code, tests, test data,
+    texts the user reads, plan/ and the scripts. The old data folder names
+    (identidade, familia, ...) stay, since they are read for compatibility."""
+    return [
+        f"{i}: Portuguese"
+        for i, line in enumerate(text.splitlines(), 1)
+        if PORTUGUESE.search(COMPATIBILITY_NAMES.sub("", line))
+    ]
+
+
+KOTLIN = "ui/src-tauri/gen/android/app/src/main/java"
+EVERYWHERE = ["core", "net", "cli", "ui/src", "ui/tests", "ui/src-tauri", "scripts", "plan", "design", ".github"]
+EVERY_TEXT = (".rs", ".ts", ".svelte", ".py", ".sh", ".ps1", ".md", ".kt", ".kts", ".toml", ".json", ".yml", ".html", ".tla", ".cfg", ".xml", ".css")
+
 GUARDS = [
     (bytes_over_ipc, ["ui/src-tauri/src"], (".rs",)),
     (bytes_over_ipc, ["ui/src"], (".ts", ".svelte")),
@@ -188,6 +248,11 @@ GUARDS = [
     (timers_outside_their_zone, ["ui/src"], (".ts", ".svelte")),
     (crossed_layers, ["core", "net", "cli"], (".rs", "Cargo.toml")),
     (crossed_layers, ["ui/src"], (".ts", ".svelte")),
+    (portuguese, EVERYWHERE, EVERY_TEXT),
+    (script_comments, ["scripts"], (".py", ".sh")),
+    (comments, [KOTLIN], (".kt",)),
+    (portuguese, [KOTLIN], (".kt",)),
+    (portuguese, ["."], ("AGENTS.md", "README.md", "SECURITY.md", "COMO_CORRER.md", "RUNNING.md", "PLANO.md", "clippy.toml", "deny.toml", "Cargo.toml")),
 ]
 
 
@@ -223,6 +288,18 @@ def self_test():
     assert crossed_layers(os.path.join(ROOT, "ui/src/x.ts"), 'import x from "../src-tauri/y";')
     assert not crossed_layers(os.path.join(ROOT, "net/Cargo.toml"), "pombo-correio-core = { workspace = true }")
     assert not crossed_layers(os.path.join(ROOT, "core/src/x.rs"), 'let s = "tokio is not imported here";')
+    assert portuguese("x.rs", 'bail!("não consegui gravar");')
+    assert portuguese("x.md", "Lido por um teste que falha")
+    assert portuguese("x.rs", 'Identity::generate("Portátil")')
+    assert not portuguese("x.rs", 'const OLD: &[&str] = &["identidade", "familia.json"];')
+    assert not portuguese("x.rs", 'let long = "á".repeat(40);')
+    assert not portuguese("x.rs", "fn deserialize<'de, D: serde::Deserializer<'de>>(d: D)")
+    assert not portuguese("x.md", "See <https://github.com/x> for the list of devices.")
+    assert script_comments("x.sh", "#!/bin/bash\nset -u # strict\n")
+    assert script_comments("x.sh", "#!/bin/bash\n  # why\necho hi\n")
+    assert not script_comments("x.sh", "#!/bin/bash\ncat <<'HELP'\n  x.sh   # usage\nHELP\necho '# not a comment' \"#nor\" $#\n")
+    assert script_comments("x.py", "x = 1  # why\n")
+    assert not script_comments("x.py", '#!/usr/bin/env python3\n"""Usage:\n    x.py   # explained\n"""\ns = "# text"\n')
     good = "| a | `lan_beats_tailscale` em `net/src/discovery.rs` |"
     assert not named_checks_exist(good)
     assert named_checks_exist("| a | `gone_test` em `net/src/discovery.rs` |")

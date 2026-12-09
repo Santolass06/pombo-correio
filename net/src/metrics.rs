@@ -137,7 +137,7 @@ mod tests {
             assert_eq!(mode(&path), 0o600);
             assert_eq!(mode(path.parent().unwrap()), 0o700);
         }
-        m.register_it("teste", json!({}));
+        m.register_it("test", json!({}));
         assert_eq!(std::fs::metadata(path.with_extension("1.jsonl")).unwrap().len(), MAX_LOG);
         let new = std::fs::read_to_string(&path).unwrap();
         assert_eq!(new.lines().count(), 1, "started over");

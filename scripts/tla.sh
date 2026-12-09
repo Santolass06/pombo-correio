@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# Checks the TLA+ models in plan/tla with TLC: each *.cfg holds, except
-# those named in EXPECTED_TO_FAIL, which must find their counterexample.
-#
-#   scripts/tla.sh        # needs java (JAVA=path) and tla2tools.jar (TLA2TOOLS=path)
+if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
+  cat <<'HELP'
+Checks the TLA+ models in plan/tla with TLC: each *.cfg holds, except
+those named in EXPECTED_TO_FAIL, which must find their counterexample.
+
+  scripts/tla.sh        # needs java (JAVA=path) and tla2tools.jar (TLA2TOOLS=path)
+HELP
+  exit 0
+fi
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 JAR=${TLA2TOOLS:-$HOME/.local/share/tla2tools/tla2tools.jar}

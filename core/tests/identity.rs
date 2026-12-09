@@ -1,4 +1,4 @@
-#![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
+#![allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves")]
 
 #[cfg(unix)]
 use std::path::Path;
@@ -47,7 +47,7 @@ fn mode(path: &Path) -> u32 {
 #[cfg(unix)]
 #[test]
 fn existing_file_with_loose_mode_is_tightened_to_0600() {
-    let dir = Temp::new("modo");
+    let dir = Temp::new("mode");
     let path = dir.path("identity");
 
     let original = Identity::generate("dispositivo");
@@ -85,7 +85,7 @@ fn save_rejects_symlink() {
     assert_eq!(std::fs::read(&target).unwrap(), b"public content");
     assert_eq!(mode(&target), 0o644, "the target changed permissions");
 
-    let missing_target = dir.path("nao-existe");
+    let missing_target = dir.path("missing");
     let pending = dir.path("pendente");
     symlink(&missing_target, &pending).unwrap();
     assert!(Identity::generate("x").save(&pending).is_err());
@@ -108,7 +108,7 @@ fn load_or_create_rejects_symlink() {
     symlink(&real, &link).unwrap();
 
     assert!(
-        Identity::load_or_create(&link, "outro").is_err(),
+        Identity::load_or_create(&link, "other").is_err(),
         "load_or_create went through the symbolic link"
     );
     assert_eq!(
@@ -128,7 +128,7 @@ fn write_failure_does_not_erase_the_old_identity() {
         return;
     }
 
-    let dir = Temp::new("falha");
+    let dir = Temp::new("failure");
     let path = dir.path("identity");
     let original = Identity::generate("antiga");
     original.save(&path).unwrap();
@@ -205,11 +205,11 @@ fn concurrent_load_or_create_gives_one_identity() {
 
 #[test]
 fn identity_stays_readable_after_the_cycle() {
-    let dir = Temp::new("ciclo");
+    let dir = Temp::new("cycle");
     let path = dir.path("sub/dir/identity");
 
     let first = Identity::load_or_create(&path, "antigo").unwrap();
-    let second = Identity::load_or_create(&path, "novo").unwrap();
+    let second = Identity::load_or_create(&path, "new").unwrap();
     assert_eq!(
         first.public().fingerprint(),
         second.public().fingerprint(),
@@ -222,7 +222,7 @@ fn identity_stays_readable_after_the_cycle() {
         first.public().fingerprint(),
         "the keys changed between saving and reading"
     );
-    assert_eq!(read_back.label, "novo");
+    assert_eq!(read_back.label, "new");
 
     let third = Identity::generate("terceira");
     third.save(&path).unwrap();

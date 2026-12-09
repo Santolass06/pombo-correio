@@ -7,7 +7,7 @@ import {
 } from "../src/lib/transfers.ts";
 
 const offer = (id: string, resume = 0, key = id, outgoing = false): TransferEvent => ({
-  kind: "offer", key: key, id, outgoing: outgoing, from: "Portátil", safety_number: "1 2 3", file: `${id}.bin`,
+  kind: "offer", key: key, id, outgoing: outgoing, from: "Laptop", safety_number: "1 2 3", file: `${id}.bin`,
   size: 10, previous_name: null, resume: resume, total: 4,
 });
 const progress = (key: string): TransferEvent =>
@@ -16,7 +16,7 @@ const finals: ((id: string) => TransferEvent)[] = [
   (key) => ({ kind: "received", key: key, path: "/x" }),
   (key) => ({ kind: "sent", key: key }),
   (key) => ({ kind: "cancelled", key: key }),
-  (key) => ({ kind: "failed", key: key, error: "caiu" }),
+  (key) => ({ kind: "failed", key: key, error: "dropped" }),
 ];
 
 const run = (events: TransferEvent[]) => {
@@ -30,7 +30,7 @@ const run = (events: TransferEvent[]) => {
   return { list, notices };
 };
 
-test("cada acontecimento final fecha o cartão, com ou sem progresso antes", () => {
+test("each final event closes the card, with or without progress before", () => {
   for (const end of finals) {
     for (const middle of [[], [progress("a")]]) {
       const { list } = run([offer("a"), ...middle, end("a")]);
@@ -39,56 +39,56 @@ test("cada acontecimento final fecha o cartão, com ou sem progresso antes", () 
   }
 });
 
-test("progresso atrasado não reabre um cartão fechado", () => {
+test("late progress does not reopen a closed card", () => {
   for (const end of finals) {
     const { list } = run([offer("a"), end("a"), progress("a")]);
     assert.notEqual(list[0].status, "running", end("a").kind);
   }
 });
 
-test("repetir a oferta substitui o cartão em vez de o duplicar", () => {
+test("repeating the offer replaces the card instead of duplicating it", () => {
   const { list } = run([offer("a"), finals[3]("a"), offer("a", 2)]);
   assert.equal(list.length, 1);
   assert.equal(list[0].status, "running");
   assert.equal(list[0].done, 2);
-  assert.match(list[0].detail ?? "", /Retomada/);
+  assert.match(list[0].detail ?? "", /Resumed/);
 });
 
-test("o mesmo conteúdo a ir para dois destinos são dois cartões", () => {
+test("the same content going to two destinations is two cards", () => {
   const { list } = run([
-    offer("a", 0, "envio-1", true),
-    offer("a", 0, "envio-2", true),
-    progress("envio-1"),
-    finals[2]("envio-2"),
+    offer("a", 0, "send-1", true),
+    offer("a", 0, "send-2", true),
+    progress("send-1"),
+    finals[2]("send-2"),
   ]);
   assert.deepEqual(
     list.map((t) => [t.key, t.status, t.done]),
-    [["envio-2", "cancelled", 0], ["envio-1", "running", 2]],
+    [["send-2", "cancelled", 0], ["send-1", "running", 2]],
   );
 });
 
-test("enviar e receber o mesmo conteúdo não se substituem", () => {
-  const { list } = run([offer("a", 0, "rececao-a"), finals[0]("rececao-a"), offer("a", 0, "envio-1", true)]);
+test("sending and receiving the same content do not replace each other", () => {
+  const { list } = run([offer("a", 0, "reception-a"), finals[0]("reception-a"), offer("a", 0, "send-1", true)]);
   assert.equal(list.length, 2);
 });
 
-test("repetir um envio substitui o cartão acabado, e só esse", () => {
+test("repeating a send replaces the finished card, and only that one", () => {
   const { list } = run([
-    offer("a", 0, "envio-1", true),
-    offer("a", 0, "envio-2", true),
-    finals[3]("envio-1"),
-    offer("a", 0, "envio-3", true),
+    offer("a", 0, "send-1", true),
+    offer("a", 0, "send-2", true),
+    finals[3]("send-1"),
+    offer("a", 0, "send-3", true),
   ]);
-  assert.deepEqual(list.map((t) => t.key), ["envio-3", "envio-2"]);
+  assert.deepEqual(list.map((t) => t.key), ["send-3", "send-2"]);
 });
 
-test("uma falha sem transferência vai para o aviso e não mexe em cartões", () => {
-  const { list, notices } = run([offer("a"), { kind: "failed", key: "envio-9", error: "sem destino" }]);
-  assert.deepEqual(notices, ["sem destino"]);
+test("a failure without a transfer goes to the notice and leaves cards alone", () => {
+  const { list, notices } = run([offer("a"), { kind: "failed", key: "send-9", error: "no destination" }]);
+  assert.deepEqual(notices, ["no destination"]);
   assert.equal(list[0].status, "running");
 });
 
-test("em sequências ao acaso, nenhum cartão fica aberto depois do seu fim", () => {
+test("in random sequences, no card stays open after its end", () => {
   let seed = 7;
   const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
   for (let round = 0; round < 2000; round++) {

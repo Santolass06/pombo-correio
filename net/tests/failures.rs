@@ -1,4 +1,4 @@
-#![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
+#![allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves")]
 
 mod common;
 use std::{
@@ -63,7 +63,7 @@ impl Receiver {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("received")).unwrap();
 
-        let me = Identity::generate("recetor");
+        let me = Identity::generate("receiver");
         let public = me.public();
         let events = common::Events::new();
         let record = events.listener();
@@ -124,7 +124,7 @@ impl Receiver {
         let source_path = self.root.join(name);
         std::fs::write(&source_path, [9u8; 100]).unwrap();
         send::send(
-            &Identity::generate("emissor"),
+            &Identity::generate("sender"),
             &source_path,
             ([127, 0, 0, 1], self.port).into(),
             pombo_correio_net::silence(),
@@ -144,7 +144,7 @@ impl Receiver {
         let guard = seen_devices.clone();
         let before = self.received();
         send::send(
-            &Identity::generate("emissor"),
+            &Identity::generate("sender"),
             &source_path.join(name),
             ([127, 0, 0, 1], self.port).into(),
             Arc::new(move |e| guard.lock().unwrap().push(e)),
@@ -183,7 +183,7 @@ impl Receiver {
     }
 
     async fn propose(&self, name: &str, data: &[u8]) -> (String, Vec<Vec<u8>>) {
-        self.propose_from(&Identity::generate("emissor"), name, data).await
+        self.propose_from(&Identity::generate("sender"), name, data).await
     }
 
     async fn propose_from(&self, me: &Identity, name: &str, data: &[u8]) -> (String, Vec<Vec<u8>>) {
@@ -281,7 +281,7 @@ async fn resume_from_aligned_partial_arrives_identical() {
 #[tokio::test(flavor = "multi_thread")]
 async fn offer_of_a_20_gib_file_is_accepted() {
     let r = Receiver::new("grande").await;
-    let me = Identity::generate("emissor");
+    let me = Identity::generate("sender");
     let chunks = vec![ChunkHash([7; 32]); 20 * 1024];
     let manifest = Manifest {
         name: "filme.mkv".into(),
@@ -298,8 +298,8 @@ async fn offer_of_a_20_gib_file_is_accepted() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_offer_without_room_spends_its_token() {
-    let r = Receiver::new("sem-lugar").await;
-    let me = Identity::generate("emissor");
+    let r = Receiver::new("no-room").await;
+    let me = Identity::generate("sender");
     let make = |i: u32| {
         let key = TransferKey::generate();
         let manifest = Manifest::from_bytes(format!("f{i}"), &i.to_le_bytes());
@@ -324,7 +324,7 @@ async fn an_offer_without_room_spends_its_token() {
 #[tokio::test(flavor = "multi_thread")]
 async fn offer_from_another_version_is_rejected_without_a_card() {
     let r = Receiver::new("versao").await;
-    let me = Identity::generate("emissor");
+    let me = Identity::generate("sender");
     let key = TransferKey::generate();
     let manifest = Manifest::from_bytes("f.bin", b"ola");
     let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
@@ -416,7 +416,7 @@ async fn a_partial_altered_with_its_time_restored_is_read_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn same_name_with_other_content_does_not_erase_the_previous() {
-    let r = Receiver::new("nome").await;
+    let r = Receiver::new("name").await;
     let (a, b) = (data(1000, 7), data(1000, 8));
     r.send("foto.jpg", &a).await;
     r.send("foto.jpg", &b).await;
@@ -534,7 +534,7 @@ async fn notify(r: &Receiver, id: &str, session: &str, notice: Option<&Cancellat
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_sender_cancels_the_offer_and_by_signing() {
     let r = Receiver::new("pendente").await;
-    let sender = Identity::generate("emissor");
+    let sender = Identity::generate("sender");
     let (target, _) = r.propose_from(&sender, "f.bin", &data(100, 14)).await;
     let id = target.split('/').next().unwrap();
     let session = target.split("session=").nth(1).unwrap();
@@ -557,7 +557,7 @@ async fn only_the_sender_cancels_the_offer_and_by_signing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_button_on_a_pending_offer_closes_at_once() {
     let r = Receiver::with("botao-pendente", Deadlines::default(), true).await;
-    let (target, chunks) = r.propose_from(&Identity::generate("emissor"), "f.bin", &data(100, 16)).await;
+    let (target, chunks) = r.propose_from(&Identity::generate("sender"), "f.bin", &data(100, 16)).await;
     assert!(r.within(2, cancelled).await, "the card waited for the deadline");
     assert_eq!(send_it(&r, &target, &chunks).await.as_deref(), Some("HTTP/1.1 409"));
     common::nothing_within(Duration::from_millis(200)).await;
@@ -576,7 +576,7 @@ async fn a_second_offer_during_reception_does_not_spoil_it() {
     common::eventually("the first chunk on disk", || std::fs::metadata(&partial).map_or(0, |m| m.len()) >= CHUNK as u64)
         .await;
 
-    let me = Identity::generate("outro");
+    let me = Identity::generate("other");
     let key = TransferKey::generate();
     let manifest = serde_json::to_vec(&Manifest::from_bytes("f.bin", &d)).unwrap();
     let o = offer(&me, &key, &r.public, seal_manifest(&key, &manifest));
@@ -592,7 +592,7 @@ async fn a_second_offer_during_reception_does_not_spoil_it() {
 async fn a_larger_file_with_the_same_beginning_does_not_count_as_equal() {
     let r = Receiver::new("principio").await;
     let d = data(1000, 31);
-    let largest = [&d[..], b"mais"].concat();
+    let largest = [&d[..], b"more"].concat();
     std::fs::write(r.dir().join("foto.jpg"), &largest).unwrap();
     r.send("foto.jpg", &d).await;
     equal(&r.dir().join("foto.jpg"), &largest);
@@ -646,7 +646,7 @@ async fn closed_port_is_explained_in_portuguese() {
     let mut r = Receiver::new("fechada").await;
     r.port = reserved.local_addr().unwrap().port();
     let error = r.outcome("f.bin").await.unwrap_err();
-    assert!(error.to_string().contains("não consegui falar com o destino"), "{error}");
+    assert!(error.to_string().contains("could not reach the destination"), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -661,7 +661,7 @@ async fn cancel_with_a_stuck_destination_does_not_wait_for_the_deadline() {
         stuck.notified().await;
         trigger.cancel();
     });
-    let me = Identity::generate("emissor");
+    let me = Identity::generate("sender");
     let source = PathSource(source_path.clone());
     let metrics = Metrics::off();
     let outgoing = send::send_source_with_deadlines(
@@ -685,7 +685,7 @@ async fn short_send(name: &str, addr: std::net::SocketAddr, size: usize) -> (boo
     std::fs::write(&source_path, vec![1u8; size]).unwrap();
     let seen_devices: Arc<Mutex<Vec<Event>>> = Default::default();
     let guard = seen_devices.clone();
-    let me = Identity::generate("emissor");
+    let me = Identity::generate("sender");
     let source = PathSource(source_path.clone());
     let metrics = Metrics::off();
     let outgoing = send::send_source_with_deadlines(
@@ -751,7 +751,7 @@ async fn destination_that_stalls_saying(size: usize, stuck: Arc<Notify>) -> std:
 
 #[tokio::test(flavor = "multi_thread")]
 async fn destination_that_stops_reading_or_answering_ends_in_failed() {
-    for (name, size) in [("sem-resposta", 100), ("sem-ler", 64 * CHUNK)] {
+    for (name, size) in [("no-reply", 100), ("no-read", 64 * CHUNK)] {
         let start = std::time::Instant::now();
         let (finished, seen_devices) = short_send(name, destination_that_stalls(size).await, size).await;
         assert!(finished, "{name}: the sender got stuck");
@@ -840,10 +840,10 @@ async fn symlink_in_place_of_the_partial_does_not_touch_the_target() {
     let r = Receiver::new("ligacao").await;
     let d = data(CHUNK + 100, 34);
     let foreign = r.root.join("alheio");
-    std::fs::write(&foreign, b"nao mexer").unwrap();
+    std::fs::write(&foreign, b"do not touch").unwrap();
     std::os::unix::fs::symlink(&foreign, r.partial("f.bin", &d)).unwrap();
     r.send("f.bin", &d).await;
-    equal(&foreign, b"nao mexer");
+    equal(&foreign, b"do not touch");
     equal(&r.dir().join("f.bin"), &d);
 }
 
@@ -869,7 +869,7 @@ async fn file_that_vanishes_before_leaving_does_not_leave_the_send_open() {
     let seen_devices: Arc<Mutex<Vec<Event>>> = Default::default();
     let guard = seen_devices.clone();
     let outcome = send::send_source(
-        &Identity::generate("emissor"),
+        &Identity::generate("sender"),
         &OpensOnce(source_path, Default::default()),
         ([127, 0, 0, 1], r.port).into(),
         Arc::new(move |e| guard.lock().unwrap().push(e)),
@@ -887,7 +887,7 @@ async fn file_that_vanishes_before_leaving_does_not_leave_the_send_open() {
 #[tokio::test(flavor = "multi_thread")]
 async fn offers_without_chunks_have_a_limit() {
     let r = Receiver::new("limite").await;
-    let me = Identity::generate("emissor");
+    let me = Identity::generate("sender");
     let make_offer = async |n: u64| {
         let manifest = Manifest::from_bytes("f.bin", &data(64, 1001 + 2 * n));
         let key = TransferKey::generate();

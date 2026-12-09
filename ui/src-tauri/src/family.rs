@@ -51,7 +51,7 @@ pub(crate) struct Who {
     safety_number: String,
 }
 
-const FILE_NAME: &str = "raiz.pombo";
+const FILE_NAME: &str = "root.pombo";
 
 pub(crate) struct FamilyState {
     pub(crate) family: Arc<Family>,
@@ -100,7 +100,7 @@ impl FamilyState {
             Root::Paper { code } => self.family.root_from_paper(&Zeroizing::new(code)),
             Root::File { password } => {
                 let password = Zeroizing::new(password);
-                let bytes = self.file.lock().unwrap().clone().context("escolhe primeiro o ficheiro da raiz")?;
+                let bytes = self.file.lock().unwrap().clone().context("choose the root file first")?;
                 self.family.root_from_file(&bytes, &password)
             }
         }
@@ -138,7 +138,7 @@ fn text(e: anyhow::Error) -> String {
 }
 
 fn key(hex: &str) -> Result<[u8; 32]> {
-    hex::decode(hex).ok().and_then(|v| v.try_into().ok()).context("chave inválida")
+    hex::decode(hex).ok().and_then(|v| v.try_into().ok()).context("invalid key")
 }
 
 async fn act(
@@ -180,7 +180,7 @@ pub(crate) fn family_begin(app: AppHandle) -> Result<Code, String> {
         return Err(problem);
     }
     if state.family.list().is_some() {
-        return Err("este aparelho já está numa família".into());
+        return Err("this device is already in a family".into());
     }
     let founding = Founding::new(&app.state::<State>().me.public()).map_err(text)?;
     let groups = root::to_paper(founding.root()).to_vec();
@@ -193,11 +193,11 @@ pub(crate) fn family_begin(app: AppHandle) -> Result<Code, String> {
 pub(crate) fn family_confirm(app: AppHandle, typed: [String; 2]) -> Result<(), String> {
     let state = app.state::<FamilyState>();
     let kept = state.founding.lock().unwrap();
-    let (founding, ask) = kept.as_ref().ok_or("começa de novo: a família a criar perdeu-se")?;
+    let (founding, ask) = kept.as_ref().ok_or("start again: the family being created was lost")?;
     let groups = root::to_paper(founding.root());
     for (index, written) in ask.iter().zip(&typed) {
         if !root::group_matches(&groups, *index, written) {
-            return Err(format!("o grupo {index} não confere; vê o que escreveste no papel"));
+            return Err(format!("group {index} does not match; check what you wrote on the paper"));
         }
     }
     Ok(())
@@ -234,9 +234,9 @@ fn choose_destination(app: &AppHandle) -> Result<Option<Destination>> {
         let Some(chosen) = app.dialog().file().set_file_name(FILE_NAME).blocking_save_file() else {
             return Ok(None);
         };
-        let path = chosen.into_path().context("o seletor não deu um caminho")?;
+        let path = chosen.into_path().context("the picker gave no path")?;
         if std::fs::symlink_metadata(&path).is_ok() {
-            bail!("{} já existe; escolhe outro nome", path.display());
+            bail!("{} already exists; choose another name", path.display());
         }
         Ok(Some(Destination::Path(path)))
     }
@@ -261,7 +261,7 @@ fn save(app: &AppHandle, destination: &Destination, root: &FamilyKey, password: 
             afs.write(uri, &bytes)?;
             let reread = pombo_correio_net::panel::read_root_from(afs.open_file_readable(uri)?)?;
             if reread != bytes {
-                bail!("o ficheiro gravado não confere com o que se escreveu");
+                bail!("the saved file does not match what was written");
             }
             Ok(())
         }
@@ -302,7 +302,7 @@ pub(crate) async fn family_create(app: AppHandle, password: Option<String>) -> R
             if let Some(d) = destination {
                 release(&app, d);
             }
-            return Err("começa de novo: a família a criar perdeu-se".into());
+            return Err("start again: the family being created was lost".into());
         };
         let root = FamilyKey::from_bytes(founding.root().bytes());
         if let Err(e) = state.family.create(founding, &state.admin()) {
@@ -314,7 +314,7 @@ pub(crate) async fn family_create(app: AppHandle, password: Option<String>) -> R
         let notice = match (destination, password) {
             (Some(d), Some(p)) => save(&app, &d, &root, &p).err().map(|e| {
                 release(&app, d);
-                format!("a família foi criada, mas o ficheiro não ({e:#}); o papel vale na mesma")
+                format!("the family was created, but the file was not ({e:#}); the paper still works")
             }),
             _ => None,
         };
@@ -332,7 +332,7 @@ pub(crate) async fn family_open_file(app: AppHandle) -> Result<bool, String> {
             {
                 use tauri_plugin_dialog::DialogExt;
                 let Some(chosen) = app.dialog().file().blocking_pick_file() else { return Ok(false) };
-                let path = chosen.into_path().context("o seletor não deu um caminho")?;
+                let path = chosen.into_path().context("the picker gave no path")?;
                 pombo_correio_net::panel::read_root_file(&path)?
             }
             #[cfg(target_os = "android")]
@@ -377,11 +377,11 @@ pub(crate) async fn family_cancel(app: AppHandle, target_admin: Option<String>, 
         let root = root.map(|r| e.root(r)).transpose()?;
         let target_admin = match (&root, target_admin) {
             (Some(_), Some(v)) => key(&v)?,
-            (Some(_), None) => bail!("diz contra quem"),
+            (Some(_), None) => bail!("say against whom"),
             (None, _) => [0; 32],
         };
         match e.family.cancel_requests(&target_admin, root.as_ref(), &e.admin())? {
-            0 => bail!("não há pedidos por cancelar"),
+            0 => bail!("there are no requests to cancel"),
             _ => Ok(()),
         }
     })
@@ -412,7 +412,7 @@ pub(crate) async fn family_accept_invitation(app: AppHandle, fingerprint: String
             .unwrap()
             .get(&fingerprint)
             .cloned()
-            .context("este convite já não está à espera")?;
+            .context("this invitation is no longer waiting")?;
         exchange::accept(&e.family, invitation)?;
         e.invitations.lock().unwrap().remove(&fingerprint);
         Ok(())
@@ -439,14 +439,14 @@ pub(crate) async fn family_enroll(app: AppHandle, destination: Neighbor, number:
     let address = address_of(&app, &destination).await?;
     let who = exchange::identity_at(address).await.map_err(text)?;
     if digits(&number) != digits(&who.safety_number()) {
-        return Err("o número já não é o desse aparelho — compara outra vez".into());
+        return Err("the number is no longer that device's: compare again".into());
     }
     let me = app.state::<State>().me.clone();
     let state = app.state::<FamilyState>();
     let outcome = exchange::invite(&me, &state.family, &state.admin(), address, &who).await.map_err(text)?;
     if outcome == InviteOutcome::AlreadyInFamily {
         return Err(format!(
-            "\"{}\" já está numa família (esta ou outra): não entrou, e nada mudou aqui",
+            "\"{}\" is already in a family (this one or another): it did not join, and nothing changed here",
             displayable(&who.label)
         ));
     }

@@ -1,4 +1,4 @@
-#![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
+#![allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves")]
 
 mod common;
 use std::{
@@ -33,7 +33,7 @@ impl Drop for Receiver {
 impl Receiver {
     async fn new(name: &str, label: &str) -> Self {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("destino-{name}-{}", std::process::id()));
+            .join(format!("destination-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("received")).unwrap();
         let me = Identity::generate(label);
@@ -60,7 +60,7 @@ impl Receiver {
 
 async fn send_to(r: &Receiver, source_path: &Path, destinations: &Destinations, confirm: Option<&str>) -> anyhow::Result<send::Outcome> {
     send::send(
-        &Identity::generate("emissor"),
+        &Identity::generate("sender"),
         source_path,
         ([127, 0, 0, 1], r.port).into(),
         pombo_correio_net::silence(),
@@ -73,12 +73,12 @@ async fn send_to(r: &Receiver, source_path: &Path, destinations: &Destinations, 
 }
 
 fn to_confirm(r: anyhow::Result<send::Outcome>) -> ToConfirm {
-    r.expect_err("devia parar antes de enviar").downcast::<ToConfirm>().expect("should ask for confirmation")
+    r.expect_err("should stop before sending").downcast::<ToConfirm>().expect("should ask for confirmation")
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn unknown_destination_receives_nothing_until_confirmed() {
-    let r = Receiver::new("novo", "Tablet").await;
+    let r = Receiver::new("new", "Tablet").await;
     let source_path = r.root.join("origem.bin");
     std::fs::write(&source_path, [5u8; 1000]).unwrap();
     let destinations = Destinations::in_memory();
@@ -88,7 +88,7 @@ async fn unknown_destination_receives_nothing_until_confirmed() {
     assert!(!p.changed);
     assert!(r.untouched(), "the unconfirmed destination received an offer");
 
-    let other = Identity::generate("Outro").public().safety_number();
+    let other = Identity::generate("Other").public().safety_number();
     to_confirm(send_to(&r, &source_path, &destinations, Some(&other)).await);
     assert!(r.untouched());
 
@@ -134,7 +134,7 @@ async fn the_file_is_only_read_after_the_destination_passes() {
     let openings: Arc<std::sync::atomic::AtomicUsize> = Default::default();
     let destinations = Destinations::in_memory();
     let outgoing = send::send_source(
-        &Identity::generate("emissor"),
+        &Identity::generate("sender"),
         &Counted(source_path, openings.clone()),
         ([127, 0, 0, 1], r.port).into(),
         pombo_correio_net::silence(),

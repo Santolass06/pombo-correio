@@ -1,4 +1,4 @@
-#![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
+#![allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves")]
 
 use std::path::PathBuf;
 
@@ -9,15 +9,15 @@ use pombo_correio_core::{
 };
 use pombo_correio_net::protocol::{Acceptance, Offer, VERSION};
 
-const CONTENT: &[u8] = b"conteudo fixo do vetor de compatibilidade\n";
-const NAME: &str = "férias à beira-mar.txt";
+const CONTENT: &[u8] = b"fixed content of the compatibility vector\n";
+const NAME: &str = "holidays by the sea.txt";
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/vectors")
 }
 
 fn receiver() -> Identity {
-    Identity::from_secret_bytes([2; 32], [3; 32], "Telemóvel azul")
+    Identity::from_secret_bytes([2; 32], [3; 32], "Blue phone")
 }
 
 fn content(n: usize) -> Vec<u8> {
@@ -51,7 +51,7 @@ fn generate() {
     if dir.join("offer.json").exists() {
         return;
     }
-    let sender = Identity::from_secret_bytes([4; 32], [5; 32], "Portátil");
+    let sender = Identity::from_secret_bytes([4; 32], [5; 32], "Laptop");
     let manifest = Manifest::from_bytes(NAME, CONTENT);
     let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
     let envelope = Envelope::seal(&key, &receiver().public(), Context::File);
@@ -76,7 +76,7 @@ fn what_was_already_written_still_opens() {
     let v4 = std::fs::read(root().join("identity-v4")).expect("the identity-v4 vector is missing");
     assert_eq!(&v4[..9], b"POMBO-ID\x04");
     let me = Identity::load(&root().join("identity-v4")).expect("the identity no longer reads");
-    assert_eq!(me.label, "Telemóvel azul");
+    assert_eq!(me.label, "Blue phone");
     assert_eq!(me.public(), receiver().public());
     assert_eq!(me.public().safety_number(), SAFETY_NUMBER);
 

@@ -140,7 +140,7 @@ fn read_from_disk(path: &Path) -> State {
 fn interpret(path: &Path, exists: bool, bytes: Option<Vec<u8>>) -> State {
     let parsed: Option<Saved> = bytes.and_then(|b| serde_json::from_slice(&b).ok());
     let mut problem = (exists && parsed.is_none()).then(|| {
-        format!("não consegui ler {}: a lista da família e as revogações não valem", path.display())
+        format!("could not read {}: the family list and the revocations do not apply", path.display())
     });
     let g = parsed.unwrap_or_default();
     let mut list = None;
@@ -148,21 +148,21 @@ fn interpret(path: &Path, exists: bool, bytes: Option<Vec<u8>>) -> State {
         let key_root = admin_key_root(&path.with_file_name(ADMIN_KEY_FILE))
             .or_else(|| read_pin(&path.with_file_name(PIN)));
         let not_followed = |why: &str| {
-            format!("{} {why}: não se segue; para recomeçar, tira-o de lá", path.display())
+            format!("{} {why}: not followed; to start over, move it away", path.display())
         };
         match List::import_counting(t, Rigor::WhatCounts) {
-            Err(_) => problem = Some(not_followed("não é uma lista que se leia")),
+            Err(_) => problem = Some(not_followed("is not a readable list")),
             Ok((l, _)) if l.admins(&Matured::new()).is_empty() => {
-                problem = Some(not_followed("tem uma lista sem administradores"));
+                problem = Some(not_followed("has a list without admins"));
             }
             Ok((l, _)) if key_root.is_some_and(|r| r != l.root()) => {
-                problem = Some(not_followed("é de outra família, não da que este aparelho fixou ao entrar"));
+                problem = Some(not_followed("belongs to another family, not the one this device pinned when joining"));
             }
             Ok((l, discarded)) => {
                 if discarded > 0 {
                     problem = Some(format!(
-                        "{} tem atos que não valem ({discarded}): segue-se o resto, sem escrever por cima \
-                         (repara-se na aba Família, ou com pombo family repair)",
+                        "{} has acts that do not apply ({discarded}): the rest is followed, without writing over it \
+                         (repair it in the Family tab, or with pombo family repair)",
                         path.display()
                     ));
                 }
@@ -233,9 +233,9 @@ impl State {
 fn write(path: &Path, state: &State) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(&state.saved())?;
     if bytes.len() as u64 > LIST_LIMIT {
-        bail!("a lista da família ficaria grande demais para ler");
+        bail!("the family list would grow too large to read");
     }
-    crate::disk::write_whole(path, &bytes).with_context(|| format!("não consegui gravar {}", path.display()))
+    crate::disk::write_whole(path, &bytes).with_context(|| format!("could not save {}", path.display()))
 }
 
 pub(crate) fn clock() -> u64 {
@@ -291,7 +291,7 @@ impl Family {
     }
 
     pub fn repair(&self) -> Result<PathBuf> {
-        let path = self.path.as_ref().context("esta família não tem ficheiro")?;
+        let path = self.path.as_ref().context("this family has no file")?;
         let mut g = self.state.lock().unwrap();
         let _lock = lock_file(path);
         let read_back = stamp(path);
@@ -299,11 +299,11 @@ impl Family {
         let exists = read_back.is_some();
         let parsed = State { stamp: read_back, ..interpret(path, exists, bytes.clone()) };
         if parsed.problem.is_none() || parsed.list.is_none() {
-            let why = parsed.problem.clone().unwrap_or_else(|| "não há nada a reparar".into());
+            let why = parsed.problem.clone().unwrap_or_else(|| "there is nothing to repair".into());
             *g = parsed;
             bail!("{why}");
         }
-        let original = bytes.context("o ficheiro desapareceu entretanto")?;
+        let original = bytes.context("the file disappeared in the meantime")?;
         let instant = clock();
         let copy = (0..100)
             .map(|i| match i {
@@ -311,8 +311,8 @@ impl Family {
                 _ => path.with_file_name(format!("{FAMILY_FILE}.broken-{instant}-{i}")),
             })
             .find(|c| std::fs::symlink_metadata(c).is_err())
-            .context("já há cópias estragadas demais ao lado")?;
-        crate::disk::save_new(&copy, &original).with_context(|| format!("não consegui gravar {}", copy.display()))?;
+            .context("there are already too many damaged copies beside it")?;
+        crate::disk::save_new(&copy, &original).with_context(|| format!("could not save {}", copy.display()))?;
         let mut clean = State { problem: None, ..parsed };
         write(path, &clean)?;
         clean.seen_saved = clean.max_seen;
@@ -331,7 +331,7 @@ impl Family {
 
     fn exchange(&self, state: &mut State, new: State) -> Result<()> {
         if let Some(problem) = &state.problem {
-            bail!("{problem}; não se escreve por cima");
+            bail!("{problem}; it is not written over");
         }
         let mut new = new;
         if let Some(path) = &self.path {
@@ -340,11 +340,11 @@ impl Family {
                 new = merge_with_disk(&new, read_from_disk(path), path);
                 if let Some(problem) = new.problem.clone() {
                     *state = new;
-                    bail!("{problem}; não se escreve por cima");
+                    bail!("{problem}; it is not written over");
                 }
                 if new.list.is_none() {
                     *state = new;
-                    bail!("este aparelho saiu da família");
+                    bail!("this device left the family");
                 }
                 let now = new.max_seen;
                 new.see_requests(now);
@@ -375,11 +375,11 @@ impl Family {
         if let (Some(key), Some(list)) = (self.my_key(admin_path), self.list())
             && list.admins(&self.matured()).contains_key(&key.public())
         {
-            bail!("este aparelho administra a família: retira-se com a raiz, não sai");
+            bail!("this device administers the family: it is removed with the root, it does not leave");
         }
         let mut state = self.state();
         if state.list.is_none() && state.problem.is_none() {
-            bail!("este aparelho não está em nenhuma família");
+            bail!("this device is not in any family");
         }
         if let Some(path) = &self.path {
             let _lock = lock_file(path);
@@ -387,7 +387,7 @@ impl Family {
             for c in [path.with_file_name(PIN), admin_path.to_path_buf(), path.clone()] {
                 if std::fs::symlink_metadata(&c).is_ok() {
                     pombo_correio_core::regular::set_aside(&c, &suffix)
-                        .with_context(|| format!("não consegui pôr de lado {}", c.display()))?;
+                        .with_context(|| format!("could not set aside {}", c.display()))?;
                 }
             }
         }
@@ -422,15 +422,15 @@ impl Family {
         *self.recognition.lock().unwrap() = Recognition::default();
         let mut state = self.state();
         if state.list.is_some() {
-            bail!("este aparelho já está numa família");
+            bail!("this device is already in a family");
         }
         if list.admins(&Matured::new()).is_empty() {
-            bail!("a lista não tem nenhum administrador nomeado pela raiz");
+            bail!("the list has no admin appointed by the root");
         }
         if let (Some(path), None) = (&self.path, &state.problem) {
             set_aside_another_family(&path.with_file_name(ADMIN_KEY_FILE), &list.root())?;
             crate::disk::write_whole(&path.with_file_name(PIN), hex::encode(list.root()).as_bytes())
-                .context("não consegui fixar a raiz da família")?;
+                .context("could not pin the family root")?;
         }
         let now = state.now(system);
         let mut new = State { list: Some(list), renewed: now, ..state.clone() };
@@ -444,7 +444,7 @@ impl Family {
 
     fn merge_at(&self, list: &List, system: u64) -> Result<usize> {
         let mut state = self.state();
-        let Some(current) = &state.list else { bail!("este aparelho não está em nenhuma família") };
+        let Some(current) = &state.list else { bail!("this device is not in any family") };
         let before = current.ids();
         let mut merged = current.clone();
         let new_ones = merged.merge(list)?;
@@ -559,7 +559,7 @@ fn set_aside_another_family(admin_path: &Path, root: &Key) -> Result<()> {
             continue;
         }
         pombo_correio_core::regular::set_aside(&c, &suffix)
-            .with_context(|| format!("não consegui pôr de lado {}", c.display()))?;
+            .with_context(|| format!("could not set aside {}", c.display()))?;
     }
     Ok(())
 }
@@ -582,15 +582,15 @@ pub fn save_admin_key(path: &Path, root: &Key, key: &FamilyKey) -> Result<()> {
     let kept =
         AdminKeyFile { format: ADMIN_FORMAT.into(), root: hex::encode(root), key: hex::encode(key.bytes()) };
     crate::disk::write_whole(path, &serde_json::to_vec_pretty(&kept)?)
-        .with_context(|| format!("não consegui gravar {}", path.display()))
+        .with_context(|| format!("could not save {}", path.display()))
 }
 
 pub fn save_encrypted_root(path: &Path, key: &FamilyKey, password: &str) -> Result<()> {
     crate::disk::save_new(path, &root::encrypt(key, password)).map_err(|e| {
         if e.kind() == std::io::ErrorKind::AlreadyExists {
-            anyhow::anyhow!("{} já existe; escolhe outro nome", path.display())
+            anyhow::anyhow!("{} already exists; choose another name", path.display())
         } else {
-            anyhow::Error::new(e).context(format!("não consegui gravar {}", path.display()))
+            anyhow::Error::new(e).context(format!("could not save {}", path.display()))
         }
     })
 }
@@ -598,10 +598,10 @@ pub fn save_encrypted_root(path: &Path, key: &FamilyKey, password: &str) -> Resu
 impl Family {
     pub fn create(&self, founding: Founding, admin_path: &Path) -> Result<()> {
         if let Some(problem) = self.problem() {
-            bail!("{problem}; não se escreve por cima");
+            bail!("{problem}; it is not written over");
         }
         if self.state().list.is_some() {
-            bail!("este aparelho já está numa família");
+            bail!("this device is already in a family");
         }
         let Founding { root, admin, list } = founding;
         drop(root);
@@ -619,7 +619,7 @@ impl Family {
     fn sign_at(&self, key: &FamilyKey, action: Action, system: u64) -> Result<()> {
         let mut state = self.state();
         let now = state.now(system);
-        let Some(current) = &state.list else { bail!("este aparelho não está em nenhuma família") };
+        let Some(current) = &state.list else { bail!("this device is not in any family") };
         if let Some(why) = current.why_not(&key.public(), &action, &state.matured(now)) {
             bail!("{why}");
         }
@@ -688,7 +688,7 @@ mod tests {
     fn create_saves_the_admin_key_and_the_list_and_only_once() {
         let d = std::env::temp_dir().join(format!("pombo-criar-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        let me = Identity::generate("Portátil").public();
+        let me = Identity::generate("Laptop").public();
         let f = Family::load(d.join(FAMILY_FILE));
         let founding = Founding::new(&me).unwrap();
         let root = founding.root().public();
@@ -737,7 +737,7 @@ mod tests {
         let before = std::fs::read(&path).unwrap();
 
         let reopened = Family::load(path.clone());
-        assert!(reopened.problem().is_some_and(|p| p.contains("não valem")));
+        assert!(reopened.problem().is_some_and(|p| p.contains("do not apply")));
         let _ = reopened.membership_at(&m.tablet, T0 + 10 * DAY);
         assert!(reopened.merge_at(&with_presence(&reopened, &m.admin, 1), T0 + 10 * DAY).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), before);
@@ -779,7 +779,7 @@ mod tests {
     fn unknown_only_without_any_member_that_exchanges() {
         let m = setup();
         let me = Identity::generate("Eu").public();
-        let other = Identity::generate("Outro").public();
+        let other = Identity::generate("Other").public();
         let mut list = m.list.clone();
         for who in [&me, &other] {
             list.sign(&m.admin, Action::Enroll { fingerprint: who.fingerprint(), name: "x".into() }, 0).unwrap();
@@ -833,7 +833,7 @@ mod tests {
 
     #[test]
     fn the_wait_for_a_request_that_arrives_in_the_file_is_saved_on_open() {
-        let d = dir("pedido-no-ficheiro");
+        let d = dir("request-in-the-file");
         let m = setup();
         let other = FamilyKey::generate();
         let path = d.join(FAMILY_FILE);
@@ -1005,7 +1005,7 @@ mod tests {
     }
 
     fn dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("pombo-familia-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("pombo-family-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -1035,14 +1035,14 @@ mod tests {
         std::fs::write(d.join(FAMILY_FILE), serde_json::to_vec(&saved).unwrap()).unwrap();
         let f = Family::load(d.join(FAMILY_FILE));
         assert!(f.list().is_none());
-        assert!(f.problem().is_some_and(|p| p.contains("sem administradores")));
+        assert!(f.problem().is_some_and(|p| p.contains("without admins")));
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
     fn a_family_json_from_another_family_does_not_switch_family_silently() {
-        let (a, b) = (dir("troca-a"), dir("troca-b"));
-        let me = Identity::generate("Portátil").public();
+        let (a, b) = (dir("exchange-a"), dir("exchange-b"));
+        let me = Identity::generate("Laptop").public();
         let fa = Founding::new(&me).unwrap();
         let root_a = fa.root().public();
         Family::load(a.join(FAMILY_FILE)).create(fa, &a.join(ADMIN_KEY_FILE)).unwrap();
@@ -1050,7 +1050,7 @@ mod tests {
         std::fs::copy(b.join(FAMILY_FILE), a.join(FAMILY_FILE)).unwrap();
         let f = Family::load(a.join(FAMILY_FILE));
         assert!(f.list().is_none() && !f.is_root(&root_a));
-        assert!(f.problem().is_some_and(|p| p.contains("outra família")));
+        assert!(f.problem().is_some_and(|p| p.contains("another family")));
         assert!(f.create(Founding::new(&me).unwrap(), &a.join(ADMIN_KEY_FILE)).is_err());
         let _ = std::fs::remove_dir_all(&a);
         let _ = std::fs::remove_dir_all(&b);
@@ -1124,8 +1124,8 @@ mod tests {
 
     #[test]
     fn presence_is_signed_once_a_week_and_renews_whoever_receives_it() {
-        let d = dir("presenca");
-        let me = Identity::generate("Portátil").public();
+        let d = dir("presence");
+        let me = Identity::generate("Laptop").public();
         let f = Family::load(d.join(FAMILY_FILE));
         f.create(Founding::new(&me).unwrap(), &d.join(ADMIN_KEY_FILE)).unwrap();
         let admin = d.join(ADMIN_KEY_FILE);
@@ -1134,7 +1134,7 @@ mod tests {
         let week = PRESENCE_INTERVAL.as_secs();
         assert!(f.presence_at(&admin, T0 + week).unwrap());
         assert!(!Family::none().presence_at(&admin, T0).unwrap());
-        assert!(!f.presence_at(&d.join("sem-chave"), T0 + 3 * week).unwrap());
+        assert!(!f.presence_at(&d.join("no-key"), T0 + 3 * week).unwrap());
         let member = Family::none();
         let mut old = f.list().unwrap();
         old = {
@@ -1160,14 +1160,14 @@ mod tests {
         std::fs::copy(b.join(FAMILY_FILE), a.join(FAMILY_FILE)).unwrap();
         let f = Family::load(a.join(FAMILY_FILE));
         assert!(f.list().is_none());
-        assert!(f.problem().is_some_and(|p| p.contains("outra família")));
+        assert!(f.problem().is_some_and(|p| p.contains("another family")));
         let _ = std::fs::remove_dir_all(&a);
         let _ = std::fs::remove_dir_all(&b);
     }
 
     #[test]
     fn a_member_without_a_pin_pins_the_root_on_open() {
-        let (a, b) = (dir("sem-pino-a"), dir("sem-pino-b"));
+        let (a, b) = (dir("no-pin-a"), dir("no-pin-b"));
         let m = setup();
         Family::load(a.join(FAMILY_FILE))
             .follow_at(m.list.clone(), T0)
@@ -1177,7 +1177,7 @@ mod tests {
         assert_eq!(
             read_pin(&a.join(PIN)),
             Some(m.list.root()),
-            "fixou ao abrir"
+            "pinned on opening"
         );
         let other = setup();
         Family::load(b.join(FAMILY_FILE))
@@ -1219,7 +1219,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_fifo_at_the_lock_does_not_hang() {
-        let d = dir("trava-fifo");
+        let d = dir("lock-fifo");
         let path = d.join(FAMILY_FILE);
         assert!(
             std::process::Command::new("mkfifo")
@@ -1238,7 +1238,7 @@ mod tests {
         assert_eq!(
             rx.recv_timeout(std::time::Duration::from_secs(5)),
             Ok(true),
-            "prendeu ou falhou"
+            "hung or failed"
         );
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1295,7 +1295,7 @@ mod tests {
 
     #[test]
     fn a_large_list_is_read_and_an_unreadable_file_is_not_erased() {
-        let dir = std::env::temp_dir().join(format!("pombo-familia-grande-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pombo-family-large-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join(FAMILY_FILE);
         let mut m = setup();
@@ -1322,7 +1322,7 @@ mod tests {
 
     #[test]
     fn survives_reopening_with_the_count_and_the_latest_instant() {
-        let dir = std::env::temp_dir().join(format!("pombo-familia-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pombo-family-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join(FAMILY_FILE);
         let m = setup();

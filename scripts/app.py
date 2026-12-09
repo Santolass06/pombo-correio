@@ -3,11 +3,11 @@
 stays open between calls, so each change ends in proof on screen.
 
     python3 -I scripts/app.py start [--data DIR]   # builds, opens the app, keeps the session
-    python3 -I scripts/app.py press "Família"      # presses the button with that text
-    python3 -I scripts/app.py type "Nome" "Sala"   # types into the field with that label
-    python3 -I scripts/app.py wait "Ainda não há"  # waits for a text on screen
+    python3 -I scripts/app.py press "Family"       # presses the button with that text
+    python3 -I scripts/app.py type "Name" "Room"   # types into the field with that label
+    python3 -I scripts/app.py wait "No family"    # waits for a text on screen
     python3 -I scripts/app.py snapshot             # what a person sees: headings, buttons, fields, notices
-    python3 -I scripts/app.py screenshot prova.png # the window, as an image
+    python3 -I scripts/app.py screenshot proof.png # the window, as an image
     python3 -I scripts/app.py stop
 
 The features, how to reach each one and what proves it: plan/features.md.

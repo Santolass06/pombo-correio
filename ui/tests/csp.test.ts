@@ -7,7 +7,7 @@ const conf = JSON.parse(
 );
 const csp: Record<string, string> = conf.app.security.csp ?? {};
 
-test("a app publicada só corre o que traz consigo", () => {
+test("the published app only runs what it ships with", () => {
   assert.equal(csp["default-src"], "'self'");
   assert.equal(csp["script-src"], "'self'");
   assert.equal(csp["object-src"], "'none'");
@@ -16,6 +16,6 @@ test("a app publicada só corre o que traz consigo", () => {
   }
 });
 
-test("só se fala com a ponte da própria app", () => {
+test("it only talks to the app's own bridge", () => {
   assert.equal(csp["connect-src"], "ipc: http://ipc.localhost");
 });

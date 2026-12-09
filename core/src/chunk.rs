@@ -52,7 +52,7 @@ pub struct Manifest {
 }
 
 fn too_big() -> Error {
-    Error::BadManifest(format!("maior do que {} GiB: não se envia", (MAX_CHUNKS as u64 * CHUNK_SIZE as u64) >> 30))
+    Error::BadManifest(format!("larger than {} GiB: not sent", (MAX_CHUNKS as u64 * CHUNK_SIZE as u64) >> 30))
 }
 
 impl Manifest {
@@ -142,7 +142,7 @@ impl Manifest {
     pub fn validate(&self) -> Result<()> {
         if self.chunk_size != CHUNK_SIZE as u32 {
             return Err(Error::BadManifest(format!(
-                "blocos de {} bytes; têm de ser de {CHUNK_SIZE}",
+                "chunks of {} bytes; they must be {CHUNK_SIZE}",
                 self.chunk_size
             )));
         }
@@ -151,7 +151,7 @@ impl Manifest {
         }
         if self.chunks.len() != self.expected_chunks() as usize {
             return Err(Error::BadManifest(format!(
-                "declara {} bytes ({} blocos) mas traz {} hashes",
+                "declares {} bytes ({} chunks) but carries {} hashes",
                 self.size,
                 self.expected_chunks(),
                 self.chunks.len()
@@ -285,7 +285,7 @@ mod tests {
         }
         let mut reader = AlmostEndless(0);
         assert!(Manifest::from_reader_up_to("f", &mut reader, 3).is_err());
-        assert!(reader.0 <= 4 * CHUNK_SIZE as u64, "leu {} bytes", reader.0);
+        assert!(reader.0 <= 4 * CHUNK_SIZE as u64, "read {} bytes", reader.0);
         let exact = Manifest::from_reader_up_to("f", &data(3 * CHUNK_SIZE)[..], 3).unwrap();
         exact.validate().unwrap();
     }

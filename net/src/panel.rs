@@ -80,13 +80,13 @@ pub fn read_root_from(reader: impl std::io::Read) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     reader.take(root::MAX_FILE as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > root::MAX_FILE {
-        bail!("não é um ficheiro da raiz (grande demais)");
+        bail!("not a root file (too large)");
     }
     Ok(bytes)
 }
 
 pub fn read_root_file(path: &Path) -> Result<Vec<u8>> {
-    let file = pombo_correio_core::regular::open(path).with_context(|| format!("não consegui abrir {}", path.display()))?;
+    let file = pombo_correio_core::regular::open(path).with_context(|| format!("could not open {}", path.display()))?;
     read_root_from(file).with_context(|| path.display().to_string())
 }
 
@@ -250,14 +250,14 @@ impl Family {
     pub fn root_from_paper(&self, code: &str) -> Result<FamilyKey> {
         let key = root::from_paper(code)?;
         if !self.is_root(&key.public()) {
-            bail!("é uma raiz válida, mas de outra família");
+            bail!("it is a valid root, but of another family");
         }
         Ok(key)
     }
 
     pub fn verify_root_file(&self, bytes: &[u8]) -> Result<()> {
         if !self.is_root(&root::root_from_file(bytes)?) {
-            bail!("esse ficheiro é a raiz de outra família");
+            bail!("that file is the root of another family");
         }
         Ok(())
     }
@@ -268,7 +268,7 @@ impl Family {
     }
 
     fn key_of_admin(&self, admin_path: &Path) -> Result<FamilyKey> {
-        self.my_key(admin_path).context("este aparelho não tem chave de administração desta família")
+        self.my_key(admin_path).context("this device has no admin key for this family")
     }
 
     pub fn appoint_this(
@@ -280,10 +280,10 @@ impl Family {
         let name = me.label.as_str();
         let list = self
             .list()
-            .context("este aparelho não está em nenhuma família")?;
+            .context("this device is not in any family")?;
         let matured = self.matured();
         if self.my_key(admin_path).is_some_and(|k| list.admins(&matured).contains_key(&k.public())) {
-            bail!("este aparelho já é administrador");
+            bail!("this device is already an admin");
         }
         let new = FamilyKey::generate();
         let action = Action::Appoint {
@@ -296,17 +296,17 @@ impl Family {
         }
         self.sign(root, action)?;
         save_admin_key(admin_path, &list.root(), &new)
-            .context("este aparelho foi nomeado, mas a chave não ficou gravada; retira-o com a raiz e nomeia de novo")
+            .context("this device was appointed, but the key was not saved; remove it with the root and appoint it again")
     }
 
     pub fn remove(&self, admin: &Key, root: Option<&FamilyKey>, admin_path: &Path) -> Result<()> {
-        let list = self.list().context("este aparelho não está em nenhuma família")?;
+        let list = self.list().context("this device is not in any family")?;
         let matured = self.matured();
         let mut candidates = list.admins(&matured);
         if root.is_some() {
             candidates.extend(list.standby(&matured));
         }
-        let name = candidates.remove(admin).context("não é administrador")?;
+        let name = candidates.remove(admin).context("not an admin")?;
         let keep = list.entries_of(admin);
         match root {
             Some(root) => self.sign(
@@ -332,7 +332,7 @@ impl Family {
     }
 
     pub fn cancel_requests(&self, target_admin: &Key, root: Option<&FamilyKey>, admin_path: &Path) -> Result<usize> {
-        let list = self.list().context("este aparelho não está em nenhuma família")?;
+        let list = self.list().context("this device is not in any family")?;
         let (key, target_admin) = match root {
             Some(root) => (FamilyKey::from_bytes(root.bytes()), *target_admin),
             None => {
@@ -349,21 +349,21 @@ impl Family {
     }
 
     pub fn revoke(&self, fingerprint: &Fingerprint, admin_path: &Path) -> Result<()> {
-        let list = self.list().context("este aparelho não está em nenhuma família")?;
+        let list = self.list().context("this device is not in any family")?;
         let name = match list.membership(fingerprint, &self.matured()) {
             Membership::Member { name } => name,
             Membership::Revoked => String::new(),
-            Membership::Outsider => bail!("não é membro desta família"),
+            Membership::Outsider => bail!("not a member of this family"),
         };
         let me = self.key_of_admin(admin_path)?;
         self.sign(&me, Action::Revoke { fingerprint: *fingerprint, name })
     }
 
     pub fn revoke_by_name(&self, name: &str, admin_path: &Path) -> Result<()> {
-        let list = self.list().context("este aparelho não está em nenhuma família")?;
+        let list = self.list().context("this device is not in any family")?;
         let members: Vec<(String, String)> =
             list.members(&self.matured()).into_iter().map(|(i, n)| (hex::encode(i), displayable(&n))).collect();
-        let fingerprint = choose(members.iter().map(|(i, n)| (i.as_str(), n.as_str())), name, "nenhum membro")?;
+        let fingerprint = choose(members.iter().map(|(i, n)| (i.as_str(), n.as_str())), name, "member")?;
         let fingerprint: Fingerprint = hex::decode(fingerprint).ok().and_then(|v| v.try_into().ok()).expect("hexadecimal from the list");
         self.revoke(&fingerprint, admin_path)
     }
@@ -384,8 +384,8 @@ pub fn choose<'a>(candidates: impl Iterator<Item = (&'a str, &'a str)>, name: &s
         .collect();
     match found.as_slice() {
         [one] => Ok((*one).to_string()),
-        [] => bail!("não há {what} «{}»", displayable(name)),
-        _ => bail!("há mais de um «{}»: usa o início da impressão ou da chave", displayable(name)),
+        [] => bail!("there is no {what} «{}»", displayable(name)),
+        _ => bail!("there is more than one «{}»: use the start of the fingerprint or of the key", displayable(name)),
     }
 }
 
@@ -412,7 +412,7 @@ mod tests {
         fn new(name: &str) -> Self {
             let dir = std::env::temp_dir().join(format!("pombo-painel-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
-            let me = Identity::generate("Portátil").public();
+            let me = Identity::generate("Laptop").public();
             let family = Family::load(dir.join("family.json"));
             let founding = Founding::new(&me).unwrap();
             let root = FamilyKey::from_bytes(founding.root().bytes());
@@ -432,9 +432,9 @@ mod tests {
     #[test]
     fn the_same_target_in_separate_requests_is_one() {
         let candidates = [("aaaa1111", "Tablet"), ("bbbb2222", "Telefone"), ("aaaa1111", "Tablet")];
-        assert_eq!(choose(candidates.into_iter(), "Tablet", "nada").unwrap(), "aaaa1111");
-        assert_eq!(choose(candidates.into_iter(), "BBBB", "nada").unwrap(), "bbbb2222");
-        assert!(choose(candidates.into_iter(), "bbb", "nada").is_err(), "fewer than 4 digits");
+        assert_eq!(choose(candidates.into_iter(), "Tablet", "thing").unwrap(), "aaaa1111");
+        assert_eq!(choose(candidates.into_iter(), "BBBB", "thing").unwrap(), "bbbb2222");
+        assert!(choose(candidates.into_iter(), "bbb", "thing").is_err(), "fewer than 4 digits");
     }
 
     #[test]
@@ -462,7 +462,7 @@ mod tests {
 
     #[test]
     fn a_request_that_can_no_longer_count_is_shown() {
-        let home = Home::new("nao-se-aplica");
+        let home = Home::new("not-applicable");
         let b = FamilyKey::generate();
         home.family
             .sign(
@@ -513,7 +513,7 @@ mod tests {
         let home = Home::new("administra");
         let p = home.panel();
         let me = p.members.iter().find(|m| m.this_one).unwrap();
-        assert_eq!(me.admin_of.as_deref(), Some("Portátil"));
+        assert_eq!(me.admin_of.as_deref(), Some("Laptop"));
         let key = home.family.my_key(&home.admin()).unwrap();
         let mut l = home.family.list().unwrap();
         for i in 0..600u32 {
@@ -533,7 +533,7 @@ mod tests {
         let p = home.panel();
         assert_eq!(p.members.len(), MAX_MEMBERS);
         assert_eq!(p.members_total, 601);
-        assert!(p.members[0].this_one, "este aparelho vem primeiro");
+        assert!(p.members[0].this_one, "this device comes first");
     }
 
     #[test]
@@ -560,7 +560,7 @@ mod tests {
 
     #[test]
     fn the_panel_of_a_new_family() {
-        let c = Home::new("nova");
+        let c = Home::new("new");
         let p = c.panel();
         assert!(p.i_administer);
         assert_eq!(p.admins.len(), 1);
@@ -599,18 +599,18 @@ mod tests {
     #[test]
     fn remove_and_cancel_through_the_panel() {
         let c = Home::new("retirar");
-        let other = c.dir.join("outro");
+        let other = c.dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
         c.family
             .appoint_this(
                 &c.root,
-                &Identity::generate("Outro").public(),
+                &Identity::generate("Other").public(),
                 &other.join("admin-key"),
             )
             .unwrap();
         assert!(
             c.family
-                .appoint_this(&c.root, &Identity::generate("Outro").public(), &c.admin())
+                .appoint_this(&c.root, &Identity::generate("Other").public(), &c.admin())
                 .is_err(),
             "already an admin"
         );
@@ -654,11 +654,11 @@ mod tests {
         g["list"]["entries"][i]["signature"] = swapped.into();
         std::fs::write(&path, serde_json::to_vec(&g).unwrap()).unwrap();
         let family = Family::load(path);
-        assert!(family.problem().is_some_and(|p| p.contains("não valem")));
+        assert!(family.problem().is_some_and(|p| p.contains("do not apply")));
         let other = c.dir.join("outro-admin-key");
         assert!(
             family
-                .appoint_this(&c.root, &Identity::generate("Outro").public(), &other)
+                .appoint_this(&c.root, &Identity::generate("Other").public(), &other)
                 .is_err()
         );
         assert!(!other.exists(), "a key the list does not have was left");
@@ -666,27 +666,27 @@ mod tests {
 
     #[test]
     fn appoint_that_does_not_save_the_key_says_how_to_recover() {
-        let c = Home::new("chave-falha");
+        let c = Home::new("key-failure");
         let other = c.dir.join("outra-admin-key");
         std::fs::create_dir_all(other.join("x")).unwrap();
         let error = c
             .family
-            .appoint_this(&c.root, &Identity::generate("Outro").public(), &other)
+            .appoint_this(&c.root, &Identity::generate("Other").public(), &other)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("retira-o com a raiz"), "{error}");
+        assert!(error.contains("remove it with the root"), "{error}");
         assert_eq!(c.panel().admins.len(), 2, "the appointment stayed in the list");
     }
 
     #[test]
     fn the_root_only_counts_if_it_is_this_familys() {
-        let c = Home::new("raiz");
+        let c = Home::new("root");
         let paper = root::to_paper(&c.root).join(" ");
         assert!(c.family.root_from_paper(&paper).is_ok());
         let other = root::to_paper(&FamilyKey::generate()).join(" ");
-        assert!(c.family.root_from_paper(&other).unwrap_err().to_string().contains("outra família"));
-        let file = root::encrypt(&c.root, "uma frase qualquer de teste");
-        assert!(c.family.root_from_file(&file, "uma frase qualquer de teste").is_ok());
+        assert!(c.family.root_from_paper(&other).unwrap_err().to_string().contains("another family"));
+        let file = root::encrypt(&c.root, "any test phrase at all");
+        assert!(c.family.root_from_file(&file, "any test phrase at all").is_ok());
         assert!(c.family.root_from_file(&file, "errada").is_err());
         let foreign = root::encrypt(&FamilyKey::generate(), "x");
         assert!(c.family.verify_root_file(&foreign).is_err());

@@ -1,4 +1,4 @@
-#![allow(clippy::disallowed_methods, reason = "os testes releem os ficheiros que eles próprios escreveram")]
+#![allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves")]
 
 mod common;
 use std::{
@@ -36,7 +36,7 @@ impl Drop for Device {
 
 impl Device {
     async fn new(name: &str) -> Self {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("convite-{name}-{}", std::process::id()));
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("invitation-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let me = Identity::generate(name);
@@ -103,7 +103,7 @@ async fn invite_accept_and_exchange_lists() {
         .await
         .unwrap_err();
     assert!(
-        error.to_string().contains("revogado"),
+        error.to_string().contains("revoked"),
         "the 403 is reported: {error:#}"
     );
     assert_eq!(a.family.list(), before);
@@ -114,7 +114,7 @@ async fn an_invitation_from_another_identity_than_the_destinations_does_not_join
     let a = Device::new("a2").await;
     let n = Device::new("n2").await;
     a.family.create(Founding::new(&a.me.public()).unwrap(), &a.admin()).unwrap();
-    let other = Identity::generate("outro").public();
+    let other = Identity::generate("other").public();
     let before = a.family.list();
     assert!(
         exchange::invite(&a.me, &a.family, &a.admin(), n.address, &other)
@@ -191,14 +191,14 @@ async fn only_a_key_in_office_invites_through_its_device() {
     let old = FamilyKey::generate();
     a.family.sign(&root, Action::Appoint { admin: old.public(), name: "Antigo".into(), device: None }).unwrap();
     a.family.sign(&root, Action::Remove { admin: old.public(), name: "Antigo".into(), keep: vec![] }).unwrap();
-    assert_eq!(deliver(&a.me, &old, &a.family, &n).await, 403, "chave retirada");
-    let other = Identity::generate("Outro");
+    assert_eq!(deliver(&a.me, &old, &a.family, &n).await, 403, "removed key");
+    let other = Identity::generate("Other");
     a.family.sign(&mine, enroll(&other)).unwrap();
     assert_eq!(deliver(&other, &mine, &a.family, &n).await, 403, "another device's key");
     let loose = FamilyKey::generate();
     a.family.sign(&root, Action::Appoint { admin: loose.public(), name: "Solta".into(), device: None }).unwrap();
     assert_eq!(deliver(&Identity::generate("Estranho"), &loose, &a.family, &n).await, 403, "the deliverer is not a member");
-    a.family.sign(&mine, Action::Revoke { fingerprint: other.public().fingerprint(), name: "Outro".into() }).unwrap();
+    a.family.sign(&mine, Action::Revoke { fingerprint: other.public().fingerprint(), name: "Other".into() }).unwrap();
     assert_eq!(deliver(&other, &loose, &a.family, &n).await, 403, "the deliverer was revoked");
     assert!(n.invitations.lock().unwrap().is_empty());
     assert_eq!(deliver(&a.me, &mine, &a.family, &n).await, 202);

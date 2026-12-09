@@ -42,12 +42,12 @@ async fn receiver_up(dir: &Temp, name: &str) -> (std::net::SocketAddr, String) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn right_hint_skips_the_search() {
     let dir = Temp::new("certa");
-    let (address, fingerprint) = receiver_up(&dir, "recetor").await;
+    let (address, fingerprint) = receiver_up(&dir, "receiver").await;
 
     let clock = Instant::now();
     let obtained = discovery::resolve_with_hint(
         Some(address),
-        "um nome que não existe na rede",
+        "a name that does not exist on the network",
         Some(&fingerprint),
         53318,
         None,
@@ -66,13 +66,13 @@ async fn right_hint_skips_the_search() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hint_to_the_wrong_device_is_rejected() {
     let dir = Temp::new("errada");
-    let (address, _) = receiver_up(&dir, "outro").await;
+    let (address, _) = receiver_up(&dir, "other").await;
 
-    let expected = discovery::short_fingerprint(&Identity::generate("quem-eu-queria").public());
+    let expected = discovery::short_fingerprint(&Identity::generate("the-one-i-wanted").public());
 
     let result_of = discovery::resolve_with_hint(
         Some(address),
-        "um nome que não existe na rede",
+        "a name that does not exist on the network",
         Some(&expected),
         53318,
         None,
@@ -94,7 +94,7 @@ async fn dead_hint_does_not_hang() {
     let clock = Instant::now();
     let _ = discovery::resolve_with_hint(
         Some(dead),
-        "um nome que não existe na rede",
+        "a name that does not exist on the network",
         Some("0123456789abcdef"),
         53318,
         None,

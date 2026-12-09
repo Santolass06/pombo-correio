@@ -1,18 +1,18 @@
-# Estados vistos por quem usa a app
+# States as seen by whoever uses the app
 
-O que a janela mostra e o que a faz mudar. Os dois primeiros diagramas são
-lidos pelo `ui/tests/statechart.test.ts`: cada seta é conferida contra o
-código (`transfers.ts`, `reception.ts`), e um evento sem seta tem de deixar o
-estado como está. Mudar o comportamento obriga a mudar o desenho, e o
-contrário também.
+What the window shows and what makes it change. All three diagrams are read by
+`ui/tests/statechart.test.ts`: each arrow is checked against the code
+(`transfers.ts`, `reception.ts`, `family.ts`), and in the first two an event
+without an arrow must leave the state as it is. Changing the behaviour forces
+a change to the drawing, and the other way round.
 
-## Um cartão de transferência
+## A transfer card
 
-Um envio novo do mesmo ficheiro substitui o cartão que acabou. Um cartão
-acabado não volta atrás com um evento atrasado (a rede pode mandar dois finais
-numa corrida entre cancelar e acabar): o que chegou fica chegado, e cancelado
-ou falhado só cedem a «chegou», porque o ficheiro está lá. A corrida que o
-explica está no modelo TLA+ ([tla/README.md](tla/README.md)).
+A new send of the same file replaces the card that finished. A finished card
+does not go back with a late event (the network can send two endings in a
+race between cancelling and finishing): what arrived stays arrived, and
+cancelled or failed only give way to «arrived», because the file is there. The
+race that explains it is in the TLA+ model ([tla/README.md](tla/README.md)).
 
 ```mermaid
 stateDiagram-v2
@@ -31,9 +31,9 @@ stateDiagram-v2
   failed --> done: sent
 ```
 
-## A receção (Definições → Receção)
+## Reception (Settings → Reception)
 
-Uma resposta atrasada nunca volta a «a arrancar».
+A late answer never goes back to «starting».
 
 ```mermaid
 stateDiagram-v2
@@ -46,11 +46,11 @@ stateDiagram-v2
   failed --> failed: failed
 ```
 
-## O separador Família
+## The Family tab
 
-Lido por `ui/tests/statechart.test.ts` contra `familyScreen` em
-`ui/src/lib/family.ts`, que o componente usa para escolher o ecrã; o percurso
-na app real é o `family_run` em [scripts/drive.py](../scripts/drive.py).
+Read by `ui/tests/statechart.test.ts` against `familyScreen` in
+`ui/src/lib/family.ts`, which the component uses to pick its screen; the path
+through the real app is `family_run` in [scripts/drive.py](../scripts/drive.py).
 
 ```mermaid
 stateDiagram-v2

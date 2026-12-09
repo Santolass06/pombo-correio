@@ -212,7 +212,7 @@ mod tests {
 
     #[test]
     fn envelope_delivers_the_key_to_the_recipient() {
-        let destination = Identity::generate("telemóvel");
+        let destination = Identity::generate("phone");
         let key = TransferKey::generate();
         let recovered = Envelope::seal(&key, &destination.public(), Context::File).open(&destination, Context::File).unwrap();
         let sealed = seal_chunk(&key, 0, b"prova");
@@ -221,15 +221,15 @@ mod tests {
 
     #[test]
     fn someone_elses_envelope_does_not_open() {
-        let destination = Identity::generate("destino");
-        let intruder = Identity::generate("intruso");
+        let destination = Identity::generate("destination");
+        let intruder = Identity::generate("intruder");
         let env = Envelope::seal(&TransferKey::generate(), &destination.public(), Context::File);
         assert!(matches!(env.open(&intruder, Context::File), Err(Error::Decrypt)));
     }
 
     #[test]
     fn an_envelope_opens_only_in_its_own_context() {
-        let destination = Identity::generate("destino");
+        let destination = Identity::generate("destination");
         let env = Envelope::seal(&TransferKey::generate(), &destination.public(), Context::List);
         assert!(env.open(&destination, Context::List).is_ok());
         assert!(matches!(env.open(&destination, Context::File), Err(Error::Decrypt)));
@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn a_tampered_envelope_does_not_open() {
-        let destination = Identity::generate("destino");
+        let destination = Identity::generate("destination");
         let good = Envelope::seal(&TransferKey::generate(), &destination.public(), Context::File);
         let mut ct = good.clone();
         ct.ciphertext.bytes_mut()[0] ^= 1;

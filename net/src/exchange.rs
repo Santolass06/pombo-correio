@@ -128,7 +128,7 @@ async fn rejection_of(reply: reqwest::Response) -> Option<Rejection> {
 pub async fn identity_at(address: SocketAddr) -> Result<PublicIdentity> {
     crate::read_identity(
         client_with(Duration::from_secs(10))?.get(format!("http://{address}{ROUTE_IDENTITY}")),
-        "não consegui falar com esse aparelho",
+        "could not reach that device",
     )
     .await
 }
@@ -148,12 +148,12 @@ pub async fn invite(
 ) -> Result<InviteOutcome> {
     let (f, admin, who, me_) = (family.clone(), admin_path.to_path_buf(), destination.clone(), me.clone());
     let (list, enrolled, body) = tokio::task::spawn_blocking(move || -> Result<_> {
-        let mut list = f.list().context("este aparelho não está em nenhuma família")?;
-        let key = f.my_key(&admin).context("este aparelho não tem chave de administração desta família")?;
+        let mut list = f.list().context("this device is not in any family")?;
+        let key = f.my_key(&admin).context("this device has no admin key for this family")?;
         let mut enrolled = false;
         match list.membership(&who.fingerprint(), &f.matured()) {
             Membership::Revoked => {
-                bail!("esse aparelho foi revogado; para voltar precisa de outra identidade (reinstalar a app)")
+                bail!("that device was revoked; to come back it needs another identity (reinstall the app)")
             }
             Membership::Member { .. } => {}
             Membership::Outsider => {
@@ -177,14 +177,14 @@ pub async fn invite(
         .json(&body)
         .send()
         .await
-        .context("o convite não chegou; nada mudou, e pode repetir-se")?;
+        .context("the invitation did not arrive; nothing changed, and it can be repeated")?;
     match reply.status().as_u16() {
         200..=299 => {
             if enrolled {
                 let f = family.clone();
                 tokio::task::spawn_blocking(move || f.merge(&list))
                     .await?
-                    .context("o convite foi entregue, mas a inscrição não se gravou aqui")?;
+                    .context("the invitation was delivered, but the enrollment was not saved here")?;
             }
             Ok(InviteOutcome::Delivered)
         }
@@ -241,9 +241,9 @@ pub async fn exchange(
     let theirs: EncryptedList = reply.json().await?;
     let (f, me_, who) = (family.clone(), me.clone(), destination.clone());
     tokio::task::spawn_blocking(move || -> Result<usize> {
-        let theirs = theirs.open(&me_).context("a resposta da troca não era para este aparelho")?;
+        let theirs = theirs.open(&me_).context("the exchange reply was not for this device")?;
         if theirs.from != who || !theirs.verify(Purpose::Exchange, &me_.public()) {
-            bail!("a resposta da troca não veio do destino");
+            bail!("the exchange reply did not come from the destination");
         }
         f.recognized();
         let Some(list) = read_list(&theirs, Some(mine.root())) else { return Ok(0) };
@@ -338,14 +338,14 @@ mod tests {
     use pombo_correio_core::family::Action;
 
     fn dir(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("pombo-troca-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("pombo-exchange-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
     }
 
     fn admin(d: &Path) -> (Identity, Family) {
-        let me = Identity::generate("Portátil");
+        let me = Identity::generate("Laptop");
         let f = Family::load(d.join("family.json"));
         f.create(Founding::new(&me.public()).unwrap(), &d.join("admin-key")).unwrap();
         (me, f)
@@ -378,7 +378,7 @@ mod tests {
 
     #[test]
     fn an_invitation_only_counts_signed_for_its_recipient_with_their_enrollment() {
-        let d = dir("convite");
+        let d = dir("invitation");
         let (a, fa) = admin(&d);
         let n = Identity::generate("Tablet");
         let list = || export(&fa.list().unwrap()).unwrap();
@@ -392,7 +392,7 @@ mod tests {
         let good = DeliveredList::invitation(&a, &key, list(), &n.public());
         let invitation = verify_invitation(&n.public(), &Family::none(), &good).unwrap();
         assert_eq!(invitation.from, a.public());
-        assert_eq!(invitation.admin, "Portátil");
+        assert_eq!(invitation.admin, "Laptop");
         assert_eq!(invitation.family().len(), 16);
         let identity_only = DeliveredList::sign(&a, Purpose::Invitation, list(), &n.public());
         assert_eq!(
@@ -409,11 +409,11 @@ mod tests {
             verify_invitation(&n.public(), &Family::none(), &stranger).unwrap_err(),
             Rejection::InvalidSignature
         );
-        let other = Identity::generate("Outro");
+        let other = Identity::generate("Other");
         assert!(verify_invitation(&other.public(), &Family::none(), &good).is_err());
         let exchange = DeliveredList::sign(&a, Purpose::Exchange, list(), &n.public());
         assert!(verify_invitation(&n.public(), &Family::none(), &exchange).is_err());
-        let (_, already) = admin(&dir("convite-ja"));
+        let (_, already) = admin(&dir("invitation-again"));
         assert_eq!(verify_invitation(&n.public(), &already, &good).unwrap_err(), Rejection::AlreadyInFamily);
         let fn_ = Family::none();
         accept(&fn_, invitation).unwrap();
@@ -422,7 +422,7 @@ mod tests {
 
     #[test]
     fn exchange_only_happens_between_members() {
-        let d = dir("troca");
+        let d = dir("exchange");
         let (a, fa) = admin(&d);
         let n = Identity::generate("Tablet");
         let list = || export(&fa.list().unwrap()).unwrap();

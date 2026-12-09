@@ -31,7 +31,7 @@ pub fn short_fingerprint(me: &PublicIdentity) -> String {
 }
 
 pub fn announce(me: &PublicIdentity, port: u16) -> Result<Announcement> {
-    let daemon = ServiceDaemon::new().context("não consegui arrancar o mDNS")?;
+    let daemon = ServiceDaemon::new().context("could not start mDNS")?;
 
     let fp = short_fingerprint(me);
     let host = format!("pombo-{fp}.local.");
@@ -40,11 +40,11 @@ pub fn announce(me: &PublicIdentity, port: u16) -> Result<Announcement> {
         HashMap::from([(FP_KEY.to_string(), fp)]);
 
     let info = ServiceInfo::new(SERVICE, &crate::device_name::limit_to(&me.label), &host, "", port, properties)
-        .context("dados de anúncio inválidos")?
+        .context("invalid announcement data")?
         .enable_addr_auto();
 
     let full_name = info.get_fullname().to_string();
-    daemon.register(info).context("não consegui anunciar")?;
+    daemon.register(info).context("could not announce")?;
 
     Ok(Announcement { daemon, full_name })
 }
@@ -70,8 +70,8 @@ fn choose_ip(addresses: impl Iterator<Item = std::net::IpAddr>) -> Option<std::n
 }
 
 pub fn search(deadline: Duration, ignore: Option<&str>) -> Result<Vec<Discovered>> {
-    let daemon = ServiceDaemon::new().context("não consegui arrancar o mDNS")?;
-    let receiver = daemon.browse(SERVICE).context("não consegui procurar")?;
+    let daemon = ServiceDaemon::new().context("could not start mDNS")?;
+    let receiver = daemon.browse(SERVICE).context("could not browse")?;
 
     let end = std::time::Instant::now() + deadline;
     let mut found: HashMap<String, Discovered> = HashMap::new();
@@ -145,15 +145,15 @@ pub fn find(
         [one] => Ok((one.address, one.fingerprint.clone())),
         [] if found.is_empty() => {
             anyhow::bail!(
-                "não encontrei \"{destination}\" nem nenhum outro dispositivo.\n\
-                 Confirma que o outro lado tem `pombo receive` a correr e que estão na mesma rede.\n\
-                 Fora da rede local (Tailscale, internet) escreve o endereço."
+                "found neither \"{destination}\" nor any other device.\n\
+                 Check that the other side has `pombo receive` running and that you are on the same network.\n\
+                 Outside the local network (Tailscale, internet) type the address."
             )
         }
         [] => {
             let names: Vec<_> = found.iter().map(|d| crate::displayable(&d.name)).collect();
             anyhow::bail!(
-                "não encontrei \"{destination}\". Estão à espera: {}",
+                "did not find \"{destination}\". Waiting: {}",
                 names.join(", ")
             )
         }
@@ -163,8 +163,8 @@ pub fn find(
                 .map(|d| format!("{} ({})", d.address, crate::readable(d.fingerprint.as_deref().unwrap_or("?"))))
                 .collect();
             anyhow::bail!(
-                "há {} dispositivos chamados \"{destination}\": {}.\n\
-                 Escreve o endereço de qual queres.",
+                "there are {} devices called \"{destination}\": {}.\n\
+                 Type the address of the one you want.",
                 several.len(),
                 detail.join(", ")
             )
@@ -213,7 +213,7 @@ pub async fn resolve_with_hint(
     let ignore = ignore.map(str::to_string);
     tokio::task::spawn_blocking(move || resolver(&destination, default_port, ignore.as_deref()))
         .await
-        .context("a busca pelo destino não chegou ao fim")?
+        .context("the search for the destination did not finish")?
 }
 
 #[cfg(test)]

@@ -63,7 +63,7 @@ mod tests {
         let cut = limit_to(&long);
         assert!(cut.len() <= MAX_NAME);
         assert_eq!(cut, "á".repeat(31));
-        assert_eq!(limit_to("  Tablet da sala \n"), "Tablet da sala");
+        assert_eq!(limit_to("  Living room tablet \n"), "Living room tablet");
         assert_eq!(choose([Some("x".repeat(100))]).len(), MAX_NAME);
     }
 

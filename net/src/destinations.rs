@@ -17,11 +17,11 @@ pub struct ToConfirm {
 impl std::fmt::Display for ToConfirm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.changed {
-            write!(f, "o destino mudou de chave desde que foi confirmado; ")?;
+            write!(f, "the destination changed key since it was confirmed; ")?;
         } else {
-            write!(f, "destino ainda não confirmado; ")?;
+            write!(f, "destination not confirmed yet; ")?;
         }
-        write!(f, "compara o número de segurança {}", self.who.safety_number())
+        write!(f, "compare the safety number {}", self.who.safety_number())
     }
 }
 
@@ -34,7 +34,7 @@ pub struct Revoked {
 
 impl std::fmt::Display for Revoked {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "«{}» foi revogado pela família; não se envia para ele", crate::displayable(&self.who.label))
+        write!(f, "«{}» was revoked by the family; nothing is sent to it", crate::displayable(&self.who.label))
     }
 }
 
@@ -103,7 +103,7 @@ mod tests {
         assert!(!p.changed);
         assert_eq!(p.who, tablet);
 
-        let other = Identity::generate("Outro").public();
+        let other = Identity::generate("Other").public();
         to_confirm(d.verify(&tablet, Some(&other.safety_number())));
 
         let written = tablet.safety_number().replace(' ', "-");
@@ -141,7 +141,7 @@ mod tests {
 
     #[test]
     fn the_confirmation_survives_reopening() {
-        let dir = std::env::temp_dir().join(format!("pombo-destinos-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pombo-destinations-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("destinations.json");
         let pc = Identity::generate("PC").public();

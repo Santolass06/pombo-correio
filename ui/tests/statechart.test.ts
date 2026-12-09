@@ -16,20 +16,20 @@ function diagram(heading: string): [string, string, string][] {
 }
 
 const transferEvents: Record<string, TransferEvent> = {
-  offer: { kind: "offer", key: "k", id: "f", outgoing: false, from: "Portátil", safety_number: "1", file: "f.bin", size: 10, previous_name: null, resume: 0, total: 4 },
+  offer: { kind: "offer", key: "k", id: "f", outgoing: false, from: "Laptop", safety_number: "1", file: "f.bin", size: 10, previous_name: null, resume: 0, total: 4 },
   progress: { kind: "progress", key: "k", done: 2, total: 4, bytes: 5, bytes_per_sec: 1 },
   received: { kind: "received", key: "k", path: "/x" },
   sent: { kind: "sent", key: "k" },
   cancelled: { kind: "cancelled", key: "k" },
-  failed: { kind: "failed", key: "k", error: "caiu" },
+  failed: { kind: "failed", key: "k", error: "dropped" },
 };
 
 function card(status: Transfer["status"]): Transfer[] {
   return [{ key: "k", id: "f", outgoing: false, file: "f.bin", size: 10, done: 0, total: 4, status, speed: 0 }];
 }
 
-test("o cartão de transferência faz o que o desenho diz, e nada mais", () => {
-  const edges = diagram("Um cartão de transferência");
+test("the transfer card does what the drawing says, and nothing more", () => {
+  const edges = diagram("A transfer card");
   assert.ok(edges.length > 5);
   for (const [from, to, event] of edges) {
     const before = from === "[*]" ? [] : card(from as Transfer["status"]);
@@ -49,11 +49,11 @@ test("o cartão de transferência faz o que o desenho diz, e nada mais", () => {
 const receptions: Record<string, Reception> = {
   starting: { state: "starting" },
   listening: { state: "listening", port: 53318, announced: true },
-  failed: { state: "failed", error: "porta ocupada" },
+  failed: { state: "failed", error: "port in use" },
 };
 
-test("a receção faz o que o desenho diz, e nada mais", () => {
-  const edges = diagram("A receção");
+test("reception does what the drawing says, and nothing more", () => {
+  const edges = diagram("Reception");
   for (const [from, to, event] of edges) {
     if (from === "[*]") continue;
     assert.equal(merge(receptions[from], receptions[event]).state, to, `${from} --${event}--> ${to}`);
@@ -93,7 +93,7 @@ const familyEvents: Record<string, (i: FamilyInputs) => FamilyInputs> = {
 };
 
 test("the family tab shows what the drawing says", () => {
-  const edges = diagram("O separador Família");
+  const edges = diagram("The Family tab");
   assert.ok(edges.length >= 9);
   for (const [from, to, event] of edges) {
     if (from === "[*]") {
