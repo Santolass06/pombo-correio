@@ -203,4 +203,11 @@ acima), em commits por unidade no ramo `english-code`.
     pelo seletor e pela partilha da app Ficheiros, que usa `pending-share`;
     `processes.sh --remote` (PC → servidor, x86-64↔x86-64), com `kill -9`
     dos dois lados, retoma e descoberta por nome.
-- **Por validar:** `windows.sh` (o Windows está desligado) e macOS.
+- **Validado no Windows (2026-12-09), na LAN de casa:** `windows.sh` em modo
+  `remote:` (PC Linux x86-64 ↔ PC Windows x86-64), com o `pombo.exe` do
+  artefacto da CI do ramo `talk` (a99091a) e o terminal do mesmo commit deste
+  lado: descoberta nos dois sentidos, 200 MiB a 12 MB/s para lá e 24 MB/s para
+  cá, nomes que o Windows não aceita, ficheiro vazio, nome repetido, quem
+  recebe morto a meio com parcial estragado e retoma, quem envia morto a meio,
+  porta fechada.
+- **Por validar:** macOS entre máquinas (a CI corre-o em loopback).
