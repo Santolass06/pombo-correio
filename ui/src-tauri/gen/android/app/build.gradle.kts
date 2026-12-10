@@ -13,9 +13,7 @@ val tauriProperties = Properties().apply {
     }
 }
 
-// The signing key lives outside the repository, which is public. Until S7b
-// the file and its keys had Portuguese names; those still work.
-val signing = Properties().apply {
+val signingKeptOutsideThePublicRepository = Properties().apply {
     val config = "${System.getProperty("user.home")}/.config/pombo-correio"
     val signingFile = System.getenv("POMBO_SIGNING")?.let { file(it) }
         ?: listOf("signing.properties", "assinatura.properties").map { file("$config/$it") }.firstOrNull { it.exists() }
@@ -23,20 +21,20 @@ val signing = Properties().apply {
         signingFile.inputStream().use { load(it) }
     }
 }
-fun signingValue(key: String, old: String): String? = signing.getProperty(key) ?: signing.getProperty(old)
+fun signingValue(key: String, nameBeforeS7b: String): String? =
+    signingKeptOutsideThePublicRepository.getProperty(key) ?: signingKeptOutsideThePublicRepository.getProperty(nameBeforeS7b)
+val lanHttpCarriesContentAlreadyEncryptedEndToEnd = "true"
+val oldestAndroidWhereTaurisJacksonStarts = 26
+val labelThatTellsTheTestVariantApartInTheShareSheet = "Pombo (test)"
 
 android {
     compileSdk = 36
     namespace = "pt.pombo.correio"
     defaultConfig {
-        // Cleartext (HTTP) allowed: transfers use plain HTTP on the LAN, and the
-        // content is already end-to-end encrypted in our layer. In release too,
-        // or transfers would stop in the final build.
-        manifestPlaceholders["usesCleartextTraffic"] = "true"
+        manifestPlaceholders["usesCleartextTraffic"] = lanHttpCarriesContentAlreadyEncryptedEndToEnd
         manifestPlaceholders["label"] = "@string/app_name"
         applicationId = "pt.pombo.correio"
-        // Android 8: Tauri's Jackson does not start on 7.
-        minSdk = 26
+        minSdk = oldestAndroidWhereTaurisJacksonStarts
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
@@ -54,7 +52,7 @@ android {
     buildTypes {
         getByName("debug") {
             applicationIdSuffix = ".debug"
-            manifestPlaceholders["usesCleartextTraffic"] = "true"
+            manifestPlaceholders["usesCleartextTraffic"] = lanHttpCarriesContentAlreadyEncryptedEndToEnd
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
@@ -65,16 +63,12 @@ android {
             }
         }
         getByName("release") {
-            // Without the key, the APK comes out unsigned (the CI case).
-            signingConfig = signingConfigs.findByName("release")
-            // Test variant (`scripts/apk.sh --test`): another package, to live
-            // alongside the installed app, and inspectable with `adb run-as`.
-            // The Rust code is the same, optimized.
-            System.getenv("POMBO_SUFFIX")?.let {
-                applicationIdSuffix = it
+            val releaseKeyOrUnsignedAsInCi = signingConfigs.findByName("release")
+            signingConfig = releaseKeyOrUnsignedAsInCi
+            System.getenv("POMBO_SUFFIX")?.let { testPackageBesideTheInstalledAppForAdbRunAs ->
+                applicationIdSuffix = testPackageBesideTheInstalledAppForAdbRunAs
                 isDebuggable = true
-                // To tell it apart from the installed one in the share sheet.
-                manifestPlaceholders["label"] = "Pombo (teste)"
+                manifestPlaceholders["label"] = labelThatTellsTheTestVariantApartInTheShareSheet
             }
             isMinifyEnabled = true
             proguardFiles(

@@ -257,7 +257,7 @@ fn safe_name(raw: &str) -> String {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .filter(|n| !n.is_empty() && n != "." && n != "..")
-        .unwrap_or_else(|| "recebido".into())
+        .unwrap_or_else(|| "received".into())
         .replace('\0', "_");
 
     #[cfg(windows)]
@@ -299,7 +299,7 @@ fn acceptable_on_windows(name: &str) -> String {
     }
 
     if clean.is_empty() {
-        return "recebido".into();
+        return "received".into();
     }
     clean.to_string()
 }
@@ -1126,9 +1126,9 @@ mod tests {
     fn path_traversal_is_neutralized() {
         assert_eq!(safe_name("/etc/passwd"), "passwd");
         assert_eq!(safe_name("../../../etc/passwd"), "passwd");
-        assert_eq!(safe_name(".."), "recebido");
-        assert_eq!(safe_name("/"), "recebido");
-        assert_eq!(safe_name(""), "recebido");
+        assert_eq!(safe_name(".."), "received");
+        assert_eq!(safe_name("/"), "received");
+        assert_eq!(safe_name(""), "received");
     }
 
     #[test]
@@ -1212,6 +1212,6 @@ mod tests {
 
     #[test]
     fn a_name_that_vanishes_entirely_has_a_fallback() {
-        assert_eq!(acceptable_on_windows("..."), "recebido");
+        assert_eq!(acceptable_on_windows("..."), "received");
     }
 }

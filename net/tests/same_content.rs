@@ -48,7 +48,7 @@ impl App {
             .join(format!("mesmo-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("received")).unwrap();
-        std::fs::write(root.join("origem.bin"), DATA_DIR).unwrap();
+        std::fs::write(root.join("source.bin"), DATA_DIR).unwrap();
 
         let me = Identity::generate(name);
         let public = me.public();
@@ -77,7 +77,7 @@ impl App {
         let signal_value: Cancel = Default::default();
         let events = common::Events::new();
         let listener = self.log.follow_send(signal_value.clone(), events.listener());
-        let (source_path, reply_port, s) = (self.root.join("origem.bin"), self.port, signal_value.clone());
+        let (source_path, reply_port, s) = (self.root.join("source.bin"), self.port, signal_value.clone());
         let task = tokio::spawn(async move {
             send::send(
                 &Identity::generate("sender"),
@@ -125,7 +125,7 @@ async fn stuck_destination(session: &'static str) -> (u16, Arc<Notify>, Identity
     let signer = me.clone();
     let release = Arc::new(Notify::new());
     let trigger = release.clone();
-    let id = hex::encode(Manifest::from_bytes("origem.bin", DATA_DIR).root);
+    let id = hex::encode(Manifest::from_bytes("source.bin", DATA_DIR).root);
     let routes = Router::new()
         .route(pombo_correio_net::protocol::ROUTE_IDENTITY, get(move || async move { Json(public) }))
         .route(
@@ -179,10 +179,10 @@ async fn the_notice_reaches_the_right_send() {
     let to_c = a.send_to(port_c);
     to_c.events.until_any("the offer", offered_offer).await;
 
-    let id = hex::encode(Manifest::from_bytes("origem.bin", DATA_DIR).root);
+    let id = hex::encode(Manifest::from_bytes("source.bin", DATA_DIR).root);
     let fake = reqwest::Client::new()
         .post(format!("http://127.0.0.1:{}/cancel/{id}?session=5e55b0", a.port))
-        .json(&sign_cancellation(&Identity::generate("intruso"), Side::Reception, &id, "5e55b0"))
+        .json(&sign_cancellation(&Identity::generate("intruder"), Side::Reception, &id, "5e55b0"))
         .send()
         .await
         .unwrap();
@@ -215,8 +215,8 @@ async fn the_same_signed_offer_is_taken_once() {
 }
 
 async fn make_offer(app: &App) -> (Acceptance, Vec<u8>, Identity) {
-    let me = Identity::generate("terceiro");
-    let manifest = Manifest::from_bytes("origem.bin", DATA_DIR);
+    let me = Identity::generate("third");
+    let manifest = Manifest::from_bytes("source.bin", DATA_DIR);
     let key = TransferKey::generate();
     let sealed_manifest = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
     let envelope = Envelope::seal(&key, &app.public, Context::File);

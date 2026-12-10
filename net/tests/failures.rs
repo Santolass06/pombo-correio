@@ -137,7 +137,7 @@ impl Receiver {
     }
 
     async fn send(&self, name: &str, data: &[u8]) {
-        let source_path = self.root.join("origem");
+        let source_path = self.root.join("source");
         std::fs::create_dir_all(&source_path).unwrap();
         std::fs::write(source_path.join(name), data).unwrap();
         let seen_devices: Arc<Mutex<Vec<Event>>> = Default::default();
@@ -254,7 +254,7 @@ fn failed(e: &Event) -> bool {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn partial_with_another_files_content_does_not_contaminate() {
-    let r = Receiver::new("alheio").await;
+    let r = Receiver::new("foreign").await;
     let d = data(2 * CHUNK + 100, 20);
     std::fs::write(r.partial("f.bin", &d), data(4 * CHUNK, 21)).unwrap();
     r.send("f.bin", &d).await;
@@ -540,7 +540,7 @@ async fn only_the_sender_cancels_the_offer_and_by_signing() {
     let session = target.split("session=").nth(1).unwrap();
 
     assert_ne!(notify(&r, id, session, None).await, 200);
-    let intruder = sign_cancellation(&Identity::generate("intruso"), Side::Sending, id, session);
+    let intruder = sign_cancellation(&Identity::generate("intruder"), Side::Sending, id, session);
     assert_eq!(notify(&r, id, session, Some(&intruder)).await, 403);
     let reversed = sign_cancellation(&sender, Side::Reception, id, session);
     assert_eq!(notify(&r, id, session, Some(&reversed)).await, 403);
@@ -601,7 +601,7 @@ async fn a_larger_file_with_the_same_beginning_does_not_count_as_equal() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_last_progress_covers_the_whole_file() {
-    let r = Receiver::new("progresso").await;
+    let r = Receiver::new("progress").await;
     let d = data(3 * CHUNK + 7, 32);
     r.send("f.bin", &d).await;
     let events = r.events.all();
@@ -717,7 +717,7 @@ async fn silent_destination_does_not_hold_the_sender() {
         let _opened = tcp_listener.accept().await;
         std::future::pending::<()>().await;
     });
-    let (finished, _) = short_send("mudo", addr, 1).await;
+    let (finished, _) = short_send("silent", addr, 1).await;
     assert!(finished, "the sender got stuck");
 }
 
@@ -842,7 +842,7 @@ async fn a_partials_name_is_not_a_received_file_name() {
 async fn symlink_in_place_of_the_partial_does_not_touch_the_target() {
     let r = Receiver::new("ligacao").await;
     let d = data(CHUNK + 100, 34);
-    let foreign = r.root.join("alheio");
+    let foreign = r.root.join("foreign");
     std::fs::write(&foreign, b"do not touch").unwrap();
     std::os::unix::fs::symlink(&foreign, r.partial("f.bin", &d)).unwrap();
     r.send("f.bin", &d).await;
@@ -898,7 +898,7 @@ async fn offers_without_chunks_have_a_limit() {
         r.make_offer(&offer(&me, &key, &r.public, sealed)).await.status().as_u16()
     };
     for n in 0..32 {
-        assert_eq!(make_offer(n).await, 200, "oferta {n}");
+        assert_eq!(make_offer(n).await, 200, "offer {n}");
     }
     assert_eq!(make_offer(32).await, 503);
     assert_eq!(make_offer(0).await, 200);
