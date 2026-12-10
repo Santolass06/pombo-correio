@@ -432,7 +432,7 @@ mod tests {
         let key = fa.my_key(&d.join("admin-key")).unwrap();
         fa.sign(&key, Action::Revoke { fingerprint: n.public().fingerprint(), name: "Tablet".into() }).unwrap();
         assert_eq!(serve_exchange(&a, &fa, &from_n(list())).unwrap_err(), Rejection::Revoked);
-        let intruder = Identity::generate("Intruso");
+        let intruder = Identity::generate("Intruder");
         let fake = DeliveredList::sign(&intruder, Purpose::Exchange, list(), &n.public());
         assert_eq!(serve_exchange(&a, &fa, &fake).unwrap_err(), Rejection::InvalidSignature);
     }

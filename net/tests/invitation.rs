@@ -308,7 +308,7 @@ async fn the_limit_rejects_before_reading_the_body() {
 async fn a_round_with_silent_announcements_ends_quickly() {
     use pombo_correio_net::discovery::{Discovered, short_fingerprint};
     let a = Device::new("a9").await;
-    let n = Identity::generate("Mudo");
+    let n = Identity::generate("Silent");
     a.family.create(Founding::new(&a.me.public()).unwrap(), &a.admin()).unwrap();
     let key = a.family.my_key(&a.admin()).unwrap();
     a.family.sign(&key, Action::Enroll { fingerprint: n.public().fingerprint(), name: "n".into() }).unwrap();

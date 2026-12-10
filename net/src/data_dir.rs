@@ -163,7 +163,7 @@ mod tests {
             std::fs::write(d.join(name), b"{}").unwrap();
         }
         std::fs::write(d.join("familia.json.pre-s7b"), b"{}").unwrap();
-        std::fs::write(d.join("device-name"), b"Portatil").unwrap();
+        std::fs::write(d.join("device-name"), b"Laptop").unwrap();
         std::fs::create_dir(d.join("received")).unwrap();
         std::fs::write(d.join("received/foto.jpg"), b"x").unwrap();
 
@@ -177,7 +177,7 @@ mod tests {
             assert!(!d.join(name).exists());
         }
         assert!(d.join("familia.json.pre-s7b").exists(), "an earlier set-aside was renamed again");
-        assert_eq!(std::fs::read(d.join("device-name")).unwrap(), b"Portatil");
+        assert_eq!(std::fs::read(d.join("device-name")).unwrap(), b"Laptop");
         assert_eq!(std::fs::read(data.received().join("foto.jpg")).unwrap(), b"x");
         assert_eq!(Identity::load(&data.identity()).unwrap().public(), id.public());
 

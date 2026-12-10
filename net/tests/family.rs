@@ -131,7 +131,7 @@ async fn a_member_passes_without_question_or_comparison() {
     home.enroll(&phone.public());
     home.enroll(&tablet.public());
 
-    let r = Receiver::new("membro", tablet, Trusted::in_memory().with_family(home.family())).await;
+    let r = Receiver::new("member", tablet, Trusted::in_memory().with_family(home.family())).await;
     let destinations = Destinations::in_memory().with_family(home.family());
     assert_eq!(send_from(&phone, &r, &destinations, None).await.unwrap(), send::Outcome::Sent);
     assert!(!r.was_requested());
@@ -151,7 +151,7 @@ async fn a_revoked_device_does_not_deliver_even_if_accepted_by_hand() {
 
     let trusted = Trusted::in_memory().with_family(home.family());
     trusted.accept(&stolen.public()).unwrap();
-    let r = Receiver::new("revogado", tablet, trusted).await;
+    let r = Receiver::new("revoked", tablet, trusted).await;
 
     let error = send_from(&stolen, &r, &Destinations::in_memory(), Some(&r.me.safety_number()))
         .await

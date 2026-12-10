@@ -111,7 +111,7 @@ struct CancellableReader<R> {
 impl<R: std::io::Read> std::io::Read for CancellableReader<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         if self.cancel.is_cancelled() {
-            return Err(std::io::Error::other("cancelado"));
+            return Err(std::io::Error::other("cancelled"));
         }
         self.inside.read(buf)
     }

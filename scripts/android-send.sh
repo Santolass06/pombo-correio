@@ -53,7 +53,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BINARY=${BINARY:-$ROOT/target/release/pombo}
 PACKAGE=${PACKAGE:-pt.pombo.correio.test}
-LABEL=${LABEL:-Pombo (teste)}
+LABEL=${LABEL:-Pombo (test)}
 PORT=${PORT:-53911}
 ADB=${ADB:-${ANDROID_HOME:-$HOME/Android/Sdk}/platform-tools/adb}
 [ -x "$BINARY" ] || { echo "$BINARY missing: cargo build --release -p pombo-correio"; exit 2; }

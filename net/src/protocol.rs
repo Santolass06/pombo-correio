@@ -512,15 +512,15 @@ mod refusal_tests {
     #[test]
     fn a_refusal_counts_only_for_its_recipient_and_its_request() {
         let (member, me, other) = (Identity::generate("member"), Identity::generate("me"), Identity::generate("other"));
-        let refusal = ExchangeRefusal::sign(&member, &me.public(), b"pedido");
-        assert!(refusal.verify(&member.public(), &me.public(), b"pedido"));
-        assert!(!refusal.verify(&other.public(), &me.public(), b"pedido"), "another signer");
-        assert!(!refusal.verify(&member.public(), &other.public(), b"pedido"), "replayed to another device");
+        let refusal = ExchangeRefusal::sign(&member, &me.public(), b"request");
+        assert!(refusal.verify(&member.public(), &me.public(), b"request"));
+        assert!(!refusal.verify(&other.public(), &me.public(), b"request"), "another signer");
+        assert!(!refusal.verify(&member.public(), &other.public(), b"request"), "replayed to another device");
         assert!(!refusal.verify(&member.public(), &me.public(), b"another request"), "replayed to another request");
         let mut bare = me.public().fingerprint().to_vec();
-        bare.extend_from_slice(b"pedido");
+        bare.extend_from_slice(b"request");
         let without_domain = ExchangeRefusal { code: Rejection::NotMember, signature: member.sign(Domain::Exchange, &bare) };
-        assert!(!without_domain.verify(&member.public(), &me.public(), b"pedido"), "a signature made for something else");
+        assert!(!without_domain.verify(&member.public(), &me.public(), b"request"), "a signature made for something else");
     }
 }
 

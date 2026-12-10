@@ -182,7 +182,7 @@ async fn the_notice_reaches_the_right_send() {
     let id = hex::encode(Manifest::from_bytes("origem.bin", DATA_DIR).root);
     let fake = reqwest::Client::new()
         .post(format!("http://127.0.0.1:{}/cancel/{id}?session=5e55b0", a.port))
-        .json(&sign_cancellation(&Identity::generate("intruso"), Side::Reception, &id, "5e55b0"))
+        .json(&sign_cancellation(&Identity::generate("intruder"), Side::Reception, &id, "5e55b0"))
         .send()
         .await
         .unwrap();

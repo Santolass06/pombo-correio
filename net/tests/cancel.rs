@@ -28,15 +28,15 @@ impl Drop for Temp {
 
 fn kind(e: &Event) -> &'static str {
     match e {
-        Event::Listening { .. } => "a_escutar",
-        Event::Offer { .. } => "oferta",
-        Event::NotYetAccepted { .. } => "por_aceitar",
+        Event::Listening { .. } => "listening",
+        Event::Offer { .. } => "offer",
+        Event::NotYetAccepted { .. } => "not_yet_accepted",
         Event::Destination { .. } => "destination",
-        Event::Progress { .. } => "progresso",
-        Event::Received { .. } => "recebido",
-        Event::Sent { .. } => "enviado",
-        Event::Cancelled { .. } => "cancelado",
-        Event::Failed { .. } => "falhou",
+        Event::Progress { .. } => "progress",
+        Event::Received { .. } => "received",
+        Event::Sent { .. } => "sent",
+        Event::Cancelled { .. } => "cancelled",
+        Event::Failed { .. } => "failed",
         Event::Invitation(_) => "invitation",
     }
 }
@@ -105,12 +105,12 @@ async fn cancel_stops_and_keeps_what_already_arrived() {
         .await
         .unwrap();
 
-    assert!(reg_e.saw("cancelado"), "did not report a cancellation");
-    assert!(!reg_e.saw("enviado"), "reported the send complete despite the cancellation");
-    assert!(!reg_e.saw("falhou"), "reported a failure instead of a cancellation");
+    assert!(reg_e.saw("cancelled"), "did not report a cancellation");
+    assert!(!reg_e.saw("sent"), "reported the send complete despite the cancellation");
+    assert!(!reg_e.saw("failed"), "reported a failure instead of a cancellation");
 
-    reg_r.sees("cancelado").await;
-    assert!(!reg_r.saw("recebido"), "the receiver reported the file complete despite the cancellation");
+    reg_r.sees("cancelled").await;
+    assert!(!reg_r.saw("received"), "the receiver reported the file complete despite the cancellation");
 
     assert!(
         !dir.0.join("received/grande.bin").exists(),
@@ -166,9 +166,9 @@ async fn cancel_on_the_receiver_stops_the_sender() {
     .await;
     assert!(r.is_ok(), "the send did not end: it got stuck despite the receiver's cancellation");
 
-    assert!(!reg_e.saw("enviado"), "reported the send complete despite the receiver's cancellation");
+    assert!(!reg_e.saw("sent"), "reported the send complete despite the receiver's cancellation");
     assert!(
-        reg_e.saw("cancelado") || reg_e.saw("falhou"),
+        reg_e.saw("cancelled") || reg_e.saw("failed"),
         "the sender never reached a terminal state"
     );
 }
@@ -222,8 +222,8 @@ async fn cancel_reaches_both_sides_through_the_channel() {
     .await;
     assert!(r.is_ok(), "the send got stuck");
 
-    assert!(reg_a.saw("cancelado"), "the sender did not notice the other side's cancellation: {:?}", reg_a.0.kinds());
-    assert!(!reg_a.saw("enviado"), "the sender reported done despite being cancelled");
+    assert!(reg_a.saw("cancelled"), "the sender did not notice the other side's cancellation: {:?}", reg_a.0.kinds());
+    assert!(!reg_a.saw("sent"), "the sender reported done despite being cancelled");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -250,7 +250,7 @@ async fn cancel_before_start_does_not_crash() {
         .await
         .unwrap();
 
-    assert!(reg.saw("cancelado"));
-    assert!(!reg.saw("enviado"));
-    assert!(!reg.saw("oferta"), "the offer went out after cancelling");
+    assert!(reg.saw("cancelled"));
+    assert!(!reg.saw("sent"));
+    assert!(!reg.saw("offer"), "the offer went out after cancelling");
 }
