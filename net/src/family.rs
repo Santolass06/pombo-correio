@@ -414,7 +414,7 @@ impl Family {
         if let Some(path) = &self.path {
             let _lock = lock_file(path);
             let suffix = format!(".left-{}", clock());
-            for c in [path.with_file_name(PIN), admin_path.to_path_buf(), path.clone()] {
+            for c in [path.with_file_name(PIN), admin_path.to_path_buf(), previous(admin_path), path.clone()] {
                 if std::fs::symlink_metadata(&c).is_ok() {
                     pombo_correio_core::regular::set_aside(&c, &suffix)
                         .with_context(|| format!("could not set aside {}", c.display()))?;
@@ -572,19 +572,43 @@ impl Founding {
     }
 }
 
-const ADMIN_FORMAT: &str = "pombo-admin-key-v1";
+const ADMIN_FORMAT: &str = "pombo-admin-key-v2";
+const PREVIOUS: &str = ".prev";
 
 #[derive(Serialize, Deserialize)]
 struct AdminKeyFile {
     format: String,
-    root: String,
-    key: String,
+    #[serde(with = "pombo_correio_core::b64::array")]
+    root: Key,
+    #[serde(with = "pombo_correio_core::b64::array")]
+    public: Key,
+    #[serde(with = "pombo_correio_core::b64::array")]
+    key: [u8; 32],
+}
+
+fn previous(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(PREVIOUS);
+    name.into()
+}
+
+fn read_admin_key(path: &Path) -> Option<(Key, FamilyKey)> {
+    let a: AdminKeyFile = serde_json::from_slice(&crate::disk::read(path)?).ok()?;
+    let key = FamilyKey::from_bytes(a.key);
+    (a.format == ADMIN_FORMAT && key.public() == a.public).then_some((a.root, key))
+}
+
+fn read_admin_key_or_previous(path: &Path) -> Option<(Key, FamilyKey)> {
+    read_admin_key(path).or_else(|| read_admin_key(&previous(path)))
 }
 
 fn set_aside_another_family(admin_path: &Path, root: &Key) -> Result<()> {
     let pin = admin_path.with_file_name(PIN);
     let suffix = format!(".other-{}", clock());
-    for (c, kept) in [(pin.clone(), read_pin(&pin)), (admin_path.to_path_buf(), admin_key_root(admin_path))] {
+    let older = previous(admin_path);
+    let older_root = read_admin_key(&older).map(|(root, _)| root);
+    let current_root = read_admin_key(admin_path).map(|(root, _)| root);
+    for (c, kept) in [(pin.clone(), read_pin(&pin)), (admin_path.to_path_buf(), current_root), (older, older_root)] {
         if std::fs::symlink_metadata(&c).is_err() || kept == Some(*root) {
             continue;
         }
@@ -595,22 +619,20 @@ fn set_aside_another_family(admin_path: &Path, root: &Key) -> Result<()> {
 }
 
 fn admin_key_root(path: &Path) -> Option<Key> {
-    let a: AdminKeyFile = serde_json::from_slice(&crate::disk::read(path)?).ok()?;
-    hex::decode(&a.root).ok()?.try_into().ok()
+    read_admin_key_or_previous(path).map(|(root, _)| root)
 }
 
 pub fn load_admin_key(path: &Path, root: &Key) -> Option<FamilyKey> {
-    let a: AdminKeyFile = serde_json::from_slice(&crate::disk::read(path)?).ok()?;
-    if a.format != ADMIN_FORMAT || a.root != hex::encode(root) {
-        return None;
-    }
-    let bytes: [u8; 32] = hex::decode(&a.key).ok()?.try_into().ok()?;
-    Some(FamilyKey::from_bytes(bytes))
+    read_admin_key_or_previous(path).and_then(|(r, key)| (r == *root).then_some(key))
 }
 
 pub fn save_admin_key(path: &Path, root: &Key, key: &FamilyKey) -> Result<()> {
-    let kept =
-        AdminKeyFile { format: ADMIN_FORMAT.into(), root: hex::encode(root), key: hex::encode(key.bytes()) };
+    let kept = AdminKeyFile { format: ADMIN_FORMAT.into(), root: *root, public: key.public(), key: key.bytes() };
+    if read_admin_key(path).is_some() {
+        let bytes = crate::disk::read(path).context("the admin key disappeared while saving")?;
+        crate::disk::write_whole(&previous(path), &bytes)
+            .with_context(|| format!("could not keep {}", previous(path).display()))?;
+    }
     crate::disk::write_whole(path, &serde_json::to_vec_pretty(&kept)?)
         .with_context(|| format!("could not save {}", path.display()))
 }
@@ -1369,5 +1391,24 @@ mod tests {
             assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_admin_key_opens_from_the_previous_save_and_never_as_another_key() {
+        let d = dir("admin-previous");
+        let path = d.join(ADMIN_KEY_FILE);
+        let (root, first, second) = ([3; 32], FamilyKey::generate(), FamilyKey::generate());
+        save_admin_key(&path, &root, &first).unwrap();
+        assert!(!previous(&path).exists());
+        save_admin_key(&path, &root, &second).unwrap();
+        assert_eq!(load_admin_key(&path, &root).unwrap().public(), second.public());
+        let mut written: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let key = written["key"].as_str().unwrap().to_string();
+        written["key"] = format!("{}{}", if key.starts_with('A') { 'B' } else { 'A' }, &key[1..]).into();
+        std::fs::write(&path, serde_json::to_vec(&written).unwrap()).unwrap();
+        assert_eq!(load_admin_key(&path, &root).unwrap().public(), first.public(), "the previous save, not a changed key");
+        std::fs::remove_file(previous(&path)).unwrap();
+        assert!(load_admin_key(&path, &root).is_none());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
