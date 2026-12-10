@@ -55,6 +55,21 @@ the last. This arithmetic is what keeps the relay ignorant.
 
 #### Pieces, in dependency order
 
+- [ ] **R0: forward secrecy first** ([ideas.md](../ideas.md), decided on
+      2026-12-10): a rotating encryption key signed by the identity, so the
+      relay never carries anything sealed to a key that lives for years.
+- [ ] **R0b: "I already have it" before the transfer, not after** (asked by
+      the owner on 2026-12-10). Today the receiver compares by content only
+      at the end (`same_content`: the size, then every chunk against the
+      offer's hashes), so a file it already holds crosses the network in full
+      and is then dropped. Through the relay that is a whole upload and
+      download for nothing. The comparison stays by content, so iterations of
+      the same file still arrive as `name (1).ext`; only its moment changes.
+      For the detail session: where to look (the file with that name only,
+      or an index of received roots), what the sender learns (that a member
+      it was already accepted by holds this content), a file changed on disk
+      after it arrived, and the test that a different iteration with the same
+      name and size is never taken as the same.
 - [ ] **R1: opaque deposit.** `relay/` in axum: create a deposit (returns
       the id), upload to it resumably, read its header (sealed offer and bytes
       already there), download it with `Range` resumably, a TTL with cleanup.

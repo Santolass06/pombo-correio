@@ -105,7 +105,7 @@ def measure(mib, app):
         out["large_file_mb_per_s"] = mib * 1048576 / 1e6 / seconds
         if sha(large) != sha(os.path.join(receiver, "received", "large.bin")):
             raise SystemExit("the large file arrived different")
-        out["resend_already_there_s"], _ = timed(lambda: send(large, f"127.0.0.1:{port}", confirm=False))
+        out["resend_of_a_file_already_there_carried_in_full_s"], _ = timed(lambda: send(large, f"127.0.0.1:{port}", confirm=False))
     finally:
         if process:
             process.terminate()
