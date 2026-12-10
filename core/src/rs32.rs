@@ -119,7 +119,7 @@ pub fn correct(word: &mut [u8]) -> Result<usize, TooManyWrong> {
     let derivative: Vec<u8> = (0..lambda.len()).map(|i| if i % 2 == 0 { *lambda.get(i + 1).unwrap_or(&0) } else { 0 }).collect();
     let mut found = 0;
     for power in 0..n {
-        let inverse = alpha(31 - power % 31);
+        let inverse = alpha(31 - power);
         if evaluate(&lambda, inverse) != 0 {
             continue;
         }
@@ -130,7 +130,10 @@ pub fn correct(word: &mut [u8]) -> Result<usize, TooManyWrong> {
         word[n - 1 - power] ^= div(evaluate(&omega, inverse), slope);
         found += 1;
     }
-    if found != length || syndromes(word).iter().any(|&x| x != 0) {
+    if found != length {
+        return Err(TooManyWrong);
+    }
+    if syndromes(word).iter().any(|&x| x != 0) {
         return Err(TooManyWrong);
     }
     Ok(found)

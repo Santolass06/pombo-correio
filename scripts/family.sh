@@ -98,7 +98,7 @@ echo "== the root from the file, and exporting"
 printf 'wrong-entirely\n' | pombo a family root --file "$D/root.pombo" 2>&1 | grep -q 'wrong password' \
   && pass "wrong password refused" || fail "wrong password got through"
 NEW='abacus zoology mantis drizzle pouch'
-printf '%s\n' "$SUGGESTED" "curta" "$NEW" "$NEW" \
+printf '%s\n' "$SUGGESTED" "short" "$NEW" "$NEW" \
   | pombo a family root --file "$D/root.pombo" --export "$D/other.pombo" >"$D/exp.log" 2>&1
 grep -q 'That one will not do' "$D/exp.log" && pass "weak password refused" || fail "accepted a weak one"
 grep -q 'root saved in' "$D/exp.log" && pass "exported" || fail "export: $(tail -n2 "$D/exp.log")"
@@ -132,7 +132,7 @@ pombo b family root <<<"$CODE" 2>&1 | grep -q 'another family' \
   && pass "another family's paper refused" || fail "accepted another family's paper"
 
 echo "== broken files, FIFO and interrupted write"
-mkdir -p "$D/z" && echo lixo >"$D/z/family.json"
+mkdir -p "$D/z" && echo junk >"$D/z/family.json"
 pombo z family create --file "$D/z.pombo" </dev/null >/dev/null 2>&1
 [ ! -e "$D/z.pombo" ] && [ ! -e "$D/z/admin-key" ] \
   && pass "with a broken family.json it neither shows nor saves a root" || fail "saved the root of a family that does not exist"

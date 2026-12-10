@@ -149,7 +149,7 @@ mod tests {
         Destinations::load(path.clone()).verify(&pc, Some(&pc.safety_number())).unwrap();
         Destinations::load(path.clone()).verify(&pc, None).unwrap();
 
-        std::fs::write(&path, b"lixo").unwrap();
+        std::fs::write(&path, b"junk").unwrap();
         to_confirm(Destinations::load(path).verify(&pc, None));
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -310,8 +310,7 @@ mod tests {
         let restored = Identity::from_master(&id.master, "pi");
         assert_eq!(id.public(), restored.public());
         assert_ne!(id.signing.seed(), &*id.master);
-        assert_ne!(id.secret.seed(), &*id.master);
-        assert_ne!(id.signing.seed(), id.secret.seed());
+        assert_ne!(id.secret.public(), crate::xwing::XWingSecret::from_seed(&id.master).unwrap().public());
     }
 
     #[test]

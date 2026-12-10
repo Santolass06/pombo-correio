@@ -138,7 +138,7 @@ mod tests {
         let pc = Identity::generate("PC").public();
         Trusted::load(path.clone()).accept(&pc).unwrap();
         assert!(matches!(Trusted::load(path.clone()).item(&pc).unwrap(), Admission::Acceptance { .. }));
-        std::fs::write(&path, b"lixo").unwrap();
+        std::fs::write(&path, b"junk").unwrap();
         assert_eq!(Trusted::load(path).item(&pc).unwrap(), Admission::NotYetAccepted);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -47,7 +47,7 @@ impl XWingPublic {
             return Err(refused("an ML-KEM half no key generation makes (all zero)"));
         }
         let u: [u8; 32] = bytes[X25519_AT..].try_into().expect("the last 32 bytes");
-        if u[31] & 0x80 != 0 || !below_p(&u) {
+        if !below_p(&u) {
             return Err(refused("non-canonical X25519"));
         }
         let probe = StaticSecret::random_from_rng(&mut rand::rng());
@@ -158,10 +158,6 @@ impl XWingSecret {
         let key = DecapsulationKeyRejectNonContrib::from(*seed);
         let public = XWingPublic::parse(key.encapsulation_key().to_bytes().as_slice())?;
         Ok(Self { key, seed: Zeroizing::new(*seed), public })
-    }
-
-    pub fn seed(&self) -> &[u8; 32] {
-        &self.seed
     }
 
     pub fn public(&self) -> &XWingPublic {
@@ -281,10 +277,25 @@ mod tests {
         high[31] |= 0x80;
         assert!(XWingPublic::parse(&with_x25519(high)).is_err(), "bit 255");
         assert!(XWingPublic::parse(&with_x25519(P)).is_err(), "not below p");
+        let mut p_plus_nine = P;
+        p_plus_nine[0] += 9;
+        assert!(XWingPublic::parse(&with_x25519(p_plus_nine)).is_err(), "9 written above p");
+        let mut partly_zero = XWingSecret::generate().public().bytes().to_vec();
+        partly_zero[..3 * 384 - 1].fill(0);
+        assert!(XWingPublic::parse(&partly_zero).is_ok(), "only a wholly zero ML-KEM half is refused");
         let mut nine = [0; 32];
         nine[0] = 9;
         assert!(XWingPublic::parse(&with_x25519(nine)).is_ok());
         assert!(XWingPublic::parse(&[0; PUBLIC_LEN - 1]).is_err(), "length");
+    }
+
+    #[test]
+    fn keys_and_ciphertexts_compare_by_their_bytes_and_print_only_a_prefix() {
+        let (a, b) = (XWingSecret::generate(), XWingSecret::generate());
+        assert_ne!(a.public(), b.public());
+        assert_eq!(format!("{:?}", a.public()), format!("XWingPublic({})", hex::encode(&a.public().hash()[..8])));
+        let (ct, _) = a.public().encapsulate();
+        assert_eq!(format!("{ct:?}"), format!("XWingCiphertext({}…)", hex::encode(&ct.bytes()[..8])));
     }
 
     #[test]

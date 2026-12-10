@@ -4,7 +4,20 @@
 # - TransferKey::drop: the key is wiped from memory, which only unsafe code could read back.
 # - the root-author guards in List::appointed and List::view: every act in a List passed
 #   `may` on its way in (import, sign, merge), so only the root's Appoint and Remove exist.
+# - Secret::drop in xwing.rs: wiped from memory, as TransferKey above.
+# - root::to_paper and from_paper, | with ^: the low five bits are zero after the shift.
+# - root::from_paper, n < 32 with <=: the 260 bits leave fewer than 8 after the 32nd byte.
+# - root::derive, the OutOfMemory mapping: only a machine out of memory shows it.
+# - root::strong_enough, >= MIN_BITS with >: no password scores exactly 60 bits (log2 of 26, 52,
+#   62, 95 and the word list are irrational).
+# - root::effective, letters.len() / 2 with *: a period longer than half the word is the word.
 exclude_re = [
+  "replace <impl Drop for Secret>::drop with \\(\\)",
+  "replace \\| with \\^ in (to_paper|from_paper)",
+  "replace < with <= in from_paper",
+  "replace == with != in derive",
+  "replace >= with > in strong_enough",
+  "replace / with \\* in effective",
   "replace match guard e.author == self.root with true in List::(appointed|view)",
   "replace <impl Drop for TransferKey>::drop with \\(\\)",
   "replace sync_dir with \\(\\)",

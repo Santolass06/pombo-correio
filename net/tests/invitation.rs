@@ -299,7 +299,7 @@ async fn the_limit_rejects_before_reading_the_body() {
         let r = client.post(&url).header("content-type", "application/json").body("{}").send().await.unwrap();
         assert_eq!(r.status(), 422);
     }
-    let r = client.post(&url).header("content-type", "application/json").body("lixo").send().await.unwrap();
+    let r = client.post(&url).header("content-type", "application/json").body("junk").send().await.unwrap();
     assert_eq!(r.status(), 503);
     assert_eq!(r.headers().get("retry-after").unwrap(), "6");
 }

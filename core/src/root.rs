@@ -125,11 +125,16 @@ pub fn group_matches(groups: &[String], index: usize, written: &str) -> bool {
     groups.get(index.wrapping_sub(1)).is_some_and(|g| g.as_bytes() == &written[..])
 }
 
+fn unbiased(draw: u32, range: u32, n: u32) -> Option<u32> {
+    let limit = range / n * n;
+    (draw < limit).then_some(draw % n)
+}
+
 pub fn groups_to_confirm() -> [usize; 2] {
     let draw = |n: u8| loop {
         let [b] = at_random::<1>();
-        if b < 252 {
-            break usize::from(b % n);
+        if let Some(i) = unbiased(u32::from(b), 256, u32::from(n)) {
+            break usize::from(u8::try_from(i).expect("below n, a u8"));
         }
     };
     let first = draw(14);
@@ -298,12 +303,10 @@ fn effective(password: &str) -> usize {
 pub fn suggest() -> Zeroizing<String> {
     let words: Vec<&str> = list().filter(|p| !p.contains('-')).collect();
     let n = u32::try_from(words.len()).expect("the word list is far shorter than 2^32");
-    let limit = (u32::from(u16::MAX) + 1) / n * n;
     let mut chosen = Vec::with_capacity(SUGGESTED_WORDS);
     while chosen.len() < SUGGESTED_WORDS {
-        let draw = u32::from(u16::from_be_bytes(at_random()));
-        if draw < limit {
-            chosen.push(words[(draw % n) as usize]);
+        if let Some(i) = unbiased(u32::from(u16::from_be_bytes(at_random())), 1 << 16, n) {
+            chosen.push(words[usize::try_from(i).expect("below the list's length")]);
         }
     }
     Zeroizing::new(chosen.join("-"))
@@ -334,11 +337,15 @@ pub fn estimated_bits(password: &str) -> f64 {
     effective(password) as f64 * f64::from(set.max(1)).log2()
 }
 
+fn strong_enough(bits: f64) -> bool {
+    bits >= MIN_BITS
+}
+
 pub fn acceptable(password: &str) -> Result<(), String> {
     if password.chars().count() < MIN_CHARACTERS {
         return Err(format!("it needs at least {MIN_CHARACTERS} characters"));
     }
-    if estimated_bits(password) < MIN_BITS {
+    if !strong_enough(estimated_bits(password)) {
         return Err("it is easy to guess: use more words, or the suggested one".into());
     }
     Ok(())
@@ -450,7 +457,21 @@ mod tests {
         f["encrypted"] = "00".repeat(100).into();
         assert_eq!(decrypt(&serde_json::to_vec(&f).unwrap(), "x").err(), Some(FileError::Format));
         assert_eq!(root_from_file(&vec![b' '; MAX_FILE + 1]).err(), Some(FileError::Format));
-        assert_eq!(decrypt(b"lixo", "x").err(), Some(FileError::Format));
+        let mut padded = file.clone();
+        padded.resize(MAX_FILE, b' ');
+        assert_eq!(root_from_file(&padded), Ok(root.public()), "a file of exactly the limit is refused");
+        let with = |field: &str, value: u64| {
+            let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
+            f["kdf"][field] = value.into();
+            root_from_file(&serde_json::to_vec(&f).unwrap())
+        };
+        assert_eq!(with("memory_kib", 4 * 64 * 1024), Ok(root.public()), "four times the memory, the most accepted");
+        assert_eq!(with("memory_kib", 4 * 64 * 1024 + 1), Err(FileError::Excessive));
+        assert_eq!(with("memory_kib", 64 * 1024 - 1), Err(FileError::Format));
+        assert_eq!(with("steps", 4 * 3), Ok(root.public()), "four times the steps, the most accepted");
+        assert_eq!(with("lanes", 4), Ok(root.public()));
+        assert_eq!(with("lanes", 5), Err(FileError::Excessive));
+        assert_eq!(decrypt(b"junk", "x").err(), Some(FileError::Format));
     }
 
     #[test]
@@ -483,9 +504,38 @@ mod tests {
     }
 
     #[test]
+    fn a_draw_is_kept_only_below_the_last_whole_multiple() {
+        assert_eq!(unbiased(251, 256, 14), Some(251 % 14));
+        assert_eq!(unbiased(252, 256, 14), None, "the draws past 252 would favour the first groups");
+        assert_eq!(unbiased(62_207, 1 << 16, 7776), Some(62_207 % 7776));
+        assert_eq!(unbiased(62_208, 1 << 16, 7776), None, "the draws past 62208 would favour the first words");
+    }
+
+    #[test]
+    fn the_strength_counts_words_or_characters_exactly() {
+        let by_word = 7776f64.log2();
+        let (one, two) = (list().next().unwrap(), list().nth(1).unwrap());
+        assert!((estimated_bits(&format!("{one}-{two}")) - 2.0 * by_word).abs() < 1e-9);
+        assert!((estimated_bits(&format!("{one} {one}")) - by_word).abs() < 1e-9, "a repeated word counted twice");
+        assert!((estimated_bits("qzmxkw") - 6.0 * 26f64.log2()).abs() < 1e-9);
+        assert!((estimated_bits("QZMXKW") - 6.0 * 26f64.log2()).abs() < 1e-9);
+        assert!((estimated_bits("358146") - 6.0 * 10f64.log2()).abs() < 1e-9);
+        assert!((estimated_bits("Qzmxk7!") - 7.0 * 95f64.log2()).abs() < 1e-9);
+        assert_eq!(effective("zqzqzqzq"), 2, "a repetition counted in full");
+        assert_eq!(effective("zqzqzqzqx"), 6, "more than twice the distinct letters counted");
+        assert_eq!(effective("abcdzq"), 3, "a run counted letter by letter");
+    }
+
+    #[test]
+    fn sixteen_characters_are_enough_if_they_are_strong() {
+        assert!(acceptable("Qzmxk7!Wpv9#Lrt$").is_ok());
+        assert!(acceptable("Qzmxk7!Wpv9#Lrt").is_err());
+    }
+
+    #[test]
     fn rejects_obvious_weak_ones() {
         for weak in [
-            "curta",
+            "short",
             "aaaaaaaaaaaaaaaaaaaa",
             "abababababababababab",
             "1234567890123456",
@@ -494,10 +544,10 @@ mod tests {
             "Password12345678!",
             "qwertyuiopasdfgh",
         ] {
-            assert!(acceptable(weak).is_err(), "aceitou {weak:?}");
+            assert!(acceptable(weak).is_err(), "accepted {weak:?}");
         }
         for strong in ["Tr0ca-de-Chav3s!Lenta", "abacus zoology mantis drizzle pouch"] {
-            acceptable(strong).unwrap_or_else(|e| panic!("recusou {strong:?}: {e}"));
+            acceptable(strong).unwrap_or_else(|e| panic!("refused {strong:?}: {e}"));
         }
     }
 }

@@ -279,6 +279,22 @@ mod tests {
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
 
+    #[test]
+    fn a_context_of_255_bytes_signs_and_a_longer_one_never_verifies() {
+        let key = HybridSecret::generate();
+        let longest = [7u8; 255];
+        assert!(key.public().verify_context(&longest, b"m", &key.sign_context(&longest, b"m")));
+        assert!(!key.public().verify_context(&[7u8; 256], b"m", &key.sign_context(&longest, b"m")));
+    }
+
+    #[test]
+    fn keys_and_signatures_print_only_a_prefix() {
+        let key = HybridSecret::generate();
+        let signature = key.sign(Domain::Offer, b"m");
+        assert_eq!(format!("{:?}", key.public()), format!("HybridPublic({})", hex::encode(&key.public().hash()[..8])));
+        assert!(format!("{signature:?}").starts_with("HybridSignature("));
+    }
+
     struct Rfc {
         m: Vec<u8>,
         ctx: Vec<u8>,

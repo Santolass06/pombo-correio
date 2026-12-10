@@ -1363,11 +1363,11 @@ mod tests {
         assert!(f.problem().is_none());
         assert_eq!(f.list().unwrap().revoked(&Matured::new()).len(), 2500);
 
-        std::fs::write(&path, b"lixo").unwrap();
+        std::fs::write(&path, b"junk").unwrap();
         let f = Family::load(path.clone());
         assert!(f.problem().is_some());
         assert!(f.follow_at(setup().list, T0).is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), b"lixo");
+        assert_eq!(std::fs::read(&path).unwrap(), b"junk");
         assert!(Family::load(dir.join("nenhum.json")).problem().is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
