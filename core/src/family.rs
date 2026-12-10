@@ -1705,6 +1705,21 @@ mod tests {
     }
 
     #[test]
+    fn an_appointment_not_signed_by_the_root_appoints_nobody() {
+        let f = family();
+        let intruder = FamilyKey::generate();
+        let mut t = f.list.export();
+        let appoint = Action::Appoint { admin: intruder.public(), name: "I".into(), device: None };
+        t.entries.push(hand_made_entry(&f.ana, f.root.public(), 9, appoint));
+        t.entries.push(hand_made_entry(&intruder, f.root.public(), 10, enroll(9)));
+        t.keys.extend([f.ana.public_key().clone(), intruder.public_key().clone()]);
+        assert!(List::import(t.clone(), Rigor::All).is_err(), "an admin appointed another admin");
+        let (list, discarded) = List::import_counting(t, Rigor::WhatCounts).unwrap();
+        assert_eq!(discarded, 2, "the appointment and what it allowed both count");
+        assert!(!list.members(&NOTHING).contains_key(&[9; 32]), "a device enrolled by an admin the root never appointed");
+    }
+
+    #[test]
     fn a_key_nobody_used_is_dropped_and_keys_travel_once() {
         let mut f = family();
         f.list.sign(&f.ana, enroll(1), 1).unwrap();
@@ -1739,8 +1754,56 @@ mod tests {
         let mut t = f.list.export();
         let one = t.entries[0].clone();
         t.entries = vec![one; MAX_ENTRIES + 1];
-        let refused = List::import(t, Rigor::WhatCounts).unwrap_err().to_string();
+        let refused = List::import(t.clone(), Rigor::WhatCounts).unwrap_err().to_string();
         assert!(refused.contains("more than 3000"), "{refused}");
+        t.entries.pop();
+        t.keys = vec![f.ana.public_key().clone(); MAX_ENTRIES];
+        assert!(List::import(t.clone(), Rigor::WhatCounts).is_ok(), "exactly the limit is refused");
+        t.keys.push(f.ana.public_key().clone());
+        assert!(List::import(t, Rigor::WhatCounts).is_err(), "more keys than the limit are read");
+    }
+
+    #[test]
+    fn only_the_root_or_an_admin_cancels_a_removal() {
+        let f = family();
+        let device = FamilyKey::generate();
+        let cancel = || Action::CancelRemoval { request: [7; 32] };
+        let mut t = f.list.export();
+        t.entries.push(hand_made_entry(&device, f.root.public(), 9, cancel()));
+        t.keys.push(device.public_key().clone());
+        assert!(List::import(t.clone(), Rigor::All).is_err(), "a device that is not an admin cancelled a removal");
+        assert_eq!(List::import_counting(t, Rigor::WhatCounts).unwrap().1, 1);
+        let mut t = f.list.export();
+        t.entries.push(hand_made_entry(&f.root, f.root.public(), 9, cancel()));
+        t.entries.push(hand_made_entry(&f.ana, f.root.public(), 10, cancel()));
+        t.keys.push(f.ana.public_key().clone());
+        assert_eq!(List::import_counting(t, Rigor::All).unwrap().0.len(), f.list.len() + 2);
+    }
+
+    #[test]
+    fn an_act_of_another_family_is_dropped_when_reading_what_counts_and_refused_when_reading_all() {
+        let f = family();
+        let mut t = f.list.export();
+        t.entries.push(hand_made_entry(&f.ana, FamilyKey::generate().public(), 9, enroll(1)));
+        t.keys.push(f.ana.public_key().clone());
+        assert!(List::import(t.clone(), Rigor::All).unwrap_err().to_string().contains("another family"));
+        assert_eq!(List::import_counting(t, Rigor::WhatCounts).unwrap().1, 1);
+    }
+
+    #[test]
+    fn a_list_knows_its_root_and_whether_it_has_acts() {
+        let root = FamilyKey::generate();
+        let mut list = List::new(root.public_key());
+        assert_eq!(list.root(), root.public());
+        assert!(list.is_empty());
+        list.sign(&root, Action::Appoint { admin: FamilyKey::generate().public(), name: "A".into(), device: None }, 1).unwrap();
+        assert!(!list.is_empty());
+    }
+
+    #[test]
+    fn a_family_key_prints_only_the_start_of_its_public_half() {
+        let key = FamilyKey::generate();
+        assert_eq!(format!("{key:?}"), format!("FamilyKey({})", hex::encode(&key.public()[..8])));
     }
 
     #[test]

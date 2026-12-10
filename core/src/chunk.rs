@@ -1,3 +1,5 @@
+use std::io::Read;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
@@ -82,33 +84,22 @@ impl Manifest {
 
     fn from_reader_up_to<R: std::io::Read>(name: impl Into<String>, mut r: R, max_chunks: u32) -> Result<Self> {
         let mut chunks = Vec::new();
-        let mut buf = vec![0u8; CHUNK_SIZE];
+        let mut buf = Vec::with_capacity(CHUNK_SIZE);
         let mut size: u64 = 0;
         let mut index: u32 = 0;
 
         loop {
-            let mut filled = 0;
-            while filled < CHUNK_SIZE {
-                match r.read(&mut buf[filled..])? {
-                    0 => break,
-                    n => filled += n,
-                }
-            }
-
+            buf.clear();
+            let filled = r.by_ref().take(CHUNK_SIZE as u64).read_to_end(&mut buf)?;
             if filled == 0 {
                 break;
             }
             if index >= max_chunks {
                 return Err(too_big());
             }
-
-            chunks.push(hash_chunk(index, &buf[..filled]));
+            chunks.push(hash_chunk(index, &buf));
             size += filled as u64;
             index += 1;
-
-            if filled < CHUNK_SIZE {
-                break;
-            }
         }
 
         Ok(Self {
@@ -285,7 +276,12 @@ mod tests {
         m.size = u64::from(MAX_CHUNKS) * CHUNK_SIZE as u64 + 1;
         m.chunks = vec![ChunkHash([0; 32]); MAX_CHUNKS as usize + 1];
         m.root = merkle_root(&m.chunks);
-        assert!(m.validate().is_err());
+        assert!(m.validate().unwrap_err().to_string().contains("larger than"), "refused, but not for its size");
+        m.chunks.pop();
+        m.root = merkle_root(&m.chunks);
+        assert!(m.validate().unwrap_err().to_string().contains("larger than"), "a size past the limit passes with chunks at the limit");
+        m.size -= 1;
+        assert!(m.validate().is_ok(), "the largest file allowed is refused");
         assert!(Manifest::fits(u64::from(MAX_CHUNKS) * CHUNK_SIZE as u64));
         assert!(!Manifest::fits(u64::from(MAX_CHUNKS) * CHUNK_SIZE as u64 + 1));
 

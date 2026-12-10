@@ -201,6 +201,12 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_chunk_seals_and_reopens() {
+        let k = TransferKey::generate();
+        assert_eq!(open_chunk(&k, 0, &seal_chunk(&k, 0, b"")).unwrap(), b"");
+    }
+
+    #[test]
     fn truncated_sealed_does_not_crash() {
         let k = TransferKey::generate();
         assert!(open_chunk(&k, 0, b"short").is_err());
@@ -235,6 +241,15 @@ mod tests {
         let env = Envelope::seal(&TransferKey::generate(), &destination.public(), Context::List);
         assert!(env.open(&destination, Context::List).is_ok());
         assert!(matches!(env.open(&destination, Context::File), Err(Error::Decrypt)));
+    }
+
+    #[test]
+    fn an_envelope_crosses_as_json_and_still_opens() {
+        let destination = Identity::generate("destination");
+        let envelope = Envelope::seal(&TransferKey::generate(), &destination.public(), Context::File);
+        let carried: Envelope = serde_json::from_str(&serde_json::to_string(&envelope).unwrap()).unwrap();
+        assert_eq!(carried, envelope);
+        assert!(carried.open(&destination, Context::File).is_ok());
     }
 
     #[test]
