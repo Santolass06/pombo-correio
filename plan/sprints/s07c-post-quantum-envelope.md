@@ -97,7 +97,7 @@ today.
 - [x] identity v4 and the start-up that sets the old data aside (`DataDir::open`); tests: an earlier identity set aside with what depended on it and a notice, a damaged current identity stops the start-up without being set aside; `scripts/drive.py` confirms the notice and the explanation in the window
 - [x] envelope v2 with the context and the AAD; tests: round trip, another recipient, swapped context, each field changed, old version refused
 - [x] offer v2 and the list signed in full; tests: each changed field refuses, an offer for another device seen before opening, the list's envelope swapped or forged refused
-- [x] ML-KEM checked against another implementation: X-Wing rebuilt from `libcrux-ml-kem` and `libcrux-sha3` (dev-dependencies) gives the same public key and opens both ways (`xwing::tests::against_libcrux`, done on `s7d` while `s7c` is audited)
+- [x] ML-KEM checked against another implementation: X-Wing rebuilt from `libcrux-ml-kem` and `libcrux-sha3` (dev-dependencies) gives the same public key and opens both ways (`xwing::tests::against_libcrux`); the review also matched the ML-KEM half against OpenSSL 4.1.1
 - [x] `cargo audit` and `cargo deny` in `scripts/test.sh` and in the CI (`deny.toml`; the unmaintained `chrono` comes through Tauri, accepted warning)
 - [x] compatibility vectors: moved to S7d, which changes the identity, the offer and the list again and fixes every format once
 - [x] `scripts/metrics.py` before and after, the pre-S7c binary against the current one, interleaved, on the A10 (7 pairs, 200 MiB): receiver ready 0.00–0.01 s, a small file by address 0.05 s, by name ~3.1 s in both; large file and resend are bimodal in **both** versions (~32 or ~74 MB/s; ~3 or ~7.3 s), so S7c changes nothing a person feels. On the laptop the throughput swings from 9 to 325 MB/s between runs of the same binary, too noisy to compare. The two fixed levels of the resend are an open finding (below)
@@ -109,6 +109,39 @@ today.
 
 - The resend of a file that already arrived takes ~3 s or ~7.3 s, and the large-file throughput ~32 or ~74 MB/s, with the same binary on the same machine, before and after S7c. Two fixed levels point to a waiting interval, not to the work; to look into in S7d's metrics piece.
 
+## The review and what it changed
+
+The external review of `703e240` (outside the repository, 2026-12-10) found
+no break in the envelope and two data losses in the migration. Each finding
+below is fixed on this branch with a test that fails without the fix.
+
+| Finding | Fix | Test |
+|---|---|---|
+| S7C-P0: an `identidade` left beside a current v4 set the v4, the family and the accepted devices aside | only the files with pre-S7b names are set aside | `an_old_name_left_beside_the_current_identity_never_costs_the_current_one` |
+| S7C-P1: a v4 with one byte changed in its header passed for an older identity and was replaced | an older format is recognised by its own layout and checksum; anything else is damaged and stops the start | `a_current_identity_damaged_in_its_header_is_damaged_never_older` |
+| S7C-P2 (AUD-P14): v3 and v4 answered `/identity` with shapes the other could not parse | the route is `/v4/identity`: both sides see a 404 and say «update» | `another_version_404_says_so` |
+| S7C-P3: the same signed offer was taken twice | the receiver remembers the last 4096 offers (Ed25519 gives one signature per offer) | `the_same_signed_offer_is_taken_once` |
+| S7C-P4 (AUD-P23): Portuguese the guard did not know | the words join the guard with a self-test; every string found is in English | `scripts/guards.py --self-test` |
+| S7C-P5: the `offer` fuzz target did not build | it follows `Envelope::open` with its `Context` | `scripts/test.sh --fuzz` |
+| S7C-P6: the `Acceptance` was not authenticated | the destination signs it over the offer; the sender refuses another signer or another offer | `an_acceptance_that_does_not_match_the_offer_or_its_signer_is_rejected` |
+| S7C-P7: an all-zero ML-KEM vector was accepted | refused | `an_all_zero_ml_kem_half_is_refused` |
+| S7C-P9: answers read without a limit | `body_within`/`json_within`, and clippy refuses the unbounded reads | `an_endless_answer_is_cut_at_the_limit` |
+| AUD-P8: comments in the Gradle script | they became names; a guard reads our `.kts` | `gradle_comments` |
+
+Still open, for the owner to decide in writing: `x-wing =0.1.1` and
+`ml-kem` 0.3.7 have no audit of these exact versions; there is no forward
+secrecy (a seed taken later opens what was recorded); the two commits of
+2026-12-09 written in Portuguese stay in the history, since rewording them
+would rewrite the branch the review names; `scripts/processes.sh` still uses a
+fixed port (AUD-P18).
+
 ## How it ended
 
-{to be filled in at closing}
+The envelope, identity v4, the offer and the list signed in full, and the
+review's findings, on `s7c`. Proven on this Linux machine: `scripts/test.sh`
+whole (tests, clippy at zero, audit and deny, guards, links, TLA+, real
+processes with discovery on the LAN, family, terminal, the app through
+WebDriver, the simulated network) and `scripts/test.sh --fuzz`. Between
+machines, the metrics ran on the A10 against the pre-S7c binary. There was no
+reinstall between machines on this branch: S7d changes the identity again,
+and the single reinstall happens there (rule 10).
