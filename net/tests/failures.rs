@@ -726,13 +726,16 @@ async fn destination_that_stalls(size: usize) -> std::net::SocketAddr {
 }
 
 async fn destination_that_stalls_saying(size: usize, stuck: Arc<Notify>) -> std::net::SocketAddr {
-    let public = Identity::generate("encravado").public();
+    let me = Identity::generate("stalled");
+    let public = me.public();
     let id = hex::encode(Manifest::from_bytes("f", &vec![1u8; size]).root);
     let app = Router::new()
         .route(pombo_correio_net::protocol::ROUTE_IDENTITY, get(move || async move { Json(public) }))
         .route(
             "/transfer",
-            post(move || async move { Json(Acceptance { version: VERSION, id, have: 0, session: "ab".into() }) })
+            post(move |Json(offer): Json<pombo_correio_net::protocol::Offer>| async move {
+                Json(Acceptance::signed(&me, &offer, id, 0, "ab".into()))
+            })
             .layer(DefaultBodyLimit::disable()),
         )
         .route(

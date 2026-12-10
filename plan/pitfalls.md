@@ -12,6 +12,12 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 |---|---|
 | checking the app means proving the interface loaded, not only that the process did not crash | `scripts/drive.py` (waits for the tabs) |
 | file bytes never cross the Tauri IPC (it serializes to JSON and collapses) | `scripts/guards.py`, `bytes_over_ipc` |
+| an answer the sender acts on (`Acceptance`, its `have`) must be signed by the destination over the offer, or a LAN host makes it say «sent» | `an_acceptance_that_does_not_match_the_offer_or_its_signer_is_rejected` in `net/src/send.rs` |
+| a signed offer can be posted again by anyone who saw it; the receiver takes each offer once | `the_same_signed_offer_is_taken_once` in `net/tests/same_content.rs` |
+| an older identity format is recognised by its own layout and checksum, never by «not the current magic» | `a_current_identity_damaged_in_its_header_is_damaged_never_older` in `core/src/identity.rs` |
+| an old file name left beside a current identity must not set the current one aside | `an_old_name_left_beside_the_current_identity_never_costs_the_current_one` in `net/src/data_dir.rs` |
+| a device on the LAN can answer with an endless body; every answer is read under a limit | `clippy.toml` (`reqwest::Response::json`), `an_endless_answer_is_cut_at_the_limit` in `net/tests/compatibility.rs` |
+| a route that keeps its name across versions answers the old client with a body it cannot parse; `/identity` carries the version so both sides see a 404 | `another_version_404_says_so` in `net/tests/compatibility.rs` |
 | pick the LAN before Tailscale (100.64/10 goes through the relay at ~2 MB/s) | `lan_beats_tailscale` in `net/src/discovery.rs` |
 | cancellation goes through a separate channel, not the connection being cut | `cancel_reaches_both_sides_through_the_channel` in `net/tests/cancel.rs` |
 | `/tmp` is tmpfs (memory): temporary folders go in `/var/tmp` | `scripts/guards.py`, `tmp_in_memory` |

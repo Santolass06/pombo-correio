@@ -39,9 +39,12 @@ fn read_rejection(body: &str) -> (Option<Rejection>, String) {
     }
 }
 
-fn verify_acceptance(accepted: &Acceptance, manifest: &Manifest) -> Result<()> {
+fn verify_acceptance(accepted: &Acceptance, manifest: &Manifest, from: &PublicIdentity, offer: &Offer) -> Result<()> {
     if accepted.version != VERSION {
         bail!(texts::for_sender(Rejection::DifferentVersion));
+    }
+    if !accepted.verify(from, offer) {
+        bail!(texts::INVALID_ACCEPTANCE);
     }
     let good_session = accepted.session.len() <= 64 && accepted.session.chars().all(|c| c.is_ascii_hexdigit());
     if accepted.id != hex::encode(manifest.root) || accepted.have > manifest.expected_chunks() || !good_session {
@@ -55,25 +58,34 @@ mod rejection_tests {
     use super::*;
 
     #[test]
-    fn an_acceptance_that_does_not_match_the_offer_is_rejected() {
+    fn an_acceptance_that_does_not_match_the_offer_or_its_signer_is_rejected() {
+        use pombo_correio_core::crypto::{Context, Envelope, TransferKey, seal_manifest};
         let manifest = Manifest::from_reader("f", std::io::Cursor::new(vec![1u8; 3 << 20])).unwrap();
-        let good = Acceptance {
-            version: VERSION,
-            id: hex::encode(manifest.root),
-            have: 1,
-            session: "ab".repeat(16),
-        };
-        verify_acceptance(&good, &manifest).unwrap();
+        let receiver = Identity::from_secret_bytes([2; 32], [3; 32], "Receiver");
+        let sender = Identity::from_secret_bytes([4; 32], [5; 32], "Sender");
+        let key = TransferKey::generate();
+        let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
+        let envelope = Envelope::seal(&key, &receiver.public(), Context::File);
+        let offer = Offer::signed(&sender, &receiver.public().encrypting, envelope.clone(), sealed.clone(), 0);
+        let other_offer = Offer::signed(&sender, &receiver.public().encrypting, envelope, sealed, 1);
+        let them = receiver.public();
+        let session = "ab".repeat(16);
+        let sign = |have: u32, session: String| Acceptance::signed(&receiver, &offer, hex::encode(manifest.root), have, session);
+        let good = sign(1, session.clone());
+        verify_acceptance(&good, &manifest, &them, &offer).unwrap();
         let total = manifest.expected_chunks();
-        verify_acceptance(&Acceptance { have: total, session: String::new(), ..good.clone() }, &manifest).unwrap();
+        verify_acceptance(&sign(total, String::new()), &manifest, &them, &offer).unwrap();
         for bad in [
-            Acceptance { have: total + 1, ..good.clone() },
-            Acceptance { id: "not-the-root".into(), ..good.clone() },
-            Acceptance { session: "../../x".into(), ..good.clone() },
+            sign(total + 1, session.clone()),
+            Acceptance::signed(&receiver, &offer, "not-the-root".into(), 1, session.clone()),
+            sign(1, "../../x".into()),
+            Acceptance { have: total, ..good.clone() },
             Acceptance { version: VERSION + 1, ..good.clone() },
+            Acceptance::signed(&sender, &offer, hex::encode(manifest.root), total, session.clone()),
         ] {
-            assert!(verify_acceptance(&bad, &manifest).is_err(), "passou: {bad:?}");
+            assert!(verify_acceptance(&bad, &manifest, &them, &offer).is_err(), "passed: {bad:?}");
         }
+        assert!(verify_acceptance(&good, &manifest, &them, &other_offer).is_err(), "an acceptance of another offer passed");
     }
 
     #[test]
@@ -265,7 +277,7 @@ pub async fn send_source_with_deadlines(
         bail!("{text}");
     }
     let accepted: Acceptance = crate::json_within(reply, crate::ANSWER_LIMIT).await?;
-    verify_acceptance(&accepted, &manifest)?;
+    verify_acceptance(&accepted, &manifest, &theirs, &offer)?;
 
     let total = manifest.expected_chunks();
     let mut source_path = tokio::fs::File::from_std(source.open()?);

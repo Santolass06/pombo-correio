@@ -18,7 +18,7 @@ use pombo_correio_core::{
 };
 use pombo_correio_net::{
     Cancellables, Cancel, Event, Metrics, send, receive,
-    protocol::{Acceptance, Side, Offer, VERSION, sign_cancellation},
+    protocol::{Acceptance, Side, Offer, sign_cancellation},
 };
 use tokio::{sync::Notify, task::JoinHandle};
 
@@ -120,8 +120,9 @@ impl Sending {
 }
 
 async fn stuck_destination(session: &'static str) -> (u16, Arc<Notify>, Identity) {
-    let me = Identity::generate("preso");
+    let me = Identity::generate("stuck");
     let public = me.public();
+    let signer = me.clone();
     let release = Arc::new(Notify::new());
     let trigger = release.clone();
     let id = hex::encode(Manifest::from_bytes("origem.bin", DATA_DIR).root);
@@ -129,8 +130,8 @@ async fn stuck_destination(session: &'static str) -> (u16, Arc<Notify>, Identity
         .route(pombo_correio_net::protocol::ROUTE_IDENTITY, get(move || async move { Json(public) }))
         .route(
             "/transfer",
-            post(move || async move {
-                Json(Acceptance { version: VERSION, id, have: 0, session: session.into() })
+            post(move |Json(offer): Json<pombo_correio_net::protocol::Offer>| async move {
+                Json(Acceptance::signed(&signer, &offer, id, 0, session.into()))
             }),
         )
         .route(
@@ -193,6 +194,24 @@ async fn the_notice_reaches_the_right_send() {
     assert!(!to_c.signal_value.is_cancelled());
     release_c.notify_one();
     assert_eq!(to_c.ends().await, send::Outcome::Sent);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_same_signed_offer_is_taken_once() {
+    let app = App::new("a-replay", false).await;
+    let manifest = Manifest::from_bytes("source.bin", DATA_DIR);
+    let key = TransferKey::generate();
+    let sealed_manifest = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
+    let envelope = Envelope::seal(&key, &app.public, Context::File);
+    let offer = Offer::signed(&Identity::generate("third"), &app.public.encrypting, envelope, sealed_manifest, 0);
+    let post = || reqwest::Client::new().post(format!("http://127.0.0.1:{}/transfer", app.port)).json(&offer).send();
+    let first = post().await.unwrap();
+    assert!(first.status().is_success(), "{}", first.status());
+    let again = post().await.unwrap();
+    assert!(!again.status().is_success(), "a replayed offer was taken again");
+    #[expect(clippy::disallowed_methods, reason = "the answer of this test's own local server")]
+    let body = again.text().await.unwrap();
+    assert!(body.contains("\"unknown\""), "{body}");
 }
 
 async fn make_offer(app: &App) -> (Acceptance, Vec<u8>, Identity) {

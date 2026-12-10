@@ -97,6 +97,31 @@ struct ServerState {
     deadlines: Deadlines,
     family: Arc<crate::family::Family>,
     limit: crate::limit::Limit,
+    seen_offers: Mutex<SeenOffers>,
+}
+
+const OFFERS_REMEMBERED: usize = 4096;
+
+#[derive(Default)]
+struct SeenOffers {
+    order: std::collections::VecDeque<[u8; 64]>,
+    set: std::collections::HashSet<[u8; 64]>,
+}
+
+impl SeenOffers {
+    fn first_time(&mut self, offer: &Offer) -> bool {
+        let deterministic_ed25519_names_the_offer = offer.signature;
+        if !self.set.insert(deterministic_ed25519_names_the_offer) {
+            return false;
+        }
+        self.order.push_back(deterministic_ed25519_names_the_offer);
+        if self.order.len() > OFFERS_REMEMBERED
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.set.remove(&oldest);
+        }
+        true
+    }
 }
 
 pub(crate) struct Standby {
@@ -550,6 +575,9 @@ async fn propose(
     Json(offer): Json<Offer>,
 ) -> Result<Json<Acceptance>, Rejected> {
     let (manifest, key, previous_name) = open_offer(&state, &offer)?;
+    if !state.seen_offers.lock().unwrap().first_time(&offer) {
+        return Err(rejection(Rejection::Unknown));
+    }
     let id = hex::encode(manifest.root);
     let standby = Standby::for_offer(&state, &id)?;
     state.limit.refund(sender.ip(), AcceptedWork::offer(&standby));
@@ -622,7 +650,7 @@ async fn prepare(
         return match published {
             Ok(path) => {
                 (state.listener)(Event::Received { id: id.clone(), path });
-                Ok(Acceptance { version: VERSION, id, have: already, session })
+                Ok(Acceptance::signed(&state.me, &offer, id, already, session))
             }
             Err(e) => {
                 state.metrics.register_it("reception_failed", serde_json::json!({ "id": id, "error": e.to_string() }));
@@ -645,7 +673,7 @@ async fn prepare(
         cancel,
     });
 
-    Ok(Acceptance { version: VERSION, id, have: already, session })
+    Ok(Acceptance::signed(&state.me, &offer, id, already, session))
 }
 
 #[derive(serde::Deserialize)]
@@ -975,6 +1003,7 @@ pub async fn serve_with_deadlines(
         deadlines,
         family,
         limit: Default::default(),
+        seen_offers: Default::default(),
     });
 
     let limited = || axum::middleware::from_fn_with_state(state.clone(), per_address);
