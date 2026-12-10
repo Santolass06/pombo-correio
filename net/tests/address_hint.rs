@@ -65,7 +65,7 @@ async fn right_hint_skips_the_search() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hint_to_the_wrong_device_is_rejected() {
-    let dir = Temp::new("errada");
+    let dir = Temp::new("wrong");
     let (address, _) = receiver_up(&dir, "other").await;
 
     let expected = discovery::short_fingerprint(&Identity::generate("the-one-i-wanted").public());

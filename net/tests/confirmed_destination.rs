@@ -79,7 +79,7 @@ fn to_confirm(r: anyhow::Result<send::Outcome>) -> ToConfirm {
 #[tokio::test(flavor = "multi_thread")]
 async fn unknown_destination_receives_nothing_until_confirmed() {
     let r = Receiver::new("new", "Tablet").await;
-    let source_path = r.root.join("origem.bin");
+    let source_path = r.root.join("source.bin");
     std::fs::write(&source_path, [5u8; 1000]).unwrap();
     let destinations = Destinations::in_memory();
 
@@ -100,7 +100,7 @@ async fn unknown_destination_receives_nothing_until_confirmed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn another_device_with_the_same_name_does_not_inherit_the_confirmation() {
     let genuine = Receiver::new("genuine", "PC").await;
-    let source_path = genuine.root.join("origem.bin");
+    let source_path = genuine.root.join("source.bin");
     std::fs::write(&source_path, [6u8; 1000]).unwrap();
     let destinations = Destinations::in_memory();
     let number = genuine.public.safety_number();
@@ -129,7 +129,7 @@ impl pombo_correio_net::Source for Counted {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_file_is_only_read_after_the_destination_passes() {
     let r = Receiver::new("reading", "Tablet").await;
-    let source_path = r.root.join("origem.bin");
+    let source_path = r.root.join("source.bin");
     std::fs::write(&source_path, [7u8; 1000]).unwrap();
     let openings: Arc<std::sync::atomic::AtomicUsize> = Default::default();
     let destinations = Destinations::in_memory();

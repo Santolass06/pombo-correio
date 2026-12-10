@@ -165,7 +165,7 @@ mod tests {
         std::fs::write(d.join("familia.json.pre-s7b"), b"{}").unwrap();
         std::fs::write(d.join("device-name"), b"Laptop").unwrap();
         std::fs::create_dir(d.join("received")).unwrap();
-        std::fs::write(d.join("received/foto.jpg"), b"x").unwrap();
+        std::fs::write(d.join("received/photo.jpg"), b"x").unwrap();
 
         let data = DataDir::new(&d);
         let (id, notices) = data.open("Laptop").unwrap();
@@ -178,7 +178,7 @@ mod tests {
         }
         assert!(d.join("familia.json.pre-s7b").exists(), "an earlier set-aside was renamed again");
         assert_eq!(std::fs::read(d.join("device-name")).unwrap(), b"Laptop");
-        assert_eq!(std::fs::read(data.received().join("foto.jpg")).unwrap(), b"x");
+        assert_eq!(std::fs::read(data.received().join("photo.jpg")).unwrap(), b"x");
         assert_eq!(Identity::load(&data.identity()).unwrap().public(), id.public());
 
         let (again, notices) = data.open("Laptop").unwrap();
@@ -210,12 +210,12 @@ mod tests {
         older_identity(&d.join("identidade"));
         std::fs::write(d.join("aceites.json"), b"{}").unwrap();
         std::fs::create_dir(d.join("recebidos")).unwrap();
-        std::fs::write(d.join("recebidos/foto.jpg"), b"x").unwrap();
+        std::fs::write(d.join("recebidos/photo.jpg"), b"x").unwrap();
         let data = DataDir::new(&d);
         let (_, notices) = data.open("x").unwrap();
         assert_eq!(notices.len(), 1, "{notices:?}");
         assert!(d.join("identidade.pre-s7d").exists() && d.join("aceites.json.pre-s7d").exists());
-        assert_eq!(std::fs::read(data.received().join("foto.jpg")).unwrap(), b"x");
+        assert_eq!(std::fs::read(data.received().join("photo.jpg")).unwrap(), b"x");
         let _ = std::fs::remove_dir_all(&d);
     }
 

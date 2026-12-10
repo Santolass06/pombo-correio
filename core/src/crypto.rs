@@ -203,13 +203,13 @@ mod tests {
     #[test]
     fn truncated_sealed_does_not_crash() {
         let k = TransferKey::generate();
-        assert!(open_chunk(&k, 0, b"curto").is_err());
+        assert!(open_chunk(&k, 0, b"short").is_err());
     }
 
     #[test]
     fn sealing_twice_gives_different_results() {
         let k = TransferKey::generate();
-        assert_ne!(seal_chunk(&k, 0, b"igual"), seal_chunk(&k, 0, b"igual"));
+        assert_ne!(seal_chunk(&k, 0, b"equal"), seal_chunk(&k, 0, b"equal"));
     }
 
     #[test]

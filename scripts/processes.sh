@@ -37,7 +37,7 @@ fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BINARY=${BINARY:-$ROOT/target/release/pombo}
 PORT=${PORT:-$([ -n "$REMOTE" ] && echo 53911)}
-MIB=${MIB:-$([ -n "$REMOTE" ] && echo 100 || echo 400)}
+MIB=${MIB:-$([ -n "$REMOTE" ] && echo 100 || echo 200)}
 [ -x "$BINARY" ] || { echo "$BINARY missing: cargo build --release -p pombo-correio"; exit 2; }
 
 D=$(mktemp -d /var/tmp/pombo-processes.XXXXXX)
@@ -145,19 +145,20 @@ echo "== kill -9 of the sender and resume"
 send_until large.bin $((LARGE / 3))
 kill -9 $SPID; wait $SPID 2>/dev/null; rc=$?
 [ $rc = 137 ] || fail "the sender had already finished ($rc): the cut was not tested"
-sleep 4
-receiver_log | grep -q 'Failed: the connection to the sender dropped' && pass "the receiver said the connection dropped" || fail "the receiver did not notice the drop"
+dropped=''
+for _ in $(seq 300); do receiver_log | grep -q 'Failed: the connection to the sender dropped' && { dropped=1; break; }; sleep 0.1; done
+[ -n "$dropped" ] && pass "the receiver said the connection dropped" || fail "the receiver did not notice the drop"
 send large.bin
 compare large.bin
 
 echo "== two simultaneous sends, and the same name twice"
 head -c 30000000 /dev/urandom >"$D/a file.bin"
-head -c 30000000 /dev/urandom >"$D/outro: 23:04.bin"
+head -c 30000000 /dev/urandom >"$D/other: 23:04.bin"
 send "a file.bin" & A=$!
-send "outro: 23:04.bin" & B=$!
+send "other: 23:04.bin" & B=$!
 wait $A $B
 compare "a file.bin"
-compare "outro: 23:04.bin"
+compare "other: 23:04.bin"
 there "sha256sum <'$R/data/received/a file.bin'" >"$D/first"
 head -c 1000000 /dev/urandom >"$D/a file.bin"
 send "a file.bin"

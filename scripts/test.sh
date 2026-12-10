@@ -23,7 +23,7 @@ fi
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-step() { printf '\n== %s\n' "$*"; }
+step() { [ -n "${STEP_START:-}" ] && printf '   (%s s)\n' $((SECONDS - STEP_START)); STEP_START=$SECONDS; printf '\n== %s\n' "$*"; }
 
 if [ "${1:-}" = --mutation ]; then
   diff=()

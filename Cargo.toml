@@ -30,3 +30,13 @@ strip = true
 opt-level = 3
 overflow-checks = false
 debug-assertions = false
+
+# Our two crates with the heavy work (signatures, lists of 3000 acts, chunk
+# hashing) at opt-level 1, which keeps overflow checks and debug assertions:
+# every test run went from 66 s to 27 s, for 6 s more on a rebuild after
+# touching core (measured on 2026-12-10).
+[profile.dev.package.pombo-correio-core]
+opt-level = 1
+
+[profile.dev.package.pombo-correio-net]
+opt-level = 1

@@ -25,6 +25,9 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 | a commit message written in Portuguese after the rule that everything is in English (two slipped through on 2026-12-09) | `portuguese_commit` in `scripts/guards.py` |
 | a test script on a fixed port: another `pombo` on the network answers in its place and a check passes falsely (AUD-P18) | `scripts/processes.sh`, a free port read from the receiver's log |
 | a throughput that swings between two levels with the same binary blamed on the app, when it is the disk syncing the file | `scripts/metrics.py`, which says to time a synced `dd` of the same size first |
+| our heavy crates unoptimized in tests: signatures and 3000-act lists made the suite take 66 s instead of 27 s | `opt-level = 1` for `pombo-correio-core` and `pombo-correio-net` in `Cargo.toml` |
+| a Portuguese word hidden in a file name or before a hyphen (`origem.bin`, `falhas-x`) | the stricter `PORTUGUESE` pattern in `scripts/guards.py`, with its self-test |
+| a fixed `sleep` in a script for something that leaves a trace (the receiver noticing a drop) | `scripts/processes.sh` polls the receiver's log under one patience |
 | snapshots of signed messages pin everything but the signature, which changes every run | `hedged` in `net/tests/snapshots.rs` |
 | pick the LAN before Tailscale (100.64/10 goes through the relay at ~2 MB/s) | `lan_beats_tailscale` in `net/src/discovery.rs` |
 | cancellation goes through a separate channel, not the connection being cut | `cancel_reaches_both_sides_through_the_channel` in `net/tests/cancel.rs` |

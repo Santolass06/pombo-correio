@@ -87,21 +87,21 @@ async fn send_from(me: &Identity, r: &Receiver, source_path: &Path) -> anyhow::R
 #[tokio::test(flavor = "multi_thread")]
 async fn unknown_is_rejected_until_accepted() {
     let r = Receiver::new("new").await;
-    let source_path = r.root.join("foto.jpg");
+    let source_path = r.root.join("photo.jpg");
     std::fs::create_dir_all(&r.root).unwrap();
     std::fs::write(&source_path, [3u8; 1234]).unwrap();
     let phone = Identity::generate("Phone");
 
     let error = send_from(&phone, &r, &source_path).await.expect_err("devia ser recusado");
     assert!(error.downcast_ref::<NotYetAccepted>().is_some(), "was not rejected as awaiting acceptance: {error:#}");
-    assert_eq!(r.requests(), [(phone.public(), "foto.jpg".to_string(), 1234)]);
+    assert_eq!(r.requests(), [(phone.public(), "photo.jpg".to_string(), 1234)]);
     assert!(r.offers().is_empty());
-    assert!(!r.root.join("received/foto.jpg").exists());
+    assert!(!r.root.join("received/photo.jpg").exists());
     assert!(std::fs::read_dir(r.root.join("received")).unwrap().next().is_none(), "a partial file was left");
 
     r.trusted.accept(&phone.public()).unwrap();
     assert_eq!(send_from(&phone, &r, &source_path).await.unwrap(), send::Outcome::Sent);
-    assert_eq!(std::fs::read(r.root.join("received/foto.jpg")).unwrap(), [3u8; 1234]);
+    assert_eq!(std::fs::read(r.root.join("received/photo.jpg")).unwrap(), [3u8; 1234]);
 
     let impostor = Identity::generate("Phone");
     let error = send_from(&impostor, &r, &source_path).await.expect_err("o impostor passou");

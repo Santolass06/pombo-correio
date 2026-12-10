@@ -766,7 +766,7 @@ mod tests {
 
     #[test]
     fn a_broken_entry_in_the_file_warns_and_is_not_overwritten() {
-        let d = std::env::temp_dir().join(format!("pombo-estragado-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("pombo-damaged-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let mut m = setup();
         m.list
@@ -805,7 +805,7 @@ mod tests {
 
     #[test]
     fn two_processes_on_the_same_file_do_not_lose_each_others_entries() {
-        let d = dir("dois-processos");
+        let d = dir("two-processes");
         let m = setup();
         let path = d.join(FAMILY_FILE);
         let app = Family::load(path.clone());

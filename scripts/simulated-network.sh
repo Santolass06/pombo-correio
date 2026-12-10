@@ -85,21 +85,21 @@ compare perdas.bin
 
 echo "== short cut (5 s): the send survives"
 conditions delay 5ms rate 100mbit
-head -c 150000000 /dev/urandom >"$D/curto.bin"
+head -c 150000000 /dev/urandom >"$D/short.bin"
 before=$(receiver_failures)
-send curto.bin &
+send short.bin &
 SPID=$!
 wait_partial 30000000
 cut_link; sleep 5; restore_link
 wait $SPID; rc=$?
 [ $rc = 0 ] && pass "the send finished fine" || fail "code $rc: $(tail -n1 "$D/send.log")"
 [ "$(receiver_failures)" = "$before" ] && pass "the receiver reported no failure" || fail "the receiver reported a failure"
-compare curto.bin
+compare short.bin
 
 echo "== long, silent cut: both sides give up, and resume"
-head -c 150000000 /dev/urandom >"$D/longo.bin"
+head -c 150000000 /dev/urandom >"$D/long.bin"
 before=$(receiver_failures)
-"$BINARY" --data "$D/e" send "$D/longo.bin" 10.9.9.2:53911 ${CONFIRM:+--confirm "$CONFIRM"} >"$D/send.log" 2>&1 &
+"$BINARY" --data "$D/e" send "$D/long.bin" 10.9.9.2:53911 ${CONFIRM:+--confirm "$CONFIRM"} >"$D/send.log" 2>&1 &
 SPID=$!
 wait_partial 50000000
 cut_link
@@ -120,9 +120,9 @@ else
   fail "the sender got stuck"; kill -9 $SPID
 fi
 restore_link; sleep 1
-send longo.bin
+send long.bin
 grep -q 'Resuming' "$D/send.log" && pass "$(grep -o 'Resuming.*' "$D/send.log" | head -1)" || fail "did not resume: $(tail -n1 "$D/send.log")"
-compare longo.bin
+compare long.bin
 
 echo "== destination unreachable from the start"
 cut_link

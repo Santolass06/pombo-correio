@@ -45,10 +45,10 @@ impl Drop for App {
 impl App {
     async fn new(name: &str, rejection: bool) -> Self {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("mesmo-{name}-{}", std::process::id()));
+            .join(format!("same-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("received")).unwrap();
-        std::fs::write(root.join("origem.bin"), DATA_DIR).unwrap();
+        std::fs::write(root.join("source.bin"), DATA_DIR).unwrap();
 
         let me = Identity::generate(name);
         let public = me.public();
@@ -77,7 +77,7 @@ impl App {
         let signal_value: Cancel = Default::default();
         let events = common::Events::new();
         let listener = self.log.follow_send(signal_value.clone(), events.listener());
-        let (source_path, reply_port, s) = (self.root.join("origem.bin"), self.port, signal_value.clone());
+        let (source_path, reply_port, s) = (self.root.join("source.bin"), self.port, signal_value.clone());
         let task = tokio::spawn(async move {
             send::send(
                 &Identity::generate("sender"),
@@ -125,7 +125,7 @@ async fn stuck_destination(session: &'static str) -> (u16, Arc<Notify>, Identity
     let signer = me.clone();
     let release = Arc::new(Notify::new());
     let trigger = release.clone();
-    let id = hex::encode(Manifest::from_bytes("origem.bin", DATA_DIR).root);
+    let id = hex::encode(Manifest::from_bytes("source.bin", DATA_DIR).root);
     let routes = Router::new()
         .route(pombo_correio_net::protocol::ROUTE_IDENTITY, get(move || async move { Json(public) }))
         .route(
@@ -155,8 +155,8 @@ fn offered_offer(e: &Event) -> bool {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancel_to_one_destination_does_not_stop_the_send_to_another() {
-    let a = App::new("a-dois", false).await;
-    let b = App::new("b-dois", true).await;
+    let a = App::new("a-two", false).await;
+    let b = App::new("b-two", true).await;
     let (port_c, release_c, _) = stuck_destination("5e55c0").await;
 
     let to_c = a.send_to(port_c);
@@ -179,7 +179,7 @@ async fn the_notice_reaches_the_right_send() {
     let to_c = a.send_to(port_c);
     to_c.events.until_any("the offer", offered_offer).await;
 
-    let id = hex::encode(Manifest::from_bytes("origem.bin", DATA_DIR).root);
+    let id = hex::encode(Manifest::from_bytes("source.bin", DATA_DIR).root);
     let fake = reqwest::Client::new()
         .post(format!("http://127.0.0.1:{}/cancel/{id}?session=5e55b0", a.port))
         .json(&sign_cancellation(&Identity::generate("intruder"), Side::Reception, &id, "5e55b0"))
@@ -254,7 +254,7 @@ async fn send_it(app: &App, accepted: &Acceptance, chunks: Vec<u8>) -> u16 {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sending_and_receiving_the_same_content_cancel_separately() {
-    let a = App::new("a-botao", false).await;
+    let a = App::new("a-button", false).await;
     let (port_c, release_c, _) = stuck_destination("5e55c0").await;
     let (accepted, chunks, _) = make_offer(&a).await;
     let to_c = a.send_to(port_c);

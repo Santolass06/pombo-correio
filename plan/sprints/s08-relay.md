@@ -70,6 +70,18 @@ the last. This arithmetic is what keeps the relay ignorant.
       it was already accepted by holds this content), a file changed on disk
       after it arrived, and the test that a different iteration with the same
       name and size is never taken as the same.
+- [ ] **R0c: the waits a person feels, found on 2026-12-10.** Both are fixed
+      timers where an event would do; both are the sender's alone.
+      - Sending by name always waits out the 3 s of mDNS search
+        (`discovery::find`, the app's list and the family exchange), even when
+        the device answers in milliseconds: the window exists to catch two
+        devices with the same name. To decide: stop at the first match after a
+        short grace, or show the list as it fills.
+      - After Cancel, a send to a destination that stopped answering waits the
+        whole `reply` deadline (10 s) before it says it was cancelled
+        (`no_progress` in `net/src/send.rs`): the deadline was reused, not
+        chosen. To decide: how long a stuck request deserves once the person
+        has already given up.
 - [ ] **R1: opaque deposit.** `relay/` in axum: create a deposit (returns
       the id), upload to it resumably, read its header (sealed offer and bytes
       already there), download it with `Range` resumably, a TTL with cleanup.

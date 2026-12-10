@@ -233,10 +233,11 @@ PORTUGUESE_WORDS = (
     "membro membros revogado revogada falhou a_escutar escutar verdadeiro falso leitura alheio alheia pedido "
     "recebido recebida cancelado cancelada preso encravado terceiro intruso origem mudo teste telemovel portatil "
     "sala cozinha quarto pai mae filho filha irmao oferta por_aceitar aceitar progresso enviado enviada "
-    "grande pequeno nome por-nome pediu bloco blocos tenho pasta dados parcial corrompido apagar estragado"
+    "grande pequeno nome por-nome pediu bloco blocos tenho pasta dados parcial corrompido apagar estragado "
+    "foto origem curto longo outro dois falhas errada botao mesmo principio envia trocado pendente encravado processos igual"
 ).split()
 PORTUGUESE = re.compile(
-    r"[ãõçâêôàÃÕÇÂÊÔÀ]|[áéíóú]\w|\w[áéíóú]|(?<![\w.\-/:'])(" + "|".join(PORTUGUESE_WORDS) + r")(?![\w\-:.])",
+    r"[ãõçâêôàÃÕÇÂÊÔÀ]|[áéíóú]\w|\w[áéíóú]|(?<![\w.\-/:'])(" + "|".join(PORTUGUESE_WORDS) + r")(?![\w:]|-\d|\.(?!(?:bin|jpg|png|txt|json|pdf|exe)\b)\w)",
     re.I,
 )
 OLD_SIGNING_NAMES = re.compile(r"([`\"])(assinatura\.properties|ficheiro|senha|alcunha)\1")
@@ -319,6 +320,9 @@ GUARDS = [
 
 def self_test():
     assert portuguese_commit("S7c: envelope X-Wing, identidade v4 e oferta assinada")
+    assert portuguese("x.rs", 'let p = dir.join("origem.bin");') and portuguese("x.rs", 'dir("falhas-x")')
+    assert not portuguese("x.sh", "am force-stop com.google.android.documentsui")
+    assert not portuguese("x.md", "receber-1, enviar-9 (the audit's own finding names)")
     assert not portuguese_commit("The old `identidade` file is set aside\n\nCo-Authored-By: Claude")
     command = '#[tauri::command]\nfn read(path: String) -> Result<Vec<u8>, String> {\n'
     assert bytes_over_ipc("x.rs", command)

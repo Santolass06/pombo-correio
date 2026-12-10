@@ -59,7 +59,7 @@ impl Receiver {
 
     async fn with(name: &str, deadlines: Deadlines, rejection: bool) -> Self {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("falhas-{name}-{}", std::process::id()));
+            .join(format!("failures-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("received")).unwrap();
 
@@ -418,16 +418,16 @@ async fn a_partial_altered_with_its_time_restored_is_read_again() {
 async fn same_name_with_other_content_does_not_erase_the_previous() {
     let r = Receiver::new("name").await;
     let (a, b) = (data(1000, 7), data(1000, 8));
-    r.send("foto.jpg", &a).await;
-    r.send("foto.jpg", &b).await;
+    r.send("photo.jpg", &a).await;
+    r.send("photo.jpg", &b).await;
     let saved: Vec<Vec<u8>> = std::fs::read_dir(r.dir())
         .unwrap()
         .map(|f| std::fs::read(f.unwrap().path()).unwrap())
         .collect();
     assert!(saved.contains(&b), "the second did not arrive");
     assert!(saved.contains(&a), "the first one was deleted");
-    r.send("foto.jpg", &b).await;
-    r.send("foto.jpg", &a).await;
+    r.send("photo.jpg", &b).await;
+    r.send("photo.jpg", &a).await;
     assert_eq!(std::fs::read_dir(r.dir()).unwrap().count(), 2);
 }
 
@@ -533,7 +533,7 @@ async fn notify(r: &Receiver, id: &str, session: &str, notice: Option<&Cancellat
 
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_sender_cancels_the_offer_and_by_signing() {
-    let r = Receiver::new("pendente").await;
+    let r = Receiver::new("pending").await;
     let sender = Identity::generate("sender");
     let (target, _) = r.propose_from(&sender, "f.bin", &data(100, 14)).await;
     let id = target.split('/').next().unwrap();
@@ -556,7 +556,7 @@ async fn only_the_sender_cancels_the_offer_and_by_signing() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_button_on_a_pending_offer_closes_at_once() {
-    let r = Receiver::with("botao-pendente", Deadlines::default(), true).await;
+    let r = Receiver::with("button-pending", Deadlines::default(), true).await;
     let (target, chunks) = r.propose_from(&Identity::generate("sender"), "f.bin", &data(100, 16)).await;
     assert!(r.within(2, cancelled).await, "the card waited for the deadline");
     assert_eq!(send_it(&r, &target, &chunks).await.as_deref(), Some("HTTP/1.1 409"));
@@ -590,13 +590,13 @@ async fn a_second_offer_during_reception_does_not_spoil_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_larger_file_with_the_same_beginning_does_not_count_as_equal() {
-    let r = Receiver::new("principio").await;
+    let r = Receiver::new("beginning").await;
     let d = data(1000, 31);
     let largest = [&d[..], b"more"].concat();
-    std::fs::write(r.dir().join("foto.jpg"), &largest).unwrap();
-    r.send("foto.jpg", &d).await;
-    equal(&r.dir().join("foto.jpg"), &largest);
-    equal(&r.dir().join("foto (1).jpg"), &d);
+    std::fs::write(r.dir().join("photo.jpg"), &largest).unwrap();
+    r.send("photo.jpg", &d).await;
+    equal(&r.dir().join("photo.jpg"), &largest);
+    equal(&r.dir().join("photo (1).jpg"), &d);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -653,7 +653,7 @@ async fn closed_port_is_explained_in_portuguese() {
 async fn cancel_with_a_stuck_destination_does_not_wait_for_the_deadline() {
     let stuck = Arc::new(Notify::new());
     let addr = destination_that_stalls_saying(64 * CHUNK, stuck.clone()).await;
-    let source_path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("falhas-encravado.bin");
+    let source_path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("failures-stuck.bin");
     std::fs::write(&source_path, vec![1u8; 64 * CHUNK]).unwrap();
     let cancel = no_cancellation();
     let trigger = cancel.clone();
@@ -681,7 +681,7 @@ async fn cancel_with_a_stuck_destination_does_not_wait_for_the_deadline() {
 }
 
 async fn short_send(name: &str, addr: std::net::SocketAddr, size: usize) -> (bool, Vec<Event>) {
-    let source_path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("falhas-{name}.bin"));
+    let source_path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("failures-{name}.bin"));
     std::fs::write(&source_path, vec![1u8; size]).unwrap();
     let seen_devices: Arc<Mutex<Vec<Event>>> = Default::default();
     let guard = seen_devices.clone();
@@ -817,13 +817,13 @@ async fn partial_swapped_during_reception(name: &str, size: usize) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn partial_swapped_midway_for_a_shorter_one_is_not_published() {
-    partial_swapped_during_reception("trocado-curto", CHUNK).await;
+    partial_swapped_during_reception("swapped-short", CHUNK).await;
 }
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn partial_swapped_midway_for_one_of_the_same_size_is_not_published() {
-    partial_swapped_during_reception("trocado-igual", 3 * CHUNK).await;
+    partial_swapped_during_reception("swapped-equal", 3 * CHUNK).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

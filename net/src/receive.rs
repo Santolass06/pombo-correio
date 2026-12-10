@@ -1084,15 +1084,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let content = vec![7u8; 3000];
-        let manifest = Manifest::from_reader("foto.jpg", std::io::Cursor::new(content.clone())).unwrap();
-        std::os::unix::fs::symlink(d.join("missing"), d.join("foto.jpg")).unwrap();
+        let manifest = Manifest::from_reader("photo.jpg", std::io::Cursor::new(content.clone())).unwrap();
+        std::os::unix::fs::symlink(d.join("missing"), d.join("photo.jpg")).unwrap();
         let source_path = d.join("x.partial");
         std::fs::write(&source_path, &content).unwrap();
         let published = save_without_replacing(&source_path, &d, &manifest).unwrap();
-        assert_eq!(published, d.join("foto (1).jpg"));
+        assert_eq!(published, d.join("photo (1).jpg"));
         assert_eq!(std::fs::read(&published).unwrap(), content);
         assert!(!source_path.exists());
-        assert!(std::fs::symlink_metadata(d.join("foto.jpg")).unwrap().file_type().is_symlink(), "what was there is not touched");
+        assert!(std::fs::symlink_metadata(d.join("photo.jpg")).unwrap().file_type().is_symlink(), "what was there is not touched");
         std::fs::write(&source_path, &content).unwrap();
         assert_eq!(save_without_replacing(&source_path, &d, &manifest).unwrap(), published);
         assert!(!source_path.exists());
@@ -1160,8 +1160,8 @@ mod tests {
 
     #[test]
     fn alternative_names_keep_the_extension_and_fit_the_limit() {
-        assert_eq!(alternative_name("foto.jpg", 0), "foto.jpg");
-        assert_eq!(alternative_name("foto.jpg", 2), "foto (2).jpg");
+        assert_eq!(alternative_name("photo.jpg", 0), "photo.jpg");
+        assert_eq!(alternative_name("photo.jpg", 2), "photo (2).jpg");
         assert_eq!(alternative_name(".bashrc", 1), ".bashrc (1)");
         assert_eq!(alternative_name("LEIAME", 1), "LEIAME (1)");
         let long = format!("{}.mkv", "á".repeat(130));

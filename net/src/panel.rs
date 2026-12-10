@@ -656,7 +656,7 @@ mod tests {
         std::fs::write(&path, serde_json::to_vec(&g).unwrap()).unwrap();
         let family = Family::load(path);
         assert!(family.problem().is_some_and(|p| p.contains("do not apply")));
-        let other = c.dir.join("outro-admin-key");
+        let other = c.dir.join("other-admin-key");
         assert!(
             family
                 .appoint_this(&c.root, &Identity::generate("Other").public(), &other)
@@ -668,7 +668,7 @@ mod tests {
     #[test]
     fn appoint_that_does_not_save_the_key_says_how_to_recover() {
         let c = Home::new("key-failure");
-        let other = c.dir.join("outra-admin-key");
+        let other = c.dir.join("another-admin-key");
         std::fs::create_dir_all(other.join("x")).unwrap();
         let error = c
             .family
@@ -688,7 +688,7 @@ mod tests {
         assert!(c.family.root_from_paper(&other).unwrap_err().to_string().contains("another family"));
         let file = root::encrypt(&c.root, "any test phrase at all");
         assert!(c.family.root_from_file(&file, "any test phrase at all").is_ok());
-        assert!(c.family.root_from_file(&file, "errada").is_err());
+        assert!(c.family.root_from_file(&file, "wrong").is_err());
         let foreign = root::encrypt(&FamilyKey::generate(), "x");
         assert!(c.family.verify_root_file(&foreign).is_err());
     }

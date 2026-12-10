@@ -1121,7 +1121,7 @@ mod tests {
 
     #[test]
     fn if_acceptance_is_not_saved_the_request_keeps_waiting() {
-        let dir = std::env::temp_dir().join(format!("pombo-aceitar-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pombo-accept-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("trusted.json");
         std::fs::create_dir_all(path.join("dentro")).unwrap();
@@ -1158,7 +1158,7 @@ mod tests {
 
     #[test]
     fn network_names_show_clean_and_capped() {
-        assert_eq!(displayable("foto\u{202e}gnp.exe"), "foto?gnp.exe");
+        assert_eq!(displayable("photo\u{202e}gnp.exe"), "photo?gnp.exe");
         assert_eq!(displayable("a\nb"), "a?b");
         let long = displayable(&"x".repeat(10_000));
         assert_eq!(long.chars().count(), pombo_correio_net::MAX_NAME);

@@ -86,7 +86,7 @@ fn save_rejects_symlink() {
     assert_eq!(mode(&target), 0o644, "the target changed permissions");
 
     let missing_target = dir.path("missing");
-    let pending = dir.path("pendente");
+    let pending = dir.path("pending");
     symlink(&missing_target, &pending).unwrap();
     assert!(Identity::generate("x").save(&pending).is_err());
     assert!(
