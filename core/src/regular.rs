@@ -201,8 +201,16 @@ mod tests {
         std::os::unix::fs::symlink(d.join("target"), d.join("link")).unwrap();
         let mut write = OpenOptions::new();
         write.write(true).create(true).truncate(false);
-        for name in ["fifo", "link", "."] {
-            assert_eq!(open_with(&d.join(name), &write).unwrap_err().kind(), std::io::ErrorKind::InvalidInput, "{name}");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (inside, options) = (d.clone(), write.clone());
+        std::thread::spawn(move || {
+            for name in ["fifo", "link", "."] {
+                let _ = tx.send((name, open_with(&inside.join(name), &options).map(drop).map_err(|e| e.kind())));
+            }
+        });
+        for _ in 0..3 {
+            let (name, opened) = rx.recv_timeout(std::time::Duration::from_secs(30)).expect("open_with blocked");
+            assert_eq!(opened, Err(std::io::ErrorKind::InvalidInput), "{name}");
         }
         assert!(!d.join("target").exists(), "a link was followed");
         assert!(open_with(&d.join("new"), &write).is_ok());

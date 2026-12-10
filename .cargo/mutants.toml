@@ -1,6 +1,5 @@
 # Mutants no test can tell apart, each with why:
 # - sync_dir: the directory fsync only shows when the power fails.
-# - Identity::read 64 * 1024 -> 64 + 1024: a real identity fits under both limits.
 # - TransferKey::drop: the key is wiped from memory, which only unsafe code could read back.
 # - the root-author guards in List::appointed and List::view: every act in a List passed
 #   `may` on its way in (import, sign, merge), so only the root's Appoint and Remove exist.
@@ -11,6 +10,13 @@
 # - root::strong_enough, >= MIN_BITS with >: no password scores exactly 60 bits (log2 of 26, 52,
 #   62, 95 and the word list are irrational).
 # - root::effective, letters.len() / 2 with *: a period longer than half the word is the word.
+# - lock_file, the Unsupported guard: only a filesystem without locks refuses one, and no test
+#   machine mounts one.
+# - open_with and save_new, the NotFound guard with false, and set_aside's with true: any other
+#   error comes back from the very next call on the same path, for the same cause.
+# - save_new, what follows a failed hard_link: only a filesystem without hard links (FAT, some
+#   Android storage) gets there, and no test machine mounts one.
+# - sync_dir, the empty-parent check: the folder fsync only shows when the power fails.
 exclude_re = [
   "replace <impl Drop for Secret>::drop with \\(\\)",
   "replace \\| with \\^ in (to_paper|from_paper)",
@@ -21,5 +27,12 @@ exclude_re = [
   "replace match guard e.author == self.root with true in List::(appointed|view)",
   "replace <impl Drop for TransferKey>::drop with \\(\\)",
   "replace sync_dir with \\(\\)",
-  "replace \\* with \\+ in Identity::read",
+  "delete ! in sync_dir",
+  "replace match guard e.kind\\(\\) != std::io::ErrorKind::Unsupported with (true|false) in lock_file",
+  "replace != with == in lock_file",
+  "replace match guard e.kind\\(\\) != std::io::ErrorKind::NotFound with false in (open_with|save_new)",
+  "replace match guard e.kind\\(\\) == std::io::ErrorKind::NotFound with true in set_aside",
+  "replace match guard e.kind\\(\\) == std::io::ErrorKind::AlreadyExists with true in save_new",
+  "replace == with != in save_new",
+  "replace match guard std::fs::symlink_metadata\\(path\\).is_ok\\(\\) with (true|false) in save_new",
 ]

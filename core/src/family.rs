@@ -1824,6 +1824,27 @@ mod tests {
     }
 
     #[test]
+    fn a_request_is_cancelled_only_once() {
+        let mut f = family();
+        let request = f.list.sign(&f.ana, request_against(f.rui.public()), 3).unwrap().id();
+        let cancel = Action::CancelRemoval { request };
+        assert_eq!(f.list.why_not(&f.rui.public(), &cancel, &NOTHING), None);
+        f.list.sign(&f.rui, cancel.clone(), 4).unwrap();
+        assert_eq!(f.list.why_not(&f.rui.public(), &cancel, &NOTHING), Some("that request was already cancelled"));
+        assert_eq!(f.list.why_not(&f.root.public(), &cancel, &NOTHING), Some("that request was already cancelled"));
+    }
+
+    #[test]
+    fn the_latest_date_is_that_of_the_newest_act_that_counts() {
+        let root = FamilyKey::generate();
+        assert_eq!(List::new(root.public_key()).latest(&NOTHING), 0);
+        let mut f = family();
+        f.list.sign(&f.ana, enroll(7), 9).unwrap();
+        f.list.sign(&f.ana, enroll(8), 5).unwrap();
+        assert_eq!(f.list.latest(&NOTHING), 9);
+    }
+
+    #[test]
     fn an_act_of_another_family_is_dropped_when_reading_what_counts_and_refused_when_reading_all() {
         let f = family();
         let mut t = f.list.export();

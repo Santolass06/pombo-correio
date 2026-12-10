@@ -379,6 +379,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_link_or_a_fifo_is_not_read() {
+        use std::os::unix::fs::FileTypeExt;
         let dir = std::env::temp_dir().join(format!("pombo-id-kind-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -389,6 +390,8 @@ mod tests {
         let fifo = dir.join("fifo");
         assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
         assert!(Identity::load(&fifo).is_err(), "tried to read a FIFO");
+        assert!(Identity::load_or_create(&fifo, "A").is_err(), "a FIFO in its place was replaced by a new identity");
+        assert!(std::fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
         assert!(Identity::load(&real).is_ok());
         assert!(std::process::Command::new("mkfifo").arg(dir.join("real.lock")).status().unwrap().success());
         assert!(Identity::load_or_create(&real, "A").is_err(), "a FIFO as the lock must refuse, not hang");
@@ -473,6 +476,87 @@ mod tests {
         assert!(!Identity::is_older_file(&path));
         std::fs::write(&path, b"short").unwrap();
         assert!(!Identity::is_older_file(&path), "a short file is damaged, not older");
+    }
+
+    #[test]
+    fn an_older_format_is_told_by_its_exact_length_checksum_and_magic() {
+        let dir = Temp::new("older-edges");
+        let path = dir.join("id");
+        let older = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).unwrap();
+            Identity::is_older_file(&path)
+        };
+        let v4 = |keys: &[u8]| {
+            let mut b = MAGIC.to_vec();
+            b.push(4);
+            b.extend_from_slice(keys);
+            b.extend_from_slice(&blake3::derive_key("pombo-identity-v4", &b));
+            b
+        };
+        assert!(older(&v4(&[7; RAW_KEYS])));
+        assert!(!older(&v4(&[7; RAW_KEYS - 1])), "keys one byte short passed for a v4");
+        let mut unchecked = v4(&[7; RAW_KEYS]);
+        *unchecked.last_mut().unwrap() ^= 1;
+        assert!(!older(&unchecked), "a v4 whose checksum does not match passed");
+        let raw = |start: &[u8], label: usize| {
+            let mut b = start.to_vec();
+            b.resize(RAW_KEYS, 7);
+            b.extend(std::iter::repeat_n(b'a', label));
+            b
+        };
+        assert!(older(&raw(b"", LONGEST_LABEL)));
+        assert!(!older(&raw(b"", LONGEST_LABEL + 1)));
+        assert!(older(&raw(b"POMBOxxx", 5)), "keys sharing five bytes with the magic are still keys");
+        assert!(!older(&raw(b"POMBO-xx", 5)), "six bytes of the magic is a damaged current file");
+    }
+
+    #[test]
+    fn a_current_file_too_short_for_its_checksum_is_damaged_without_panicking() {
+        let dir = Temp::new("short");
+        let path = dir.join("id");
+        Identity::generate("").save(&path).unwrap();
+        let good = std::fs::read(&path).unwrap();
+        assert_eq!(good.len(), HEADER + CHECKSUM);
+        assert_eq!(Identity::load(&path).unwrap().label, "");
+        for length in [MAGIC.len() + 1, MAGIC.len() + 11, HEADER + CHECKSUM - 1] {
+            std::fs::write(&path, &good[..length]).unwrap();
+            let why = Identity::load(&path).err().unwrap().to_string();
+            assert!(why.contains("too short"), "{length} bytes: {why}");
+        }
+    }
+
+    #[test]
+    fn a_long_name_survives_the_round_trip() {
+        let dir = Temp::new("long-name");
+        let path = dir.join("id");
+        let name = "n".repeat(LONGEST_LABEL);
+        Identity::generate(name.clone()).save(&path).unwrap();
+        assert_eq!(Identity::load(&path).unwrap().label, name);
+    }
+
+    #[test]
+    fn an_older_file_is_refused_even_with_a_previous_generation_beside_it() {
+        let dir = Temp::new("older-previous");
+        let path = dir.join("id");
+        Identity::generate("Laptop").save(&beside(&path, PREVIOUS)).unwrap();
+        let mut raw = vec![7u8; RAW_KEYS];
+        raw.extend_from_slice(b"Phone");
+        std::fs::write(&path, &raw).unwrap();
+        assert!(Identity::load(&path).err().unwrap().to_string().contains("earlier version"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_never_writes_through_a_link_in_place_of_the_previous_generation() {
+        let dir = Temp::new("previous-link");
+        let path = dir.join("id");
+        let elsewhere = dir.join("elsewhere");
+        std::fs::write(&elsewhere, b"another file").unwrap();
+        let id = Identity::generate("A");
+        id.save(&path).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, beside(&path, PREVIOUS)).unwrap();
+        assert!(id.save(&path).is_err());
+        assert_eq!(std::fs::read(&elsewhere).unwrap(), b"another file");
     }
 
     #[test]
