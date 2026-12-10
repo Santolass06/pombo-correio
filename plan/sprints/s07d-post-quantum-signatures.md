@@ -150,7 +150,18 @@ sender puts inside the signed offer. A guard refuses new uses of
   act other than a presence ever lost; tied to `List::merge` by
   `the_merge_agrees_with_the_lean_model` ([proofs/](../../proofs/README.md)).
 - [ ] Metrics: app start with a full list, a full exchange, signing an offer,
-  on the A10 and on Android, compared with S7c.
+  on the A10 and on Android, compared with S7c. **A10 done** (2026-12-10):
+  `scripts/metrics.py`, the S7c binary against S7d's, 7 interleaved pairs,
+  200 MiB, medians: receiver ready 0.00 / 0.01 s, a small file by address
+  0.06 / 0.07 s, by name 3.06 / 3.07 s, large file 72.5 / 72.3 MB/s; the
+  resend lies between 2.9 and 8.9 s in both. A full list of 3000 acts
+  (`core/examples/full_list.rs`): 14 MiB on the wire, every signature checked
+  in 893 ms on the A10 (213 ms on the laptop), merged in 13 ms; signing one act
+  1.75 ms. The resend's two levels are the disk: the receiver waits in
+  `fsync`, the CPU time does not change, and a synced `dd` alone swings the
+  same way. The resend also carries the whole file again, since the receiver
+  only notices at the end that it already has it. **Android waits for the
+  tablet.**
 - [x] Fixed compatibility vectors for every format (identity, offer, envelope,
   list, paper code), checked in a test.
 - [ ] The single reinstall on every device, then the validation between
@@ -158,9 +169,16 @@ sender puts inside the signed offer. A guard refuses new uses of
 
 ## How it ended
 
-Not closed yet: the metrics on the A10 and on Android and the single
-reinstall on every device wait for the owner, since the reinstall sets the
-old identities aside.
+Not closed yet: the owner allowed the reinstall, but on 2026-12-10 the
+tablet was not connected and the Windows PC was off, so the reinstall there,
+the metrics on Android and the validation between those machines wait for
+them. The A10 needs no reinstall (it keeps no identity; the scripts use
+temporary folders) and this laptop has no installed app.
+
+Between machines on 2026-12-10, Linux x64 to Linux x64 over the home LAN:
+`scripts/processes.sh --remote` to the A10 (kills, resumes, simultaneous
+sends, discovery and send by name), ALL GOOD, before and after AUD-P18; the
+metrics above.
 
 Proven so far on this machine (Linux x64), on loopback and through the
 simulated network: `scripts/test.sh` whole, the Lean gate
