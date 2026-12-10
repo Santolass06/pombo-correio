@@ -100,10 +100,14 @@ today.
 - [x] ML-KEM checked against another implementation: X-Wing rebuilt from `libcrux-ml-kem` and `libcrux-sha3` (dev-dependencies) gives the same public key and opens both ways (`xwing::tests::against_libcrux`, done on `s7d` while `s7c` is audited)
 - [x] `cargo audit` and `cargo deny` in `scripts/test.sh` and in the CI (`deny.toml`; the unmaintained `chrono` comes through Tauri, accepted warning)
 - [ ] compatibility vectors of envelope v2 and offer v2 fixed (generated already in `net/tests/vectors/v4`; they change again with S7d's ML-DSA)
-- [ ] `scripts/metrics.py` before and after (opening an offer on the desktop and on the A10)
+- [x] `scripts/metrics.py` before and after, the pre-S7c binary against the current one, interleaved, on the A10 (7 pairs, 200 MiB): receiver ready 0.00–0.01 s, a small file by address 0.05 s, by name ~3.1 s in both; large file and resend are bimodal in **both** versions (~32 or ~74 MB/s; ~3 or ~7.3 s), so S7c changes nothing a person feels. On the laptop the throughput swings from 9 to 325 MB/s between runs of the same binary, too noisy to compare. The two fixed levels of the resend are an open finding (below)
 - [ ] proposals to `x-wing`: a deterministic API behind `hazmat`, wiping the hash states, documenting `getrandom` on WASM, the README on draft-11
 - [x] the S7/S7b review findings that survive S7c (AUD-P1 to P4, P7, P9 to P14, P16, P18 to P22): atomic writes through `core::regular`, `set_aside` that never replaces a copy, `open_with` that refuses a FIFO, the start-up failure shown in the window, `Trusted`/`Destinations` merged with the file, timers in `timing.ts`, the layer and comment guards, the family drawing read by a test
 - [x] everything in the repository in English (AUD-P23): code, texts a person reads, tests, scripts, `plan/`; the `portuguese` guard
+
+## Open findings
+
+- The resend of a file that already arrived takes ~3 s or ~7.3 s, and the large-file throughput ~32 or ~74 MB/s, with the same binary on the same machine, before and after S7c. Two fixed levels point to a waiting interval, not to the work; to look into in S7d's metrics piece.
 
 ## How it ended
 
