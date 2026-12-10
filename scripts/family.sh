@@ -16,7 +16,7 @@ Notes:
   - Answers and forgets what was already read: the next question is another one.
   - The 14-group code the process showed, in order.
   - A wrong group does not pass and the same one is asked again.
-  - One swapped letter in group 5 names the group (or, 1 time in 32, says there is an error).
+  - A whole smudged group is put back by the parity; four groups smudged are refused.
   - Unable to write a single byte, the process dies halfway through saving: the
     final name must not appear, not even empty.
   - The other admin's key, as `status` shows it.
@@ -88,10 +88,11 @@ pombo a family create </dev/null >/dev/null 2>&1 && fail "created a second famil
 
 echo "== the root from paper"
 pombo a family root <<<"$CODE" | grep -q 'It matches' && pass "the paper checks out" || fail "the paper did not check out"
-G5=${GROUPS_[4]}; T=$([ "${G5:0:1}" = A ] && echo B || echo A)${G5:1}
-SWAPPED=$(sed "s/$G5/$T/" <<<"$CODE")
-err=$(pombo a family root <<<"$SWAPPED" 2>&1); rc=$?
-[ $rc != 0 ] && grep -qE 'group 5|more than one' <<<"$err" && pass "swapped letter caught" || fail "swapped letter: $rc $err"
+SMUDGED=$(sed "s/${GROUPS_[4]}/QQQQQ/" <<<"$CODE")
+pombo a family root <<<"$SMUDGED" | grep -q 'It matches' && pass "a smudged group put back" || fail "a smudged group was not put back"
+WORSE=$(sed -e "s/${GROUPS_[3]}/QQQQQ/" -e "s/${GROUPS_[4]}/QQQQQ/" -e "s/${GROUPS_[5]}/QQQQQ/" -e "s/${GROUPS_[6]}/QQQQQ/" <<<"$CODE")
+err=$(pombo a family root <<<"$WORSE" 2>&1); rc=$?
+[ $rc != 0 ] && grep -q 'too many letters are wrong' <<<"$err" && pass "four smudged groups refused" || fail "four smudged groups: $rc $err"
 
 echo "== the root from the file, and exporting"
 printf 'wrong-entirely\n' | pombo a family root --file "$D/root.pombo" 2>&1 | grep -q 'wrong password' \
