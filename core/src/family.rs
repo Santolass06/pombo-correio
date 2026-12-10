@@ -1,17 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Result};
+use crate::{
+    Error, Result,
+    hybrid::{Domain, HybridPublic, HybridSecret, HybridSignature},
+};
 
 pub type Key = [u8; 32];
 pub type Fingerprint = [u8; 32];
 pub type EntryId = [u8; 32];
 pub type Matured = BTreeSet<EntryId>;
 pub const MAX_ADMINS: usize = 3;
-
-const DOMAIN: &[u8] = b"pombo-family-v1\0";
+pub const MAX_ENTRIES: usize = 3000;
 
 pub const VALIDITIES: [u32; 3] = [30, 90, 365];
 pub const DEFAULT_VALIDITY: u32 = 90;
@@ -36,13 +37,13 @@ impl Action {
     }
 }
 
-mod hexas {
+mod b64s {
     use serde::{Deserialize, Deserializer, Serializer, de::Error, ser::SerializeSeq};
 
     pub fn serialize<S: Serializer>(v: &[[u8; 32]], s: S) -> Result<S::Ok, S::Error> {
         let mut seq = s.serialize_seq(Some(v.len()))?;
         for b in v {
-            seq.serialize_element(&hex::encode(b))?;
+            seq.serialize_element(&crate::b64::encode(b))?;
         }
         seq.end()
     }
@@ -50,122 +51,119 @@ mod hexas {
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<[u8; 32]>, D::Error> {
         Vec::<String>::deserialize(d)?
             .iter()
-            .map(|t| hex::decode(t).map_err(D::Error::custom)?.try_into().map_err(|_| D::Error::custom("tamanho errado")))
+            .map(|t| crate::b64::decode(t).and_then(|b| b.try_into().ok()).ok_or_else(|| D::Error::custom("expected 32 bytes in base64url")))
             .collect()
     }
 }
 
-pub(crate) mod hexa {
+pub mod b64 {
     use serde::{Deserialize, Deserializer, Serializer, de::Error};
 
     pub fn serialize<S: Serializer, const N: usize>(b: &[u8; N], s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&hex::encode(b))
+        crate::b64::serialize(b, s)
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>, const N: usize>(d: D) -> Result<[u8; N], D::Error> {
         let text = String::deserialize(d)?;
-        hex::decode(&text)
-            .map_err(D::Error::custom)?
-            .try_into()
-            .map_err(|_| D::Error::custom("tamanho errado"))
+        crate::b64::decode(&text)
+            .and_then(|b| b.try_into().ok())
+            .ok_or_else(|| D::Error::custom(format!("expected {N} bytes in base64url")))
     }
 }
 
-mod hexa_optional {
+mod b64_optional {
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub fn serialize<S: Serializer>(b: &Option<[u8; 32]>, s: S) -> Result<S::Ok, S::Error> {
         match b {
-            Some(b) => super::hexa::serialize(b, s),
+            Some(b) => super::b64::serialize(b, s),
             None => s.serialize_none(),
         }
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<[u8; 32]>, D::Error> {
         #[derive(Deserialize)]
-        struct Hexa(#[serde(with = "super::hexa")] [u8; 32]);
-        Ok(Option::<Hexa>::deserialize(d)?.map(|h| h.0))
+        struct Bytes(#[serde(with = "super::b64")] [u8; 32]);
+        Ok(Option::<Bytes>::deserialize(d)?.map(|h| h.0))
     }
 }
 
-pub struct FamilyKey(SigningKey);
+#[derive(Clone)]
+pub struct FamilyKey(HybridSecret);
 
 impl std::fmt::Debug for FamilyKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "ChaveDeFamilia({})", hex::encode(self.public()))
+        write!(f, "FamilyKey({})", hex::encode(&self.public()[..8]))
     }
 }
 
 impl FamilyKey {
     pub fn generate() -> Self {
-        Self(SigningKey::generate(&mut rand::rng()))
+        Self(HybridSecret::generate())
     }
 
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
-        Self(SigningKey::from_bytes(&bytes))
+        Self(HybridSecret::from_seed(&bytes))
     }
 
     pub fn bytes(&self) -> [u8; 32] {
-        self.0.to_bytes()
+        *self.0.seed()
     }
 
     pub fn public(&self) -> Key {
-        self.0.verifying_key().to_bytes()
+        *self.0.public().hash()
     }
 
-    pub fn sign_message(&self, message: &[u8]) -> [u8; 64] {
-        self.0.sign(message).to_bytes()
+    pub fn public_key(&self) -> &HybridPublic {
+        self.0.public()
     }
-}
 
-pub fn verify_message(key: &Key, message: &[u8], signature: &[u8; 64]) -> bool {
-    VerifyingKey::from_bytes(key).is_ok_and(|k| {
-        k.verify_strict(message, &Signature::from_bytes(signature))
-            .is_ok()
-    })
+    pub fn sign_message(&self, domain: Domain, message: &[u8]) -> HybridSignature {
+        self.0.sign(domain, message)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Action {
     Appoint {
-        #[serde(with = "hexa")]
+        #[serde(with = "b64")]
         admin: Key,
         name: String,
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
-            with = "hexa_optional"
+            with = "b64_optional"
         )]
         device: Option<Fingerprint>,
     },
     Enroll {
-        #[serde(with = "hexa")]
+        #[serde(with = "b64")]
         fingerprint: Fingerprint,
         name: String,
     },
     Revoke {
-        #[serde(with = "hexa")]
+        #[serde(with = "b64")]
         fingerprint: Fingerprint,
         name: String,
     },
     Validity { days: Option<u32> },
     Remove {
-        #[serde(with = "hexa")]
+        #[serde(with = "b64")]
         admin: Key,
         name: String,
-        #[serde(with = "hexas")]
+        #[serde(with = "b64s")]
         keep: Vec<EntryId>,
     },
     RequestRemoval {
-        #[serde(with = "hexa")]
+        #[serde(with = "b64")]
         admin: Key,
         name: String,
-        #[serde(with = "hexas")]
+        #[serde(with = "b64s")]
         keep: Vec<EntryId>,
     },
     CancelRemoval {
-        #[serde(with = "hexa")]
+        #[serde(with = "b64")]
         request: EntryId,
     },
     Presence,
@@ -175,7 +173,7 @@ pub enum Action {
 
 #[derive(Serialize, Deserialize)]
 struct Body {
-    #[serde(with = "hexa")]
+    #[serde(with = "b64")]
     family: Key,
     order: u64,
     when: u64,
@@ -185,16 +183,15 @@ struct Body {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub body: String,
-    #[serde(with = "hexa")]
+    #[serde(with = "b64")]
     pub author: Key,
-    #[serde(with = "hexa")]
-    pub signature: [u8; 64],
+    pub signature: HybridSignature,
 }
 
 impl Entry {
     pub fn id(&self) -> EntryId {
         let mut h = blake3::Hasher::new();
-        h.update(b"pombo-entry-v1");
+        h.update(b"pombo-entry-v2");
         h.update(&self.author);
         h.update(self.body.as_bytes());
         *h.finalize().as_bytes()
@@ -211,8 +208,8 @@ pub struct Admission {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Transport {
-    #[serde(with = "hexa")]
-    pub root: Key,
+    pub root: HybridPublic,
+    pub keys: Vec<HybridPublic>,
     pub entries: Vec<Entry>,
 }
 
@@ -232,6 +229,8 @@ pub enum Membership {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct List {
     root: Key,
+    root_key: HybridPublic,
+    keys: BTreeMap<Key, HybridPublic>,
     entries: BTreeMap<[u8; 32], (Entry, Admission)>,
 }
 
@@ -266,13 +265,7 @@ fn error(reason: impl Into<String>) -> Error {
     Error::Family(reason.into())
 }
 
-fn open(root: &Key, entry: &Entry) -> Result<Admission> {
-    let key = VerifyingKey::from_bytes(&entry.author).map_err(|_| error("the author is not a key"))?;
-    let mut message = DOMAIN.to_vec();
-    message.extend_from_slice(entry.body.as_bytes());
-    key
-        .verify_strict(&message, &Signature::from_bytes(&entry.signature))
-        .map_err(|_| Error::BadSignature)?;
+fn read_body(root: &Key, entry: &Entry) -> Result<Admission> {
     let body: Body = serde_json::from_str(&entry.body).map_err(|e| error(format!("unreadable body: {e}")))?;
     if body.family != *root {
         return Err(error("an act of another family"));
@@ -282,13 +275,53 @@ fn open(root: &Key, entry: &Entry) -> Result<Admission> {
     Ok(Admission { order: body.order, when: body.when, author: entry.author, action })
 }
 
+fn verify(key: &HybridPublic, entry: &Entry) -> Result<()> {
+    if key.verify(Domain::FamilyEntry, entry.body.as_bytes(), &entry.signature) { Ok(()) } else { Err(Error::BadSignature) }
+}
+
+fn keep_one(entries: &mut BTreeMap<EntryId, (Entry, Admission)>, id: EntryId, candidate: (Entry, Admission)) {
+    match entries.get(&id) {
+        Some((kept, _)) if kept.signature.bytes() <= candidate.0.signature.bytes() => {}
+        _ => {
+            entries.insert(id, candidate);
+        }
+    }
+}
+
+fn superseded(entries: &BTreeMap<EntryId, (Entry, Admission)>) -> BTreeSet<EntryId> {
+    let mut newest: BTreeMap<Key, (u64, EntryId)> = BTreeMap::new();
+    for (id, (_, e)) in entries {
+        if matches!(e.action, Action::Presence) {
+            let candidate = (e.order, *id);
+            newest.entry(e.author).and_modify(|n| *n = (*n).max(candidate)).or_insert(candidate);
+        }
+    }
+    entries
+        .iter()
+        .filter(|(id, (_, e))| matches!(e.action, Action::Presence) && newest.get(&e.author).is_some_and(|(_, n)| n != *id))
+        .map(|(id, _)| *id)
+        .collect()
+}
+
 impl List {
-    pub fn new(root: Key) -> Self {
-        Self { root, entries: BTreeMap::new() }
+    pub fn new(root: &HybridPublic) -> Self {
+        Self { root: *root.hash(), root_key: root.clone(), keys: BTreeMap::new(), entries: BTreeMap::new() }
     }
 
     pub fn root(&self) -> Key {
         self.root
+    }
+
+    pub fn root_key(&self) -> &HybridPublic {
+        &self.root_key
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
 
     pub fn import(t: Transport, rigor: Rigor) -> Result<Self> {
@@ -296,46 +329,79 @@ impl List {
     }
 
     pub fn import_counting(t: Transport, rigor: Rigor) -> Result<(Self, usize)> {
-        let mut open_ones = BTreeMap::new();
+        if t.entries.len() > MAX_ENTRIES || t.keys.len() > MAX_ENTRIES {
+            return Err(error(format!("more than {MAX_ENTRIES} acts")));
+        }
+        let root = *t.root.hash();
+        let mut keys: BTreeMap<Key, HybridPublic> = t.keys.into_iter().map(|k| (*k.hash(), k)).collect();
+        keys.insert(root, t.root.clone());
+        let mut read = Vec::with_capacity(t.entries.len());
         let mut discarded = 0;
         for entry in t.entries {
-            match open(&t.root, &entry) {
-                Ok(item) => {
-                    open_ones.insert(entry.id(), (entry, item));
-                }
+            match read_body(&root, &entry) {
+                Ok(item) if keys.contains_key(&entry.author) => read.push((entry, item)),
+                Ok(_) if rigor == Rigor::All => return Err(error("an act by an author whose key is not in the list")),
+                Err(e) if rigor == Rigor::All => return Err(e),
+                _ => discarded += 1,
+            }
+        }
+        let appointed: BTreeSet<Key> = read
+            .iter()
+            .filter_map(|(_, e)| match e.action {
+                Action::Appoint { admin, .. } if e.author == root => Some(admin),
+                _ => None,
+            })
+            .collect();
+        let before = read.len();
+        read.retain(|(_, e)| may(&root, &appointed, e));
+        if rigor == Rigor::All && read.len() != before {
+            return Err(error("an act by someone who could not make it"));
+        }
+        discarded += before - read.len();
+        let mut open_ones = BTreeMap::new();
+        for (entry, item) in read {
+            match verify(&keys[&entry.author], &entry) {
+                Ok(()) => keep_one(&mut open_ones, entry.id(), (entry, item)),
                 Err(e) if rigor == Rigor::All => return Err(e),
                 Err(_) => discarded += 1,
             }
         }
-        let admins: BTreeSet<Key> = open_ones
-            .values()
-            .filter_map(|(_, e)| match e.action {
-                Action::Appoint { admin, .. } if e.author == t.root => Some(admin),
-                _ => None,
-            })
-            .collect();
-        let before = open_ones.len();
-        open_ones.retain(|_, (_, e)| may(&t.root, &admins, e));
-        if rigor == Rigor::All && open_ones.len() != before {
-            return Err(error("an act by someone who could not make it"));
-        }
-        discarded += before - open_ones.len();
-        Ok((Self { root: t.root, entries: open_ones }, discarded))
+        let authors: BTreeSet<Key> = open_ones.values().map(|(_, e)| e.author).collect();
+        keys.retain(|k, _| *k != root && authors.contains(k));
+        let mut list = Self { root, root_key: t.root, keys, entries: open_ones };
+        list.compact();
+        Ok((list, discarded))
     }
 
     pub fn export(&self) -> Transport {
-        Transport { root: self.root, entries: self.entries.values().map(|(a, _)| a.clone()).collect() }
+        Transport {
+            root: self.root_key.clone(),
+            keys: self.keys.values().cloned().collect(),
+            entries: self.entries.values().map(|(a, _)| a.clone()).collect(),
+        }
+    }
+
+    fn compact(&mut self) {
+        for id in superseded(&self.entries) {
+            self.entries.remove(&id);
+        }
+        let authors: BTreeSet<Key> = self.entries.values().map(|(_, e)| e.author).collect();
+        self.keys.retain(|k, _| authors.contains(k));
     }
 
     pub fn merge(&mut self, other: &List) -> Result<usize> {
         if other.root != self.root {
             return Err(error("a list of another family"));
         }
-        let before = self.entries.len();
+        let before = self.ids();
         for (id, entry) in &other.entries {
-            self.entries.entry(*id).or_insert_with(|| entry.clone());
+            keep_one(&mut self.entries, *id, entry.clone());
         }
-        Ok(self.entries.len() - before)
+        for (k, key) in &other.keys {
+            self.keys.entry(*k).or_insert_with(|| key.clone());
+        }
+        self.compact();
+        Ok(self.entries.keys().filter(|id| !before.contains(*id)).count())
     }
 
     pub fn sign(&mut self, key: &FamilyKey, mut action: Action, when: u64) -> Result<Entry> {
@@ -347,16 +413,23 @@ impl List {
             .max()
             .unwrap_or(0)
             .saturating_add(1);
+        if self.entries.len() >= MAX_ENTRIES {
+            return Err(error(format!("the list already has {MAX_ENTRIES} acts")));
+        }
         let body = serde_json::to_string(&Body { family: self.root, order, when, action })
             .map_err(|e| error(e.to_string()))?;
-        let mut message = DOMAIN.to_vec();
-        message.extend_from_slice(body.as_bytes());
-        let entry = Entry { body, author: key.public(), signature: key.0.sign(&message).to_bytes() };
-        let item = open(&self.root, &entry)?;
+        let signature = key.sign_message(Domain::FamilyEntry, body.as_bytes());
+        let entry = Entry { body, author: key.public(), signature };
+        let item = read_body(&self.root, &entry)?;
+        verify(key.public_key(), &entry)?;
         if !may(&self.root, &self.appointed(), &item) {
             return Err(error("an act by someone who could not make it"));
         }
+        if key.public() != self.root {
+            self.keys.insert(key.public(), key.public_key().clone());
+        }
         self.entries.insert(entry.id(), (entry.clone(), item));
+        self.compact();
         Ok(entry)
     }
 
@@ -666,7 +739,7 @@ mod tests {
     fn family() -> Family {
         let root = FamilyKey::generate();
         let (ana, rui) = (FamilyKey::generate(), FamilyKey::generate());
-        let mut list = List::new(root.public());
+        let mut list = List::new(root.public_key());
         list
             .sign(
                 &root,
@@ -719,10 +792,11 @@ mod tests {
         b.sign(&f.rui, enroll(2), 10).unwrap();
         let mut union = a.export();
         union.entries.extend(b.export().entries);
+        union.keys.extend(b.export().keys);
         assert_eq!(merged(&a, &b), List::import(union, Rigor::All).unwrap());
 
         let new_one = b.entries.keys().find(|id| !a.entries.contains_key(*id)).copied().unwrap();
-        b.entries.get_mut(&new_one).unwrap().0.signature = [0; 64];
+        b.entries.get_mut(&new_one).unwrap().0.signature = HybridSignature::from_bytes(&[0; crate::hybrid::SIGNATURE_LEN]).unwrap();
         let mut j = a.clone();
         assert_eq!(j.merge(&b).unwrap(), 1);
         assert!(j.entries.contains_key(&new_one));
@@ -853,8 +927,8 @@ mod tests {
         good.sign(&f.ana, enroll(2), 2).unwrap();
 
         let mut t = good.export();
-        let target = t.entries.iter_mut().find(|a| a.body.contains(&hex::encode([1u8; 32]))).unwrap();
-        target.body = target.body.replace(&hex::encode([1u8; 32]), &hex::encode([6u8; 32]));
+        let target = t.entries.iter_mut().find(|a| a.body.contains(&crate::b64::encode(&[1u8; 32]))).unwrap();
+        target.body = target.body.replace(&crate::b64::encode(&[1u8; 32]), &crate::b64::encode(&[6u8; 32]));
         assert!(List::import(t.clone(), Rigor::All).is_err());
 
         let read_back = List::import(t, Rigor::WhatCounts).unwrap();
@@ -868,7 +942,7 @@ mod tests {
         let mut a = f.list.clone();
         a.sign(&f.ana, revoke(1), 1).unwrap();
         let other_root = FamilyKey::generate();
-        let mut other = List::new(other_root.public());
+        let mut other = List::new(other_root.public_key());
         other
             .sign(
                 &other_root,
@@ -886,11 +960,17 @@ mod tests {
         assert!(other.clone().merge(&a).is_err());
     }
 
+    fn push_hand_made(t: &mut Transport, key: &FamilyKey, root: Key, order: u64, action: Action) {
+        if key.public() != *t.root.hash() && !t.keys.contains(key.public_key()) {
+            t.keys.push(key.public_key().clone());
+        }
+        t.entries.push(hand_made_entry(key, root, order, action));
+    }
+
     fn hand_made_entry(key: &FamilyKey, root: Key, order: u64, action: Action) -> Entry {
         let body = serde_json::to_string(&Body { family: root, order, when: 0, action }).unwrap();
-        let mut message = DOMAIN.to_vec();
-        message.extend_from_slice(body.as_bytes());
-        Entry { body, author: key.public(), signature: key.0.sign(&message).to_bytes() }
+        let signature = key.sign_message(Domain::FamilyEntry, body.as_bytes());
+        Entry { body, author: key.public(), signature }
     }
 
     #[test]
@@ -913,14 +993,9 @@ mod tests {
         .unwrap();
         body["action"]["scope"] = serde_json::json!([]);
         let body = body.to_string();
-        let mut message = DOMAIN.to_vec();
-        message.extend_from_slice(body.as_bytes());
+        let signature = f.root.sign_message(Domain::FamilyEntry, body.as_bytes());
         let mut t = l.export();
-        t.entries.push(Entry {
-            body,
-            author: f.root.public(),
-            signature: f.root.0.sign(&message).to_bytes(),
-        });
+        t.entries.push(Entry { body, author: f.root.public(), signature });
         let l = List::import(t, Rigor::All).unwrap();
         assert_eq!(admins(&l, &NOTHING), [f.rui.public()], "the removal took effect");
         assert_eq!(l.membership(&[7; 32], &NOTHING), Membership::Revoked);
@@ -959,7 +1034,7 @@ mod tests {
             l.renews(&[id].into(), &NOTHING),
             "without a known device, it renews"
         );
-        let old = r#"{"kind":"appoint","admin":"0101010101010101010101010101010101010101010101010101010101010101","name":"X"}"#;
+        let old = r#"{"kind":"appoint","admin":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE","name":"X"}"#;
         assert!(matches!(
             serde_json::from_str::<Action>(old).unwrap(),
             Action::Appoint { device: None, .. }
@@ -985,13 +1060,14 @@ mod tests {
         assert_eq!(l.membership(&[1; 32], &NOTHING), Membership::Revoked);
 
         let mut t = f.list.export();
-        t.entries.push(hand_made_entry(&f.ana, f.root.public(), 5, enroll(2)));
-        t.entries.push(hand_made_entry(&f.ana, f.root.public(), 6, Action::Revoke { fingerprint: [2; 32], name: long.clone() }));
+        push_hand_made(&mut t, &f.ana, f.root.public(), 5, enroll(2));
+        push_hand_made(&mut t, &f.ana, f.root.public(), 6, Action::Revoke { fingerprint: [2; 32], name: long.clone() });
         assert_eq!(List::import(t, Rigor::All).unwrap().membership(&[2; 32], &NOTHING), Membership::Revoked);
 
         let beto = FamilyKey::generate();
         let mut t = f.list.export();
-        t.entries.push(hand_made_entry(
+        push_hand_made(
+            &mut t,
             &f.root,
             f.root.public(),
             7,
@@ -1000,9 +1076,8 @@ mod tests {
                 name: long,
                 device: None,
             },
-        ));
-        t.entries
-            .push(hand_made_entry(&beto, f.root.public(), 8, enroll(3)));
+        );
+        push_hand_made(&mut t, &beto, f.root.public(), 8, enroll(3));
         let read_back = List::import(t, Rigor::WhatCounts).unwrap();
         assert!(matches!(read_back.membership(&[3; 32], &NOTHING), Membership::Member { .. }));
         assert_eq!(List::import(read_back.export(), Rigor::All).unwrap(), read_back);
@@ -1034,6 +1109,7 @@ mod tests {
         let late = hand_made_entry(&f.ana, f.root.public(), 1, Action::Presence);
         let id = late.id();
         t.entries.push(late);
+        t.keys.push(f.ana.public_key().clone());
         let l = List::import(t, Rigor::All).unwrap();
         assert!(!l.renews(&[id].into(), &NOTHING), "a removed admin's presence renewed");
         assert_eq!(admins(&l, &NOTHING), [f.rui.public()]);
@@ -1043,10 +1119,10 @@ mod tests {
     fn the_order_at_the_end_does_not_wrap_or_freeze_the_list() {
         let f = family();
         let mut t = f.list.export();
-        t.entries.push(hand_made_entry(&f.ana, f.root.public(), u64::MAX, enroll(1)));
+        push_hand_made(&mut t, &f.ana, f.root.public(), u64::MAX, enroll(1));
         let mut l = List::import(t, Rigor::All).unwrap();
         let entry = l.sign(&f.rui, enroll(2), 1).unwrap();
-        assert_eq!(open(&f.root.public(), &entry).unwrap().order, u64::MAX);
+        assert_eq!(read_body(&f.root.public(), &entry).unwrap().order, u64::MAX);
         l.sign(
             &f.root,
             Action::Remove {
@@ -1245,7 +1321,7 @@ mod tests {
             .unwrap();
         assert_eq!(f.list.membership(&[7; 32], &NOTHING), Membership::Revoked);
         let mut t = f.list.export();
-        t.entries.push(hand_made_entry(&f.ana, f.root.public(), 2, enroll(8)));
+        push_hand_made(&mut t, &f.ana, f.root.public(), 2, enroll(8));
         assert_eq!(List::import(t, Rigor::All).unwrap().membership(&[8; 32], &NOTHING), Membership::Outsider);
     }
 
@@ -1272,8 +1348,7 @@ mod tests {
             action: enroll(1),
         })
         .unwrap();
-        let mut signature = [0u8; 64];
-        signature[0] = 1;
+        let signature = HybridSignature::from_bytes(&[1; crate::hybrid::SIGNATURE_LEN]).unwrap();
         let mut t = l.export();
         t.entries.push(Entry { body, author: neutral, signature });
         assert!(List::import(t.clone(), Rigor::All).is_err());
@@ -1306,13 +1381,12 @@ mod tests {
         .unwrap();
         assert_eq!(admins(&l, &NOTHING), [f.ana.public()]);
         let mut t = l.export();
-        t.entries.push(hand_made_entry(&f.rui, f.root.public(), 1, enroll(2)));
+        push_hand_made(&mut t, &f.rui, f.root.public(), 1, enroll(2));
         let l = List::import(t, Rigor::All).unwrap();
         assert!(matches!(l.membership(&[1; 32], &NOTHING), Membership::Member { .. }));
         assert_eq!(l.membership(&[2; 32], &NOTHING), Membership::Outsider);
         let mut t = l.export();
-        t.entries
-            .push(hand_made_entry(&f.rui, f.root.public(), 1, revoke(1)));
+        push_hand_made(&mut t, &f.rui, f.root.public(), 1, revoke(1));
         assert_eq!(
             List::import(t, Rigor::All)
                 .unwrap()
@@ -1322,8 +1396,7 @@ mod tests {
         let mut after = l.clone();
         after.sign(&f.ana, enroll(3), 4).unwrap();
         let mut t = after.export();
-        t.entries
-            .push(hand_made_entry(&f.rui, f.root.public(), 9, revoke(3)));
+        push_hand_made(&mut t, &f.rui, f.root.public(), 9, revoke(3));
         assert_eq!(
             List::import(t, Rigor::All)
                 .unwrap()
@@ -1443,7 +1516,7 @@ mod tests {
                 .is_some()
         );
         let mut t = l.export();
-        t.entries.push(hand_made_entry(&f.root, f.root.public(), 99, remove_ana));
+        push_hand_made(&mut t, &f.root, f.root.public(), 99, remove_ana);
         let l = List::import(t, Rigor::All).unwrap();
         assert_eq!(admins(&l, &only_ana), [f.ana.public()]);
     }
@@ -1474,8 +1547,8 @@ mod tests {
                 .is_some()
         );
         let mut t = l.export();
-        t.entries.push(hand_made_entry(&f.root, f.root.public(), 50, appoint_fourth));
-        t.entries.push(hand_made_entry(&fourth, f.root.public(), 51, enroll(4)));
+        push_hand_made(&mut t, &f.root, f.root.public(), 50, appoint_fourth);
+        push_hand_made(&mut t, &fourth, f.root.public(), 51, enroll(4));
         let l = List::import(t, Rigor::All).unwrap();
         assert_eq!(admins(&l, &NOTHING).len(), MAX_ADMINS);
         assert_eq!(l.membership(&[4; 32], &NOTHING), Membership::Outsider);
@@ -1556,7 +1629,7 @@ mod tests {
         let mut t = f.list.export();
         t.entries.push(t.entries[0].clone());
         assert_eq!(List::import_counting(t.clone(), Rigor::WhatCounts).unwrap().1, 0);
-        t.entries[1].signature[0] ^= 1;
+        t.entries[1].signature = t.entries[1].signature.damaged();
         assert_eq!(List::import_counting(t, Rigor::WhatCounts).unwrap().1, 1);
     }
 
@@ -1575,15 +1648,86 @@ mod tests {
         let f = family();
         let body = format!(
             r#"{{"family":"{}","order":9,"when":0,"action":{{"kind":"from_tomorrow","x":1}}}}"#,
-            hex::encode(f.root.public())
+            crate::b64::encode(&f.root.public())
         );
-        let mut message = DOMAIN.to_vec();
-        message.extend_from_slice(body.as_bytes());
-        let entry = Entry { body, author: f.ana.public(), signature: f.ana.0.sign(&message).to_bytes() };
+        let signature = f.ana.sign_message(Domain::FamilyEntry, body.as_bytes());
+        let entry = Entry { body, author: f.ana.public(), signature };
         let mut t = f.list.export();
+        t.keys.push(f.ana.public_key().clone());
         t.entries.push(entry.clone());
         let l = List::import(t, Rigor::All).unwrap();
         assert!(l.export().entries.contains(&entry));
         assert!(l.members(&NOTHING).is_empty());
+    }
+
+    #[test]
+    fn only_the_newest_presence_of_each_admin_stays() {
+        let mut f = family();
+        for when in 1..=5 {
+            f.list.sign(&f.ana, Action::Presence, when).unwrap();
+            f.list.sign(&f.rui, Action::Presence, when * 10).unwrap();
+        }
+        let presences: Vec<_> = f.list.log().into_iter().filter(|e| matches!(e.action, Action::Presence)).collect();
+        assert_eq!(presences.len(), 2);
+        assert_eq!(f.list.last_presence(&f.ana.public()), Some(5));
+        assert_eq!(f.list.last_presence(&f.rui.public()), Some(50));
+        let mut stale = List::import(f.list.export(), Rigor::All).unwrap();
+        stale.entries.retain(|_, (_, e)| !matches!(e.action, Action::Presence));
+        stale.sign(&f.ana, Action::Presence, 1).unwrap();
+        assert_eq!(merged(&stale, &f.list), merged(&f.list, &stale));
+        assert_eq!(merged(&stale, &f.list).last_presence(&f.ana.public()), Some(5));
+    }
+
+    #[test]
+    fn an_act_whose_author_key_is_missing_is_refused_before_its_signature_is_checked() {
+        let f = family();
+        let mut t = f.list.export();
+        let mut entry = hand_made_entry(&f.ana, f.root.public(), 9, enroll(1));
+        entry.signature = entry.signature.damaged();
+        t.entries.push(entry);
+        let refused = List::import(t.clone(), Rigor::All).unwrap_err().to_string();
+        assert!(refused.contains("whose key is not in the list"), "{refused}");
+        assert_eq!(List::import_counting(t.clone(), Rigor::WhatCounts).unwrap().1, 1);
+        t.keys.push(f.ana.public_key().clone());
+        assert!(matches!(List::import(t, Rigor::All), Err(Error::BadSignature)));
+    }
+
+    #[test]
+    fn a_key_nobody_used_is_dropped_and_keys_travel_once() {
+        let mut f = family();
+        f.list.sign(&f.ana, enroll(1), 1).unwrap();
+        f.list.sign(&f.ana, enroll(2), 2).unwrap();
+        let mut t = f.list.export();
+        assert_eq!(t.keys, [f.ana.public_key().clone()]);
+        t.keys.push(FamilyKey::generate().public_key().clone());
+        assert_eq!(List::import(t, Rigor::All).unwrap().export().keys.len(), 1);
+    }
+
+    #[test]
+    fn the_same_act_signed_twice_keeps_the_smaller_signature_whichever_side_merges() {
+        let f = family();
+        let (mut a, mut b) = (f.list.clone(), f.list.clone());
+        let first = a.sign(&f.ana, enroll(1), 1).unwrap();
+        let second = b.sign(&f.ana, enroll(1), 1).unwrap();
+        assert_eq!(first.id(), second.id());
+        assert_ne!(first.signature, second.signature);
+        let kept = if first.signature.bytes() < second.signature.bytes() { &first } else { &second };
+        for joined in [merged(&a, &b), merged(&b, &a)] {
+            assert_eq!(&joined.entries[&first.id()].0, kept);
+        }
+        let mut t = a.export();
+        t.entries.extend(b.export().entries);
+        assert_eq!(&List::import(t, Rigor::All).unwrap().entries[&first.id()].0, kept);
+    }
+
+    #[test]
+    fn more_acts_than_the_limit_are_refused_before_anything_is_read() {
+        let mut f = family();
+        f.list.sign(&f.ana, enroll(1), 1).unwrap();
+        let mut t = f.list.export();
+        let one = t.entries[0].clone();
+        t.entries = vec![one; MAX_ENTRIES + 1];
+        let refused = List::import(t, Rigor::WhatCounts).unwrap_err().to_string();
+        assert!(refused.contains("more than 3000"), "{refused}");
     }
 }

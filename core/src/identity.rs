@@ -1,16 +1,22 @@
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::{Error, Result, xwing::{XWingPublic, XWingSecret}};
+use crate::{
+    Error, Result,
+    hybrid::{Domain, HybridPublic, HybridSecret, HybridSignature},
+    xwing::{XWingPublic, XWingSecret},
+};
 
 const MAGIC: &[u8; 8] = b"POMBO-ID";
-const FILE_VERSION: u8 = 4;
-const HEADER: usize = MAGIC.len() + 1 + 64;
+const FILE_VERSION: u8 = 5;
+const HEADER: usize = MAGIC.len() + 1 + 32;
 const CHECKSUM: usize = 32;
+const SIGNING_SEED: &str = "pombo-identity-v5 signing seed";
+const XWING_SEED: &str = "pombo-identity-v5 X-Wing seed";
+pub const PREVIOUS: &str = ".prev";
 
 fn checksum(bytes: &[u8]) -> [u8; CHECKSUM] {
-    blake3::derive_key("pombo-identity-v4", bytes)
+    blake3::derive_key("pombo-identity-v5", bytes)
 }
 
 fn broken(why: &str) -> Error {
@@ -19,7 +25,7 @@ fn broken(why: &str) -> Error {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PublicIdentity {
-    pub verifying: [u8; 32],
+    pub verifying: HybridPublic,
     pub encrypting: XWingPublic,
     pub label: String,
 }
@@ -27,8 +33,8 @@ pub struct PublicIdentity {
 impl PublicIdentity {
     pub fn fingerprint(&self) -> [u8; 32] {
         let mut h = blake3::Hasher::new();
-        h.update(b"pombo-id-v2");
-        h.update(&self.verifying);
+        h.update(b"pombo-id-v3");
+        h.update(self.verifying.bytes());
         h.update(self.encrypting.bytes());
         *h.finalize().as_bytes()
     }
@@ -45,15 +51,8 @@ impl PublicIdentity {
             .join(" ")
     }
 
-    pub fn verifying_key(&self) -> Result<VerifyingKey> {
-        VerifyingKey::from_bytes(&self.verifying)
-            .map_err(|e| Error::InvalidKey(format!("Ed25519: {e}")))
-    }
-
-    pub fn verify(&self, msg: &[u8], sig: &[u8; 64]) -> Result<()> {
-        let vk = self.verifying_key()?;
-        vk.verify_strict(msg, &Signature::from_bytes(sig))
-            .map_err(|_| Error::BadSignature)
+    pub fn verify(&self, domain: Domain, msg: &[u8], sig: &HybridSignature) -> Result<()> {
+        if self.verifying.verify(domain, msg, sig) { Ok(()) } else { Err(Error::BadSignature) }
     }
 }
 
@@ -80,32 +79,36 @@ fn lock_file(path: &std::path::Path) -> Result<std::fs::File> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loaded {
+    Current,
+    Previous,
+}
+
 #[derive(Clone)]
 pub struct Identity {
-    signing: SigningKey,
+    master: Zeroizing<[u8; 32]>,
+    signing: HybridSecret,
     secret: XWingSecret,
     pub label: String,
 }
 
 impl Identity {
     pub fn generate(label: impl Into<String>) -> Self {
-        Self {
-            signing: SigningKey::generate(&mut rand::rng()),
-            secret: XWingSecret::generate(),
-            label: label.into(),
-        }
+        let mut master = Zeroizing::new([0u8; 32]);
+        getrandom::fill(master.as_mut_slice()).expect("the system CSPRNG failed");
+        Self::from_master(&master, label)
     }
 
-    pub fn from_secret_bytes(signing: [u8; 32], seed: [u8; 32], label: impl Into<String>) -> Self {
+    pub fn from_master(master: &[u8; 32], label: impl Into<String>) -> Self {
+        let signing = HybridSecret::from_seed(&Zeroizing::new(blake3::derive_key(SIGNING_SEED, master)));
+        let xwing = Zeroizing::new(blake3::derive_key(XWING_SEED, master));
         Self {
-            signing: SigningKey::from_bytes(&signing),
-            secret: XWingSecret::from_seed(&seed).expect("every seed makes a valid X-Wing key"),
+            master: Zeroizing::new(*master),
+            signing,
+            secret: XWingSecret::from_seed(&xwing).expect("every seed makes a valid X-Wing key"),
             label: label.into(),
         }
-    }
-
-    fn secret_bytes(&self) -> (Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>) {
-        (Zeroizing::new(self.signing.to_bytes()), Zeroizing::new(*self.secret.seed()))
     }
 
     pub(crate) fn xwing(&self) -> &XWingSecret {
@@ -118,29 +121,40 @@ impl Identity {
 
     pub fn public(&self) -> PublicIdentity {
         PublicIdentity {
-            verifying: self.signing.verifying_key().to_bytes(),
+            verifying: self.signing.public().clone(),
             encrypting: self.secret.public().clone(),
             label: self.label.clone(),
         }
     }
 
-    pub fn sign(&self, msg: &[u8]) -> [u8; 64] {
-        self.signing.sign(msg).to_bytes()
+    pub fn sign(&self, domain: Domain, msg: &[u8]) -> HybridSignature {
+        self.signing.sign(domain, msg)
+    }
+
+    fn file_bytes(&self) -> Zeroizing<Vec<u8>> {
+        let mut bytes = Zeroizing::new(Vec::with_capacity(HEADER + self.label.len() + CHECKSUM));
+        bytes.extend_from_slice(MAGIC);
+        bytes.push(FILE_VERSION);
+        bytes.extend_from_slice(&*self.master);
+        bytes.extend_from_slice(self.label.as_bytes());
+        let check = checksum(&bytes);
+        bytes.extend_from_slice(&check);
+        bytes
     }
 
     pub fn save(&self, path: &std::path::Path) -> Result<()> {
         reject_link(path)?;
-        let (s, e) = self.secret_bytes();
-        let mut bytes = Zeroizing::new(Vec::with_capacity(HEADER + self.label.len() + CHECKSUM));
-        bytes.extend_from_slice(MAGIC);
-        bytes.push(FILE_VERSION);
-        bytes.extend_from_slice(&*s);
-        bytes.extend_from_slice(&*e);
-        bytes.extend_from_slice(self.label.as_bytes());
-        let check = checksum(&bytes);
-        bytes.extend_from_slice(&check);
-
-        crate::regular::write_whole(path, &bytes)?;
+        let previous = beside(path, PREVIOUS);
+        reject_link(&previous)?;
+        if Self::read_file(path).is_ok() {
+            std::fs::copy(path, &previous)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&previous, std::fs::Permissions::from_mode(0o600))?;
+            }
+        }
+        crate::regular::write_whole(path, &self.file_bytes())?;
         Ok(())
     }
 
@@ -151,7 +165,7 @@ impl Identity {
         })
     }
 
-    pub fn load(path: &std::path::Path) -> Result<Self> {
+    fn read_file(path: &std::path::Path) -> Result<Self> {
         let bytes = Zeroizing::new(crate::regular::read(path, 64 * 1024)?);
         let Some(rest) = bytes.strip_prefix(MAGIC.as_slice()) else {
             return Err(Error::InvalidKey("an identity file from an earlier version, which this one does not read".into()));
@@ -169,40 +183,61 @@ impl Identity {
         if checksum(body) != check {
             return Err(broken("the checksum does not match"));
         }
-        let (keys, name) = (&body[MAGIC.len() + 1..HEADER], &body[HEADER..]);
-
-        let signing: [u8; 32] = keys[..32].try_into().expect("32-byte slice");
-        let secret: [u8; 32] = keys[32..].try_into().expect("32-byte slice");
+        let (master, name) = (&body[MAGIC.len() + 1..HEADER], &body[HEADER..]);
+        let master: Zeroizing<[u8; 32]> = Zeroizing::new(master.try_into().expect("32-byte slice"));
         let label = String::from_utf8(name.to_vec())
             .map_err(|_| Error::InvalidKey("the name is not valid UTF-8".into()))?;
+        Ok(Self::from_master(&master, label))
+    }
 
-        Ok(Self::from_secret_bytes(signing, secret, label))
+    pub fn load(path: &std::path::Path) -> Result<Self> {
+        Self::load_reporting(path).map(|(id, _)| id)
+    }
+
+    pub fn load_reporting(path: &std::path::Path) -> Result<(Self, Loaded)> {
+        match Self::read_file(path) {
+            Ok(id) => Ok((id, Loaded::Current)),
+            Err(Error::InvalidKey(why)) if why.starts_with("damaged identity") => {
+                let previous = beside(path, PREVIOUS);
+                reject_link(&previous)?;
+                Self::read_file(&previous).map(|id| (id, Loaded::Previous)).map_err(|_| Error::InvalidKey(why))
+            }
+            Err(e) => Err(e),
+        }
     }
 
     pub fn load_or_create(path: &std::path::Path, label: impl Into<String>) -> Result<Self> {
+        Self::load_or_create_reporting(path, label).map(|(id, _)| id)
+    }
+
+    pub fn load_or_create_reporting(path: &std::path::Path, label: impl Into<String>) -> Result<(Self, Loaded)> {
         let label = label.into();
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let _latch = lock_file(&beside(path, ".lock"))?;
         reject_link(path)?;
-        match Self::load(path) {
+        match Self::load_reporting(path) {
             Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
                 let id = Self::generate(label);
                 id.save(path)?;
-                Ok(id)
+                Ok((id, Loaded::Current))
             }
-            Ok(mut id) => {
+            Ok((mut id, loaded)) => {
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
-                    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+                    if loaded == Loaded::Current {
+                        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+                    }
                 }
                 if id.label != label {
                     id.label = label;
-                    let _ = id.save(path);
+                    if loaded == Loaded::Current {
+                        let _ = id.save(path);
+                    }
                 }
-                Ok(id)
+                Ok((id, loaded))
             }
             Err(e) => Err(e),
         }
@@ -217,30 +252,27 @@ mod tests {
     fn signature_verifies_and_detects_tampering() {
         let id = Identity::generate("laptop");
         let pubk = id.public();
-        let sig = id.sign("hello".as_bytes());
+        let sig = id.sign(Domain::Offer, "hello".as_bytes());
 
-        assert!(pubk.verify("hello".as_bytes(), &sig).is_ok());
+        assert!(pubk.verify(Domain::Offer, "hello".as_bytes(), &sig).is_ok());
         assert!(
-            pubk.verify("helo".as_bytes(), &sig).is_err(),
+            pubk.verify(Domain::Offer, "helo".as_bytes(), &sig).is_err(),
             "accepted an altered message"
         );
     }
 
     #[test]
-    fn only_strict_verification_counts() {
-        let mut neutral = [0u8; 32];
-        neutral[0] = 1;
-        let fake = PublicIdentity { verifying: neutral, encrypting: Identity::generate("x").public().encrypting, label: "neutro".into() };
-        let mut signature = [0u8; 64];
-        signature[0] = 1;
-        assert!(fake.verify(b"anything", &signature).is_err());
+    fn a_signature_counts_only_in_its_domain() {
+        let id = Identity::generate("x");
+        let sig = id.sign(Domain::Offer, b"anything");
+        assert!(id.public().verify(Domain::Cancellation, b"anything", &sig).is_err());
     }
 
     #[test]
     fn another_identity_does_not_verify_the_signature() {
         let a = Identity::generate("a");
         let b = Identity::generate("b");
-        assert!(b.public().verify(b"x", &a.sign(b"x")).is_err());
+        assert!(b.public().verify(Domain::Offer, b"x", &a.sign(Domain::Offer, b"x")).is_err());
     }
 
     #[test]
@@ -257,9 +289,11 @@ mod tests {
     #[test]
     fn persistence_keeps_the_identity() {
         let id = Identity::generate("pi");
-        let (s, e) = id.secret_bytes();
-        let restored = Identity::from_secret_bytes(*s, *e, "pi");
+        let restored = Identity::from_master(&id.master, "pi");
         assert_eq!(id.public(), restored.public());
+        assert_ne!(id.signing.seed(), &*id.master);
+        assert_ne!(id.secret.seed(), &*id.master);
+        assert_ne!(id.signing.seed(), id.secret.seed());
     }
 
     #[test]
@@ -382,7 +416,7 @@ mod tests {
         Identity::generate("x").save(&path).unwrap();
         let good = std::fs::read(&path).unwrap();
         assert!(good.starts_with(MAGIC));
-        for position in [HEADER - 64, HEADER - 33, HEADER - 1, good.len() - 1] {
+        for position in [HEADER - 32, HEADER - 1, HEADER, good.len() - 1] {
             let mut bad = good.clone();
             bad[position] ^= 0x40;
             std::fs::write(&path, &bad).unwrap();
@@ -401,15 +435,17 @@ mod tests {
         let dir = Temp::new("older");
         let path = dir.join("id");
         let id = Identity::generate("Phone");
-        let (s, e) = id.secret_bytes();
-        let mut raw = s.to_vec();
-        raw.extend_from_slice(&*e);
+        let mut raw = vec![7u8; 64];
         raw.extend_from_slice("Phone".as_bytes());
         let mut v3 = MAGIC.to_vec();
         v3.push(3);
         v3.extend_from_slice(&raw);
         v3.extend_from_slice(&blake3::derive_key("pombo-identity-v3", &v3));
-        for old in [raw, v3] {
+        let mut v4 = MAGIC.to_vec();
+        v4.push(4);
+        v4.extend_from_slice(&raw);
+        v4.extend_from_slice(&blake3::derive_key("pombo-identity-v4", &v4));
+        for old in [raw, v3, v4] {
             std::fs::write(&path, &old).unwrap();
             assert!(Identity::is_older_file(&path));
             assert!(Identity::load(&path).is_err());
@@ -420,6 +456,38 @@ mod tests {
         assert!(!Identity::is_older_file(&path));
         std::fs::write(&path, b"short").unwrap();
         assert!(!Identity::is_older_file(&path), "a short file is damaged, not older");
+    }
+
+    #[test]
+    fn a_damaged_identity_falls_back_to_the_previous_generation_without_replacing_it() {
+        let dir = Temp::new("previous");
+        let path = dir.join("id");
+        let id = Identity::generate("Laptop");
+        id.save(&path).unwrap();
+        assert!(!beside(&path, PREVIOUS).exists(), "nothing to keep before the first save");
+        let (_, loaded) = Identity::load_or_create_reporting(&path, "Laptop 2").unwrap();
+        assert_eq!(loaded, Loaded::Current);
+        assert!(beside(&path, PREVIOUS).exists());
+        let mut bad = std::fs::read(&path).unwrap();
+        bad[HEADER - 5] ^= 1;
+        std::fs::write(&path, &bad).unwrap();
+        let (back, loaded) = Identity::load_or_create_reporting(&path, "Laptop 3").unwrap();
+        assert_eq!(loaded, Loaded::Previous);
+        assert_eq!(back.public().fingerprint(), id.public().fingerprint());
+        assert_eq!(std::fs::read(&path).unwrap(), bad, "the damaged file stays for whoever wants to look at it");
+        let mut bad_previous = std::fs::read(beside(&path, PREVIOUS)).unwrap();
+        bad_previous[HEADER - 5] ^= 1;
+        std::fs::write(beside(&path, PREVIOUS), &bad_previous).unwrap();
+        assert!(Identity::load(&path).is_err(), "both damaged: refused, never a new identity");
+        assert!(Identity::load_or_create(&path, "x").is_err());
+    }
+
+    #[test]
+    fn fingerprint_covers_the_signing_key() {
+        let mut p = Identity::generate("x").public();
+        let before = p.fingerprint();
+        p.verifying = Identity::generate("y").public().verifying;
+        assert_ne!(before, p.fingerprint());
     }
 
     #[test]

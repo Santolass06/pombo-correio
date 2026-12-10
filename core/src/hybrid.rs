@@ -16,6 +16,47 @@ const LABEL: &[u8] = b"COMPSIG-MLDSA65-Ed25519-SHA512";
 const MLDSA_SEED_CONTEXT: &str = "pombo-hybrid-v1 ML-DSA-65 seed";
 const ED25519_SEED_CONTEXT: &str = "pombo-hybrid-v1 Ed25519 seed";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Domain {
+    Offer,
+    Cancellation,
+    ExchangeRefusal,
+    List,
+    ListEnvelope,
+    Invitation,
+    InvitationAdmin,
+    Exchange,
+    FamilyEntry,
+}
+
+impl Domain {
+    pub const ALL: [Domain; 9] = [
+        Domain::Offer,
+        Domain::Cancellation,
+        Domain::ExchangeRefusal,
+        Domain::List,
+        Domain::ListEnvelope,
+        Domain::Invitation,
+        Domain::InvitationAdmin,
+        Domain::Exchange,
+        Domain::FamilyEntry,
+    ];
+
+    fn context(self) -> &'static [u8] {
+        match self {
+            Domain::Offer => b"pombo-offer-v3",
+            Domain::Cancellation => b"pombo-cancel-v2",
+            Domain::ExchangeRefusal => b"pombo-exchange-refusal-v2",
+            Domain::List => b"pombo-list-v3",
+            Domain::ListEnvelope => b"pombo-list-envelope-v1",
+            Domain::Invitation => b"pombo-invitation-v2",
+            Domain::InvitationAdmin => b"pombo-invitation-admin-v2",
+            Domain::Exchange => b"pombo-exchange-v2",
+            Domain::FamilyEntry => b"pombo-entry-v2",
+        }
+    }
+}
+
 fn refused(why: &str) -> Error {
     Error::InvalidKey(format!("the signing key is not usable ({why})"))
 }
@@ -64,7 +105,11 @@ impl HybridPublic {
         &self.hash
     }
 
-    pub fn verify(&self, context: &[u8], message: &[u8], signature: &HybridSignature) -> bool {
+    pub fn verify(&self, domain: Domain, message: &[u8], signature: &HybridSignature) -> bool {
+        self.verify_context(domain.context(), message, signature)
+    }
+
+    fn verify_context(&self, context: &[u8], message: &[u8], signature: &HybridSignature) -> bool {
         if context.len() > 255 {
             return false;
         }
@@ -116,6 +161,13 @@ impl HybridSignature {
 
     pub fn bytes(&self) -> &[u8; SIGNATURE_LEN] {
         &self.0
+    }
+
+    #[cfg(test)]
+    pub(crate) fn damaged(&self) -> Self {
+        let mut bytes = self.0.clone();
+        bytes[0] ^= 1;
+        Self(bytes)
     }
 }
 
@@ -175,7 +227,11 @@ impl HybridSecret {
         &self.public
     }
 
-    pub fn sign(&self, context: &[u8], message: &[u8]) -> HybridSignature {
+    pub fn sign(&self, domain: Domain, message: &[u8]) -> HybridSignature {
+        self.sign_context(domain.context(), message)
+    }
+
+    fn sign_context(&self, context: &[u8], message: &[u8]) -> HybridSignature {
         let m = representative(context, message);
         let mldsa = self
             .mldsa
@@ -242,20 +298,20 @@ mod tests {
     fn the_rfc_10073_vector_verifies_and_its_key_gives_its_public_key() {
         let v = rfc();
         let public = HybridPublic::parse(&v.pk).unwrap();
-        assert!(public.verify(b"", &v.m, &HybridSignature::from_bytes(&v.s).unwrap()));
-        assert!(public.verify(&v.ctx, &v.m, &HybridSignature::from_bytes(&v.s_with_context).unwrap()));
-        assert!(!public.verify(b"", &v.m, &HybridSignature::from_bytes(&v.s_with_context).unwrap()));
+        assert!(public.verify_context(b"", &v.m, &HybridSignature::from_bytes(&v.s).unwrap()));
+        assert!(public.verify_context(&v.ctx, &v.m, &HybridSignature::from_bytes(&v.s_with_context).unwrap()));
+        assert!(!public.verify_context(b"", &v.m, &HybridSignature::from_bytes(&v.s_with_context).unwrap()));
         let secret = rfc_secret(&v);
         assert_eq!(secret.public(), &public);
-        assert!(public.verify(&v.ctx, &v.m, &secret.sign(&v.ctx, &v.m)));
+        assert!(public.verify_context(&v.ctx, &v.m, &secret.sign_context(&v.ctx, &v.m)));
     }
 
     #[test]
     fn hedged_signatures_differ_and_deterministic_ones_repeat() {
         let secret = HybridSecret::from_seed(&[7; 32]);
-        let (a, b) = (secret.sign(b"ctx", b"m"), secret.sign(b"ctx", b"m"));
+        let (a, b) = (secret.sign_context(b"ctx", b"m"), secret.sign_context(b"ctx", b"m"));
         assert_ne!(a, b);
-        assert!(secret.public().verify(b"ctx", b"m", &a) && secret.public().verify(b"ctx", b"m", &b));
+        assert!(secret.public().verify_context(b"ctx", b"m", &a) && secret.public().verify_context(b"ctx", b"m", &b));
         assert_eq!(secret.sign_deterministic(b"ctx", b"m"), secret.sign_deterministic(b"ctx", b"m"));
     }
 
@@ -263,50 +319,50 @@ mod tests {
     fn a_damaged_signature_or_another_message_context_or_key_fails() {
         let secret = HybridSecret::from_seed(&[1; 32]);
         let public = secret.public();
-        let good = secret.sign(b"ctx", b"message");
-        assert!(public.verify(b"ctx", b"message", &good));
-        assert!(!public.verify(b"ctx", b"messagf", &good));
-        assert!(!public.verify(b"ctY", b"message", &good));
-        assert!(!HybridSecret::from_seed(&[2; 32]).public().verify(b"ctx", b"message", &good));
+        let good = secret.sign_context(b"ctx", b"message");
+        assert!(public.verify_context(b"ctx", b"message", &good));
+        assert!(!public.verify_context(b"ctx", b"messagf", &good));
+        assert!(!public.verify_context(b"ctY", b"message", &good));
+        assert!(!HybridSecret::from_seed(&[2; 32]).public().verify_context(b"ctx", b"message", &good));
         for at in [0, MLDSA_SIGNATURE / 2, MLDSA_SIGNATURE - 1, MLDSA_SIGNATURE, SIGNATURE_LEN - 1] {
             let mut bad = good.clone();
             bad.0[at] ^= 1;
-            assert!(!public.verify(b"ctx", b"message", &bad), "byte {at} flipped");
+            assert!(!public.verify_context(b"ctx", b"message", &bad), "byte {at} flipped");
         }
         let mut zeroed = good.clone();
         zeroed.0[MLDSA_SIGNATURE..].fill(0);
-        assert!(!public.verify(b"ctx", b"message", &zeroed));
+        assert!(!public.verify_context(b"ctx", b"message", &zeroed));
         let mut zeroed = good.clone();
         zeroed.0[..MLDSA_SIGNATURE].fill(0);
-        assert!(!public.verify(b"ctx", b"message", &zeroed));
+        assert!(!public.verify_context(b"ctx", b"message", &zeroed));
         assert!(HybridSignature::from_bytes(&good.0[..SIGNATURE_LEN - 1]).is_err());
-        assert!(!public.verify(&[0; 256], b"message", &good));
+        assert!(!public.verify_context(&[0; 256], b"message", &good));
     }
 
     #[test]
     fn a_half_from_another_key_fails() {
         let (me, other) = (HybridSecret::from_seed(&[3; 32]), HybridSecret::from_seed(&[4; 32]));
-        let (mine, theirs) = (me.sign(b"c", b"m"), other.sign(b"c", b"m"));
+        let (mine, theirs) = (me.sign_context(b"c", b"m"), other.sign_context(b"c", b"m"));
         let mut mixed = mine.clone();
         mixed.0[MLDSA_SIGNATURE..].copy_from_slice(&theirs.0[MLDSA_SIGNATURE..]);
-        assert!(!me.public().verify(b"c", b"m", &mixed));
+        assert!(!me.public().verify_context(b"c", b"m", &mixed));
         let mut mixed = mine.clone();
         mixed.0[..MLDSA_SIGNATURE].copy_from_slice(&theirs.0[..MLDSA_SIGNATURE]);
-        assert!(!me.public().verify(b"c", b"m", &mixed));
+        assert!(!me.public().verify_context(b"c", b"m", &mixed));
     }
 
     #[test]
     fn one_message_has_many_valid_signatures_so_nothing_may_key_on_signature_bytes() {
         let me = HybridSecret::from_seed(&[5; 32]);
-        let (a, b) = (me.sign(b"c", b"m"), me.sign(b"c", b"m"));
+        let (a, b) = (me.sign_context(b"c", b"m"), me.sign_context(b"c", b"m"));
         assert_ne!(a.0[..16], b.0[..16]);
-        assert!(me.public().verify(b"c", b"m", &a) && me.public().verify(b"c", b"m", &b));
+        assert!(me.public().verify_context(b"c", b"m", &a) && me.public().verify_context(b"c", b"m", &b));
     }
 
     #[test]
     fn the_ml_dsa_half_alone_does_not_verify_as_plain_ml_dsa() {
         let me = HybridSecret::from_seed(&[6; 32]);
-        let s = me.sign(b"c", b"m");
+        let s = me.sign_context(b"c", b"m");
         let encoded = ml_dsa::EncodedSignature::<MlDsa65>::try_from(&s.0[..MLDSA_SIGNATURE]).unwrap();
         let alone = MlDsaSignature::<MlDsa65>::decode(&encoded).unwrap();
         assert!(!me.public.mldsa.verify_with_context(&representative(b"c", b"m"), b"", &alone));
@@ -336,6 +392,19 @@ mod tests {
         let json = serde_json::to_string(&HybridPublic::parse(&good).unwrap()).unwrap();
         assert_eq!(serde_json::from_str::<HybridPublic>(&json).unwrap().bytes()[..], good[..]);
         assert!(serde_json::from_str::<HybridPublic>(&json.replacen('"', "\"A", 1)).is_err());
+    }
+
+    #[test]
+    fn a_signature_counts_only_in_its_own_domain() {
+        let me = HybridSecret::from_seed(&[11; 32]);
+        let contexts: std::collections::HashSet<_> = Domain::ALL.iter().map(|d| d.context()).collect();
+        assert_eq!(contexts.len(), Domain::ALL.len());
+        for signed in Domain::ALL {
+            let s = me.sign(signed, b"the same bytes");
+            for checked in Domain::ALL {
+                assert_eq!(me.public().verify(checked, b"the same bytes", &s), signed == checked, "{signed:?} as {checked:?}");
+            }
+        }
     }
 
     mod against_libcrux {

@@ -143,7 +143,7 @@ pub fn groups_to_confirm() -> [usize; 2] {
     [first + 1, second + 1]
 }
 
-const FORMAT: &str = "pombo-root-v1";
+const FORMAT: &str = "pombo-root-v2";
 const KDF: Kdf = Kdf { memory_kib: 64 * 1024, steps: 3, lanes: 1 };
 const MIN_MEMORY_KIB: u32 = 64 * 1024;
 const MIN_STEPS: u32 = 3;
@@ -151,7 +151,7 @@ const MAX_MEMORY_KIB: u32 = 4 * KDF.memory_kib;
 const MAX_WORK: u64 = 4 * KDF.memory_kib as u64 * KDF.steps as u64;
 const MAX_LANES: u32 = 4;
 pub const MAX_FILE: usize = 64 * 1024;
-const ENCRYPTED_HEX: usize = 2 * (32 + 16);
+const ENCRYPTED_B64: usize = (4 * (32 + 16usize)).div_ceil(3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct Kdf {
@@ -163,10 +163,10 @@ struct Kdf {
 #[derive(Serialize, Deserialize)]
 struct Header {
     format: String,
-    #[serde(with = "crate::family::hexa")]
+    #[serde(with = "crate::family::b64")]
     root: Key,
     kdf: Kdf,
-    #[serde(with = "crate::family::hexa")]
+    #[serde(with = "crate::family::b64")]
     salt: [u8; 16],
 }
 
@@ -174,7 +174,7 @@ struct Header {
 struct File {
     #[serde(flatten)]
     header: Header,
-    #[serde(with = "crate::family::hexa")]
+    #[serde(with = "crate::family::b64")]
     nonce: [u8; 24],
     encrypted: String,
 }
@@ -225,7 +225,7 @@ pub fn encrypt(root: &FamilyKey, password: &str) -> Vec<u8> {
     let encrypted = XChaCha20Poly1305::new((&*key).into())
         .encrypt(&XNonce::from(nonce), Payload { msg: &secret_value[..], aad: &aad })
         .expect("encrypting does not fail");
-    let file = File { header, nonce, encrypted: hex::encode(encrypted) };
+    let file = File { header, nonce, encrypted: crate::b64::encode(&encrypted) };
     serde_json::to_vec_pretty(&file).expect("always serializes")
 }
 
@@ -234,7 +234,7 @@ fn read(bytes: &[u8]) -> Result<File, FileError> {
         return Err(FileError::Format);
     }
     let f: File = serde_json::from_slice(bytes).map_err(|_| FileError::Format)?;
-    if f.header.format != FORMAT || f.encrypted.len() != ENCRYPTED_HEX {
+    if f.header.format != FORMAT || f.encrypted.len() != ENCRYPTED_B64 {
         return Err(FileError::Format);
     }
     let k = f.header.kdf;
@@ -258,7 +258,7 @@ pub fn decrypt(bytes: &[u8], password: &str) -> Result<FamilyKey, FileError> {
     let f = read(bytes)?;
     let key = derive(password, &f.header.salt, f.header.kdf)?;
     let aad = serde_json::to_vec(&f.header).expect("always serializes");
-    let encrypted = hex::decode(&f.encrypted).map_err(|_| FileError::Format)?;
+    let encrypted = crate::b64::decode(&f.encrypted).ok_or(FileError::Format)?;
     let secret_value = Zeroizing::new(
         XChaCha20Poly1305::new((&*key).into())
             .decrypt(&XNonce::from(f.nonce), Payload { msg: &encrypted, aad: &aad })
@@ -431,7 +431,7 @@ mod tests {
         assert_eq!(root_from_file(&file).unwrap(), root.public());
         assert_eq!(decrypt(&file, "any-test-phrase-at-all").unwrap().public(), root.public());
         assert_eq!(decrypt(&file, "another").err(), Some(FileError::Password));
-        assert!(!String::from_utf8_lossy(&file).contains(&hex::encode(root.bytes())));
+        assert!(!String::from_utf8_lossy(&file).contains(&crate::b64::encode(&root.bytes())));
     }
 
     #[test]
@@ -443,7 +443,7 @@ mod tests {
         let touched = serde_json::to_vec(&f).unwrap();
         assert_eq!(decrypt(&touched, "any-test-phrase-at-all").err(), Some(FileError::Password));
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
-        f["root"] = hex::encode(FamilyKey::generate().public()).into();
+        f["root"] = crate::b64::encode(&FamilyKey::generate().public()).into();
         let touched = serde_json::to_vec(&f).unwrap();
         assert_eq!(decrypt(&touched, "any-test-phrase-at-all").err(), Some(FileError::Password));
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
