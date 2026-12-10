@@ -29,10 +29,11 @@ pub enum Domain {
     InvitationAdmin,
     Exchange,
     FamilyEntry,
+    Acceptance,
 }
 
 impl Domain {
-    pub const ALL: [Domain; 9] = [
+    pub const ALL: [Domain; 10] = [
         Domain::Offer,
         Domain::Cancellation,
         Domain::ExchangeRefusal,
@@ -42,6 +43,7 @@ impl Domain {
         Domain::InvitationAdmin,
         Domain::Exchange,
         Domain::FamilyEntry,
+        Domain::Acceptance,
     ];
 
     fn context(self) -> &'static [u8] {
@@ -55,6 +57,7 @@ impl Domain {
             Domain::InvitationAdmin => b"pombo-invitation-admin-v2",
             Domain::Exchange => b"pombo-exchange-v2",
             Domain::FamilyEntry => b"pombo-entry-v2",
+            Domain::Acceptance => b"pombo-acceptance-v1",
         }
     }
 }

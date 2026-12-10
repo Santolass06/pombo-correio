@@ -88,6 +88,32 @@ pub struct Acceptance {
     pub have: u32,
     #[serde(default)]
     pub session: String,
+    pub signature: HybridSignature,
+}
+
+fn acceptance_message(nonce: &[u8; 16], id: &str, have: u32, session: &str) -> Vec<u8> {
+    let mut m = VERSION.to_le_bytes().to_vec();
+    m.extend_from_slice(nonce);
+    m.extend_from_slice(&(id.len() as u64).to_le_bytes());
+    m.extend_from_slice(id.as_bytes());
+    m.extend_from_slice(&have.to_le_bytes());
+    m.extend_from_slice(&(session.len() as u64).to_le_bytes());
+    m.extend_from_slice(session.as_bytes());
+    m
+}
+
+impl Acceptance {
+    pub fn signed(me: &pombo_correio_core::identity::Identity, offer: &Offer, id: String, have: u32, session: String) -> Self {
+        let signature = me.sign(Domain::Acceptance, &acceptance_message(&offer.nonce, &id, have, &session));
+        Self { version: VERSION, id, have, session, signature }
+    }
+
+    pub fn verify(&self, from: &PublicIdentity, offer: &Offer) -> bool {
+        self.version == VERSION
+            && from
+                .verify(Domain::Acceptance, &acceptance_message(&offer.nonce, &self.id, self.have, &self.session), &self.signature)
+                .is_ok()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

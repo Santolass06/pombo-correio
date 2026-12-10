@@ -40,8 +40,12 @@ pub struct XWingPublic {
 
 impl XWingPublic {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        const MLKEM_VECTOR: usize = 3 * 384;
         let bytes: Box<[u8; PUBLIC_LEN]> = Box::new(bytes.try_into().map_err(|_| refused("wrong length"))?);
         let key = EncapsulationKey::try_from(&bytes[..]).map_err(|_| refused("invalid ML-KEM half"))?;
+        if bytes[..MLKEM_VECTOR].iter().all(|&b| b == 0) {
+            return Err(refused("an ML-KEM half no key generation makes (all zero)"));
+        }
         let u: [u8; 32] = bytes[X25519_AT..].try_into().expect("the last 32 bytes");
         if u[31] & 0x80 != 0 || !below_p(&u) {
             return Err(refused("non-canonical X25519"));
@@ -400,5 +404,12 @@ mod tests {
                 prop_assert_eq!(opened.bytes(), &shared);
             }
         }
+    }
+
+    #[test]
+    fn an_all_zero_ml_kem_half_is_refused() {
+        let mut bytes = *XWingSecret::generate().public().bytes();
+        bytes[..3 * 384].fill(0);
+        assert!(XWingPublic::parse(&bytes).err().unwrap().to_string().contains("all zero"));
     }
 }

@@ -75,7 +75,11 @@ fn generate() {
         writes(dir.join("root-file.json"), &root::encrypt(&family_root(), ROOT_PASSWORD));
     }
     writes(dir.join("chunk-2-of-2mib-7"), &seal_chunk(&key, 2, &content(2 * CHUNK_SIZE + 7)[2 * CHUNK_SIZE..]));
-    if dir.join("offer.json").exists() {
+    if let Ok(bytes) = std::fs::read(dir.join("offer.json")) {
+        let offer: Offer = serde_json::from_slice(&bytes).unwrap();
+        let manifest = Manifest::from_bytes(NAME, CONTENT);
+        let accepted = Acceptance::signed(&receiver(), &offer, hex::encode(manifest.root), 0, offer.session());
+        writes(dir.join("acceptance.json"), &serde_json::to_vec_pretty(&accepted).unwrap());
         return;
     }
     let sender = Identity::from_master(&[4; 32], "Laptop");
@@ -83,12 +87,7 @@ fn generate() {
     let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
     let envelope = Envelope::seal(&key, &receiver().public(), Context::File);
     let offer = Offer::signed(&sender, &receiver().public().encrypting, envelope, sealed, 53318);
-    let accepted = Acceptance {
-        version: VERSION,
-        id: hex::encode(manifest.root),
-        have: 0,
-        session: offer.session(),
-    };
+    let accepted = Acceptance::signed(&receiver(), &offer, hex::encode(manifest.root), 0, offer.session());
     writes(dir.join("offer.json"), &serde_json::to_vec_pretty(&offer).unwrap());
     writes(dir.join("acceptance.json"), &serde_json::to_vec_pretty(&accepted).unwrap());
     writes(dir.join("chunk-0"), &seal_chunk(&key, 0, CONTENT));
@@ -131,6 +130,7 @@ fn what_was_already_written_still_opens() {
     assert_eq!(serde_json::to_value(&accepted).unwrap(), json(&read_file("acceptance.json")));
     assert_eq!(accepted.id, hex::encode(manifest.root));
     assert_eq!(accepted.session, offer.session(), "the session is the nonce the offer signs");
+    assert!(accepted.verify(&me.public(), &offer), "the acceptance no longer verifies");
 
     for (file, n) in MANIFESTS {
         let written: Manifest = serde_json::from_slice(&read_file(file)).unwrap();

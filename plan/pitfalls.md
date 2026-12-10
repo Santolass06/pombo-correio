@@ -14,6 +14,10 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 | file bytes never cross the Tauri IPC (it serializes to JSON and collapses) | `scripts/guards.py`, `bytes_over_ipc` |
 | one message has many valid hybrid signatures (hedged ML-DSA): nothing is named by signature bytes | `scripts/guards.py`, `signature_as_identifier` |
 | a raw Ed25519 or ML-DSA key outside `hybrid` signs without the other half or without its Domain | `clippy.toml`, `disallowed-types` |
+| an answer the sender acts on (`Acceptance`, its `have`) must be signed by the destination over the offer's nonce, or a LAN host makes it say «sent» | `an_acceptance_that_does_not_match_the_offer_or_its_signer_is_rejected` in `net/src/send.rs` |
+| a signed offer can be posted again by anyone who saw it; the receiver takes each nonce once | `the_same_signed_offer_is_taken_once` in `net/tests/same_content.rs` |
+| an older identity format is recognised by its own layout and checksum, never by «not the current magic» | `a_current_identity_damaged_in_its_header_is_damaged_never_older` in `core/src/identity.rs` |
+| an old file name left beside a current identity must not set the current one aside | `an_old_name_left_beside_the_current_identity_never_costs_the_current_one` in `net/src/data_dir.rs` |
 | a device on the LAN can answer with an endless body; every answer is read under a limit | `clippy.toml` (`reqwest::Response::json`), `an_endless_answer_is_cut_at_the_limit` in `net/tests/compatibility.rs` |
 | a route that keeps its name across versions answers the old client with a body it cannot parse; `/identity` carries the version so both sides see a 404 | `another_version_404_says_so` in `net/tests/compatibility.rs` |
 | the same family act signed twice has one id and two signatures: the merge keeps the smaller one, or the order of merging decides | `the_same_act_signed_twice_keeps_the_smaller_signature_whichever_side_merges` in `core/src/family.rs` |
