@@ -1,13 +1,13 @@
 use std::path::{Path, PathBuf};
 
-use pombo_correio_core::identity::Identity;
+use pombo_correio_core::identity::{Identity, Loaded};
 
 #[derive(Debug, Clone)]
 pub struct DataDir {
     root: PathBuf,
 }
 
-pub const SET_ASIDE: &str = ".pre-s7c";
+pub const SET_ASIDE: &str = ".pre-s7d";
 
 const BOUND_TO_THE_IDENTITY: [&str; 10] = [
     "identity",
@@ -58,7 +58,16 @@ impl DataDir {
     pub fn open(&self, label: impl Into<String>) -> anyhow::Result<(Identity, Vec<String>)> {
         let mut notices = self.move_received();
         notices.extend(self.set_aside_an_older_identity());
-        Ok((Identity::load_or_create(&self.identity(), label)?, notices))
+        let (identity, loaded) = Identity::load_or_create_reporting(&self.identity(), label)?;
+        if loaded == Loaded::Previous {
+            notices.push(format!(
+                "{} is damaged: this device is using the copy from the previous save ({}{}), and the damaged file stays where it is",
+                self.identity().display(),
+                self.identity().display(),
+                pombo_correio_core::identity::PREVIOUS
+            ));
+        }
+        Ok((identity, notices))
     }
 
     fn move_received(&self) -> Vec<String> {
@@ -144,9 +153,9 @@ mod tests {
         let (id, notices) = data.open("Laptop").unwrap();
         assert_eq!(notices.len(), 1, "{notices:?}");
         assert!(notices[0].contains("earlier version"));
-        assert!(Identity::is_older_file(&d.join("identity.pre-s7c")), "the old identity was not kept");
+        assert!(Identity::is_older_file(&d.join("identity.pre-s7d")), "the old identity was not kept");
         for name in ["trusted.json", "destinations.json", "family.json", "family-root", "admin-key", "family.json.broken-1"] {
-            assert!(d.join(format!("{name}.pre-s7c")).exists(), "{name} was not set aside");
+            assert!(d.join(format!("{name}.pre-s7d")).exists(), "{name} was not set aside");
             assert!(!d.join(name).exists());
         }
         assert!(d.join("familia.json.pre-s7b").exists(), "an earlier set-aside was renamed again");
@@ -171,9 +180,9 @@ mod tests {
         older_identity(&d.join("identity"));
         std::fs::write(d.join("family.json"), b"second").unwrap();
         let (_, notices) = data.open("x").unwrap();
-        assert!(notices[0].contains("family.json.pre-s7c-1"), "{notices:?}");
-        assert_eq!(std::fs::read(d.join("family.json.pre-s7c")).unwrap(), b"first");
-        assert_eq!(std::fs::read(d.join("family.json.pre-s7c-1")).unwrap(), b"second");
+        assert!(notices[0].contains("family.json.pre-s7d-1"), "{notices:?}");
+        assert_eq!(std::fs::read(d.join("family.json.pre-s7d")).unwrap(), b"first");
+        assert_eq!(std::fs::read(d.join("family.json.pre-s7d-1")).unwrap(), b"second");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -187,7 +196,7 @@ mod tests {
         let data = DataDir::new(&d);
         let (_, notices) = data.open("x").unwrap();
         assert_eq!(notices.len(), 1, "{notices:?}");
-        assert!(d.join("identidade.pre-s7c").exists() && d.join("aceites.json.pre-s7c").exists());
+        assert!(d.join("identidade.pre-s7d").exists() && d.join("aceites.json.pre-s7d").exists());
         assert_eq!(std::fs::read(data.received().join("foto.jpg")).unwrap(), b"x");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -216,7 +225,7 @@ mod tests {
         std::fs::write(&path, &bytes).unwrap();
         assert!(DataDir::new(&d).open("A").is_err());
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
-        assert!(!d.join("identity.pre-s7c").exists());
+        assert!(!d.join("identity.pre-s7d").exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -228,6 +237,24 @@ mod tests {
         let notices = data.move_received();
         assert!(!data.received().exists() && d.join("recebidos").is_file());
         assert_eq!(notices.len(), 1, "{notices:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_damaged_identity_opens_from_the_previous_save_and_says_so() {
+        let d = dir("previous");
+        let data = DataDir::new(&d);
+        let (first, _) = data.open("Laptop").unwrap();
+        let (_, notices) = data.open("Laptop 2").unwrap();
+        assert!(notices.is_empty(), "{notices:?}");
+        let mut bad = std::fs::read(data.identity()).unwrap();
+        let last = bad.len() - 1;
+        bad[last] ^= 1;
+        std::fs::write(data.identity(), &bad).unwrap();
+        let (back, notices) = data.open("Laptop 3").unwrap();
+        assert_eq!(back.public().fingerprint(), first.public().fingerprint());
+        assert!(notices.iter().any(|n| n.contains("previous save")), "{notices:?}");
+        assert_eq!(std::fs::read(data.identity()).unwrap(), bad);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

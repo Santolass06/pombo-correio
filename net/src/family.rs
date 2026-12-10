@@ -23,6 +23,21 @@ pub const PRESENCE_INTERVAL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub const FAMILY_FILE: &str = "family.json";
 pub const ADMIN_KEY_FILE: &str = "admin-key";
 const PIN: &str = "family-root";
+const SEAL: &str = "family-seal";
+
+fn seal_key(path: &Path, create: bool) -> Option<[u8; 32]> {
+    let file = path.with_file_name(SEAL);
+    if let Some(bytes) = crate::disk::read(&file) {
+        return bytes.try_into().ok();
+    }
+    if !create || std::fs::symlink_metadata(&file).is_ok() {
+        return None;
+    }
+    let mut key = [0u8; 32];
+    getrandom::fill(&mut key).ok()?;
+    crate::disk::write_whole(&file, &key).ok()?;
+    Some(key)
+}
 
 fn save_merging(path: &Path, state: &State) -> State {
     let _lock = lock_file(path);
@@ -56,6 +71,8 @@ struct Saved {
     max_seen: u64,
     #[serde(default)]
     seen_requests: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seal: Option<String>,
 }
 
 #[derive(Clone)]
@@ -150,7 +167,15 @@ fn interpret(path: &Path, exists: bool, bytes: Option<Vec<u8>>) -> State {
         let not_followed = |why: &str| {
             format!("{} {why}: not followed; to start over, move it away", path.display())
         };
-        match List::import_counting(t, Rigor::WhatCounts) {
+        let seal = g.seal.as_deref().and_then(pombo_correio_core::b64::decode).and_then(|b| <[u8; 32]>::try_from(b).ok());
+        let imported = match (seal_key(path, false), seal) {
+            (Some(key), Some(seal)) => match pombo_correio_core::family::unseal(&key, t, &seal) {
+                Ok(verified) => List::import_verified(verified),
+                Err(t) => List::import_counting(t, Rigor::WhatCounts),
+            },
+            _ => List::import_counting(t, Rigor::WhatCounts),
+        };
+        match imported {
             Err(_) => problem = Some(not_followed("is not a readable list")),
             Ok((l, _)) if l.admins(&Matured::new()).is_empty() => {
                 problem = Some(not_followed("has a list without admins"));
@@ -193,6 +218,7 @@ impl State {
             renewed: self.renewed,
             max_seen: self.max_seen,
             seen_requests: self.seen_requests.iter().map(|(id, t)| (hex::encode(id), *t)).collect(),
+            seal: None,
         }
     }
 
@@ -231,7 +257,11 @@ impl State {
 }
 
 fn write(path: &Path, state: &State) -> Result<()> {
-    let bytes = serde_json::to_vec_pretty(&state.saved())?;
+    let mut saved = state.saved();
+    if let (Some(t), Some(key)) = (&saved.list, seal_key(path, true)) {
+        saved.seal = Some(pombo_correio_core::b64::encode(&pombo_correio_core::family::seal(&key, t)));
+    }
+    let bytes = serde_json::to_vec_pretty(&saved)?;
     if bytes.len() as u64 > LIST_LIMIT {
         bail!("the family list would grow too large to read");
     }

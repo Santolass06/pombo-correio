@@ -305,14 +305,16 @@ runs, the list it holds in memory is saved again; deleting both `family.json` an
 family, without a copy beside (coming back takes a new invitation). A `conhecidos.json` left by an older version is no
 longer used.
 
-A folder from a version before the post-quantum envelope (S7c) starts over:
+A folder from a version before the post-quantum signatures (S7d) starts over:
 the old identity (`identity`, or `identidade` from before the rename to
-English) is set aside with `.pre-s7c`, together with everything bound to it
+English) is set aside with `.pre-s7d`, together with everything bound to it
 (accepted devices, destinations, family, admin key), and a new identity is
 made. The safety number changes, so the other devices have to be accepted
 again and the family created again; the window says so. Received files stay
-where they are. If the current identity is damaged, the program stops instead
-of making a new one. An older version cannot read the new identity, and the two
+where they are. Each save of the identity keeps the previous file as
+`identity.prev`; if `identity` is damaged, that copy is used and the program
+says so, leaving the damaged file in place. If both are damaged, the program
+stops instead of making a new identity. An older version cannot read the new identity, and the two
 versions cannot send to each other: the older one is told to update.
 
 Deleting `identity` creates a new device as far as the others are concerned, and

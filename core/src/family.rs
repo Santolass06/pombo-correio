@@ -290,6 +290,21 @@ fn superseded(entries: &BTreeMap<EntryId, (Entry, Admission)>) -> BTreeSet<Entry
         .collect()
 }
 
+pub struct AlreadyVerified(Transport);
+
+fn seal_of(key: &[u8; 32], t: &Transport) -> [u8; 32] {
+    let bytes = serde_json::to_vec(t).expect("a transport always serializes");
+    *blake3::keyed_hash(key, &bytes).as_bytes()
+}
+
+pub fn seal(key: &[u8; 32], t: &Transport) -> [u8; 32] {
+    seal_of(key, t)
+}
+
+pub fn unseal(key: &[u8; 32], t: Transport, seal: &[u8; 32]) -> std::result::Result<AlreadyVerified, Transport> {
+    if blake3::Hash::from(seal_of(key, &t)) == blake3::Hash::from(*seal) { Ok(AlreadyVerified(t)) } else { Err(t) }
+}
+
 impl List {
     pub fn new(root: &HybridPublic) -> Self {
         Self { root: *root.hash(), root_key: root.clone(), keys: BTreeMap::new(), entries: BTreeMap::new() }
@@ -316,6 +331,14 @@ impl List {
     }
 
     pub fn import_counting(t: Transport, rigor: Rigor) -> Result<(Self, usize)> {
+        Self::import_checking(t, rigor, true)
+    }
+
+    pub fn import_verified(sealed: AlreadyVerified) -> Result<(Self, usize)> {
+        Self::import_checking(sealed.0, Rigor::WhatCounts, false)
+    }
+
+    fn import_checking(t: Transport, rigor: Rigor, signatures: bool) -> Result<(Self, usize)> {
         if t.entries.len() > MAX_ENTRIES || t.keys.len() > MAX_ENTRIES {
             return Err(error(format!("more than {MAX_ENTRIES} acts")));
         }
@@ -347,7 +370,8 @@ impl List {
         discarded += before - read.len();
         let mut open_ones = BTreeMap::new();
         for (entry, item) in read {
-            match verify(&keys[&entry.author], &entry) {
+            let checked = if signatures { verify(&keys[&entry.author], &entry) } else { Ok(()) };
+            match checked {
                 Ok(()) => keep_one(&mut open_ones, entry.id(), (entry, item)),
                 Err(e) if rigor == Rigor::All => return Err(e),
                 Err(_) => discarded += 1,
@@ -1716,5 +1740,24 @@ mod tests {
         t.entries = vec![one; MAX_ENTRIES + 1];
         let refused = List::import(t, Rigor::WhatCounts).unwrap_err().to_string();
         assert!(refused.contains("more than 3000"), "{refused}");
+    }
+
+    #[test]
+    fn a_good_seal_skips_the_signatures_and_anything_else_checks_them() {
+        let mut f = family();
+        f.list.sign(&f.ana, enroll(1), 1).unwrap();
+        let mut t = f.list.export();
+        let i = t.entries.iter().position(|e| e.author == f.ana.public()).unwrap();
+        t.entries[i].signature = t.entries[i].signature.damaged();
+        let key = [7; 32];
+        let good = seal(&key, &t);
+        let sealed = unseal(&key, t.clone(), &good).ok().unwrap();
+        let (skipped, discarded) = List::import_verified(sealed).unwrap();
+        assert_eq!((skipped.len(), discarded), (t.entries.len(), 0), "a good seal does not verify again");
+        let foreign = unseal(&[8; 32], t.clone(), &good).err().unwrap();
+        assert_eq!(List::import_counting(foreign, Rigor::WhatCounts).unwrap().1, 1);
+        let mut flipped = t.clone();
+        flipped.entries[0].body.push(' ');
+        assert!(unseal(&key, flipped, &good).is_err(), "a changed byte breaks the seal");
     }
 }

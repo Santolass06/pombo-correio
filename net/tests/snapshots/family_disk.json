@@ -1,6 +1,7 @@
 [
   "admin-key",
   "family-root",
+  "family-seal",
   "family.json",
   "family.lock"
 ]
