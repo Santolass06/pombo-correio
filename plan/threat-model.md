@@ -48,7 +48,7 @@ without one is listed, not hidden.
 |---|---|
 | A stranger sends a file | `unknown_is_rejected_until_accepted`, `a_sender_not_accepted_does_not_deliver_and_the_exit_code_says_why` |
 | Take an accepted device's name | the fingerprint decides, never the name: `the_name_is_cut_but_never_decides_who_may`, `same_name_with_another_key_warns_and_does_not_replace`, `another_device_with_the_same_name_does_not_inherit_the_confirmation` |
-| Answer for the destination's address | the identity behind the address is checked: `hint_to_the_wrong_device_is_rejected`, `of_every_announced_address_the_one_with_the_wanted_identity_is_chosen` |
+| Answer for the destination's address | the identity behind the address is checked: `hint_to_the_wrong_device_is_rejected`, `an_address_counts_only_if_it_answers_with_the_wanted_identity`, `of_every_announced_address_the_one_with_the_wanted_identity_is_chosen` |
 | Send to a device nobody confirmed | `unknown_destination_receives_nothing_until_confirmed` |
 | Forge a signature or reuse one elsewhere | composite ML-DSA-65 + Ed25519 in separate domains: `a_damaged_signature_or_another_message_context_or_key_fails`, `a_signature_counts_only_in_its_domain`, `the_list_and_the_manifest_have_separate_domains` |
 | Cancel someone else's transfer | `only_the_sender_cancels_the_offer_and_by_signing` |

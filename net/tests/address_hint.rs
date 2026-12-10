@@ -109,7 +109,7 @@ async fn dead_hint_does_not_hang() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn of_every_announced_address_the_one_with_the_wanted_identity_is_chosen() {
+async fn an_address_counts_only_if_it_answers_with_the_wanted_identity() {
     let dir = Temp::new("candidates");
     let (other, _) = receiver_up(&dir, "other").await;
     let (wanted, fingerprint) = receiver_up(&dir, "wanted").await;
@@ -117,10 +117,8 @@ async fn of_every_announced_address_the_one_with_the_wanted_identity_is_chosen()
     reserved.bind(([127, 0, 0, 1], 0).into()).unwrap();
     let dead = reserved.local_addr().unwrap();
 
-    let chosen = tokio::task::spawn_blocking(move || discovery::first_with_identity(&[dead, other, wanted], Some(&fingerprint)));
-    assert_eq!(chosen.await.unwrap(), Some(wanted), "a bridge or another device's address was taken for the destination");
-
-    let nobody = discovery::short_fingerprint(&Identity::generate("nobody").public());
-    let chosen = tokio::task::spawn_blocking(move || discovery::first_with_identity(&[dead, other], Some(&nobody)));
-    assert_eq!(chosen.await.unwrap(), None, "an address that answered with another identity was taken");
+    let answers = tokio::task::spawn_blocking(move || {
+        [dead, other, wanted].map(|a| discovery::answers_as(a, Some(&fingerprint)))
+    });
+    assert_eq!(answers.await.unwrap(), [false, false, true], "a dead address or another device's counted as the destination");
 }

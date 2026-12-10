@@ -20,8 +20,8 @@ not wrong, it only lacks the evidence named.
 | XChaCha20-Poly1305, not AES-GCM | both far above the disk and the link (above); the tie-breaker, WASM with no AES instructions on the iPhone, is **not proven**: S9 measures both in Safari | argued; measured in part |
 | The receiver syncs the file before it shows it (AUD-P19) | a kill or a power cut cannot leave a shown file half written (the durability tests in `core/src/regular.rs`); its cost is the disk's synced write, measured with `dd` | test; cost measured |
 | "I already have it" decided before the transfer, by content | `a_file_already_here_does_not_cross_again_and_an_iteration_of_it_does` | test |
-| Sending by name stops 250 ms after the name answers | RFC 6762 §6 bounds a responder's delay at 120 ms; 3.03 s to 0.3–1.3 s measured | source; measured |
-| The destination's address is the one whose `/identity` answers with the wanted fingerprint | `of_every_announced_address_the_one_with_the_wanted_identity_is_chosen` | test |
+| Sending by name stops when the destination answers with its identity, at least 250 ms after its name | RFC 6762 §6 bounds a responder's delay at 120 ms; 3.03 s to 0.44 s to the A10 over Wi-Fi | source; measured between machines |
+| The destination's address is the one whose `/identity` answers with the wanted fingerprint | `of_every_announced_address_the_one_with_the_wanted_identity_is_chosen`, `an_address_counts_only_if_it_answers_with_the_wanted_identity` | test |
 | A cancelled send waits only for the notice to go out | `the_notice_reaches_the_right_send` | test |
 | Bytes never cross the Tauri IPC | the `bytes_over_ipc` guard in `scripts/guards.py` | test |
 | No fixed waits in tests; one shared patience | the `fixed_sleeps_in_tests` and `freed_ports_in_tests` guards | test |

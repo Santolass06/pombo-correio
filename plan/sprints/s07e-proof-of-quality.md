@@ -57,17 +57,22 @@ marked as not proven, with what would prove it.
 - [x] Baseline and limits (the table above): `scripts/metrics.py --app`,
   `core/examples/pipeline.rs`, `core/examples/full_list.rs`, `dd`, raw TCP
   between this laptop and the A10.
-- [x] Sending by name ends 250 ms after the name answers (twice the 120 ms
-  RFC 6762 §6 lets a responder delay), not at 3 s: 3.03 s to 0.3–1.3 s in the
-  terminal; the rest is mDNS itself, whose first answer sometimes only comes
-  on the library's second query, at 1 s. In the app, a device already on the
-  list is reached through its listed address, checked by identity, with no
-  search. **Found on the way:** the address was the first private one by text
-  order, a Docker bridge (`172.18.0.1`) on machines that run Docker; now every
-  announced address is a candidate and the one whose `/identity` answers with
-  the wanted fingerprint wins
-  (`of_every_announced_address_the_one_with_the_wanted_identity_is_chosen`).
-  Moved here from S8's R0c.
+- [x] Sending by name ends when the destination answers with its identity,
+  not at 3 s: 3.03 s to 0.44 s whole (0.35 s to find it) from the laptop to
+  the A10 over the home Wi-Fi, ten sends spaced out (2026-12-10). The search
+  waits 250 ms after the name (twice the 120 ms RFC 6762 §6 lets a responder
+  delay) for a second device of the same name, and meanwhile asks every
+  announced address for `/identity`; it ends at the first that answers with
+  the wanted fingerprint. In the app, a device already on the list is reached
+  through its listed address, checked by identity, with no search.
+  **Found on the way, both between machines:** the address was the first
+  private one by text order, a Docker bridge (`172.18.0.1`) on machines that
+  run Docker; and the first version of the early stop sent to the A10's
+  global IPv6 address, which its firewall drops, whenever that was the only
+  one heard in the 250 ms: 1 send in 15 failed after 7 s. Both locked by
+  `of_every_announced_address_the_one_with_the_wanted_identity_is_chosen`
+  (fails if the search ends before an address answers). Moved here from S8's
+  R0c.
 - [x] Cancel ends a stuck send once the destination is told, at most one
   notice attempt (2 s), instead of the whole `reply` deadline (10 s): the wait
   existed so the notice would not be aborted, so it now waits for the notice

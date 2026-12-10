@@ -44,7 +44,8 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 | handing back the limit's token before there is accepted work | `AcceptedWork` in `net/src/limit.rs` (does not compile without the proof) |
 | comments in code, scripts or Kotlin go stale and stop nothing (AUD-P8) | `scripts/guards.py`, `comments` and `script_comments` |
 | Portuguese creeping back into a repository that is all English (AUD-P23) | `scripts/guards.py`, `portuguese` |
-| the first private address taken by text order is a Docker bridge, not the device (S7e) | `net/tests/address_hint.rs`, `of_every_announced_address_the_one_with_the_wanted_identity_is_chosen` |
+| the first private address taken by text order is a Docker bridge, not the device (S7e) | `net/src/discovery.rs`, `of_every_announced_address_the_one_with_the_wanted_identity_is_chosen` |
+| a search by name ended 250 ms after the name, with only an address that never answers (a firewalled IPv6), and sent there (S7e) | `net/src/discovery.rs`, `of_every_announced_address_the_one_with_the_wanted_identity_is_chosen` |
 | a cancelled send held for the whole reply deadline so its notice would not be aborted (S7e) | `net/tests/same_content.rs`, `the_notice_reaches_the_right_send` |
 | a file already here crossing the network again because only a partial was compared (S7e) | `net/tests/failures.rs`, `a_file_already_here_does_not_cross_again_and_an_iteration_of_it_does` |
 | an `as` cast that truncates, or a time subtraction that panics, in product code (S7e) | `Cargo.toml`, `cast_possible_truncation` and `unchecked_time_subtraction` (zero warnings in `scripts/test.sh`) |
@@ -52,6 +53,11 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 
 ## Still in prose (they need judgment)
 
+- **Timing sends by name back to back measures mDNS, not Pombo.** A
+  responder multicasts a record at most once a second (RFC 6762 §6), so a
+  search started less than a second after the previous answer waits for the
+  library's second query, at 1 s: 1.3 s instead of 0.35 s to the A10. Space
+  them out (S7e).
 - **Speed at 2 MB/s = debug build.** Crypto without optimisations is dozens
   of times slower. For real use, release on both sides. (The dev profile
   already optimises the dependencies, but does not match.)

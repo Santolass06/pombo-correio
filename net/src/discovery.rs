@@ -68,7 +68,7 @@ fn choose_ip(addresses: impl Iterator<Item = std::net::IpAddr>) -> Option<std::n
 pub const SAME_NAME_GRACE: Duration = Duration::from_millis(250);
 
 pub fn search(deadline: Duration, ignore: Option<&str>) -> Result<Vec<Discovered>> {
-    Ok(browse(deadline, ignore, None)?.into_iter().map(|(d, _)| d).collect())
+    Ok(browse(deadline, ignore, None)?.into_iter().map(|f| f.discovered).collect())
 }
 
 fn candidates(addresses: &std::collections::BTreeSet<std::net::IpAddr>, port: u16) -> Vec<SocketAddr> {
@@ -77,95 +77,152 @@ fn candidates(addresses: &std::collections::BTreeSet<std::net::IpAddr>, port: u1
     ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect()
 }
 
-fn browse(
-    deadline: Duration,
-    ignore: Option<&str>,
-    until_named: Option<&str>,
-) -> Result<Vec<(Discovered, Vec<SocketAddr>)>> {
+struct Found {
+    discovered: Discovered,
+    answered: Option<SocketAddr>,
+}
+
+type Addresses = std::collections::BTreeSet<std::net::IpAddr>;
+
+struct Search<'a> {
+    until_named: Option<&'a str>,
+    end: std::time::Instant,
+    named_until: Option<std::time::Instant>,
+    found: HashMap<String, (Discovered, Addresses)>,
+    probed: std::collections::BTreeSet<SocketAddr>,
+    answered: HashMap<String, SocketAddr>,
+}
+
+impl<'a> Search<'a> {
+    fn new(deadline: Duration, until_named: Option<&'a str>, now: std::time::Instant) -> Self {
+        Self {
+            until_named,
+            end: now + deadline,
+            named_until: None,
+            found: HashMap::new(),
+            probed: std::collections::BTreeSet::new(),
+            answered: HashMap::new(),
+        }
+    }
+
+    fn is_wanted(&self, name: &str) -> bool {
+        self.until_named.is_some_and(|wanted| name.eq_ignore_ascii_case(wanted))
+    }
+
+    fn resolved(
+        &mut self,
+        fullname: &str,
+        fingerprint: Option<String>,
+        heard: impl IntoIterator<Item = std::net::IpAddr>,
+        port: u16,
+        now: std::time::Instant,
+    ) -> Vec<SocketAddr> {
+        let mut addresses: Addresses = heard.into_iter().collect();
+        if let Some((_, before)) = self.found.get(fullname) {
+            addresses.extend(before);
+        }
+        let Some(ip) = choose_ip(addresses.iter().copied()) else {
+            return vec![];
+        };
+        let name = fullname.strip_suffix(&format!(".{SERVICE}")).unwrap_or(fullname).to_string();
+        let to_probe = if self.is_wanted(&name) {
+            self.named_until.get_or_insert(now + SAME_NAME_GRACE);
+            candidates(&addresses, port).into_iter().filter(|a| self.probed.insert(*a)).collect()
+        } else {
+            vec![]
+        };
+        self.found.insert(
+            fullname.to_string(),
+            (Discovered { name, address: SocketAddr::new(ip, port), fingerprint }, addresses),
+        );
+        to_probe
+    }
+
+    fn answered(&mut self, fullname: String, address: SocketAddr) {
+        self.answered.entry(fullname).or_insert(address);
+    }
+
+    fn next_wake(&self, now: std::time::Instant) -> Option<std::time::Instant> {
+        if now >= self.end {
+            return None;
+        }
+        match self.named_until {
+            Some(grace) if grace > now => Some(grace),
+            Some(_) if self.found.iter().filter(|(_, (d, _))| self.is_wanted(&d.name)).all(|(n, _)| self.answered.contains_key(n)) => None,
+            _ => Some(self.end),
+        }
+    }
+
+    fn finish(self) -> Vec<Found> {
+        let answered = self.answered;
+        let mut list: Vec<_> = self
+            .found
+            .into_iter()
+            .map(|(fullname, (discovered, _))| Found { answered: answered.get(&fullname).copied(), discovered })
+            .collect();
+        list.sort_by(|a, b| a.discovered.name.cmp(&b.discovered.name));
+        list
+    }
+}
+
+enum Heard {
+    Mdns(ServiceEvent),
+    Answered(String, SocketAddr),
+}
+
+fn browse(deadline: Duration, ignore: Option<&str>, until_named: Option<&str>) -> Result<Vec<Found>> {
     let daemon = ServiceDaemon::new().context("could not start mDNS")?;
     let receiver = daemon.browse(SERVICE).context("could not browse")?;
+    let (heard, hearing) = std::sync::mpsc::channel();
+    let forward = heard.clone();
+    std::thread::spawn(move || {
+        while let Ok(event) = receiver.recv() {
+            if forward.send(Heard::Mdns(event)).is_err() {
+                break;
+            }
+        }
+    });
 
-    let mut end = std::time::Instant::now() + deadline;
-    let mut found: HashMap<String, (Discovered, std::collections::BTreeSet<std::net::IpAddr>)> = HashMap::new();
-
-    while let Some(remaining) = end.checked_duration_since(std::time::Instant::now()) {
-        let Ok(event) = receiver.recv_timeout(remaining) else {
-            break;
+    let mut search = Search::new(deadline, until_named, std::time::Instant::now());
+    while let Some(wake) = search.next_wake(std::time::Instant::now()) {
+        let event = match hearing.recv_timeout(wake.saturating_duration_since(std::time::Instant::now())) {
+            Ok(event) => event,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         };
-
-        if let ServiceEvent::ServiceResolved(service) = event {
-            let fingerprint = service
-                .txt_properties
-                .get_property_val_str(FP_KEY)
-                .map(str::to_string);
-
-            if ignore.is_some() && fingerprint.as_deref() == ignore {
+        let service = match event {
+            Heard::Answered(fullname, address) => {
+                search.answered(fullname, address);
                 continue;
             }
-
-            let mut addresses: std::collections::BTreeSet<_> = service.addresses.iter().map(mdns_sd::ScopedIp::to_ip_addr).collect();
-            if let Some((_, before)) = found.get(&service.fullname) {
-                addresses.extend(before);
-            }
-            let Some(ip) = choose_ip(addresses.iter().copied()) else {
-                continue;
-            };
-
-            let name = service
-                .fullname
-                .strip_suffix(&format!(".{SERVICE}"))
-                .unwrap_or(&service.fullname)
-                .to_string();
-
-            if until_named.is_some_and(|wanted| name.eq_ignore_ascii_case(wanted)) {
-                end = end.min(std::time::Instant::now() + SAME_NAME_GRACE);
-            }
-            found.insert(
-                service.fullname.clone(),
-                (Discovered { name, address: SocketAddr::new(ip, service.port), fingerprint }, addresses),
-            );
+            Heard::Mdns(ServiceEvent::ServiceResolved(service)) => service,
+            Heard::Mdns(_) => continue,
+        };
+        let fingerprint = service.txt_properties.get_property_val_str(FP_KEY).map(str::to_string);
+        if ignore.is_some() && fingerprint.as_deref() == ignore {
+            continue;
+        }
+        let addresses = service.addresses.iter().map(mdns_sd::ScopedIp::to_ip_addr);
+        let to_probe = search.resolved(&service.fullname, fingerprint.clone(), addresses, service.port, std::time::Instant::now());
+        for address in to_probe {
+            let (heard, fullname, fingerprint) = (heard.clone(), service.fullname.clone(), fingerprint.clone());
+            std::thread::spawn(move || {
+                if answers_as(address, fingerprint.as_deref()) {
+                    let _ = heard.send(Heard::Answered(fullname, address));
+                }
+            });
         }
     }
 
     let _ = daemon.shutdown();
-
-    let mut list: Vec<_> = found
-        .into_values()
-        .map(|(d, addresses)| {
-            let port = d.address.port();
-            (d, candidates(&addresses, port))
-        })
-        .collect();
-    list.sort_by(|a, b| a.0.name.cmp(&b.0.name));
-    Ok(list)
+    Ok(search.finish())
 }
 
-pub fn first_with_identity(candidates: &[SocketAddr], fingerprint: Option<&str>) -> Option<SocketAddr> {
-    if candidates.len() < 2 {
-        return candidates.first().copied();
-    }
-    let (candidates, fingerprint) = (candidates.to_vec(), fingerprint.map(str::to_string));
-    std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
-        runtime.block_on(async {
-            let mut probes: futures_util::stream::FuturesUnordered<_> = candidates
-                .iter()
-                .map(|a| {
-                    let fingerprint = fingerprint.clone();
-                    async move { who_is_at(*a, fingerprint.as_deref()).await.then_some(*a) }
-                })
-                .collect();
-            while let Some(probe) = futures_util::StreamExt::next(&mut probes).await {
-                if probe.is_some() {
-                    return probe;
-                }
-            }
-            None
-        })
-    })
-    .join()
-    .ok()
-    .flatten()
+pub fn answers_as(address: SocketAddr, fingerprint: Option<&str>) -> bool {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .is_ok_and(|runtime| runtime.block_on(who_is_at(address, fingerprint)))
 }
 
 pub fn literal(destination: &str, default_port: u16) -> Option<SocketAddr> {
@@ -188,13 +245,13 @@ pub fn find(
         return Ok((a, None));
     }
     let browsed = browse(Duration::from_secs(3), ignore, Some(destination))?;
-    let equal: Vec<_> = browsed.iter().filter(|(d, _)| d.name.eq_ignore_ascii_case(destination)).collect();
-    if let [(one, addresses)] = equal.as_slice() {
-        let address = first_with_identity(addresses, one.fingerprint.as_deref()).unwrap_or(one.address);
-        return Ok((address, one.fingerprint.clone()));
+    let equal: Vec<_> = browsed.iter().filter(|f| f.discovered.name.eq_ignore_ascii_case(destination)).collect();
+    if let [one] = equal.as_slice() {
+        let address = one.answered.unwrap_or(one.discovered.address);
+        return Ok((address, one.discovered.fingerprint.clone()));
     }
-    let equal: Vec<_> = equal.into_iter().map(|(d, _)| d).collect();
-    let found: Vec<_> = browsed.iter().map(|(d, _)| d).collect();
+    let equal: Vec<_> = equal.into_iter().map(|f| &f.discovered).collect();
+    let found: Vec<_> = browsed.iter().map(|f| &f.discovered).collect();
 
     match equal.as_slice() {
         [one] => Ok((one.address, one.fingerprint.clone())),
@@ -278,6 +335,42 @@ mod tests {
 
     fn ips(l: &[&str]) -> Vec<IpAddr> {
         l.iter().map(|s| s.parse().unwrap()).collect()
+    }
+
+    #[test]
+    fn of_every_announced_address_the_one_with_the_wanted_identity_is_chosen() {
+        let t0 = std::time::Instant::now();
+        let ms = Duration::from_millis;
+        let wanted = format!("Box.{SERVICE}");
+        let mut search = Search::new(Duration::from_secs(3), Some("box"), t0);
+
+        assert!(search.resolved(&format!("Other.{SERVICE}"), None, ips(&["192.168.1.9"]), 1, t0).is_empty(), "another name is probed");
+        let first = search.resolved(&wanted, None, ips(&["2a01:11:a31::1"]), 7, t0);
+        assert_eq!(first, vec!["[2a01:11:a31::1]:7".parse().unwrap()]);
+        assert_eq!(search.next_wake(t0), Some(t0 + SAME_NAME_GRACE), "the grace for a second device of the same name");
+        assert_eq!(
+            search.next_wake(t0 + SAME_NAME_GRACE + ms(1)),
+            Some(t0 + Duration::from_secs(3)),
+            "ended with only an address that never answered"
+        );
+
+        let later = search.resolved(&wanted, None, ips(&["172.18.0.1", "192.168.1.17"]), 7, t0 + ms(400));
+        assert_eq!(later.len(), 2, "the address already probed is probed again: {later:?}");
+        search.answered(wanted.clone(), "192.168.1.17:7".parse().unwrap());
+        assert_eq!(search.next_wake(t0 + ms(450)), None, "kept searching after the destination answered");
+
+        let found = search.finish();
+        let chosen = found.iter().find(|f| f.discovered.name == "Box").unwrap();
+        assert_eq!(chosen.answered, Some("192.168.1.17:7".parse().unwrap()), "a bridge or a silent address was taken");
+    }
+
+    #[test]
+    fn a_search_without_a_name_listens_until_its_deadline() {
+        let t0 = std::time::Instant::now();
+        let mut search = Search::new(Duration::from_secs(3), None, t0);
+        assert!(search.resolved(&format!("Box.{SERVICE}"), None, ips(&["192.168.1.17"]), 7, t0).is_empty());
+        assert_eq!(search.next_wake(t0 + Duration::from_secs(1)), Some(t0 + Duration::from_secs(3)));
+        assert_eq!(search.next_wake(t0 + Duration::from_secs(3)), None);
     }
 
     #[test]
