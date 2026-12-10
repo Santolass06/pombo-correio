@@ -821,7 +821,7 @@ async fn receive_chunks(
     let Proposal { have: already, stamp, manifest, key, cancel, .. } = proposal;
 
     if from != *already {
-        return Err(anyhow::Error::new(Rejection::OutOfOrder).context(format!("pediu o bloco {from}, tenho {already}")));
+        return Err(anyhow::Error::new(Rejection::OutOfOrder).context(format!("asked for chunk {from}, have {already}")));
     }
 
     let path = partial(state, id);
@@ -853,9 +853,9 @@ async fn receive_chunks(
         serde_json::json!({ "id": id, "file": manifest.name, "size": manifest.size, "from_chunk": from, "total_chunks": total }),
     );
 
-    'blocos: while index < total {
+    'chunks: while index < total {
         if cancel.is_cancelled() {
-            break 'blocos;
+            break 'chunks;
         }
 
         let expected = manifest.plain_len(index).context("index outside the manifest")? + SEAL_OVERHEAD;
@@ -864,7 +864,7 @@ async fn receive_chunks(
         let mut last_piece = Instant::now();
         while leftover.len() < expected {
             if cancel.is_cancelled() {
-                break 'blocos;
+                break 'chunks;
             }
             let slice = Duration::from_millis(100).min(state.deadlines.inactivity);
             match tokio::time::timeout(slice, stream.next()).await {
@@ -876,7 +876,7 @@ async fn receive_chunks(
                 }
                 Ok(Some(Err(_)) | None) => {
                     if tokio::time::timeout(Duration::from_secs(2), cancel.cancelled()).await.is_ok() {
-                        break 'blocos;
+                        break 'chunks;
                     }
                     bail!(Rejection::Dropped);
                 }
@@ -1110,7 +1110,7 @@ mod tests {
     fn the_code_survives_context_above_and_below() {
         let io = || Err::<(), _>(std::io::Error::other("disco cheio"));
         assert_eq!(code_of(&io().context(Rejection::NotSaved).unwrap_err()), Rejection::NotSaved);
-        let outsider = anyhow::Error::new(Rejection::OutOfOrder).context("pediu o bloco 3");
+        let outsider = anyhow::Error::new(Rejection::OutOfOrder).context("asked for chunk 3");
         assert_eq!(code_of(&outsider), Rejection::OutOfOrder);
         assert_eq!(code_of(&anyhow::anyhow!("something else")), Rejection::Internal);
     }

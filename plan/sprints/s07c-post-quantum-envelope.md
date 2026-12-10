@@ -128,12 +128,27 @@ below is fixed on this branch with a test that fails without the fix.
 | S7C-P9: answers read without a limit | `body_within`/`json_within`, and clippy refuses the unbounded reads | `an_endless_answer_is_cut_at_the_limit` |
 | AUD-P8: comments in the Gradle script | they became names; a guard reads our `.kts` | `gradle_comments` |
 
-Still open, for the owner to decide in writing: `x-wing =0.1.1` and
-`ml-kem` 0.3.7 have no audit of these exact versions; there is no forward
-secrecy (a seed taken later opens what was recorded); the two commits of
-2026-12-09 written in Portuguese stay in the history, since rewording them
-would rewrite the branch the review names; `scripts/processes.sh` still uses a
-fixed port (AUD-P18).
+What was left open, decided on 2026-12-10 (the owner asked for the best
+choice on what is known):
+
+- **`x-wing =0.1.1` and `ml-kem` 0.3.7 stay.** No audited X-Wing exists in
+  Rust: the scheme is still an Internet-Draft, not an RFC; RustCrypto's
+  `ml-kem` states it was never independently audited; libcrux proves its
+  ML-KEM functionally correct (hax and F\*) but is pre-release and unaudited
+  too, and its own X-Wing follows an older draft. What holds the choice
+  instead: exact versions, `cargo audit` and `cargo deny`, the draft's
+  vectors, `xwing::tests::against_libcrux` against the proven ML-KEM, and the
+  X25519 half, which a flaw in ML-KEM alone does not open. Revisit when X-Wing
+  becomes an RFC or one of the two gets an audit.
+- **Forward secrecy is the first piece of S8**, before the relay: it adds a
+  rotating key beside the identity and changes nothing frozen here, so it
+  needs no second reinstall ([ideas.md](../ideas.md)).
+- **The history stays as it was written.** Every commit before 2026-12-09 is
+  in Portuguese, not only those two; rewording them would rewrite what the
+  reviews cite. `portuguese_commit` in `scripts/guards.py` refuses Portuguese
+  in every commit message from the merge into `s7d` on.
+- **AUD-P18 fixed in S7d:** `scripts/processes.sh` lets the receiver pick a
+  free port and reads it from its log.
 
 ## How it ended
 

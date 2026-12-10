@@ -12,6 +12,7 @@ Standard library only.
 import os
 import re
 import sys
+import subprocess
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUST = ["core", "net", "cli", "ui/src-tauri/src"]
@@ -231,7 +232,8 @@ PORTUGUESE_WORDS = (
     "dispositivo dispositivos receber enviar maquina linguagem "
     "membro membros revogado revogada falhou a_escutar escutar verdadeiro falso leitura alheio alheia pedido "
     "recebido recebida cancelado cancelada preso encravado terceiro intruso origem mudo teste telemovel portatil "
-    "sala cozinha quarto pai mae filho filha irmao oferta por_aceitar aceitar progresso enviado enviada"
+    "sala cozinha quarto pai mae filho filha irmao oferta por_aceitar aceitar progresso enviado enviada "
+    "grande pequeno nome por-nome pediu bloco blocos tenho pasta dados parcial corrompido apagar estragado"
 ).split()
 PORTUGUESE = re.compile(
     r"[ãõçâêôàÃÕÇÂÊÔÀ]|[áéíóú]\w|\w[áéíóú]|(?<![\w.\-/:'])(" + "|".join(PORTUGUESE_WORDS) + r")(?![\w\-:.])",
@@ -257,6 +259,34 @@ def portuguese(path, text):
         for i, line in enumerate(text.splitlines(), 1)
         if PORTUGUESE.search(COMPATIBILITY_NAMES.sub("", quoted.sub("", line)))
     ]
+
+
+ENGLISH_COMMITS_SINCE = "07a205a"
+
+
+def portuguese_commit(message):
+    """Commit messages are in English: the history before 2026-12-09 stays as
+    it was written, since rewording it would rewrite what the reviews cite."""
+    return [
+        f"{i}: Portuguese in the commit message"
+        for i, line in enumerate(message.splitlines(), 1)
+        if PORTUGUESE.search(COMPATIBILITY_NAMES.sub("", INLINE_CODE.sub("", line)))
+    ]
+
+
+def commit_messages():
+    known = subprocess.run(["git", "-C", ROOT, "merge-base", "--is-ancestor", ENGLISH_COMMITS_SINCE, "HEAD"], capture_output=True)
+    if known.returncode != 0:
+        return []
+    log = subprocess.run(
+        ["git", "-C", ROOT, "log", "--format=%h%x00%B%x1e", f"{ENGLISH_COMMITS_SINCE}..HEAD"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    found = []
+    for record in filter(None, (r.strip() for r in log.split("\x1e"))):
+        commit, message = record.split("\x00", 1)
+        found += [f"commit {commit}:{problem}" for problem in portuguese_commit(message)]
+    return found
 
 
 KOTLIN = "ui/src-tauri/gen/android/app/src/main/java"
@@ -288,6 +318,8 @@ GUARDS = [
 
 
 def self_test():
+    assert portuguese_commit("S7c: envelope X-Wing, identidade v4 e oferta assinada")
+    assert not portuguese_commit("The old `identidade` file is set aside\n\nCo-Authored-By: Claude")
     command = '#[tauri::command]\nfn read(path: String) -> Result<Vec<u8>, String> {\n'
     assert bytes_over_ipc("x.rs", command)
     assert not bytes_over_ipc("x.rs", '#[tauri::command]\nfn send(path: String) -> Result<(), String> {\n')
@@ -368,6 +400,9 @@ def main():
             for problem in guard(path, text):
                 failures += 1
                 print(f"{os.path.relpath(path, ROOT)}:{problem}  ({guard.__doc__.split(':')[0].strip()})")
+    for problem in commit_messages():
+        failures += 1
+        print(f"{problem}  ({portuguese_commit.__doc__.split(':')[0].strip()})")
     for table in ("plan/pitfalls.md", "plan/features.md"):
         with open(os.path.join(ROOT, table), encoding="utf-8") as f:
             for problem in named_checks_exist(f.read()):

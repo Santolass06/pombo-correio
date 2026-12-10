@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn too_big_reads_as_nothing() {
-        let d = dir("grande");
+        let d = dir("large");
         let f = d.join("r.json");
         std::fs::write(&f, vec![b' '; LIMIT as usize + 1]).unwrap();
         assert!(read(&f).is_none());

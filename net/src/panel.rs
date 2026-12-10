@@ -439,7 +439,7 @@ mod tests {
 
     #[test]
     fn a_large_or_hostile_list_does_not_freeze_or_break_the_panel() {
-        let home = Home::new("grande");
+        let home = Home::new("large");
         let key = home.family.my_key(&home.admin()).unwrap();
         let mut l = home.family.list().unwrap();
         let revocations = (pombo_correio_core::family::MAX_ENTRIES - l.len() - 1) as u32;

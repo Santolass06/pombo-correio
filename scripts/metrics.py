@@ -11,6 +11,12 @@ Each run goes to /var/tmp/pombo-metrics.jsonl, on this machine only (the
 numbers say which machine it is, so they do not go into the repository), and
 is compared with the previous one: WORSE marks what got more than 25% worse.
 A number only means something next to another from the same machine.
+
+The large file and the resend include the receiver syncing the file to disk
+before it shows it, so they follow the disk: where they swing between two
+levels with the same binary, time a synced write of the same size alone
+(`dd if=/dev/urandom of=/var/tmp/x bs=1M count=300 conv=fsync`) before
+blaming the app. The laptop's disk alone gave 580 or 31 MB/s.
 """
 import argparse
 import hashlib
@@ -68,7 +74,7 @@ def sha(path):
 def measure(mib, app):
     work = tempfile.mkdtemp(prefix="pombo-metrics.", dir="/var/tmp")
     sender, receiver = os.path.join(work, "s"), os.path.join(work, "r")
-    small, large = os.path.join(work, "pequeno.bin"), os.path.join(work, "grande.bin")
+    small, large = os.path.join(work, "small.bin"), os.path.join(work, "large.bin")
     with open(small, "wb") as f:
         f.write(os.urandom(1 << 20))
     with open(large, "wb") as f:
@@ -93,11 +99,11 @@ def measure(mib, app):
                 raise SystemExit(f"send to {destination} failed: {r.stdout}{r.stderr}")
 
         out["small_file_by_address_s"], _ = timed(lambda: send(small, f"127.0.0.1:{port}"))
-        os.remove(os.path.join(receiver, "received", "pequeno.bin"))
+        os.remove(os.path.join(receiver, "received", "small.bin"))
         out["small_file_by_name_s"], _ = timed(lambda: send(small, name, confirm=False))
         seconds, _ = timed(lambda: send(large, f"127.0.0.1:{port}", confirm=False))
         out["large_file_mb_per_s"] = mib * 1048576 / 1e6 / seconds
-        if sha(large) != sha(os.path.join(receiver, "received", "grande.bin")):
+        if sha(large) != sha(os.path.join(receiver, "received", "large.bin")):
             raise SystemExit("the large file arrived different")
         out["resend_already_there_s"], _ = timed(lambda: send(large, f"127.0.0.1:{port}", confirm=False))
     finally:

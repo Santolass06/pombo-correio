@@ -37,7 +37,7 @@ impl Progress {
 
         let pct = done as f64 / self.total.max(1) as f64 * 100.0;
         print!(
-            "\r  {pct:5.1}%  {done}/{} blocos · {:.1} MB/s        ",
+            "\r  {pct:5.1}%  {done}/{} chunks · {:.1} MB/s        ",
             self.total,
             self.throughput()
         );

@@ -81,7 +81,7 @@ async fn cancel_stops_and_keeps_what_already_arrived() {
     });
     let port = reg_r.port().await;
 
-    let source_path = dir.0.join("grande.bin");
+    let source_path = dir.0.join("large.bin");
     std::fs::write(&source_path, vec![7u8; 150_000_000]).unwrap();
 
     let sender = Identity::generate("sender");
@@ -113,7 +113,7 @@ async fn cancel_stops_and_keeps_what_already_arrived() {
     assert!(!reg_r.saw("received"), "the receiver reported the file complete despite the cancellation");
 
     assert!(
-        !dir.0.join("received/grande.bin").exists(),
+        !dir.0.join("received/large.bin").exists(),
         "the file appeared complete despite being cancelled"
     );
     let has_partial = std::fs::read_dir(dir.0.join("received"))
@@ -155,7 +155,7 @@ async fn cancel_on_the_receiver_stops_the_sender() {
     });
     let port = reg_r.port().await;
 
-    let source_path = dir.0.join("grande.bin");
+    let source_path = dir.0.join("large.bin");
     std::fs::write(&source_path, vec![3u8; 200_000_000]).unwrap();
 
     let addr = format!("127.0.0.1:{port}").parse().unwrap();
@@ -206,7 +206,7 @@ async fn cancel_reaches_both_sides_through_the_channel() {
     });
     let port_a = server_a.port().await;
 
-    let source_path = dir.0.join("grande.bin");
+    let source_path = dir.0.join("large.bin");
     std::fs::write(&source_path, vec![9u8; 200_000_000]).unwrap();
 
     let reg_a = Arc::new(Log::default());

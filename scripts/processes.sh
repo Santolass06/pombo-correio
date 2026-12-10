@@ -10,7 +10,9 @@ SHA-256 on both sides. Exits with 1 if any check fails.
 
 HOST is the name for `ssh`; ADDRESS is the IP through which the sender
 reaches it. The local binary is copied over, so both machines must have the
-same architecture. Variables: BINARY, PORT, MIB (size of the large file),
+same architecture. Variables: BINARY, PORT (on this machine the receiver picks a
+free one, read from its log; with --remote 53911, the port the firewall there
+opens), MIB (size of the large file),
 NO_DISCOVERY=1 (where there is no multicast, as over Tailscale).
 
 Notes:
@@ -34,11 +36,11 @@ if [ "${1:-}" = --remote ]; then
 fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BINARY=${BINARY:-$ROOT/target/release/pombo}
-PORT=${PORT:-53911}
+PORT=${PORT:-$([ -n "$REMOTE" ] && echo 53911)}
 MIB=${MIB:-$([ -n "$REMOTE" ] && echo 100 || echo 400)}
 [ -x "$BINARY" ] || { echo "$BINARY missing: cargo build --release -p pombo-correio"; exit 2; }
 
-D=$(mktemp -d /var/tmp/pombo-processos.XXXXXX)
+D=$(mktemp -d /var/tmp/pombo-processes.XXXXXX)
 failures=0
 SSH=(-o BatchMode=yes -o ConnectTimeout=20 -o ControlMaster=auto
      -o "ControlPath=$D/ssh" -o ControlPersist=120)
@@ -52,7 +54,7 @@ there() {
 }
 
 if [ -n "$REMOTE" ]; then
-  R=$(there 'mktemp -d /var/tmp/pombo-processos.XXXXXX') || { echo "no SSH to $REMOTE"; rm -rf "$D"; exit 2; }
+  R=$(there 'mktemp -d /var/tmp/pombo-processes.XXXXXX') || { echo "no SSH to $REMOTE"; rm -rf "$D"; exit 2; }
   scp -q "${SSH[@]}" "$BINARY" "$REMOTE:$R/pombo" || { echo "could not copy the binary"; exit 2; }
   PR=$R/pombo
 else
@@ -72,10 +74,15 @@ fail() { echo "  FAILED: $1"; failures=$((failures + 1)); }
 SENDER_NUM=$("$BINARY" --data "$D/e" identity | sed -n 's/^Safety number: //p')
 start() {
   there "mkdir -p '$R'
-      nohup '$PR' --data '$R/data' receive --port $PORT --accept '$SENDER_NUM' >>'$R/log' 2>&1 </dev/null &
+      nohup '$PR' --data '$R/data' receive --port ${PORT:-0} --accept '$SENDER_NUM' >>'$R/log' 2>&1 </dev/null &
       echo \$! >'$R/pid'
-      for _ in \$(seq 600); do ss -ltn | grep -q ':$PORT ' && exit 0; sleep 0.05; done
+      for _ in \$(seq 600); do
+        if [ -n '$PORT' ]; then ss -ltn | grep -q ':$PORT ' && exit 0
+        else grep -q 'Listening on port' '$R/log' && exit 0; fi
+        sleep 0.05
+      done
       exit 1" || { echo "the receiver did not start"; exit 2; }
+  [ -n "$PORT" ] || PORT=$(there "sed -n 's/.*Listening on port \([0-9]*\).*/\1/p' '$R/log' | head -n1")
 }
 kill_receiver() { there "kill -9 \$(cat '$R/pid') 2>/dev/null; while kill -0 \$(cat '$R/pid') 2>/dev/null; do sleep 0.05; done"; }
 partial() { there "stat -c %s '$R'/data/received/*.partial 2>/dev/null || echo 0" | head -n1; }
@@ -98,21 +105,21 @@ send_until() {
 }
 
 LARGE=$((MIB * 1048576))
-head -c $LARGE /dev/urandom >"$D/grande.bin"
+head -c $LARGE /dev/urandom >"$D/large.bin"
 start
 CONFIRM=$(there "'$PR' --data '$R/data' identity" | sed -n 's/^Safety number: //p')
 
 echo "== simple send ($MIB MiB)"
 t0=$(date +%s.%N)
-send grande.bin; rc=$?
+send large.bin; rc=$?
 t1=$(date +%s.%N)
 [ $rc = 0 ] && pass "$(awk "BEGIN{printf \"%.0f MB/s\", $LARGE/1e6/($t1-$t0)}") (manifest included)" || fail "code $rc"
-compare grande.bin
-delete_received grande.bin
+compare large.bin
+delete_received large.bin
 
 echo "== kill -9 of the receiver, in a loop, and resume"
 for round in 1 2 3 4 5; do
-  send_until grande.bin $((round * LARGE / 7))
+  send_until large.bin $((round * LARGE / 7))
   kill_receiver
   wait $SPID; rc=$?
   b=$(partial)
@@ -120,28 +127,28 @@ for round in 1 2 3 4 5; do
     || fail "round $round: the sender exited with $rc: $(tail -n1 "$D/send.log")"
   start
 done
-send grande.bin
+send large.bin
 grep -q 'Resuming' "$D/send.log" && pass "$(grep 'Resuming' "$D/send.log" | head -1 | sed 's/^ *//')" || fail "did not resume"
-compare grande.bin
-delete_received grande.bin
+compare large.bin
+delete_received large.bin
 
 echo "== resume over a corrupted partial"
-send_until grande.bin $((LARGE / 2))
+send_until large.bin $((LARGE / 2))
 kill_receiver; wait $SPID
 there "f=\$(echo '$R'/data/received/*.partial); printf 'XX' | dd of=\"\$f\" bs=1 seek=3000000 conv=notrunc status=none; head -c 12345 /dev/urandom >>\"\$f\""
 start
-send grande.bin
-compare grande.bin
-delete_received grande.bin
+send large.bin
+compare large.bin
+delete_received large.bin
 
 echo "== kill -9 of the sender and resume"
-send_until grande.bin $((LARGE / 3))
+send_until large.bin $((LARGE / 3))
 kill -9 $SPID; wait $SPID 2>/dev/null; rc=$?
 [ $rc = 137 ] || fail "the sender had already finished ($rc): the cut was not tested"
 sleep 4
 receiver_log | grep -q 'Failed: the connection to the sender dropped' && pass "the receiver said the connection dropped" || fail "the receiver did not notice the drop"
-send grande.bin
-compare grande.bin
+send large.bin
+compare large.bin
 
 echo "== two simultaneous sends, and the same name twice"
 head -c 30000000 /dev/urandom >"$D/a file.bin"
@@ -159,15 +166,15 @@ send "a file.bin"
   && pass "the second became «(1)» and the first stayed intact" || fail "same name"
 
 echo "== exit codes"
-"$BINARY" --data "$D/e" send "$D/grande.bin" "$ADDRESS:1" ${CONFIRM:+--confirm "$CONFIRM"} >/dev/null 2>&1; rc=$?
+"$BINARY" --data "$D/e" send "$D/large.bin" "$ADDRESS:1" ${CONFIRM:+--confirm "$CONFIRM"} >/dev/null 2>&1; rc=$?
 [ $rc = 1 ] && pass "closed port: 1" || fail "closed port: $rc"
 
 if [ -z "${NO_DISCOVERY:-}" ]; then
   echo "== local network discovery and send by name"
   NAME=$(there 'cat /etc/hostname')
-  head -c 1000000 /dev/urandom >"$D/por-nome.bin"
-  "$BINARY" --data "$D/e" send "$D/por-nome.bin" "$NAME" ${CONFIRM:+--confirm "$CONFIRM"} >"$D/send.log" 2>&1; rc=$?
-  [ $rc = 0 ] && compare por-nome.bin || fail "send by name: $(tail -n1 "$D/send.log")"
+  head -c 1000000 /dev/urandom >"$D/by-name.bin"
+  "$BINARY" --data "$D/e" send "$D/by-name.bin" "$NAME" ${CONFIRM:+--confirm "$CONFIRM"} >"$D/send.log" 2>&1; rc=$?
+  [ $rc = 0 ] && compare by-name.bin || fail "send by name: $(tail -n1 "$D/send.log")"
   there "'$PR' --data '$R/data' devices" | grep -F "$NAME" | grep -q ":$PORT" && fail "it listed itself" || pass "it does not list itself"
 fi
 

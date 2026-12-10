@@ -46,13 +46,20 @@ distance does not prove who it is (the number is shown, as in S7). It depends
 on S9 (the single-use link) and on S7's local layer. It comes **right after
 S9**, as S9b (decided on 2026-12-02): it reuses almost all of the link.
 
-### Forward secrecy for transfers (proposed on 2026-12-07)
+### Forward secrecy for transfers (proposed on 2026-12-07, decided on 2026-12-10)
 
 With S7c's envelope, whoever one day steals a device's X-Wing seed opens the
 transfers they recorded before. An encryption key that rotates (daily, for
 example), signed by the identity and published at `/identity`, limits that to
-its period; deleting the old ones closes the window. Decide before the relay
-(S8), which is where recording traffic gets easiest.
+its period; deleting the old ones closes the window.
+
+Decided: it is the first piece of S8, before the relay carries anything. It
+does not ride on S7d's single reinstall because it adds and changes nothing
+frozen: the rotating keys live in their own file beside the identity, signed
+by it, and the envelope names the key it was sealed to. Until the relay, a
+recording needs someone already inside the home network who later also takes
+a device's seed; the relay is what makes recording cheap, so it waits for
+this.
 
 ### The relay as a capability, not a device
 

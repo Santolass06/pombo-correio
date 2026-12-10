@@ -105,40 +105,40 @@ start || return
 CONFIRM=$(ps_ "& $PROGRAM --data (Join-Path $BASE '$FOLDER\\r') identity" | sed -n 's/^Safety number: //p')
 "$BINARY" --data "$D/e" devices >"$D/list" 2>&1
 grep -q "$IP:$PORT" "$D/list" && pass "discovered: $(grep "$IP:$PORT" "$D/list" | sed 's/^ *//')" || fail "Windows did not show up in discovery"
-create grande.bin $LARGE
-t0=$(date +%s.%N); send grande.bin; rc=$?; t1=$(date +%s.%N)
+create large.bin $LARGE
+t0=$(date +%s.%N); send large.bin; rc=$?; t1=$(date +%s.%N)
 [ $rc = 0 ] && pass "$(awk "BEGIN{printf \"%.0f MB/s\", $LARGE/1e6/($t1-$t0)}") (manifest included)" || fail "$(tail -n1 "$D/send.log")"
-compare grande.bin
-ps_ "Remove-Item \"\$p\\r\\received\\grande.bin\"" >/dev/null
+compare large.bin
+ps_ "Remove-Item \"\$p\\r\\received\\large.bin\"" >/dev/null
 
 echo "== names Windows does not accept, empty file and repeated name"
 create "gravacao 23:04.bin" 50000; send "gravacao 23:04.bin"; compare "gravacao 23:04.bin" "gravacao 23_04.bin"
 create CON.txt 100; send CON.txt; compare CON.txt _CON.txt
 create vazio.bin 0; send vazio.bin; compare vazio.bin
-create nome.bin 1000; send nome.bin; first=$(remote_hash nome.bin)
-create nome.bin 2000; send nome.bin; compare nome.bin "nome (1).bin"
-[ "$(remote_hash nome.bin)" = "$first" ] && pass "the first stayed intact" || fail "the first changed"
+create name.bin 1000; send name.bin; first=$(remote_hash name.bin)
+create name.bin 2000; send name.bin; compare name.bin "name (1).bin"
+[ "$(remote_hash name.bin)" = "$first" ] && pass "the first stayed intact" || fail "the first changed"
 
 echo "== receiver killed halfway, corrupted partial and resume"
-send grande.bin & SPID=$!
+send large.bin & SPID=$!
 wait_remote $((LARGE / 3)) "$stop" || fail "did not get halfway"
 wait $SPID; rc=$?; wait $RPID 2>/dev/null
 [ $rc = 1 ] && pass "the sender exited with 1: $(grep -ao 'Failed.*' "$D/send.log")" || fail "the sender exited with $rc"
 ps_ "\$f=(Get-ChildItem \"\$p\\r\\received\\*.partial\").FullName; \$s=[IO.File]::Open(\$f,'Open','ReadWrite'); \$s.Position=3000000; \$s.WriteByte(88); \$s.WriteByte(89); \$s.Position=\$s.Length; \$s.Write((New-Object byte[] 12345),0,12345); \$s.Close()" >/dev/null
 start
-send grande.bin
+send large.bin
 grep -q 'Resuming' "$D/send.log" && pass "$(grep -ao 'Resuming.*' "$D/send.log" | head -1)" || fail "did not resume"
-compare grande.bin
-ps_ "Remove-Item \"\$p\\r\\received\\grande.bin\"" >/dev/null
+compare large.bin
+ps_ "Remove-Item \"\$p\\r\\received\\large.bin\"" >/dev/null
 
 echo "== sender killed halfway"
-"$BINARY" --data "$D/e" send "$D/grande.bin" "$IP:$PORT" ${CONFIRM:+--confirm "$CONFIRM"} >"$D/send.log" 2>&1 & SPID=$!
+"$BINARY" --data "$D/e" send "$D/large.bin" "$IP:$PORT" ${CONFIRM:+--confirm "$CONFIRM"} >"$D/send.log" 2>&1 & SPID=$!
 wait_remote $((LARGE / 4)) "\$null" || fail "did not get halfway"
 kill -9 $SPID 2>/dev/null; wait $SPID 2>/dev/null; rc=$?
 [ $rc = 137 ] || fail "the sender had already finished ($rc)"
 sleep 5
 grep -aq 'Failed' <(tail -n3 "$D/r.log") && pass "Windows reported the reception as failed" || fail "Windows did not notice the drop"
-send grande.bin; compare grande.bin
+send large.bin; compare large.bin
 kill_receiver; RPID=''
 }
 

@@ -13,7 +13,7 @@ those of the `s7-relay` branch, do **not** match these.
 | S7b | Code, protocol and files in English | new | S7 merged into `main` |
 | S7c | Post-quantum hybrid encryption in the envelope and an offer signed in full (see «Post-quantum encryption»); the S7/S7b review fixes; everything in the repository in English | new | S7b |
 | S7d | Post-quantum signatures (ML-DSA) in the identity and the family; then fixed vectors and the single reinstall | new | S7c |
-| S8 | Relay: work without Tailscale | S7 | S7d |
+| S8 | Relay: work without Tailscale; forward secrecy for transfers lands first (see [ideas.md](ideas.md), decided on 2026-12-10) | S7 | S7d |
 | S9 | Browser: guests by link/QR, and the iPhone | S7-R5 and S8 | S8 |
 | S9b | Near me: find and pair over Bluetooth (see [ideas.md](ideas.md)) | new | S7, S9 |
 | S10 | Everyday | S11 | S7 |

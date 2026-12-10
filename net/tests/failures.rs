@@ -280,7 +280,7 @@ async fn resume_from_aligned_partial_arrives_identical() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn offer_of_a_20_gib_file_is_accepted() {
-    let r = Receiver::new("grande").await;
+    let r = Receiver::new("large").await;
     let me = Identity::generate("sender");
     let chunks = vec![ChunkHash([7; 32]); 20 * 1024];
     let manifest = Manifest {
