@@ -97,7 +97,7 @@ today.
 - [x] identity v4 and the start-up that sets the old data aside (`DataDir::open`); tests: an earlier identity set aside with what depended on it and a notice, a damaged current identity stops the start-up without being set aside; `scripts/drive.py` confirms the notice and the explanation in the window
 - [x] envelope v2 with the context and the AAD; tests: round trip, another recipient, swapped context, each field changed, old version refused
 - [x] offer v2 and the list signed in full; tests: each changed field refuses, an offer for another device seen before opening, the list's envelope swapped or forged refused
-- [ ] ML-KEM checked against another implementation (encapsulate in one, open in the other)
+- [x] ML-KEM checked against another implementation: X-Wing rebuilt from `libcrux-ml-kem` and `libcrux-sha3` (dev-dependencies) gives the same public key and opens both ways (`xwing::tests::against_libcrux`, done on `s7d` while `s7c` is audited)
 - [x] `cargo audit` and `cargo deny` in `scripts/test.sh` and in the CI (`deny.toml`; the unmaintained `chrono` comes through Tauri, accepted warning)
 - [ ] compatibility vectors of envelope v2 and offer v2 fixed (generated already in `net/tests/vectors/v4`; they change again with S7d's ML-DSA)
 - [ ] `scripts/metrics.py` before and after (opening an offer on the desktop and on the A10)

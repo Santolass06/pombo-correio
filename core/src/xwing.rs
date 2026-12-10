@@ -333,4 +333,80 @@ mod tests {
         fn wiped_on_drop<T: ZeroizeOnDrop>() {}
         wiped_on_drop::<Secret>();
     }
+
+    mod against_libcrux {
+        use super::*;
+        use libcrux_ml_kem::mlkem768::{self, MlKem768Ciphertext, MlKem768KeyPair, MlKem768PublicKey};
+        use proptest::prelude::*;
+
+        const MLKEM_PUBLIC: usize = 1184;
+        const MLKEM_CIPHERTEXT: usize = 1088;
+        const LABEL: &[u8; 6] = b"\\.//^\\";
+
+        struct Reference {
+            mlkem: MlKem768KeyPair,
+            x: StaticSecret,
+            public: Vec<u8>,
+        }
+
+        fn array<const N: usize>(bytes: &[u8]) -> [u8; N] {
+            bytes.try_into().unwrap()
+        }
+
+        fn reference(seed: &[u8; 32]) -> Reference {
+            let expanded = libcrux_sha3::shake256::<96>(seed);
+            let mlkem = mlkem768::generate_key_pair(array(&expanded[..64]));
+            let x = StaticSecret::from(array::<32>(&expanded[64..]));
+            let mut public = mlkem.public_key().as_slice().to_vec();
+            public.extend_from_slice(XPublicKey::from(&x).as_bytes());
+            Reference { mlkem, x, public }
+        }
+
+        fn combine(ss_m: &[u8], ss_x: &[u8], ct_x: &[u8], pk_x: &[u8]) -> [u8; 32] {
+            libcrux_sha3::sha256(&[ss_m, ss_x, ct_x, pk_x, LABEL].concat())
+        }
+
+        fn reference_encapsulate(public: &[u8], randomness: &[u8; 64]) -> ([u8; CIPHERTEXT_LEN], [u8; 32]) {
+            let pk_m = MlKem768PublicKey::from(array::<MLKEM_PUBLIC>(&public[..MLKEM_PUBLIC]));
+            let pk_x = &public[MLKEM_PUBLIC..];
+            let (ct_m, ss_m) = mlkem768::encapsulate(&pk_m, array(&randomness[..32]));
+            let ephemeral = StaticSecret::from(array::<32>(&randomness[32..]));
+            let ct_x = XPublicKey::from(&ephemeral);
+            let ss_x = ephemeral.diffie_hellman(&XPublicKey::from(array::<32>(pk_x)));
+            let mut ct = [0u8; CIPHERTEXT_LEN];
+            ct[..MLKEM_CIPHERTEXT].copy_from_slice(ct_m.as_slice());
+            ct[MLKEM_CIPHERTEXT..].copy_from_slice(ct_x.as_bytes());
+            (ct, combine(&ss_m, ss_x.as_bytes(), ct_x.as_bytes(), pk_x))
+        }
+
+        fn reference_decapsulate(me: &Reference, ct: &[u8; CIPHERTEXT_LEN]) -> [u8; 32] {
+            let ct_m = MlKem768Ciphertext::from(array::<MLKEM_CIPHERTEXT>(&ct[..MLKEM_CIPHERTEXT]));
+            let ss_m = mlkem768::decapsulate(me.mlkem.private_key(), &ct_m);
+            let ct_x = &ct[MLKEM_CIPHERTEXT..];
+            let ss_x = me.x.diffie_hellman(&XPublicKey::from(array::<32>(ct_x)));
+            combine(&ss_m, ss_x.as_bytes(), ct_x, &me.public[MLKEM_PUBLIC..])
+        }
+
+        proptest! {
+            #[test]
+            fn the_same_seed_gives_the_same_public_key(seed in any::<[u8; 32]>()) {
+                let secret = XWingSecret::from_seed(&seed).unwrap();
+                prop_assert_eq!(&secret.public().bytes()[..], &reference(&seed).public[..]);
+            }
+
+            #[test]
+            fn what_x_wing_encapsulates_libcrux_opens(seed in any::<[u8; 32]>()) {
+                let secret = XWingSecret::from_seed(&seed).unwrap();
+                let (ct, shared) = secret.public().encapsulate();
+                prop_assert_eq!(&reference_decapsulate(&reference(&seed), ct.bytes()), shared.bytes());
+            }
+
+            #[test]
+            fn what_libcrux_encapsulates_x_wing_opens(seed in any::<[u8; 32]>(), randomness in any::<[u8; 64]>()) {
+                let (ct, shared) = reference_encapsulate(&reference(&seed).public, &randomness);
+                let opened = XWingSecret::from_seed(&seed).unwrap().decapsulate(&XWingCiphertext(Box::new(ct))).unwrap();
+                prop_assert_eq!(opened.bytes(), &shared);
+            }
+        }
+    }
 }
