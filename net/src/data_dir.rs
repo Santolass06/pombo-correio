@@ -11,16 +11,17 @@ pub const SET_ASIDE: &str = ".pre-s7d";
 
 const BOUND_TO_THE_IDENTITY: [&str; 10] = [
     "identity",
-    "identidade",
     "trusted",
-    "aceites",
     "destinations",
-    "destinos",
     "family",
-    "familia",
     "admin-key",
+    "identidade",
+    "aceites",
+    "destinos",
+    "familia",
     "administracao",
 ];
+const NAMED_BEFORE_S7B: usize = 5;
 
 impl DataDir {
     pub fn new(root: impl Into<PathBuf>) -> Self {
@@ -86,13 +87,21 @@ impl DataDir {
     }
 
     fn set_aside_an_older_identity(&self) -> Vec<String> {
-        let pre_s7b_name = match std::fs::symlink_metadata(self.root.join("identidade")) {
+        let present = |p: &Path| match std::fs::symlink_metadata(p) {
             Ok(_) => true,
             Err(e) => e.kind() != std::io::ErrorKind::NotFound,
         };
-        if !Identity::is_older_file(&self.identity()) && !pre_s7b_name {
+        let (current, pre_s7b_name) = (present(&self.identity()), present(&self.root.join("identidade")));
+        if current && !Identity::is_older_file(&self.identity()) {
+            return if pre_s7b_name { self.set_aside_names(&BOUND_TO_THE_IDENTITY[NAMED_BEFORE_S7B..], false) } else { Vec::new() };
+        }
+        if !current && !pre_s7b_name {
             return Vec::new();
         }
+        self.set_aside_names(&BOUND_TO_THE_IDENTITY, true)
+    }
+
+    fn set_aside_names(&self, names: &[&str], everything: bool) -> Vec<String> {
         let mut olds: Vec<PathBuf> = std::fs::read_dir(&self.root)
             .into_iter()
             .flatten()
@@ -100,7 +109,7 @@ impl DataDir {
             .map(|e| e.path())
             .filter(|p| {
                 let name = p.file_name().unwrap_or_default().to_string_lossy();
-                BOUND_TO_THE_IDENTITY.iter().any(|b| name.starts_with(b)) && !name.contains(".pre-s7")
+                names.iter().any(|b| name.starts_with(b)) && !name.contains(".pre-s7")
             })
             .collect();
         olds.sort();
@@ -110,6 +119,15 @@ impl DataDir {
                 Ok(to) => aside.push(to.display().to_string()),
                 Err(e) => notices.push(format!("could not set aside {}: {e}", old.display())),
             }
+        }
+        if !everything {
+            if !aside.is_empty() {
+                notices.push(format!(
+                    "files an earlier version left beside the current identity were set aside ({}); this device keeps its identity, family and accepted devices",
+                    aside.join(", ")
+                ));
+            }
+            return notices;
         }
         notices.push(format!(
             "the identity from an earlier version is no longer valid in this one and was set aside, with what depended on it ({}); \
@@ -255,6 +273,43 @@ mod tests {
         assert_eq!(back.public().fingerprint(), first.public().fingerprint());
         assert!(notices.iter().any(|n| n.contains("previous save")), "{notices:?}");
         assert_eq!(std::fs::read(data.identity()).unwrap(), bad);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_old_name_left_beside_the_current_identity_never_costs_the_current_one() {
+        let d = dir("beside");
+        let me = Identity::generate("A");
+        me.save(&d.join("identity")).unwrap();
+        for (name, bytes) in [("trusted.json", &b"t"[..]), ("destinations.json", b"d"), ("family.json", b"f"), ("admin-key", b"k")] {
+            std::fs::write(d.join(name), bytes).unwrap();
+        }
+        older_identity(&d.join("identidade"));
+        std::fs::write(d.join("familia.json"), b"old").unwrap();
+        let (id, notices) = DataDir::new(&d).open("A").unwrap();
+        assert_eq!(id.public(), me.public(), "the current identity was replaced");
+        for name in ["trusted.json", "destinations.json", "family.json", "admin-key"] {
+            assert!(d.join(name).exists(), "{name} was set aside");
+        }
+        assert!(d.join("identidade.pre-s7d").exists() && d.join("familia.json.pre-s7d").exists());
+        assert!(!d.join("identity.pre-s7d").exists());
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(notices[0].contains("keeps its identity"), "{notices:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_current_identity_with_a_damaged_header_stops_and_nothing_is_set_aside() {
+        let d = dir("magic");
+        let path = d.join("identity");
+        Identity::generate("A").save(&path).unwrap();
+        std::fs::write(d.join("trusted.json"), b"t").unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[0] ^= 1;
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(DataDir::new(&d).open("A").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert!(d.join("trusted.json").exists() && !d.join("trusted.json.pre-s7d").exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

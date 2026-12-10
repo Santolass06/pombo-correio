@@ -19,6 +19,30 @@ fn checksum(bytes: &[u8]) -> [u8; CHECKSUM] {
     blake3::derive_key("pombo-identity-v5", bytes)
 }
 
+const OLDER_CHECKSUMS: [(u8, &str); 3] =
+    [(2, "pombo-identidade-v2"), (3, "pombo-identity-v3"), (4, "pombo-identity-v4")];
+const OLDER_HEADER: usize = MAGIC.len() + 1 + 64;
+const RAW_KEYS: usize = 64;
+const LONGEST_LABEL: usize = 4096;
+
+fn an_older_format(bytes: &[u8]) -> bool {
+    match bytes.strip_prefix(MAGIC.as_slice()) {
+        Some(rest) => {
+            let Some((_, context)) = OLDER_CHECKSUMS.iter().find(|(v, _)| rest.first() == Some(v)) else { return false };
+            bytes.len() >= OLDER_HEADER + CHECKSUM && {
+                let (body, check) = bytes.split_at(bytes.len() - CHECKSUM);
+                blake3::Hash::from(blake3::derive_key(context, body)) == blake3::Hash::from(<[u8; 32]>::try_from(check).expect("32 bytes"))
+            }
+        }
+        None => {
+            let near_magic = bytes.iter().zip(MAGIC.iter()).filter(|(a, b)| a == b).count() >= MAGIC.len() - 2;
+            !near_magic
+                && (RAW_KEYS..=RAW_KEYS + LONGEST_LABEL).contains(&bytes.len())
+                && std::str::from_utf8(&bytes[RAW_KEYS..]).is_ok_and(|label| !label.chars().any(char::is_control))
+        }
+    }
+}
+
 fn broken(why: &str) -> Error {
     Error::InvalidKey(format!("damaged identity ({why}); it is not replaced by another"))
 }
@@ -159,22 +183,16 @@ impl Identity {
     }
 
     pub fn is_older_file(path: &std::path::Path) -> bool {
-        crate::regular::read(path, 64 * 1024).is_ok_and(|bytes| match bytes.strip_prefix(MAGIC.as_slice()) {
-            Some(rest) => rest.first().is_some_and(|&v| v < FILE_VERSION),
-            None => bytes.len() >= 64,
-        })
+        crate::regular::read(path, 64 * 1024).is_ok_and(|bytes| an_older_format(&bytes))
     }
 
     fn read_file(path: &std::path::Path) -> Result<Self> {
         let bytes = Zeroizing::new(crate::regular::read(path, 64 * 1024)?);
-        let Some(rest) = bytes.strip_prefix(MAGIC.as_slice()) else {
+        if an_older_format(&bytes) {
             return Err(Error::InvalidKey("an identity file from an earlier version, which this one does not read".into()));
-        };
-        if rest.first() != Some(&FILE_VERSION) {
-            return Err(Error::InvalidKey(format!(
-                "an identity file of version {}, which this one does not read",
-                rest.first().copied().unwrap_or_default()
-            )));
+        }
+        if bytes.get(..MAGIC.len() + 1) != Some(&[MAGIC.as_slice(), &[FILE_VERSION]].concat()[..]) {
+            return Err(broken("not the header of an identity of this version"));
         }
         if bytes.len() < HEADER + CHECKSUM {
             return Err(broken("too short"));
@@ -480,6 +498,33 @@ mod tests {
         std::fs::write(beside(&path, PREVIOUS), &bad_previous).unwrap();
         assert!(Identity::load(&path).is_err(), "both damaged: refused, never a new identity");
         assert!(Identity::load_or_create(&path, "x").is_err());
+    }
+
+    #[test]
+    fn a_current_identity_damaged_in_its_header_is_damaged_never_older() {
+        let dir = Temp::new("header");
+        let path = dir.join("id");
+        let id = Identity::generate("Laptop");
+        id.save(&path).unwrap();
+        let good = std::fs::read(&path).unwrap();
+        for position in 0..HEADER {
+            for flip in [1u8, 0x80] {
+                let mut bad = good.clone();
+                bad[position] ^= flip;
+                std::fs::write(&path, &bad).unwrap();
+                assert!(!Identity::is_older_file(&path), "byte {position} flipped by {flip} passed for an older identity");
+                assert!(Identity::load(&path).err().unwrap().to_string().contains("damaged identity"));
+            }
+        }
+        let mut stale = good.clone();
+        stale[MAGIC.len()] = 4;
+        std::fs::write(&path, &stale).unwrap();
+        assert!(!Identity::is_older_file(&path), "a v5 body with the version byte of v4 is not a v4");
+        let mut random = vec![0u8; 64 + 40];
+        getrandom::fill(&mut random).unwrap();
+        random[64..].copy_from_slice(&[0xFF; 40]);
+        std::fs::write(&path, &random).unwrap();
+        assert!(!Identity::is_older_file(&path), "random bytes are not the oldest format");
     }
 
     #[test]
