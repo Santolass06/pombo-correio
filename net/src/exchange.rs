@@ -122,7 +122,7 @@ fn exchange_client() -> Result<reqwest::Client> {
 }
 
 async fn rejection_of(reply: reqwest::Response) -> Option<Rejection> {
-    reply.json::<RejectionBody>().await.ok().map(|r| r.code)
+    crate::json_within::<RejectionBody>(reply, crate::ANSWER_LIMIT).await.ok().map(|r| r.code)
 }
 
 pub async fn identity_at(address: SocketAddr) -> Result<PublicIdentity> {
@@ -223,7 +223,7 @@ pub async fn exchange(
     match reply.status().as_u16() {
         200 => {}
         403 => {
-            let answer = reply.bytes().await.unwrap_or_default();
+            let answer = crate::body_within(reply, crate::ANSWER_LIMIT).await.unwrap_or_default();
             if let Ok(refusal) = serde_json::from_slice::<crate::protocol::ExchangeRefusal>(&answer)
                 && refusal.verify(destination, &me.public(), &body.sealed)
             {
@@ -238,7 +238,7 @@ pub async fn exchange(
         404 | 400 | 415 | 422 | 426 => bail!("{}", crate::texts::for_sender(Rejection::DifferentVersion)),
         _ => return Ok(0),
     }
-    let theirs: EncryptedList = reply.json().await?;
+    let theirs: EncryptedList = crate::json_within(reply, DELIVERY_LIMIT).await?;
     let (f, me_, who) = (family.clone(), me.clone(), destination.clone());
     tokio::task::spawn_blocking(move || -> Result<usize> {
         let theirs = theirs.open(&me_).context("the exchange reply was not for this device")?;

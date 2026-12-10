@@ -187,7 +187,7 @@ async fn who_is_at(address: SocketAddr, fingerprint: Option<&str>) -> bool {
     else {
         return false;
     };
-    let Ok(theirs) = reply.json::<PublicIdentity>().await else {
+    let Ok(theirs) = crate::json_within::<PublicIdentity>(reply, crate::ANSWER_LIMIT).await else {
         return false;
     };
     match fingerprint {

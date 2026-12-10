@@ -173,6 +173,26 @@ pub fn no_cancellation() -> Cancel {
 
 pub const DEFAULT_PORT: u16 = 53318;
 
+pub(crate) const ANSWER_LIMIT: usize = 64 << 10;
+
+pub(crate) async fn body_within(mut reply: reqwest::Response, limit: usize) -> anyhow::Result<Vec<u8>> {
+    if reply.content_length().is_some_and(|n| n > limit as u64) {
+        anyhow::bail!("the answer is larger than {limit} bytes");
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = reply.chunk().await? {
+        if body.len() + chunk.len() > limit {
+            anyhow::bail!("the answer is larger than {limit} bytes");
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+pub(crate) async fn json_within<T: serde::de::DeserializeOwned>(reply: reqwest::Response, limit: usize) -> anyhow::Result<T> {
+    Ok(serde_json::from_slice(&body_within(reply, limit).await?)?)
+}
+
 pub(crate) async fn read_identity(
     request: reqwest::RequestBuilder,
     unreachable: &'static str,
@@ -182,7 +202,7 @@ pub(crate) async fn read_identity(
     if reply.status() == reqwest::StatusCode::NOT_FOUND {
         anyhow::bail!("{}", texts::for_sender(protocol::Rejection::DifferentVersion));
     }
-    reply.json().await.context("that device did not answer like a Pombo-Correio")
+    json_within(reply, ANSWER_LIMIT).await.context("that device did not answer like a Pombo-Correio")
 }
 
 pub(crate) async fn notify_cancellation(base: &str, id: &str, session: &str, notice: &protocol::Cancellation) {

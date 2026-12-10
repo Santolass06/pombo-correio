@@ -28,7 +28,7 @@ fn friendly(e: &reqwest::Error) -> String {
 }
 
 async fn rejection_of(reply: reqwest::Response) -> (Option<Rejection>, String) {
-    read_rejection(&reply.text().await.unwrap_or_default())
+    read_rejection(&String::from_utf8_lossy(&crate::body_within(reply, crate::ANSWER_LIMIT).await.unwrap_or_default()))
 }
 
 fn read_rejection(body: &str) -> (Option<Rejection>, String) {
@@ -264,7 +264,7 @@ pub async fn send_source_with_deadlines(
         }
         bail!("{text}");
     }
-    let accepted: Acceptance = reply.json().await?;
+    let accepted: Acceptance = crate::json_within(reply, crate::ANSWER_LIMIT).await?;
     verify_acceptance(&accepted, &manifest)?;
 
     let total = manifest.expected_chunks();
