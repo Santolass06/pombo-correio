@@ -28,7 +28,7 @@ impl Home {
     fn new() -> Self {
         let root = FamilyKey::generate();
         let admin = FamilyKey::generate();
-        let mut list = List::new(root.public());
+        let mut list = List::new(root.public_key());
         list
             .sign(
                 &root,

@@ -11,16 +11,14 @@ use crate::{
     protocol::{EncryptedList, DeliveredList, Purpose, ROUTE_EXCHANGE, ROUTE_IDENTITY, ROUTE_INVITATION, Rejection, RejectionBody},
 };
 
-pub(crate) const DELIVERY_LIMIT: usize = 34 << 20;
-
-pub(crate) const MAX_ENTRIES: usize = 20_000;
+pub(crate) const DELIVERY_LIMIT: usize = 24 << 20;
 
 fn read_list(delivered: &DeliveredList, expected_root: Option<Key>) -> Option<List> {
     if delivered.list.len() as u64 > crate::family::LIST_LIMIT {
         return None;
     }
     let t: Transport = serde_json::from_str(&delivered.list).ok()?;
-    if t.entries.len() > MAX_ENTRIES || expected_root.is_some_and(|root| root != t.root) {
+    if t.entries.len() > pombo_correio_core::family::MAX_ENTRIES || expected_root.is_some_and(|root| root != *t.root.hash()) {
         return None;
     }
     List::import(t, Rigor::WhatCounts).ok()
@@ -368,7 +366,7 @@ mod tests {
 
         let mut t = mine.export();
         let one = t.entries[0].clone();
-        t.entries = vec![one; MAX_ENTRIES + 1];
+        t.entries = vec![one; pombo_correio_core::family::MAX_ENTRIES + 1];
         let crowded = carried(serde_json::to_string(&t).unwrap());
         assert!(read_list(&crowded, Some(mine.root())).is_none(), "more entries than the limit were verified");
 

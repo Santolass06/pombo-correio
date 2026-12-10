@@ -442,7 +442,8 @@ mod tests {
         let home = Home::new("grande");
         let key = home.family.my_key(&home.admin()).unwrap();
         let mut l = home.family.list().unwrap();
-        for i in 0..10_000u32 {
+        let revocations = (pombo_correio_core::family::MAX_ENTRIES - l.len() - 1) as u32;
+        for i in 0..revocations {
             let mut fingerprint = [0u8; 32];
             fingerprint[..4].copy_from_slice(&i.to_be_bytes());
             l.sign(&key, Action::Revoke { fingerprint, name: format!("n{i}") }, 1).unwrap();
@@ -454,9 +455,9 @@ mod tests {
         let took = start.elapsed();
         assert!(took < std::time::Duration::from_secs(3), "the panel took {took:?}");
         assert_eq!(p.revoked.len(), MAX_MEMBERS);
-        assert_eq!(p.revoked_total, 10_000);
+        assert_eq!(p.revoked_total, revocations as usize);
         assert_eq!(p.log.len(), LOG_LINES);
-        assert_eq!(p.log_total, 10_003);
+        assert_eq!(p.log_total, pombo_correio_core::family::MAX_ENTRIES);
         assert_eq!(p.log[0].when, MAX_WHEN);
     }
 
@@ -649,8 +650,8 @@ mod tests {
             .iter()
             .position(|a| a["body"].as_str().unwrap().contains("\"enroll\""))
             .unwrap();
-        let signature = g["list"]["entries"][i]["signature"].as_str().unwrap().to_string();
-        let swapped = format!("{}{}", if signature.starts_with('0') { '1' } else { '0' }, &signature[1..]);
+        let written = g["list"]["entries"][i]["signature"].as_str().unwrap().to_string();
+        let swapped = format!("{}{}", if written.starts_with('0') { '1' } else { '0' }, &written[1..]);
         g["list"]["entries"][i]["signature"] = swapped.into();
         std::fs::write(&path, serde_json::to_vec(&g).unwrap()).unwrap();
         let family = Family::load(path);

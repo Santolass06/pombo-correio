@@ -76,18 +76,14 @@ impl XWingPublic {
 
 impl serde::Serialize for XWingPublic {
     fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
-        s.serialize_str(&hex::encode(&self.bytes[..]))
+        crate::b64::serialize(&self.bytes[..], s)
     }
 }
 
 impl<'de> serde::Deserialize<'de> for XWingPublic {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        let text = <std::borrow::Cow<'de, str>>::deserialize(d)?;
-        if text.len() != 2 * PUBLIC_LEN {
-            return Err(serde::de::Error::custom(format!("the X-Wing key has {PUBLIC_LEN} bytes")));
-        }
-        let bytes = hex::decode(text.as_bytes()).map_err(serde::de::Error::custom)?;
-        Self::parse(&bytes).map_err(serde::de::Error::custom)
+        let bytes = crate::b64::deserialize_exact::<D, PUBLIC_LEN>(d)?;
+        Self::parse(&bytes[..]).map_err(serde::de::Error::custom)
     }
 }
 
@@ -131,17 +127,13 @@ impl std::fmt::Debug for XWingCiphertext {
 
 impl serde::Serialize for XWingCiphertext {
     fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
-        s.serialize_str(&hex::encode(&self.0[..]))
+        crate::b64::serialize(&self.0[..], s)
     }
 }
 
 impl<'de> serde::Deserialize<'de> for XWingCiphertext {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        let text = <std::borrow::Cow<'de, str>>::deserialize(d)?;
-        let mut bytes = Box::new([0u8; CIPHERTEXT_LEN]);
-        hex::decode_to_slice(text.as_bytes(), &mut bytes[..])
-            .map_err(|_| serde::de::Error::custom(format!("the X-Wing ciphertext has {CIPHERTEXT_LEN} bytes in hexadecimal")))?;
-        Ok(Self(bytes))
+        Ok(Self(crate::b64::deserialize_exact::<D, CIPHERTEXT_LEN>(d)?))
     }
 }
 
@@ -292,14 +284,14 @@ mod tests {
     }
 
     #[test]
-    fn the_public_key_travels_as_hex_and_is_checked_on_arrival() {
+    fn the_public_key_travels_as_base64url_and_is_checked_on_arrival() {
         let key = XWingSecret::generate().public().clone();
         let json = serde_json::to_string(&key).unwrap();
-        assert_eq!(json.len(), 2 * PUBLIC_LEN + 2);
+        assert_eq!(json.len(), (4 * PUBLIC_LEN).div_ceil(3) + 2);
         assert_eq!(serde_json::from_str::<XWingPublic>(&json).unwrap(), key);
         let short = format!("\"{}\"", &json[1..json.len() - 3]);
         assert!(serde_json::from_str::<XWingPublic>(&short).is_err(), "length");
-        let weak = format!("\"{}\"", hex::encode(with_x25519([0; 32])));
+        let weak = format!("\"{}\"", crate::b64::encode(&with_x25519([0; 32])));
         assert!(serde_json::from_str::<XWingPublic>(&weak).is_err(), "low order");
     }
 
@@ -310,7 +302,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<XWingCiphertext>(&json).unwrap(), ct);
         let short = format!("\"{}\"", &json[3..json.len() - 1]);
         assert!(serde_json::from_str::<XWingCiphertext>(&short).is_err());
-        let long = format!("\"00{}", &json[1..]);
+        let long = format!("\"AAAA{}", &json[1..]);
         assert!(serde_json::from_str::<XWingCiphertext>(&long).is_err());
     }
 

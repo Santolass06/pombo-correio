@@ -57,7 +57,9 @@ impl Context {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope {
     pub ciphertext: XWingCiphertext,
+    #[serde(with = "crate::b64::array")]
     pub nonce: [u8; 24],
+    #[serde(with = "crate::b64::vec")]
     pub sealed: Vec<u8>,
 }
 

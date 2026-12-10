@@ -600,7 +600,7 @@ async fn prepare(
         );
     }
 
-    let session = if already == total { String::new() } else { hex::encode(&offer.signature[..16]) };
+    let session = if already == total { String::new() } else { offer.session() };
     let cancel: crate::Cancel = Default::default();
     state.cancellables.enroll(Side::Reception, &id, &session, &offer.from, &cancel);
     standby.signal_value = Some(cancel.clone());

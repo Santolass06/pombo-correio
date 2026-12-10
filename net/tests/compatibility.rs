@@ -17,7 +17,7 @@ fn root() -> PathBuf {
 }
 
 fn receiver() -> Identity {
-    Identity::from_secret_bytes([2; 32], [3; 32], "Blue phone")
+    Identity::from_master(&[2; 32], "Blue phone")
 }
 
 fn content(n: usize) -> Vec<u8> {
@@ -35,8 +35,8 @@ fn generate() {
         }
     };
 
-    if !root().join("identity-v4").exists() {
-        receiver().save(&root().join("identity-v4")).unwrap();
+    if !root().join("identity-v5").exists() {
+        receiver().save(&root().join("identity-v5")).unwrap();
     }
 
     let dir = root().join(format!("v{VERSION}"));
@@ -51,7 +51,7 @@ fn generate() {
     if dir.join("offer.json").exists() {
         return;
     }
-    let sender = Identity::from_secret_bytes([4; 32], [5; 32], "Laptop");
+    let sender = Identity::from_master(&[4; 32], "Laptop");
     let manifest = Manifest::from_bytes(NAME, CONTENT);
     let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
     let envelope = Envelope::seal(&key, &receiver().public(), Context::File);
@@ -60,7 +60,7 @@ fn generate() {
         version: VERSION,
         id: hex::encode(manifest.root),
         have: 0,
-        session: hex::encode(&offer.signature[..16]),
+        session: offer.session(),
     };
     writes(dir.join("offer.json"), &serde_json::to_vec_pretty(&offer).unwrap());
     writes(dir.join("acceptance.json"), &serde_json::to_vec_pretty(&accepted).unwrap());
@@ -73,9 +73,9 @@ fn what_was_already_written_still_opens() {
         generate();
     }
 
-    let v4 = std::fs::read(root().join("identity-v4")).expect("the identity-v4 vector is missing");
-    assert_eq!(&v4[..9], b"POMBO-ID\x04");
-    let me = Identity::load(&root().join("identity-v4")).expect("the identity no longer reads");
+    let v5 = std::fs::read(root().join("identity-v5")).expect("the identity-v5 vector is missing");
+    assert_eq!(&v5[..9], b"POMBO-ID\x05");
+    let me = Identity::load(&root().join("identity-v5")).expect("the identity no longer reads");
     assert_eq!(me.label, "Blue phone");
     assert_eq!(me.public(), receiver().public());
     assert_eq!(me.public().safety_number(), SAFETY_NUMBER);
@@ -103,7 +103,7 @@ fn what_was_already_written_still_opens() {
     let accepted: Acceptance = serde_json::from_slice(&read_file("acceptance.json")).unwrap();
     assert_eq!(serde_json::to_value(&accepted).unwrap(), json(&read_file("acceptance.json")));
     assert_eq!(accepted.id, hex::encode(manifest.root));
-    assert_eq!(accepted.session, hex::encode(&offer.signature[..16]), "the session is the start of the signature");
+    assert_eq!(accepted.session, offer.session(), "the session is the nonce the offer signs");
 
     for (file, n) in MANIFESTS {
         let written: Manifest = serde_json::from_slice(&read_file(file)).unwrap();
@@ -115,7 +115,7 @@ fn what_was_already_written_still_opens() {
     assert_eq!(open_chunk(&key, 2, &read_file("chunk-2-of-2mib-7")).unwrap(), &rest[2 * CHUNK_SIZE..]);
 }
 
-const SAFETY_NUMBER: &str = "77284 34838 88591 44842 82224 47029";
+const SAFETY_NUMBER: &str = "52999 24692 64074 33400 69026 11652";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn another_version_404_says_so() {

@@ -3181,6 +3181,7 @@ dependencies = [
  "axum",
  "bytes",
  "futures-util",
+ "getrandom 0.4.3",
  "hex",
  "mdns-sd",
  "pombo-correio-core",

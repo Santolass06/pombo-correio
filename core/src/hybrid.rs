@@ -72,17 +72,19 @@ fn representative(context: &[u8], message: &[u8]) -> Vec<u8> {
     m
 }
 
-#[derive(Clone)]
-pub struct HybridPublic {
-    bytes: Box<[u8; PUBLIC_LEN]>,
+struct Parsed {
+    bytes: [u8; PUBLIC_LEN],
     mldsa: MlDsaVerifying<MlDsa65>,
     ed: EdVerifying,
     hash: [u8; 32],
 }
 
+#[derive(Clone)]
+pub struct HybridPublic(std::sync::Arc<Parsed>);
+
 impl HybridPublic {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let bytes: Box<[u8; PUBLIC_LEN]> = Box::new(bytes.try_into().map_err(|_| refused("wrong length"))?);
+        let bytes: [u8; PUBLIC_LEN] = bytes.try_into().map_err(|_| refused("wrong length"))?;
         let encoded = ml_dsa::EncodedVerifyingKey::<MlDsa65>::try_from(&bytes[..MLDSA_PUBLIC]).expect("1952 bytes");
         let mldsa = MlDsaVerifying::<MlDsa65>::decode(&encoded);
         if mldsa.encode() != encoded {
@@ -94,15 +96,15 @@ impl HybridPublic {
             return Err(refused("low-order Ed25519 half"));
         }
         let hash = blake3::derive_key("pombo-hybrid-public", &bytes[..]);
-        Ok(Self { bytes, mldsa, ed, hash })
+        Ok(Self(std::sync::Arc::new(Parsed { bytes, mldsa, ed, hash })))
     }
 
     pub fn bytes(&self) -> &[u8; PUBLIC_LEN] {
-        &self.bytes
+        &self.0.bytes
     }
 
     pub fn hash(&self) -> &[u8; 32] {
-        &self.hash
+        &self.0.hash
     }
 
     pub fn verify(&self, domain: Domain, message: &[u8], signature: &HybridSignature) -> bool {
@@ -120,13 +122,13 @@ impl HybridPublic {
         };
         let ed_signature = ed25519_dalek::Signature::from_bytes(ed_part.try_into().expect("64 bytes"));
         let m = representative(context, message);
-        self.mldsa.verify_with_context(&m, LABEL, &mldsa_signature) && self.ed.verify_strict(&m, &ed_signature).is_ok()
+        self.0.mldsa.verify_with_context(&m, LABEL, &mldsa_signature) && self.0.ed.verify_strict(&m, &ed_signature).is_ok()
     }
 }
 
 impl PartialEq for HybridPublic {
     fn eq(&self, other: &Self) -> bool {
-        self.bytes == other.bytes
+        self.0.bytes == other.0.bytes
     }
 }
 
@@ -134,13 +136,13 @@ impl Eq for HybridPublic {}
 
 impl std::fmt::Debug for HybridPublic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "HybridPublic({})", hex::encode(&self.hash[..8]))
+        write!(f, "HybridPublic({})", hex::encode(&self.0.hash[..8]))
     }
 }
 
 impl serde::Serialize for HybridPublic {
     fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
-        crate::b64::serialize(&self.bytes[..], s)
+        crate::b64::serialize(&self.0.bytes[..], s)
     }
 }
 
@@ -365,8 +367,8 @@ mod tests {
         let s = me.sign_context(b"c", b"m");
         let encoded = ml_dsa::EncodedSignature::<MlDsa65>::try_from(&s.0[..MLDSA_SIGNATURE]).unwrap();
         let alone = MlDsaSignature::<MlDsa65>::decode(&encoded).unwrap();
-        assert!(!me.public.mldsa.verify_with_context(&representative(b"c", b"m"), b"", &alone));
-        assert!(!me.public.mldsa.verify_with_context(b"m", b"", &alone));
+        assert!(!me.public.0.mldsa.verify_with_context(&representative(b"c", b"m"), b"", &alone));
+        assert!(!me.public.0.mldsa.verify_with_context(b"m", b"", &alone));
     }
 
     #[test]

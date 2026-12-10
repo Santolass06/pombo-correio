@@ -5,20 +5,14 @@
   },
   "envelope": {
     "ciphertext": "string",
-    "nonce": [
-      "number"
-    ],
-    "sealed": [
-      "number"
-    ]
+    "nonce": "string",
+    "sealed": "string"
   },
   "envelope_signature": "string",
   "from": {
     "encrypting": "string",
     "label": "string",
-    "verifying": [
-      "number"
-    ]
+    "verifying": "string"
   },
   "sealed": "string",
   "signature": "string",

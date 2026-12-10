@@ -515,7 +515,7 @@ impl Founding {
         let root = FamilyKey::generate();
         let admin = FamilyKey::generate();
         let name = crate::displayable(&me.label);
-        let mut list = List::new(root.public());
+        let mut list = List::new(root.public_key());
         let now = clock();
         list.sign(
             &root,
@@ -670,7 +670,7 @@ mod tests {
         let root = FamilyKey::generate();
         let admin = FamilyKey::generate();
         let tablet = Identity::generate("Tablet").public();
-        let mut list = List::new(root.public());
+        let mut list = List::new(root.public_key());
         list.sign(&root, Action::Appoint { admin: admin.public(), name: "A".into(), device: None }, 0).unwrap();
         list.sign(&admin, Action::Enroll { fingerprint: tablet.fingerprint(), name: "Tablet".into() }, 0).unwrap();
         Setup { root, admin, list, tablet }
@@ -730,8 +730,8 @@ mod tests {
             .iter()
             .position(|a| a["body"].as_str().unwrap().contains("\"revoke\""))
             .unwrap();
-        let signature = g["list"]["entries"][i]["signature"].as_str().unwrap().to_string();
-        let swapped = format!("{}{}", if signature.starts_with('0') { '1' } else { '0' }, &signature[1..]);
+        let written = g["list"]["entries"][i]["signature"].as_str().unwrap().to_string();
+        let swapped = format!("{}{}", if written.starts_with('0') { '1' } else { '0' }, &written[1..]);
         g["list"]["entries"][i]["signature"] = swapped.into();
         std::fs::write(&path, serde_json::to_vec(&g).unwrap()).unwrap();
         let before = std::fs::read(&path).unwrap();
@@ -958,7 +958,7 @@ mod tests {
         let d = dir("removed-admin");
         let me = Identity::generate("A").public();
         let (root_a, admin_a, admin_other) = (FamilyKey::generate(), FamilyKey::generate(), FamilyKey::generate());
-        let mut a = List::new(root_a.public());
+        let mut a = List::new(root_a.public_key());
         a.sign(&root_a, Action::Appoint { admin: admin_a.public(), name: "A".into(), device: Some(me.fingerprint()) }, 1).unwrap();
         a.sign(&admin_a, Action::Enroll { fingerprint: me.fingerprint(), name: "A".into() }, 2).unwrap();
         a.sign(&root_a, Action::Appoint { admin: admin_other.public(), name: "B".into(), device: None }, 3).unwrap();
@@ -973,7 +973,7 @@ mod tests {
         assert!(!key_path.exists(), "the old admin key stayed in place");
 
         let (root_b, admin_b) = (FamilyKey::generate(), FamilyKey::generate());
-        let mut b = List::new(root_b.public());
+        let mut b = List::new(root_b.public_key());
         b.sign(&root_b, Action::Appoint { admin: admin_b.public(), name: "B".into(), device: None }, 4).unwrap();
         b.sign(&admin_b, Action::Enroll { fingerprint: me.fingerprint(), name: "B".into() }, 5).unwrap();
         f.follow(b).unwrap();
@@ -1030,8 +1030,8 @@ mod tests {
     #[test]
     fn a_forged_empty_list_is_not_a_family() {
         let d = dir("vazia");
-        let root = FamilyKey::generate().public();
-        let saved = serde_json::json!({ "list": { "root": hex::encode(root), "entries": [] }, "renewed": 0, "max_seen": 0 });
+        let root = FamilyKey::generate();
+        let saved = serde_json::json!({ "list": { "root": root.public_key(), "keys": [], "entries": [] }, "renewed": 0, "max_seen": 0 });
         std::fs::write(d.join(FAMILY_FILE), serde_json::to_vec(&saved).unwrap()).unwrap();
         let f = Family::load(d.join(FAMILY_FILE));
         assert!(f.list().is_none());
@@ -1087,7 +1087,7 @@ mod tests {
     fn only_a_member_renews_and_joining_only_once() {
         let m = setup();
         let f = Family::none();
-        assert!(f.follow_at(List::new(m.list.root()), T0).is_err());
+        assert!(f.follow_at(List::new(m.list.root_key()), T0).is_err());
         f.follow_at(m.list.clone(), T0).unwrap();
         assert!(f.follow_at(m.list.clone(), T0 + 80 * DAY).is_err());
         let other = FamilyKey::generate();

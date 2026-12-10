@@ -468,7 +468,7 @@ mod ipc_contract {
         let dir = std::env::temp_dir().join(format!("pombo-ipc-family-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let me = pombo_correio_core::identity::Identity::from_secret_bytes([1; 32], [2; 32], "Me");
+        let me = pombo_correio_core::identity::Identity::from_master(&[1; 32], "Me");
         let family = Family::load(DataDir::new(&dir).family());
         family.create(Founding::new(&me.public()).unwrap(), &DataDir::new(&dir).admin_key()).unwrap();
         let mut panel = family.panel(&DataDir::new(&dir).admin_key(), &me.public()).unwrap();

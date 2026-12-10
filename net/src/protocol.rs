@@ -1,11 +1,12 @@
 use pombo_correio_core::{
     crypto::{Context, Envelope},
+    hybrid::{Domain, HybridPublic, HybridSignature},
     identity::{Identity, PublicIdentity},
     xwing::XWingPublic,
 };
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 pub const ROUTE_IDENTITY: &str = "/identity";
 pub const ROUTE_TRANSFER: &str = "/transfer";
@@ -25,35 +26,44 @@ pub struct Offer {
     #[serde(default)]
     pub version: u32,
     pub from: PublicIdentity,
-    #[serde(with = "sig")]
+    #[serde(with = "b64")]
     pub to: [u8; 32],
+    #[serde(with = "b64")]
+    pub nonce: [u8; 16],
     pub envelope: Envelope,
+    #[serde(with = "pombo_correio_core::b64::vec")]
     pub sealed_manifest: Vec<u8>,
-    #[serde(with = "sig")]
-    pub signature: [u8; 64],
+    pub signature: HybridSignature,
     #[serde(default)]
     pub reply_port: u16,
 }
 
 impl Offer {
     pub fn signed(me: &Identity, to: &XWingPublic, envelope: Envelope, sealed_manifest: Vec<u8>, reply_port: u16) -> Self {
+        let mut nonce = [0u8; 16];
+        getrandom::fill(&mut nonce).expect("the system CSPRNG failed");
         let mut offer = Self {
             version: VERSION,
             from: me.public(),
             to: *to.hash(),
+            nonce,
             envelope,
             sealed_manifest,
-            signature: [0; 64],
+            signature: HybridSignature::from_bytes(&[0; pombo_correio_core::hybrid::SIGNATURE_LEN]).expect("the right length"),
             reply_port,
         };
-        offer.signature = me.sign(&offer.message(to));
+        offer.signature = me.sign(Domain::Offer, &offer.message(to));
         offer
     }
 
+    pub fn session(&self) -> String {
+        hex::encode(self.nonce)
+    }
+
     fn message(&self, to: &XWingPublic) -> Vec<u8> {
-        let mut m = b"pombo-offer-v2\0".to_vec();
-        m.extend_from_slice(&self.version.to_le_bytes());
+        let mut m = self.version.to_le_bytes().to_vec();
         m.extend_from_slice(&self.from.fingerprint());
+        m.extend_from_slice(&self.nonce);
         m.extend_from_slice(&self.envelope.transcript(to, Context::File));
         m.extend_from_slice(&self.reply_port.to_le_bytes());
         m.extend_from_slice(&(self.sealed_manifest.len() as u64).to_le_bytes());
@@ -66,7 +76,7 @@ impl Offer {
     }
 
     pub fn verify(&self, me: &XWingPublic) -> bool {
-        self.from.verify(&self.message(me), &self.signature).is_ok()
+        self.from.verify(Domain::Offer, &self.message(me), &self.signature).is_ok()
     }
 }
 
@@ -143,55 +153,26 @@ pub struct RejectionBody {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ExchangeRefusal {
     pub code: Rejection,
-    #[serde(with = "sig")]
-    pub signature: [u8; 64],
+    pub signature: HybridSignature,
 }
 
 fn refusal_message(to: &PublicIdentity, sealed: &[u8]) -> Vec<u8> {
-    let mut m = b"pombo-exchange-refusal-v1\0".to_vec();
-    m.extend_from_slice(&to.fingerprint());
+    let mut m = to.fingerprint().to_vec();
     m.extend_from_slice(sealed);
     m
 }
 
 impl ExchangeRefusal {
     pub fn sign(me: &pombo_correio_core::identity::Identity, to: &PublicIdentity, sealed: &[u8]) -> Self {
-        Self { code: Rejection::NotMember, signature: me.sign(&refusal_message(to, sealed)) }
+        Self { code: Rejection::NotMember, signature: me.sign(Domain::ExchangeRefusal, &refusal_message(to, sealed)) }
     }
 
     pub fn verify(&self, from: &PublicIdentity, me: &PublicIdentity, sealed: &[u8]) -> bool {
-        self.code == Rejection::NotMember && from.verify(&refusal_message(me, sealed), &self.signature).is_ok()
+        self.code == Rejection::NotMember && from.verify(Domain::ExchangeRefusal, &refusal_message(me, sealed), &self.signature).is_ok()
     }
 }
 
-mod sig {
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    pub fn serialize<S: Serializer, const N: usize>(v: &[u8; N], s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&hex::encode(v))
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>, const N: usize>(
-        d: D,
-    ) -> Result<[u8; N], D::Error> {
-        let s = String::deserialize(d)?;
-        let v = hex::decode(&s).map_err(serde::de::Error::custom)?;
-        v.try_into()
-            .map_err(|_| serde::de::Error::custom(format!("does not have {N} bytes")))
-    }
-}
-
-mod hexa {
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    pub fn serialize<S: Serializer>(v: &[u8], s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&hex::encode(v))
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
-        hex::decode(String::deserialize(d)?).map_err(serde::de::Error::custom)
-    }
-}
+use pombo_correio_core::b64::array as b64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
@@ -203,8 +184,7 @@ pub enum Purpose {
 pub struct DeliveredList {
     pub list: String,
     pub from: PublicIdentity,
-    #[serde(with = "sig")]
-    pub signature: [u8; 64],
+    pub signature: HybridSignature,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admin: Option<AdminSignature>,
 }
@@ -215,19 +195,16 @@ pub struct EncryptedList {
     pub version: u32,
     pub from: PublicIdentity,
     pub envelope: Envelope,
-    #[serde(with = "hexa")]
+    #[serde(with = "pombo_correio_core::b64::vec")]
     pub sealed: Vec<u8>,
-    #[serde(with = "sig")]
-    pub signature: [u8; 64],
-    #[serde(with = "sig")]
-    pub envelope_signature: [u8; 64],
+    pub signature: HybridSignature,
+    pub envelope_signature: HybridSignature,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admin: Option<AdminSignature>,
 }
 
 fn envelope_message(version: u32, from: &PublicIdentity, to: &XWingPublic, envelope: &Envelope, sealed: &[u8]) -> Vec<u8> {
-    let mut m = b"pombo-list-v2\0".to_vec();
-    m.extend_from_slice(&version.to_le_bytes());
+    let mut m = version.to_le_bytes().to_vec();
     m.extend_from_slice(&from.fingerprint());
     m.extend_from_slice(&envelope.transcript(to, Context::List));
     m.extend_from_slice(&(sealed.len() as u64).to_le_bytes());
@@ -241,7 +218,7 @@ impl EncryptedList {
             return None;
         }
         let signed = envelope_message(self.version, &self.from, me.encrypting(), &self.envelope, &self.sealed);
-        self.from.verify(&signed, &self.envelope_signature).ok()?;
+        self.from.verify(Domain::ListEnvelope, &signed, &self.envelope_signature).ok()?;
         let key = self.envelope.open(me, Context::List).ok()?;
         let list = String::from_utf8(pombo_correio_core::crypto::open_list(&key, &self.sealed).ok()?).ok()?;
         Some(DeliveredList { list, from: self.from, signature: self.signature, admin: self.admin })
@@ -250,33 +227,35 @@ impl EncryptedList {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdminSignature {
-    #[serde(with = "sig")]
-    pub key: [u8; 32],
-    #[serde(with = "sig")]
-    pub signature: [u8; 64],
+    pub key: HybridPublic,
+    pub signature: HybridSignature,
 }
 
 fn admin_message(list: &str, from: &PublicIdentity, to: &PublicIdentity) -> Vec<u8> {
-    let mut m = b"pombo-invitation-admin-v1\0".to_vec();
-    m.extend_from_slice(&to.fingerprint());
+    let mut m = to.fingerprint().to_vec();
     m.extend_from_slice(&from.fingerprint());
     m.extend_from_slice(list.as_bytes());
     m
 }
 
-fn list_message(purpose: Purpose, list: &str, to: &PublicIdentity) -> Vec<u8> {
-    let mut m = match purpose {
-        Purpose::Invitation => b"pombo-invitation-v1\0".to_vec(),
-        Purpose::Exchange => b"pombo-exchange-v1\0".to_vec(),
-    };
-    m.extend_from_slice(&to.fingerprint());
+impl Purpose {
+    fn domain(self) -> Domain {
+        match self {
+            Purpose::Invitation => Domain::Invitation,
+            Purpose::Exchange => Domain::Exchange,
+        }
+    }
+}
+
+fn list_message(list: &str, to: &PublicIdentity) -> Vec<u8> {
+    let mut m = to.fingerprint().to_vec();
     m.extend_from_slice(list.as_bytes());
     m
 }
 
 impl DeliveredList {
     pub fn sign(me: &pombo_correio_core::identity::Identity, purpose: Purpose, list: String, to: &PublicIdentity) -> Self {
-        let signature = me.sign(&list_message(purpose, &list, to));
+        let signature = me.sign(purpose.domain(), &list_message(&list, to));
         Self {
             list,
             from: me.public(),
@@ -292,9 +271,9 @@ impl DeliveredList {
         to: &PublicIdentity,
     ) -> Self {
         let mut e = Self::sign(me, Purpose::Invitation, list, to);
-        let signature = key.sign_message(&admin_message(&e.list, &e.from, to));
+        let signature = key.sign_message(Domain::InvitationAdmin, &admin_message(&e.list, &e.from, to));
         e.admin = Some(AdminSignature {
-            key: key.public(),
+            key: key.public_key().clone(),
             signature,
         });
         e
@@ -303,32 +282,28 @@ impl DeliveredList {
     pub fn inviter_key(&self, me: &PublicIdentity) -> Option<[u8; 32]> {
         let a = self.admin.as_ref()?;
         (self.verify(Purpose::Invitation, me)
-            && pombo_correio_core::family::verify_message(
-                &a.key,
-                &admin_message(&self.list, &self.from, me),
-                &a.signature,
-            ))
-        .then_some(a.key)
+            && a.key.verify(Domain::InvitationAdmin, &admin_message(&self.list, &self.from, me), &a.signature))
+        .then_some(*a.key.hash())
     }
 
     pub fn encrypt(&self, me: &Identity, to: &PublicIdentity) -> EncryptedList {
         let key = pombo_correio_core::crypto::TransferKey::generate();
         let envelope = Envelope::seal(&key, to, Context::List);
         let sealed = pombo_correio_core::crypto::seal_list(&key, self.list.as_bytes());
-        let envelope_signature = me.sign(&envelope_message(VERSION, &self.from, &to.encrypting, &envelope, &sealed));
+        let envelope_signature = me.sign(Domain::ListEnvelope, &envelope_message(VERSION, &self.from, &to.encrypting, &envelope, &sealed));
         EncryptedList {
             version: VERSION,
             from: self.from.clone(),
             envelope,
             sealed,
-            signature: self.signature,
+            signature: self.signature.clone(),
             envelope_signature,
             admin: self.admin.clone(),
         }
     }
 
     pub fn verify(&self, purpose: Purpose, me: &PublicIdentity) -> bool {
-        self.from.verify(&list_message(purpose, &self.list, me), &self.signature).is_ok()
+        self.from.verify(purpose.domain(), &list_message(&self.list, me), &self.signature).is_ok()
     }
 }
 
@@ -375,11 +350,7 @@ mod delivered_list_tests {
         );
         let mut touched = c.clone();
         touched.list = "{ }".into();
-        touched.signature = a.sign(&list_message(
-            Purpose::Invitation,
-            &touched.list,
-            &n.public(),
-        ));
+        touched.signature = a.sign(Domain::Invitation, &list_message(&touched.list, &n.public()));
         assert_eq!(
             touched.inviter_key(&n.public()),
             None,
@@ -387,11 +358,7 @@ mod delivered_list_tests {
         );
         let mut swapped = c;
         swapped.from = other.public();
-        swapped.signature = other.sign(&list_message(
-            Purpose::Invitation,
-            &swapped.list,
-            &n.public(),
-        ));
+        swapped.signature = other.sign(Domain::Invitation, &list_message(&swapped.list, &n.public()));
         assert_eq!(swapped.inviter_key(&n.public()), None);
     }
 }
@@ -412,11 +379,10 @@ impl Side {
 }
 
 fn cancellation_notice(from: Side, id: &str, session: &str) -> Vec<u8> {
-    let mut m = b"pombo-cancel-v1\0".to_vec();
-    m.push(match from {
+    let mut m = vec![match from {
         Side::Sending => b's',
         Side::Reception => b'r',
-    });
+    }];
     m.extend_from_slice(id.as_bytes());
     m.push(0);
     m.extend_from_slice(session.as_bytes());
@@ -424,20 +390,17 @@ fn cancellation_notice(from: Side, id: &str, session: &str) -> Vec<u8> {
 }
 
 pub fn sign_cancellation(me: &pombo_correio_core::identity::Identity, from: Side, id: &str, session: &str) -> Cancellation {
-    Cancellation { signature: hex::encode(me.sign(&cancellation_notice(from, id, session))) }
+    Cancellation { signature: me.sign(Domain::Cancellation, &cancellation_notice(from, id, session)) }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Cancellation {
-    pub signature: String,
+    pub signature: HybridSignature,
 }
 
 impl Cancellation {
     pub fn verify(&self, peer: &PublicIdentity, from: Side, id: &str, session: &str) -> bool {
-        let Ok(Ok(signature)) = hex::decode(&self.signature).map(<[u8; 64]>::try_from) else {
-            return false;
-        };
-        peer.verify(&cancellation_notice(from, id, session), &signature).is_ok()
+        peer.verify(Domain::Cancellation, &cancellation_notice(from, id, session), &self.signature).is_ok()
     }
 }
 
@@ -497,7 +460,9 @@ mod cancellation_tests {
         assert!(!notice.verify(&me.public(), Side::Reception, "root", "5e55"));
         let together = sign_cancellation(&me, Side::Sending, "ab", "c");
         assert!(!together.verify(&me.public(), Side::Sending, "a", "bc"));
-        assert!(!Cancellation { signature: "zz".into() }.verify(&me.public(), Side::Sending, "root", "5e55"));
+        assert!(serde_json::from_str::<Cancellation>(r#"{"signature":"zz"}"#).is_err());
+        let zero = HybridSignature::from_bytes(&[0; pombo_correio_core::hybrid::SIGNATURE_LEN]).unwrap();
+        assert!(!Cancellation { signature: zero }.verify(&me.public(), Side::Sending, "root", "5e55"));
     }
 }
 
@@ -528,7 +493,7 @@ mod refusal_tests {
         assert!(!refusal.verify(&member.public(), &me.public(), b"another request"), "replayed to another request");
         let mut bare = me.public().fingerprint().to_vec();
         bare.extend_from_slice(b"pedido");
-        let without_domain = ExchangeRefusal { code: Rejection::NotMember, signature: member.sign(&bare) };
+        let without_domain = ExchangeRefusal { code: Rejection::NotMember, signature: member.sign(Domain::Exchange, &bare) };
         assert!(!without_domain.verify(&member.public(), &me.public(), b"pedido"), "a signature made for something else");
     }
 }

@@ -56,20 +56,7 @@ mod b64s {
     }
 }
 
-pub mod b64 {
-    use serde::{Deserialize, Deserializer, Serializer, de::Error};
-
-    pub fn serialize<S: Serializer, const N: usize>(b: &[u8; N], s: S) -> Result<S::Ok, S::Error> {
-        crate::b64::serialize(b, s)
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>, const N: usize>(d: D) -> Result<[u8; N], D::Error> {
-        let text = String::deserialize(d)?;
-        crate::b64::decode(&text)
-            .and_then(|b| b.try_into().ok())
-            .ok_or_else(|| D::Error::custom(format!("expected {N} bytes in base64url")))
-    }
-}
+pub use crate::b64::array as b64;
 
 mod b64_optional {
     use serde::{Deserialize, Deserializer, Serializer};

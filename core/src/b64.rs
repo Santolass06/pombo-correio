@@ -23,6 +23,34 @@ pub fn deserialize_exact<'de, D: Deserializer<'de>, const N: usize>(d: D) -> Res
     Ok(Box::new(bytes.try_into().map_err(|_| D::Error::custom(format!("expected {N} bytes in base64url")))?))
 }
 
+pub mod array {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer, const N: usize>(b: &[u8; N], s: S) -> Result<S::Ok, S::Error> {
+        super::serialize(b, s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>, const N: usize>(d: D) -> Result<[u8; N], D::Error> {
+        let text = <std::borrow::Cow<'de, str>>::deserialize(d)?;
+        super::decode(&text)
+            .and_then(|b| b.try_into().ok())
+            .ok_or_else(|| D::Error::custom(format!("expected {N} bytes in base64url")))
+    }
+}
+
+pub mod vec {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(b: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        super::serialize(b, s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        let text = <std::borrow::Cow<'de, str>>::deserialize(d)?;
+        super::decode(&text).ok_or_else(|| D::Error::custom("expected base64url"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -15,9 +15,29 @@ use pombo_correio_net::{
 };
 use serde_json::{Value, json};
 
+fn hedged(value: &Value) -> Value {
+    match value {
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .map(|(k, v)| {
+                    let signature = k.ends_with("signature")
+                        && v.as_str().and_then(pombo_correio_core::b64::decode).is_some_and(|b| b.len() == pombo_correio_core::hybrid::SIGNATURE_LEN);
+                    (k.clone(), if signature { json!("hybrid signature, different every time") } else { hedged(v) })
+                })
+                .collect(),
+        ),
+        Value::Array(a) => Value::Array(a.iter().map(hedged).collect()),
+        Value::String(text) => match serde_json::from_str::<Value>(text) {
+            Ok(inner @ (Value::Object(_) | Value::Array(_))) => Value::String(hedged(&inner).to_string()),
+            _ => value.clone(),
+        },
+        other => other.clone(),
+    }
+}
+
 fn check(name: &str, value: &Value) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots").join(format!("{name}.json"));
-    let text = serde_json::to_string_pretty(value).unwrap() + "\n";
+    let text = serde_json::to_string_pretty(&hedged(value)).unwrap() + "\n";
     if std::env::var_os("POMBO_UPDATE_SNAPSHOTS").is_some() {
         std::fs::write(&path, &text).unwrap();
         return;
@@ -38,11 +58,11 @@ fn shape(value: &Value) -> Value {
 }
 
 fn sender() -> Identity {
-    Identity::from_secret_bytes([4; 32], [5; 32], "Sender")
+    Identity::from_master(&[4; 32], "Sender")
 }
 
 fn receiver() -> Identity {
-    Identity::from_secret_bytes([6; 32], [7; 32], "Receiver")
+    Identity::from_master(&[6; 32], "Receiver")
 }
 
 fn every_action() -> (List, FamilyKey) {
@@ -50,7 +70,7 @@ fn every_action() -> (List, FamilyKey) {
     let admin = FamilyKey::from_bytes([9; 32]);
     let other = FamilyKey::from_bytes([10; 32]);
     let device = receiver().public().fingerprint();
-    let mut list = List::new(root.public());
+    let mut list = List::new(root.public_key());
     let appoint = |admin: &FamilyKey, name: &str, device| Action::Appoint { admin: admin.public(), name: name.into(), device };
     list.sign(&root, appoint(&admin, "A", Some(sender().public().fingerprint())), 1).unwrap();
     list.sign(&root, appoint(&other, "B", None), 2).unwrap();

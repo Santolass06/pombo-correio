@@ -131,6 +131,17 @@ def freed_ports_in_tests(path, text):
     return problems
 
 
+def signature_as_identifier(path, text):
+    """One message has many valid hybrid signatures (hedged ML-DSA): never name
+    a session, an entry or a cache by signature bytes; use a nonce the
+    signature covers, or a hash of what is signed."""
+    problems = []
+    for i, line in enumerate(text.splitlines(), 1):
+        if re.search(r"signature(\.bytes\(\)|\.0)?\s*\[[^\]]*\.\.", line) or re.search(r"(encode|hash|update)\(&?[\w.]*signature\b", line):
+            problems.append(f"{i}: signature bytes used as a name")
+    return problems
+
+
 def tmp_in_memory(path, text):
     """`/tmp` is tmpfs (memory): temporary folders go to `/var/tmp`."""
     problems = []
@@ -249,6 +260,7 @@ GUARDS = [
     (bytes_over_ipc, ["ui/src"], (".ts", ".svelte")),
     (tokio_flavor, RUST, (".rs",)),
     (tmp_in_memory, RUST + ["scripts"], (".rs", ".sh", ".py")),
+    (signature_as_identifier, RUST + ["core/tests", "net/tests", "cli/tests"], (".rs",)),
     (fixed_sleeps_in_tests, ["net/tests", "cli/tests", "core/tests"], (".rs",)),
     (comments, RUST + ["core/tests", "net/tests", "cli/tests"], (".rs",)),
     (freed_ports_in_tests, ["net/tests", "cli/tests", "core/tests"], (".rs",)),
@@ -279,6 +291,11 @@ def self_test():
     assert tmp_in_memory("x.py", 'd = tempfile.mkdtemp(prefix="p.")')
     assert not tmp_in_memory("x.py", 'd = tempfile.mkdtemp(prefix="p.", dir="/var/tmp")')
     assert not tmp_in_memory("x.sh", "# /tmp is tmpfs")
+    assert signature_as_identifier("x.rs", "let session = hex::encode(&offer.signature[..16]);")
+    assert signature_as_identifier("x.rs", "h.update(&entry.signature.bytes()[..]);")
+    assert signature_as_identifier("x.rs", "let id = blake3::hash(&self.signature);")
+    assert not signature_as_identifier("x.rs", "let session = offer.session();")
+    assert not signature_as_identifier("x.rs", "Some((kept, _)) if kept.signature.bytes() <= candidate.0.signature.bytes() => {}")
     assert fixed_sleeps_in_tests("net/tests/x.rs", "    sleep(Duration::from_millis(200)).await;")
     assert not fixed_sleeps_in_tests("net/tests/common/mod.rs", "    tokio::time::sleep(window).await;")
     assert comments("x.rs", "    // why this is fine")
