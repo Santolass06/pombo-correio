@@ -421,10 +421,11 @@ def main():
             for problem in guard(path, text):
                 failures += 1
                 print(f"{os.path.relpath(path, ROOT)}:{problem}  ({guard.__doc__.split(':')[0].strip()})")
-    with open(os.path.join(ROOT, "plan/decisions.md"), encoding="utf-8") as f:
-        for problem in decisions_cite_real_tests(f.read()):
-            failures += 1
-            print(f"plan/decisions.md: {problem}  (a cited test is missing)")
+    for cited in ("plan/decisions.md", "plan/threat-model.md"):
+        with open(os.path.join(ROOT, cited), encoding="utf-8") as f:
+            for problem in decisions_cite_real_tests(f.read()):
+                failures += 1
+                print(f"{cited}: {problem}  (a cited test is missing)")
     for problem in commit_messages():
         failures += 1
         print(f"{problem}  ({portuguese_commit.__doc__.split(':')[0].strip()})")

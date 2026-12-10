@@ -69,4 +69,4 @@ not wrong, it only lacks the evidence named.
 |---|---|---|
 | Our heavy crates at `opt-level = 1` in tests | every test 66 s to 25 s, 6 s more per rebuild (2026-12-10) | measured |
 | A Lean proof where the claim is algebraic and the code is pure | the merge proof above; the decoder of the paper code left to property tests because its proof would cost far more than the tests | argued |
-| Mutation testing on what a branch changes | `scripts/mutants.sh` | test |
+| Mutation testing on what a branch changes | `scripts/test.sh --mutation` | test |

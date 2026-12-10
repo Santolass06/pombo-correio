@@ -19,6 +19,7 @@ then S7d (ML-DSA signatures), the fixed vectors and the single reinstall
 | requirements, architecture, risks | [architecture.md](architecture.md) |
 | the states the window shows, read by a test | [statechart.md](statechart.md) |
 | every standing decision and the evidence that holds it | [decisions.md](decisions.md) |
+| what is defended, by which check, and what is not | [threat-model.md](threat-model.md) |
 | ideas without a sprint yet | [ideas.md](ideas.md) |
 | November's direction and December's audit | [audit-2026-12-01.md](audit-2026-12-01.md) |
 | what was found and solved along the way | [history.md](history.md) |

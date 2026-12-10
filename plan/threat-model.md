@@ -1,0 +1,107 @@
+# Threat model
+
+What is protected, from whom, the check that defeats each attack, and what is
+**not** defended. Written in S7e (2026-12-10). Each check is a test or a
+guard; a guard (`decisions_cite_real_tests`) fails if one of them is renamed
+away. "Safer" is measured here as attacks covered by a check, and an attack
+without one is listed, not hidden.
+
+## What is protected
+
+1. **The content of a file**: nobody but the chosen recipient reads it, and
+   it arrives byte for byte or not at all.
+2. **Who may deliver**: nothing is written to disk from a device that was
+   neither accepted nor a family member.
+3. **The family**: only admins enroll and revoke, a revoked device stops
+   being accepted everywhere, and the root on paper outranks every admin.
+4. **The device's keys**: never leave it, never readable by other users.
+5. **The device itself**: no input from the network hangs it, fills its
+   memory or writes outside the folder chosen.
+
+## Who attacks
+
+| Attacker | Can |
+|---|---|
+| **On the LAN** | see and send any packet, announce any mDNS name, answer for any address |
+| **Recording now** | keep every byte for a quantum computer later |
+| **A stolen device** | everything its keys can sign, until it is revoked |
+| **A hostile member** | everything a member can, including sending lists and offers built by hand |
+| **A careless user** | type a wrong name, pick the wrong device, lose the paper |
+
+## Attacks and the check that defeats them
+
+### On the content
+
+| Attack | Defeated by |
+|---|---|
+| Read a transfer on the wire | XChaCha20-Poly1305 per chunk under a random key wrapped with X-Wing: `wrong_key_does_not_open`, `a_tampered_envelope_does_not_open` |
+| Record now, decrypt with a quantum computer | the ML-KEM-768 half of X-Wing (S7c); the vectors in `core/src/xwing.rs` and `against_libcrux` |
+| Change a byte in transit | the AEAD and the Merkle root: `tampered_chunk_does_not_open`, `any_altered_bit_or_misplaced_chunk_is_rejected`, `verify_chunk_accepts_the_right_chunk_and_rejects_the_altered_one` |
+| Reorder or move chunks | the chunk index is in the nonce and in the hash: `right_chunk_at_wrong_index_is_rejected`, `wrong_index_does_not_open` |
+| Cut a transfer short and have it shown | the file is only published when every chunk checked: `truncated_file_is_rejected`, `truncated_sealed_does_not_crash` |
+| Lie about the size to wrap a counter | `validate_rejects_a_size_that_wraps_the_counter`, `a_manifest_with_chunks_of_no_bytes_is_refused_without_dividing_by_zero` |
+| Weak or malformed public keys | `a_public_key_with_a_weak_or_odd_x25519_half_is_refused`, `a_ciphertext_with_a_low_order_x25519_half_is_refused`, `an_all_zero_ml_kem_half_is_refused` |
+
+### On who may deliver
+
+| Attack | Defeated by |
+|---|---|
+| A stranger sends a file | `unknown_is_rejected_until_accepted`, `a_sender_not_accepted_does_not_deliver_and_the_exit_code_says_why` |
+| Take an accepted device's name | the fingerprint decides, never the name: `the_name_is_cut_but_never_decides_who_may`, `same_name_with_another_key_warns_and_does_not_replace`, `another_device_with_the_same_name_does_not_inherit_the_confirmation` |
+| Answer for the destination's address | the identity behind the address is checked: `hint_to_the_wrong_device_is_rejected`, `of_every_announced_address_the_one_with_the_wanted_identity_is_chosen` |
+| Send to a device nobody confirmed | `unknown_destination_receives_nothing_until_confirmed` |
+| Forge a signature or reuse one elsewhere | composite ML-DSA-65 + Ed25519 in separate domains: `a_damaged_signature_or_another_message_context_or_key_fails`, `a_signature_counts_only_in_its_domain`, `the_list_and_the_manifest_have_separate_domains` |
+| Cancel someone else's transfer | `only_the_sender_cancels_the_offer_and_by_signing` |
+| Speak an older protocol to skip a check | `offer_from_another_version_is_rejected_without_a_card` |
+
+### On the family
+
+| Attack | Defeated by |
+|---|---|
+| A revoked device keeps delivering | `a_revoked_device_does_not_deliver_even_if_accepted_by_hand`, `a_revoked_device_is_refused_before_its_list_is_read` |
+| A revoked admin keeps enrolling | `a_revoked_admin_device_does_not_enroll_through_the_exchange`, `a_revoked_devices_key_does_not_renew` |
+| A forged or foreign list | `a_forged_empty_list_is_not_a_family`, `another_family_is_rejected_and_merge_does_not_renew`, `a_list_with_a_broken_entry_is_rejected_whole` |
+| Lose acts by merging in an order chosen by the attacker | the merge proved commutative, associative and idempotent in [proofs/](../proofs/README.md), tied to the code by `the_merge_agrees_with_the_lean_model` |
+| An admin removes the others at once | removal waits 48 h and the target can cancel: `the_request_only_counts_when_matured_and_the_targets_cancel_always_counts` |
+| A stolen admin device | the root on paper removes at once: `the_root_removes_at_once_and_what_they_sign_after_does_not_count` |
+| A smudged paper root read wrongly | corrected up to two letters per word, refused beyond, never guessed: `three_or_four_wrong_letters_are_refused_never_miscorrected` |
+| The root file guessed offline | Argon2id with deliberately slow parameters: `touching_the_header_breaks_and_excessive_parameters_are_rejected`, `the_file_only_opens_with_the_password_and_says_which_family` |
+
+### On the keys
+
+| Attack | Defeated by |
+|---|---|
+| Another user on the machine reads them | owner-only files: `saves_owner_only_and_reads_back`, `existing_file_with_loose_mode_is_tightened_to_0600` |
+| A link planted where a key is written | `save_rejects_symlink`, `load_or_create_rejects_symlink` |
+| A failed write loses the identity | `write_failure_does_not_erase_the_old_identity` |
+| A dependency with a known hole | `cargo audit` and `cargo deny` in `scripts/test.sh` and in the CI |
+| Keys used with an unsafe path | `forbid(unsafe_code)` in `core`, `net` and `cli` |
+
+### On the device
+
+| Attack | Defeated by |
+|---|---|
+| Write outside the chosen folder | `path_traversal_is_neutralized`, `any_received_name_gives_a_file_inside_the_folder`, `symlink_in_place_of_the_partial_does_not_touch_the_target` |
+| Overwrite a file already there | `same_name_with_other_content_does_not_erase_the_previous` |
+| A body that never ends | `an_endless_answer_is_cut_at_the_limit`, `the_limit_rejects_before_reading_the_body` |
+| Too many offers or chunks | `offers_without_chunks_have_a_limit`, `more_chunks_than_the_limit_is_invalid_and_not_read` |
+| A list built to freeze the panel | `more_acts_than_the_limit_are_refused_before_anything_is_read`, `a_large_or_hostile_list_does_not_freeze_or_break_the_panel` |
+| A FIFO where a file is expected | `a_fifo_at_the_lock_does_not_hang`, `a_link_or_a_fifo_is_not_read` |
+| Flood with bad requests | `too_many_rejections_from_one_address_wait`, `memory_is_capped_and_forgets_full_buckets_first` |
+| A destination that stops answering | `silent_destination_does_not_hold_the_sender` |
+| Malformed offers and manifests | the two fuzz targets in `net/fuzz/` |
+
+## Not defended
+
+| Attack | Why not, and what would |
+|---|---|
+| A stolen device before it is revoked | it holds valid keys; revoking is the defence, and only a family has it. Local acceptance has no remote revoke |
+| Seed theft plus a recording made before it | no forward secrecy yet: the first piece of [S8](sprints/s08-relay.md), before the relay makes recording cheap |
+| Traffic analysis on the LAN | sizes and timing are visible, and the mDNS name and fingerprint are announced. Padding costs bandwidth for little; not planned |
+| Jamming the Wi-Fi or the LAN | no software defends a medium an attacker can drown |
+| Malware inside a file | the content is delivered byte for byte, by design; the person's antivirus is the check |
+| Someone with the user's own account on the machine | the operating system's boundary; owner-only files do not stop the owner |
+| A hole in the unaudited X-Wing and ML-KEM crates | no audited alternative exists in Rust; the X25519 half still holds against a classical attacker ([decisions](decisions.md)) |
+| Timing side channels in the libraries | relied on the libraries' constant-time claims; not measured here |
+| A replayed offer | it can only redeliver content its sender signed for this receiver, and the receiver recognises it as already here; **not tested** as an attack |
+| Losing the paper and every admin | the family cannot be recovered, by design: nobody else holds the root |

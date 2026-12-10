@@ -103,8 +103,9 @@ marked as not proven, with what would prove it.
 - [ ] Mutation testing on `core` and `net`: every survivor killed by a test
   or explained.
 - [ ] Fuzzing longer, every target, with its corpus kept.
-- [ ] The threat model: each attack, the check that defeats it, and what is
-  not defended.
+- [x] [The threat model](../threat-model.md): 36 attacks, each with the
+  test that defeats it, and ten not defended with why. A guard fails if a
+  cited test disappears.
 - [x] [decisions.md](../decisions.md): every decision of every sprint with its
   evidence, or what would prove it; a guard keeps every cited test real.
 
