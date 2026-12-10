@@ -88,7 +88,7 @@ impl Cancellables {
     }
 
     pub fn cancel_reception(&self, id: &str) {
-        for i in self.0.lock().unwrap().running.iter() {
+        for i in &self.0.lock().unwrap().running {
             if i.id == id && i.side == Side::Reception {
                 i.signal_value.cancel();
             }
@@ -103,15 +103,15 @@ impl Cancellables {
                 Event::Destination { who } => *destination.lock().unwrap() = Some(who.clone()),
                 Event::Offer { id, session, .. } => {
                     if let Some(par) = destination.lock().unwrap().as_ref() {
-                        log.enroll(Side::Sending, id, session, par, &signal_value)
+                        log.enroll(Side::Sending, id, session, par, &signal_value);
                     }
                 }
                 Event::Sent { .. } | Event::Cancelled { .. } | Event::Failed { .. } => {
-                    log.remove(&signal_value)
+                    log.remove(&signal_value);
                 }
                 _ => {}
             }
-            listener(e)
+            listener(e);
         })
     }
 }

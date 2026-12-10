@@ -144,7 +144,7 @@ fn file_crosses_the_network_byte_for_byte() {
     let receiver = Temp::new("receiver");
 
     let size = pombo_correio_core::chunk::CHUNK_SIZE * 3 + 12_345;
-    let content: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+    let content: Vec<u8> = (0..size).map(|i| u8::try_from(i % 251).unwrap()).collect();
 
     let source_path = sender.join("holidays.bin");
     std::fs::File::create(&source_path)

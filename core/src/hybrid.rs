@@ -67,11 +67,10 @@ fn refused(why: &str) -> Error {
 }
 
 fn representative(context: &[u8], message: &[u8]) -> Vec<u8> {
-    assert!(context.len() <= 255, "a signing context has at most 255 bytes");
     let mut m = Vec::with_capacity(PREFIX.len() + LABEL.len() + 1 + context.len() + 64);
     m.extend_from_slice(PREFIX);
     m.extend_from_slice(LABEL);
-    m.push(context.len() as u8);
+    m.push(u8::try_from(context.len()).expect("a signing context has at most 255 bytes"));
     m.extend_from_slice(context);
     m.extend_from_slice(&Sha512::digest(message));
     m
@@ -353,7 +352,7 @@ mod tests {
         let mut mixed = mine.clone();
         mixed.0[MLDSA_SIGNATURE..].copy_from_slice(&theirs.0[MLDSA_SIGNATURE..]);
         assert!(!me.public().verify_context(b"c", b"m", &mixed));
-        let mut mixed = mine.clone();
+        let mut mixed = mine;
         mixed.0[..MLDSA_SIGNATURE].copy_from_slice(&theirs.0[..MLDSA_SIGNATURE]);
         assert!(!me.public().verify_context(b"c", b"m", &mixed));
     }

@@ -8,6 +8,7 @@ struct Field {
     log: [u8; 32],
 }
 
+#[expect(clippy::cast_possible_truncation, reason = "i counts to 30, a u8; a const fn cannot call u8::try_from")]
 const fn build() -> Field {
     let (mut exp, mut log) = ([0u8; 62], [0u8; 32]);
     let (mut x, mut i) = (1u8, 0);
@@ -185,7 +186,7 @@ mod tests {
             let good = word(&data);
             let places: Vec<usize> = places.into_iter().filter(|&p| p < good.len()).collect();
             prop_assume!(places.len() >= 3);
-            let mut read = good.clone();
+            let mut read = good;
             for (p, f) in places.iter().zip(&flips) {
                 read[*p] ^= f;
             }

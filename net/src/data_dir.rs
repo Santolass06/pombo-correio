@@ -151,7 +151,7 @@ mod tests {
 
     fn older_identity(path: &Path) {
         let mut raw = vec![7u8; 64];
-        raw.extend_from_slice("Laptop".as_bytes());
+        raw.extend_from_slice(b"Laptop");
         std::fs::write(path, raw).unwrap();
     }
 

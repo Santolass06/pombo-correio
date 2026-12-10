@@ -20,7 +20,7 @@ impl Progress {
         Self {
             total,
             start: Instant::now(),
-            last_draw: Instant::now() - CADENCE,
+            last_draw: Instant::now().checked_sub(CADENCE).unwrap(),
             bytes: 0,
             visible: std::io::stdout().is_terminal(),
         }
@@ -35,7 +35,7 @@ impl Progress {
         }
         self.last_draw = Instant::now();
 
-        let pct = done as f64 / self.total.max(1) as f64 * 100.0;
+        let pct = f64::from(done) / f64::from(self.total.max(1)) * 100.0;
         print!(
             "\r  {pct:5.1}%  {done}/{} chunks · {:.1} MB/s        ",
             self.total,
@@ -49,13 +49,13 @@ impl Progress {
         if s > 0.0 { self.bytes as f64 / s / 1e6 } else { 0.0 }
     }
 
-    pub fn release(&mut self) {
+    pub fn release(&self) {
         if self.visible {
             println!();
         }
     }
 
-    pub fn end(&mut self) {
+    pub fn end(&self) {
         if !self.visible {
             return;
         }
@@ -81,13 +81,15 @@ impl Bars {
     }
 
     pub fn finish(&self, id: &str) {
-        if let Some(mut p) = self.0.lock().unwrap().remove(id) {
+        let finished = self.0.lock().unwrap().remove(id);
+        if let Some(p) = finished {
             p.end();
         }
     }
 
     pub fn release(&self, id: &str) {
-        if let Some(mut p) = self.0.lock().unwrap().remove(id) {
+        let released = self.0.lock().unwrap().remove(id);
+        if let Some(p) = released {
             p.release();
         }
     }

@@ -4,6 +4,10 @@ use crate::{Error, Result};
 
 pub const CHUNK_SIZE: usize = 1 << 20;
 
+pub const CHUNK_SIZE_U32: u32 = 1 << 20;
+
+const _: () = assert!(CHUNK_SIZE_U32 as usize == CHUNK_SIZE);
+
 pub const MAX_CHUNKS: u32 = 1 << 17;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,7 +56,7 @@ pub struct Manifest {
 }
 
 fn too_big() -> Error {
-    Error::BadManifest(format!("larger than {} GiB: not sent", (MAX_CHUNKS as u64 * CHUNK_SIZE as u64) >> 30))
+    Error::BadManifest(format!("larger than {} GiB: not sent", (u64::from(MAX_CHUNKS) * CHUNK_SIZE as u64) >> 30))
 }
 
 impl Manifest {
@@ -60,13 +64,13 @@ impl Manifest {
         let chunks: Vec<ChunkHash> = data
             .chunks(CHUNK_SIZE)
             .enumerate()
-            .map(|(i, c)| hash_chunk(i as u32, c))
+            .map(|(i, c)| hash_chunk(u32::try_from(i).expect("a slice in memory has fewer than 2^32 chunks"), c))
             .collect();
 
         Self {
             name: name.into(),
             size: data.len() as u64,
-            chunk_size: CHUNK_SIZE as u32,
+            chunk_size: CHUNK_SIZE_U32,
             root: merkle_root(&chunks),
             chunks,
         }
@@ -110,18 +114,18 @@ impl Manifest {
         Ok(Self {
             name: name.into(),
             size,
-            chunk_size: CHUNK_SIZE as u32,
+            chunk_size: CHUNK_SIZE_U32,
             root: merkle_root(&chunks),
             chunks,
         })
     }
 
     pub fn fits(size: u64) -> bool {
-        size <= MAX_CHUNKS as u64 * CHUNK_SIZE as u64
+        size <= u64::from(MAX_CHUNKS) * CHUNK_SIZE as u64
     }
 
     pub fn expected_chunks(&self) -> u32 {
-        self.size.div_ceil(self.chunk_size as u64) as u32
+        u32::try_from(self.size.div_ceil(u64::from(self.chunk_size.max(1)))).unwrap_or(u32::MAX)
     }
 
     pub fn plain_len(&self, index: u32) -> Option<usize> {
@@ -132,15 +136,15 @@ impl Manifest {
         Some(if index + 1 < n {
             self.chunk_size as usize
         } else {
-            match self.size % self.chunk_size as u64 {
+            match self.size % u64::from(self.chunk_size) {
                 0 => self.chunk_size as usize,
-                rest => rest as usize,
+                rest => usize::try_from(rest).expect("less than a chunk, which is a u32"),
             }
         })
     }
 
     pub fn validate(&self) -> Result<()> {
-        if self.chunk_size != CHUNK_SIZE as u32 {
+        if self.chunk_size != CHUNK_SIZE_U32 {
             return Err(Error::BadManifest(format!(
                 "chunks of {} bytes; they must be {CHUNK_SIZE}",
                 self.chunk_size
@@ -178,10 +182,21 @@ impl Manifest {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_manifest_with_chunks_of_no_bytes_is_refused_without_dividing_by_zero() {
+        let mut m = Manifest::from_bytes("x", &[1u8; 10]);
+        m.chunk_size = 0;
+        assert_eq!(m.expected_chunks(), 10, "zero is read as one byte per chunk");
+        assert!(m.validate().is_err());
+        m.size = u64::MAX;
+        assert_eq!(m.expected_chunks(), u32::MAX, "a count past u32 saturates instead of wrapping");
+        assert!(m.validate().is_err());
+    }
+
     use super::*;
 
     fn data(n: usize) -> Vec<u8> {
-        (0..n).map(|i| (i % 251) as u8).collect()
+        (0..n).map(|i| u8::try_from(i % 251).unwrap()).collect()
     }
 
     #[test]
@@ -255,29 +270,29 @@ mod tests {
     }
 
     #[test]
-    fn a_size_whose_count_wraps_to_zero_is_invalid() {
+    fn a_size_whose_count_once_wrapped_to_zero_is_invalid() {
         let mut m = Manifest::from_bytes("f", b"");
         m.size = (1u64 << 32) * CHUNK_SIZE as u64;
         m.chunks = vec![];
         m.root = merkle_root(&[]);
-        assert_eq!(m.expected_chunks(), 0, "the count no longer wraps: the test lost its point");
+        assert_eq!(m.expected_chunks(), u32::MAX, "the count wraps again instead of saturating");
         assert!(m.validate().is_err(), "accepted 4 PiB with no chunks");
     }
 
     #[test]
     fn more_chunks_than_the_limit_is_invalid_and_not_read() {
         let mut m = Manifest::from_bytes("f", b"x");
-        m.size = MAX_CHUNKS as u64 * CHUNK_SIZE as u64 + 1;
+        m.size = u64::from(MAX_CHUNKS) * CHUNK_SIZE as u64 + 1;
         m.chunks = vec![ChunkHash([0; 32]); MAX_CHUNKS as usize + 1];
         m.root = merkle_root(&m.chunks);
         assert!(m.validate().is_err());
-        assert!(Manifest::fits(MAX_CHUNKS as u64 * CHUNK_SIZE as u64));
-        assert!(!Manifest::fits(MAX_CHUNKS as u64 * CHUNK_SIZE as u64 + 1));
+        assert!(Manifest::fits(u64::from(MAX_CHUNKS) * CHUNK_SIZE as u64));
+        assert!(!Manifest::fits(u64::from(MAX_CHUNKS) * CHUNK_SIZE as u64 + 1));
 
         struct AlmostEndless(u64);
         impl std::io::Read for AlmostEndless {
             fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                let n = buf.len().min((10 * CHUNK_SIZE as u64 - self.0) as usize);
+                let n = buf.len().min(usize::try_from(10 * CHUNK_SIZE as u64 - self.0).unwrap());
                 self.0 += n as u64;
                 buf[..n].fill(7);
                 Ok(n)

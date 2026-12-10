@@ -368,7 +368,7 @@ fn prepare_partial(path: &std::path::Path, manifest: &Manifest) -> std::io::Resu
         Err(e) => return Err(e),
     };
     let good = good_chunks(&file, manifest)?;
-    let bytes = (good as u64 * manifest.chunk_size as u64).min(manifest.size);
+    let bytes = (u64::from(good) * u64::from(manifest.chunk_size)).min(manifest.size);
     if file.metadata()?.len() != bytes {
         file.set_len(bytes)?;
     }
@@ -390,6 +390,7 @@ struct Partial {
     remember: Option<Verified>,
 }
 
+#[expect(clippy::suspicious_operation_groupings, reason = "the remembered chunk size against the manifest's, field to its own field")]
 fn verify_partial(
     path: &std::path::Path,
     manifest: &Manifest,
@@ -638,7 +639,7 @@ async fn prepare(
     if parsed && already > 0 {
         state.metrics.register_it(
             "partial_verified",
-            serde_json::json!({ "id": id, "chunks": already, "ms": start.elapsed().as_millis() as u64 }),
+            serde_json::json!({ "id": id, "chunks": already, "ms": u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX) }),
         );
     }
 
@@ -852,7 +853,7 @@ async fn receive_chunks(
         .open(&path)
         .await
         .context(Rejection::NotSaved)?;
-    let start = (from as u64 * manifest.chunk_size as u64).min(manifest.size);
+    let start = (u64::from(from) * u64::from(manifest.chunk_size)).min(manifest.size);
     file.seek(std::io::SeekFrom::Start(start)).await.context(Rejection::NotSaved)?;
 
     let total = manifest.expected_chunks();

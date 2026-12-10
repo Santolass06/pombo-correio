@@ -1,3 +1,4 @@
+#![expect(clippy::needless_pass_by_value, reason = "tauri commands receive State, AppHandle and their arguments by value")]
 #![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves"))]
 
 use std::sync::Arc;
@@ -818,7 +819,7 @@ pub fn run() {
 #[cfg(test)]
 pub(crate) fn check_ts_fixture(file: &str, items: &[(&str, &str, serde_json::Value)]) {
     let mut types: Vec<&str> = items.iter().map(|(_, t, _)| t.trim_end_matches("[]")).collect();
-    types.sort();
+    types.sort_unstable();
     types.dedup();
     let mut text = format!(
         "import type {{ {} }} from \"./api\";\n",
@@ -978,7 +979,7 @@ mod tests {
 
     #[test]
     fn warns_only_when_android_will_really_alter_the_file() {
-        let names = |l: &[&str]| l.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let names = |l: &[&str]| l.iter().map(std::string::ToString::to_string).collect::<Vec<_>>();
         for affected in ["IMG_1.JPG", "video.mp4", "a.heic"] {
             assert!(location_alert(true, &names(&["nota.pdf", affected])).is_some(), "{affected}");
             assert!(location_alert(false, &names(&[affected])).is_none(), "{affected}");

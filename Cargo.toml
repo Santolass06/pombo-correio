@@ -2,6 +2,36 @@
 resolver = "3"
 members = ["core", "net", "cli", "ui/src-tauri"]
 
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+cast_possible_truncation = "warn"
+cast_possible_wrap = "warn"
+cast_sign_loss = "warn"
+cast_lossless = "warn"
+unchecked_time_subtraction = "warn"
+redundant_clone = "warn"
+significant_drop_in_scrutinee = "warn"
+needless_pass_by_value = "warn"
+large_stack_arrays = "warn"
+suspicious_operation_groupings = "warn"
+needless_collect = "warn"
+string_lit_as_bytes = "warn"
+stable_sort_primitive = "warn"
+assigning_clones = "warn"
+trivially_copy_pass_by_ref = "warn"
+needless_pass_by_ref_mut = "warn"
+option_option = "warn"
+ref_option = "warn"
+map_unwrap_or = "warn"
+semicolon_if_nothing_returned = "warn"
+redundant_closure_for_method_calls = "warn"
+explicit_iter_loop = "warn"
+ignored_unit_patterns = "warn"
+match_wildcard_for_single_variants = "warn"
+bool_to_int_with_if = "warn"
+
 [workspace.package]
 version = "0.1.0"
 edition = "2024"

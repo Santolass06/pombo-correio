@@ -370,7 +370,7 @@ mod tests {
         let crowded = carried(serde_json::to_string(&t).unwrap());
         assert!(read_list(&crowded, Some(mine.root())).is_none(), "more entries than the limit were verified");
 
-        let huge = carried(export(&mine).unwrap() + &" ".repeat(crate::family::LIST_LIMIT as usize));
+        let huge = carried(export(&mine).unwrap() + &" ".repeat(usize::try_from(crate::family::LIST_LIMIT).unwrap()));
         assert!(read_list(&huge, Some(mine.root())).is_none(), "a list above the limit was parsed");
     }
 

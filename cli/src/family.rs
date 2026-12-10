@@ -105,10 +105,10 @@ pub async fn run(
         FamilyAction::Root { file, export } => use_root(family, file.as_deref(), export.as_deref()),
         FamilyAction::Appoint { file } => appoint(me, data_dir, family, file.as_deref()),
         FamilyAction::Remove { name, root, file } => {
-            remove(me, data_dir, family, &name, (root || file.is_some()).then_some(file.as_deref()))
+            remove(me, data_dir, family, &name, (root || file.is_some()).then_some(WithRoot(file.as_deref())))
         }
         FamilyAction::Cancel { name, root, file } => {
-            cancel(me, data_dir, family, name.as_deref(), (root || file.is_some()).then_some(file.as_deref()))
+            cancel(me, data_dir, family, name.as_deref(), (root || file.is_some()).then_some(WithRoot(file.as_deref())))
         }
         FamilyAction::Revoke { name } => revoke(me, data_dir, family, &name),
         FamilyAction::Validity { days } => validity(data_dir, family, &days),
@@ -352,12 +352,15 @@ fn appoint(me: &Identity, data_dir: &Path, family: &Family, file: Option<&Path>)
     Ok(())
 }
 
-fn remove(me: &Identity, data_dir: &Path, family: &Family, name: &str, root: Option<Option<&Path>>) -> Result<()> {
+#[derive(Clone, Copy)]
+struct WithRoot<'a>(Option<&'a Path>);
+
+fn remove(me: &Identity, data_dir: &Path, family: &Family, name: &str, root: Option<WithRoot<'_>>) -> Result<()> {
     let p = panel(me, data_dir, family)?;
     let candidates: Vec<_> = p.admins.iter().chain(p.standby.iter().filter(|_| root.is_some())).collect();
     let key = choose(candidates.iter().map(|a| (a.key.as_str(), a.name.as_str())), name, "admin")?;
     let name = &candidates.iter().find(|a| a.key == key).expect("picked from the list").name;
-    let root = root.map(|f| read_root(family, f)).transpose()?;
+    let root = root.map(|WithRoot(f)| read_root(family, f)).transpose()?;
     family.remove(&from_hex(&key), root.as_ref(), &DataDir::new(data_dir).admin_key())?;
     if root.is_some() {
         println!("«{name}» is no longer an admin.");
@@ -369,11 +372,11 @@ fn remove(me: &Identity, data_dir: &Path, family: &Family, name: &str, root: Opt
     Ok(())
 }
 
-fn cancel(me: &Identity, data_dir: &Path, family: &Family, name: Option<&str>, root: Option<Option<&Path>>) -> Result<()> {
+fn cancel(me: &Identity, data_dir: &Path, family: &Family, name: Option<&str>, root: Option<WithRoot<'_>>) -> Result<()> {
     let p = panel(me, data_dir, family)?;
     let open_ones = || p.requests.iter().filter(|x| !x.cancelled);
     let (target_admin, root) = match root {
-        Some(file) => {
+        Some(WithRoot(file)) => {
             let name = name.context("with the root, say against whom: pombo family cancel NAME --root")?;
             let target_admin = choose(open_ones().map(|x| (x.target_admin.as_str(), x.name.as_str())), name, "request against")?;
             (from_hex(&target_admin), Some(read_root(family, file)?))
@@ -413,7 +416,7 @@ fn validity(data_dir: &Path, family: &Family, days: &str) -> Result<()> {
 }
 
 pub(crate) fn data(seconds: u64) -> String {
-    let days = (seconds / 86_400) as i64 + 719_468;
+    let days = i64::try_from(seconds / 86_400).expect("days since 1970 fit an i64") + 719_468;
     let era = days.div_euclid(146_097);
     let doe = days - era * 146_097;
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
@@ -496,8 +499,7 @@ fn state(me: &Identity, data_dir: &Path, family: &Family) -> Result<()> {
         let admin_of = m
             .admin_of
             .as_ref()
-            .map(|a| format!("  (administers \"{a}\")"))
-            .unwrap_or_default();
+            .map_or_default(|a| format!("  (administers \"{a}\")"));
         println!("    {}{this_one}{admin_of}", m.name);
     }
     if p.members_total > p.members.len() {

@@ -129,7 +129,7 @@ mod tests {
     fn too_big_reads_as_nothing() {
         let d = dir("large");
         let f = d.join("r.json");
-        std::fs::write(&f, vec![b' '; LIMIT as usize + 1]).unwrap();
+        std::fs::write(&f, vec![b' '; usize::try_from(LIMIT).unwrap() + 1]).unwrap();
         assert!(read(&f).is_none());
         let _ = std::fs::remove_dir_all(&d);
     }

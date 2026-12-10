@@ -270,11 +270,11 @@ mod tests {
     fn signature_verifies_and_detects_tampering() {
         let id = Identity::generate("laptop");
         let pubk = id.public();
-        let sig = id.sign(Domain::Offer, "hello".as_bytes());
+        let sig = id.sign(Domain::Offer, b"hello");
 
-        assert!(pubk.verify(Domain::Offer, "hello".as_bytes(), &sig).is_ok());
+        assert!(pubk.verify(Domain::Offer, b"hello", &sig).is_ok());
         assert!(
-            pubk.verify(Domain::Offer, "helo".as_bytes(), &sig).is_err(),
+            pubk.verify(Domain::Offer, b"helo", &sig).is_err(),
             "accepted an altered message"
         );
     }
@@ -454,7 +454,7 @@ mod tests {
         let path = dir.join("id");
         let id = Identity::generate("Phone");
         let mut raw = vec![7u8; 64];
-        raw.extend_from_slice("Phone".as_bytes());
+        raw.extend_from_slice(b"Phone");
         let mut v3 = MAGIC.to_vec();
         v3.push(3);
         v3.extend_from_slice(&raw);
@@ -516,7 +516,7 @@ mod tests {
                 assert!(Identity::load(&path).err().unwrap().to_string().contains("damaged identity"));
             }
         }
-        let mut stale = good.clone();
+        let mut stale = good;
         stale[MAGIC.len()] = 4;
         std::fs::write(&path, &stale).unwrap();
         assert!(!Identity::is_older_file(&path), "a v5 body with the version byte of v4 is not a v4");

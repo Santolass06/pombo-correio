@@ -99,7 +99,7 @@ impl Receiver {
     }
 
     fn received(&self) -> usize {
-        std::fs::read_dir(self.root.join("received")).map_or(0, |d| d.count())
+        std::fs::read_dir(self.root.join("received")).map_or(0, std::iter::Iterator::count)
     }
 }
 

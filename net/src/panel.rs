@@ -442,7 +442,7 @@ mod tests {
         let home = Home::new("large");
         let key = home.family.my_key(&home.admin()).unwrap();
         let mut l = home.family.list().unwrap();
-        let revocations = (pombo_correio_core::family::MAX_ENTRIES - l.len() - 1) as u32;
+        let revocations = u32::try_from(pombo_correio_core::family::MAX_ENTRIES - l.len() - 1).unwrap();
         for i in 0..revocations {
             let mut fingerprint = [0u8; 32];
             fingerprint[..4].copy_from_slice(&i.to_be_bytes());
@@ -695,8 +695,8 @@ mod tests {
 
     #[test]
     fn reading_the_root_file_has_a_limit() {
-        assert!(read_root_from(&[0u8; root::MAX_FILE][..]).is_ok());
-        assert!(read_root_from(&[0u8; root::MAX_FILE + 1][..]).is_err());
+        assert!(read_root_from(&vec![0u8; root::MAX_FILE][..]).is_ok());
+        assert!(read_root_from(&vec![0u8; root::MAX_FILE + 1][..]).is_err());
         assert!(read_root_file(&std::env::temp_dir()).is_err(), "a folder");
     }
 }

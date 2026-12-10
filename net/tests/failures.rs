@@ -78,7 +78,7 @@ impl Receiver {
                 if rejection && let Event::Offer { id, .. } = &e {
                     button.cancel_reception(id);
                 }
-                record(e)
+                record(e);
             }),
             cancellables,
             Metrics::in_dir(&root),
@@ -196,7 +196,7 @@ impl Receiver {
         let chunks = data
             .chunks(CHUNK)
             .enumerate()
-            .map(|(i, b)| seal_chunk(&key, i as u32, b))
+            .map(|(i, b)| seal_chunk(&key, u32::try_from(i).unwrap(), b))
             .collect();
         let target = format!("{}/chunks?from={}&session={}", accepted.id, accepted.have, accepted.session);
         (target, chunks)
@@ -233,7 +233,7 @@ fn data(size: usize, seed: u64) -> Vec<u8> {
             x ^= x << 13;
             x ^= x >> 7;
             x ^= x << 17;
-            x as u8
+            x.to_le_bytes()[0]
         })
         .collect()
 }
@@ -287,7 +287,7 @@ async fn offer_of_a_20_gib_file_is_accepted() {
     let manifest = Manifest {
         name: "filme.mkv".into(),
         size: chunks.len() as u64 * CHUNK as u64,
-        chunk_size: CHUNK as u32,
+        chunk_size: pombo_correio_core::chunk::CHUNK_SIZE_U32,
         root: merkle_root(&chunks),
         chunks,
     };

@@ -173,10 +173,11 @@ fn concurrent_load_or_create_gives_one_identity() {
     const ROUNDS: usize = 5;
 
     for round in 0..ROUNDS {
-        let dir = Temp::new(&format!("corrida-{round}"));
+        let dir = Temp::new(&format!("race-{round}"));
         let path = Arc::new(dir.path("identity"));
         let barrier = Arc::new(Barrier::new(N));
 
+        #[expect(clippy::needless_collect, reason = "every thread must be spawned before any is joined, or the barrier never opens")]
         let threads: Vec<_> = (0..N)
             .map(|_| {
                 let path = Arc::clone(&path);

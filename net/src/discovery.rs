@@ -53,11 +53,7 @@ fn preference(ip: &std::net::IpAddr) -> u8 {
     match ip {
         std::net::IpAddr::V4(a) => {
             let o = a.octets();
-            if o[0] == 100 && (64..=127).contains(&o[1]) {
-                1
-            } else {
-                0
-            }
+            u8::from(o[0] == 100 && (64..=127).contains(&o[1]))
         }
         std::net::IpAddr::V6(_) => 2,
     }
@@ -107,7 +103,7 @@ fn browse(
                 continue;
             }
 
-            let mut addresses: std::collections::BTreeSet<_> = service.addresses.iter().map(|s| s.to_ip_addr()).collect();
+            let mut addresses: std::collections::BTreeSet<_> = service.addresses.iter().map(mdns_sd::ScopedIp::to_ip_addr).collect();
             if let Some((_, before)) = found.get(&service.fullname) {
                 addresses.extend(before);
             }

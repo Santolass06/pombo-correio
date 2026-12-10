@@ -80,16 +80,33 @@ marked as not proven, with what would prove it.
   the same content does not cross, an iteration with the same name and size
   arrives as `(1)`, and is itself recognised next time). Moved here from S8's
   R0b.
-- [ ] The lints: `pedantic` and `nursery` measured lint by lint, the useful
-  ones denied and fixed, the rest allowed with their reason.
-- [ ] `unsafe` forbidden in `core`, `net` and `cli`.
+- [x] The lints: 25 lints from `pedantic` and `nursery` that catch a class of
+  bug (casts that truncate, time subtraction that panics, clones and copies
+  in a loop, locks held through a whole `if let`) are on for the whole
+  workspace in `Cargo.toml`, and `-D warnings` keeps them at zero. They found
+  152 places; the ones in product code were fixed with a checked conversion,
+  and a manifest with chunks of zero bytes, which divided by zero, now
+  saturates and is refused
+  (`a_manifest_with_chunks_of_no_bytes_is_refused_without_dividing_by_zero`).
+  Eight places are `#[expect]` with their reason: serde and Tauri signatures,
+  two comparisons of different fields by design, and one `collect` the lint
+  wanted removed, which would have joined each thread before spawning the
+  next and hung the barrier. Left off, with the measurement:
+  `significant_drop_tightening` (16 places, none a real contention, and its
+  suggestion in `follow_at` drops the guard before its last use),
+  `items_after_statements` and `format_push_string` (style, no bug class).
+  The rest of `pedantic` (about 600 places, mostly documentation and naming)
+  is style and stays off. Zero warnings also on the Android target.
+- [x] `unsafe` forbidden in `core`, `net` and `cli` (`#![forbid(unsafe_code)]`)
+  and denied in the app, whose one `unsafe` (an environment variable set
+  before any thread on Linux ARM) is the only exception.
 - [ ] Mutation testing on `core` and `net`: every survivor killed by a test
   or explained.
 - [ ] Fuzzing longer, every target, with its corpus kept.
 - [ ] The threat model: each attack, the check that defeats it, and what is
   not defended.
-- [ ] [decisions.md](../decisions.md): every decision of every sprint with its
-  evidence.
+- [x] [decisions.md](../decisions.md): every decision of every sprint with its
+  evidence, or what would prove it; a guard keeps every cited test real.
 
 ## How it ended
 

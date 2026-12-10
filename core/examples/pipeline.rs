@@ -8,7 +8,7 @@ fn rate(bytes: usize, start: Instant) -> f64 {
 
 fn main() {
     let size = 256 * CHUNK_SIZE;
-    let data: Vec<u8> = (0..size).map(|i| (i as u32).wrapping_mul(2_654_435_761) as u8).collect();
+    let data: Vec<u8> = (0..size).map(|i| i.wrapping_mul(2_654_435_761).to_le_bytes()[3]).collect();
     let key = TransferKey::generate();
 
     let start = Instant::now();
@@ -16,13 +16,13 @@ fn main() {
     println!("hashing into the manifest (sender, before the offer): {:.0} MB/s", rate(size, start));
 
     let start = Instant::now();
-    let sealed: Vec<Vec<u8>> = data.chunks(CHUNK_SIZE).enumerate().map(|(i, c)| seal_chunk(&key, i as u32, c)).collect();
+    let sealed: Vec<Vec<u8>> = data.chunks(CHUNK_SIZE).enumerate().map(|(i, c)| seal_chunk(&key, u32::try_from(i).unwrap(), c)).collect();
     println!("sealing every chunk (sender): {:.0} MB/s", rate(size, start));
 
     let start = Instant::now();
     for (i, s) in sealed.iter().enumerate() {
-        let plain = open_chunk(&key, i as u32, s).unwrap();
-        manifest.verify_chunk(i as u32, &plain).unwrap();
+        let plain = open_chunk(&key, u32::try_from(i).unwrap(), s).unwrap();
+        manifest.verify_chunk(u32::try_from(i).unwrap(), &plain).unwrap();
     }
     println!("opening and verifying every chunk (receiver): {:.0} MB/s", rate(size, start));
 }

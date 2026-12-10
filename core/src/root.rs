@@ -88,7 +88,7 @@ fn normalize(text: &str) -> Result<Zeroizing<Vec<u8>>, CodeError> {
 }
 
 fn value_of(letter: u8) -> u8 {
-    ALPHABET.iter().position(|&a| a == letter).expect("already normalised") as u8
+    u8::try_from(ALPHABET.iter().position(|&a| a == letter).expect("already normalised")).expect("the alphabet has 32 letters")
 }
 
 pub fn from_paper(text: &str) -> Result<FamilyKey, CodeError> {
@@ -98,7 +98,7 @@ pub fn from_paper(text: &str) -> Result<FamilyKey, CodeError> {
     }
     let values: Zeroizing<Vec<u8>> = Zeroizing::new(letters.iter().map(|&l| value_of(l)).collect());
     let mut corrected = runs(&values);
-    for w in corrected.iter_mut() {
+    for w in &mut corrected {
         crate::rs32::correct(w).map_err(|_| CodeError::TooManyWrong)?;
     }
     let key_letters: Zeroizing<Vec<u8>> =
@@ -110,7 +110,7 @@ pub fn from_paper(text: &str) -> Result<FamilyKey, CodeError> {
         bits += 5;
         if bits >= 8 && n < 32 {
             bits -= 8;
-            bytes[n] = (accumulated >> bits) as u8;
+            bytes[n] = (accumulated >> bits).to_le_bytes()[0];
             n += 1;
         }
     }
@@ -297,7 +297,7 @@ fn effective(password: &str) -> usize {
 
 pub fn suggest() -> Zeroizing<String> {
     let words: Vec<&str> = list().filter(|p| !p.contains('-')).collect();
-    let n = words.len() as u32;
+    let n = u32::try_from(words.len()).expect("the word list is far shorter than 2^32");
     let limit = (u32::from(u16::MAX) + 1) / n * n;
     let mut chosen = Vec::with_capacity(SUGGESTED_WORDS);
     while chosen.len() < SUGGESTED_WORDS {

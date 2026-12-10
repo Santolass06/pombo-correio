@@ -61,6 +61,7 @@ pub use crate::b64::array as b64;
 mod b64_optional {
     use serde::{Deserialize, Deserializer, Serializer};
 
+    #[expect(clippy::ref_option, reason = "serde's serialize_with hands the field by reference")]
     pub fn serialize<S: Serializer>(b: &Option<[u8; 32]>, s: S) -> Result<S::Ok, S::Error> {
         match b {
             Some(b) => super::b64::serialize(b, s),
@@ -653,6 +654,7 @@ impl List {
         self.count(&view).map(|(_, e)| e.when).max().unwrap_or(0)
     }
 
+    #[expect(clippy::suspicious_operation_groupings, reason = "the admin named in the act and the root as its author: two different fields on purpose")]
     pub fn device_of(&self, admin: &Key) -> Option<Fingerprint> {
         self.in_order()
             .into_iter()
@@ -845,11 +847,11 @@ mod tests {
     fn replica(f: &Family, dice: &mut Seeded) -> List {
         let mut list = f.list.clone();
         for when in 10..10 + dice.below(8) {
-            let device = 1 + dice.below(5) as u8;
+            let device = 1 + u8::try_from(dice.below(5)).unwrap();
             let (key, action) = match dice.below(6) {
                 0 | 1 => (if dice.below(2) == 0 { &f.ana } else { &f.rui }, enroll(device)),
                 2 => (if dice.below(2) == 0 { &f.ana } else { &f.rui }, revoke(device)),
-                3 => (&f.rui, Action::Validity { days: [Some(30), Some(90), None][dice.below(3) as usize] }),
+                3 => (&f.rui, Action::Validity { days: [Some(30), Some(90), None][usize::try_from(dice.below(3)).unwrap()] }),
                 4 => (&f.root, Action::Remove { admin: f.ana.public(), name: "A".into(), keep: vec![] }),
                 _ => (&f.ana, Action::RequestRemoval { admin: f.rui.public(), name: "R".into(), keep: vec![] }),
             };
@@ -1678,8 +1680,7 @@ mod tests {
             f.list.sign(&f.ana, Action::Presence, when).unwrap();
             f.list.sign(&f.rui, Action::Presence, when * 10).unwrap();
         }
-        let presences: Vec<_> = f.list.log().into_iter().filter(|e| matches!(e.action, Action::Presence)).collect();
-        assert_eq!(presences.len(), 2);
+        assert_eq!(f.list.log().into_iter().filter(|e| matches!(e.action, Action::Presence)).count(), 2);
         assert_eq!(f.list.last_presence(&f.ana.public()), Some(5));
         assert_eq!(f.list.last_presence(&f.rui.public()), Some(50));
         let mut stale = List::import(f.list.export(), Rigor::All).unwrap();
@@ -1791,8 +1792,8 @@ mod tests {
             let (mut signed_a, mut signed_b) = (f.list.export().entries, f.list.export().entries);
             let admins = [&f.ana, &f.rui];
             for when in 10..14 + next(12) {
-                let key = admins[next(2) as usize];
-                let action = if next(3) == 0 { enroll(next(4) as u8) } else { Action::Presence };
+                let key = admins[usize::try_from(next(2)).unwrap()];
+                let action = if next(3) == 0 { enroll(u8::try_from(next(4)).unwrap()) } else { Action::Presence };
                 let side = next(3);
                 if side != 1 {
                     signed_a.extend(a.sign(key, action.clone(), when).ok());
@@ -1839,7 +1840,7 @@ mod tests {
                 .iter()
                 .map(|e| (rank(&ids, &e.id()), rank(&signatures, &e.signature.bytes().to_vec())))
                 .collect();
-            from_rust.sort();
+            from_rust.sort_unstable();
             assert_eq!(from_rust, from_lean, "case {case}: the Rust merge left the model\n{input}");
         }
         assert!(presences > 100, "only {presences} presences: too few to test the compaction");

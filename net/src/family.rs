@@ -131,7 +131,7 @@ fn merge_with_disk(memory: &State, disk: State, path: &Path) -> State {
         return f;
     }
     if f.list.is_none() && memory.list.is_some() && std::fs::symlink_metadata(path.with_file_name(PIN)).is_ok() {
-        f.list = memory.list.clone();
+        f.list.clone_from(&memory.list);
         f.renewed = memory.renewed;
         f.seen_requests = memory.seen_requests.clone();
     }
@@ -798,7 +798,7 @@ mod tests {
         assert_eq!(std::fs::read(&copy).unwrap(), before);
         assert!(reopened.problem().is_none());
         reopened.merge_at(&with_presence(&reopened, &m.admin, 1), T0 + 11 * DAY).unwrap();
-        assert!(Family::load(path.clone()).problem().is_none());
+        assert!(Family::load(path).problem().is_none());
         assert!(reopened.repair().is_err(), "there is nothing to repair");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -821,7 +821,7 @@ mod tests {
         let old = Family::load(path.clone());
         app.sign_at(&m.admin, Action::Validity { days: Some(365) }, T0 + 5).unwrap();
         old.sign_at(&m.admin, Action::Presence, T0 + 6).unwrap();
-        let read_back = Family::load(path.clone()).list().unwrap();
+        let read_back = Family::load(path).list().unwrap();
         assert_eq!(read_back.validity_days(&Matured::new()), Some(365), "the app's validity was lost");
         assert_eq!(read_back.last_presence(&m.admin.public()), Some(T0 + 6));
         let _ = std::fs::remove_dir_all(&d);
@@ -879,7 +879,7 @@ mod tests {
         let an_hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
         std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_modified(an_hour_ago).unwrap();
         assert_eq!(app.membership_at(&m.tablet, T0 + 2), Membership::Revoked);
-        assert_eq!(Family::load(path.clone()).membership_at(&m.tablet, T0 + 3), Membership::Revoked);
+        assert_eq!(Family::load(path).membership_at(&m.tablet, T0 + 3), Membership::Revoked);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1002,7 +1002,7 @@ mod tests {
         f.state.lock().unwrap().now(T0 + 100 * DAY);
         f.merge(&list).unwrap();
         let id = list.requests()[0].id;
-        assert!(f.missing(&id).unwrap() > REMOVAL_WAIT - Duration::from_secs(60));
+        assert!(f.missing(&id).unwrap() > REMOVAL_WAIT.checked_sub(Duration::from_secs(60)).unwrap());
     }
 
     #[test]
@@ -1282,7 +1282,7 @@ mod tests {
         );
         let m = setup();
         let (tx, rx) = std::sync::mpsc::channel();
-        let c = path.clone();
+        let c = path;
         std::thread::spawn(move || {
             let r = Family::load(c).follow_at(m.list, T0);
             let _ = tx.send(r.is_ok());

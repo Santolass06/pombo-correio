@@ -64,7 +64,7 @@ impl App {
                 if rejection && let Event::Offer { id, .. } = &e {
                     button.cancel_reception(id);
                 }
-                record(e)
+                record(e);
             }),
             log.clone(),
             Metrics::off(),

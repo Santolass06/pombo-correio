@@ -44,7 +44,7 @@ fn key(ip: IpAddr) -> IpAddr {
                 IpAddr::V6(std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
             }
         },
-        v4 => v4,
+        IpAddr::V4(v4) => IpAddr::V4(v4),
     }
 }
 
@@ -126,7 +126,7 @@ mod tests {
         let passed: usize = (0..64)
             .map(|_| {
                 let l = l.clone();
-                std::thread::spawn(move || l.reserve(ip) as usize)
+                std::thread::spawn(move || usize::from(l.reserve(ip)))
             })
             .collect::<Vec<_>>()
             .into_iter()
@@ -160,7 +160,7 @@ mod tests {
         for _ in 0..10 {
             l.spend_at(ip(0), t0);
         }
-        for i in 1..MAX as u32 {
+        for i in 1..u32::try_from(MAX).unwrap() {
             l.spend_at(ip(i), t0);
         }
         assert_eq!(l.remembered(), MAX);

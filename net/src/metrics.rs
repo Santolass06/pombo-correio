@@ -122,7 +122,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         let path = d.join("metrics/events.jsonl");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, vec![b'x'; MAX_LOG as usize]).unwrap();
+        std::fs::write(&path, vec![b'x'; usize::try_from(MAX_LOG).unwrap()]).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

@@ -97,7 +97,7 @@ mod tests {
         a.accept(&pc).unwrap();
         assert_eq!(a.item(&pc).unwrap(), Admission::Acceptance { previous_name: None });
 
-        let mut renamed = pc.clone();
+        let mut renamed = pc;
         renamed.label = "Living room PC".into();
         assert_eq!(a.item(&renamed).unwrap(), Admission::Acceptance { previous_name: Some("PC".into()) });
 

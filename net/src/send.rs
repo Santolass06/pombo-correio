@@ -161,8 +161,8 @@ async fn no_progress(
         let _ = tokio::time::timeout(crate::NOTICE_DEADLINE, noticed).await;
     };
     tokio::select! {
-        _ = stalled => {}
-        _ = stuck_after_cancel => {}
+        () = stalled => {}
+        () = stuck_after_cancel => {}
     }
 }
 
@@ -280,7 +280,7 @@ pub async fn send_source_with_deadlines(
     let mut source_path = tokio::fs::File::from_std(source.open()?);
     source_path
         .seek(std::io::SeekFrom::Start(
-            accepted.have as u64 * manifest.chunk_size as u64,
+            u64::from(accepted.have) * u64::from(manifest.chunk_size),
         ))
         .await?;
 
@@ -375,7 +375,7 @@ pub async fn send_source_with_deadlines(
     let stalled = deadlines.inactivity * 2;
     let outgoing = tokio::select! {
         r = request => Some(r),
-        _ = no_progress(
+        () = no_progress(
             &pulse,
             &cancel,
             stalled,
@@ -395,7 +395,7 @@ pub async fn send_source_with_deadlines(
     }
 
     let s = beginning.elapsed().as_secs_f64();
-    let sent = manifest.size - accepted.have as u64 * manifest.chunk_size as u64;
+    let sent = manifest.size - u64::from(accepted.have) * u64::from(manifest.chunk_size);
 
     let failed = |id: String, error: String| {
         listener(Event::Failed { id, error });

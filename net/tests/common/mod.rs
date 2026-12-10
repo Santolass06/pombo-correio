@@ -40,7 +40,8 @@ impl Events {
                 let woken = self.woken.notified();
                 tokio::pin!(woken);
                 woken.as_mut().enable();
-                if let Some(found) = f(&self.seen.lock().unwrap()) {
+                let found = f(&self.seen.lock().unwrap());
+                if let Some(found) = found {
                     return found;
                 }
                 woken.await;
@@ -52,7 +53,7 @@ impl Events {
     }
 
     pub async fn until_any(&self, what: &str, f: impl Fn(&Event) -> bool) {
-        self.until(what, |seen| seen.iter().any(&f).then_some(())).await
+        self.until(what, |seen| seen.iter().any(&f).then_some(())).await;
     }
 
     pub async fn port(&self) -> u16 {

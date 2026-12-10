@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves"))]
 
 pub mod trusted;
@@ -122,9 +123,7 @@ pub struct PathSource(pub std::path::PathBuf);
 impl Source for PathSource {
     fn name(&self) -> String {
         self.0
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "file".into())
+            .file_name().map_or_else(|| "file".into(), |n| n.to_string_lossy().into_owned())
     }
     fn open(&self) -> std::io::Result<std::fs::File> {
         pombo_correio_core::regular::open(&self.0)
@@ -254,7 +253,7 @@ mod contract {
             let code = std::fs::read_to_string(&path).unwrap();
             for forbidden in ["println!", "print!(", "eprintln!", "eprint!(", "dbg!("] {
                 let found = code.lines().filter(|l| l.contains(forbidden) && !l.trim_start().starts_with("//")).count();
-                let here = path.ends_with("lib.rs") as usize;
+                let here = usize::from(path.ends_with("lib.rs"));
                 assert!(found <= here, "{} uses {forbidden}", path.display());
             }
         }

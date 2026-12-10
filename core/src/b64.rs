@@ -59,6 +59,7 @@ mod tests {
     fn exact_lengths_round_trip_and_anything_else_is_refused() {
         #[derive(serde::Serialize, serde::Deserialize)]
         struct Five(#[serde(serialize_with = "ser", deserialize_with = "deserialize_exact")] Box<[u8; 5]>);
+        #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's serialize_with hands the field by reference")]
         fn ser<S: Serializer>(b: &[u8; 5], s: S) -> Result<S::Ok, S::Error> {
             serialize(b, s)
         }

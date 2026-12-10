@@ -462,7 +462,7 @@ mod encrypted_list_tests {
         let mut wrapped = good.clone();
         wrapped.envelope.nonce[0] ^= 1;
         let forged = e.encrypt(&m, &n.public());
-        let mut older = good.clone();
+        let mut older = good;
         older.version -= 1;
         for bad in [swapped, resealed, wrapped, forged, older] {
             assert!(bad.open(&n).is_none());
@@ -543,7 +543,7 @@ mod limit_tests {
             })
             .collect();
         let mut manifest = Manifest::from_bytes("é".repeat(127) + "x", b"x");
-        manifest.size = MAX_CHUNKS as u64 * CHUNK_SIZE as u64;
+        manifest.size = u64::from(MAX_CHUNKS) * CHUNK_SIZE as u64;
         manifest.chunks = chunks;
         manifest.root = pombo_correio_core::chunk::merkle_root(&manifest.chunks);
         manifest.validate().unwrap();
@@ -595,7 +595,7 @@ mod offer_v2_tests {
         let mut o = good.clone();
         o.sealed_manifest.push(0);
         changes.push(o);
-        let mut o = good.clone();
+        let mut o = good;
         o.reply_port += 1;
         changes.push(o);
         for (i, bad) in changes.iter().enumerate() {

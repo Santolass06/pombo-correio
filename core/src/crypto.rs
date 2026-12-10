@@ -247,7 +247,7 @@ mod tests {
         low.ciphertext.bytes_mut()[crate::xwing::CIPHERTEXT_LEN - 32..].fill(0);
         let mut nonce = good.clone();
         nonce.nonce[0] ^= 1;
-        let mut sealed = good.clone();
+        let mut sealed = good;
         sealed.sealed[0] ^= 1;
         for bad in [ct, low, nonce, sealed] {
             assert!(matches!(bad.open(&destination, Context::File), Err(Error::Decrypt)));

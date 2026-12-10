@@ -24,7 +24,7 @@ fn main() {
     let mut list = List::new(root.public_key());
     list.sign(&root, Action::Appoint { admin: admin.public(), name: "A".into(), device: None }, 1).unwrap();
     let start = Instant::now();
-    for i in 1..MAX_ENTRIES as u32 {
+    for i in 1..u32::try_from(MAX_ENTRIES).unwrap() {
         let mut fingerprint = [0u8; 32];
         fingerprint[..4].copy_from_slice(&i.to_be_bytes());
         list.sign(&admin, Action::Revoke { fingerprint, name: format!("n{i}") }, 1).unwrap();

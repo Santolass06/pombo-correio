@@ -51,7 +51,7 @@ impl Log {
         self.0.any(|e| kind(e) == k)
     }
     async fn sees(&self, k: &str) {
-        self.0.until_any(k, |e| kind(e) == k).await
+        self.0.until_any(k, |e| kind(e) == k).await;
     }
     async fn port(&self) -> u16 {
         self.0.port().await
@@ -117,8 +117,7 @@ async fn cancel_stops_and_keeps_what_already_arrived() {
         "the file appeared complete despite being cancelled"
     );
     let has_partial = std::fs::read_dir(dir.0.join("received"))
-        .map(|d| d.filter_map(Result::ok).any(|e| e.path().extension().is_some_and(|x| x == "partial")))
-        .unwrap_or(false);
+        .is_ok_and(|d| d.filter_map(Result::ok).any(|e| e.path().extension().is_some_and(|x| x == "partial")));
     assert!(has_partial, "did not keep what already went through: resuming stops working");
 }
 

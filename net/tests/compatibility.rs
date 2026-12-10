@@ -23,7 +23,7 @@ fn receiver() -> Identity {
 }
 
 fn content(n: usize) -> Vec<u8> {
-    (0..n).map(|i| ((i * 31 + 7) % 251) as u8).collect()
+    (0..n).map(|i| u8::try_from((i * 31 + 7) % 251).unwrap()).collect()
 }
 
 const ROOT_PASSWORD: &str = "fixed password of the compatibility vector";
