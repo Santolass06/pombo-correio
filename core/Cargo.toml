@@ -19,8 +19,12 @@ x25519-dalek = { version = "3.0.0", features = ["static_secrets", "serde"] }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
 zeroize = "1.9.2"
 x-wing = { version = "=0.1.1", features = ["getrandom", "zeroize"] }
+ml-dsa = { version = "=0.1.3", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+sha2 = "0.11.0"
+base64 = "0.22.1"
 
 [dev-dependencies]
 proptest = "1.12.0"
 libcrux-ml-kem = { version = "=0.0.13", default-features = false, features = ["mlkem768"] }
 libcrux-sha3 = "=0.0.13"
+libcrux-ml-dsa = { version = "=0.0.13", default-features = false, features = ["mldsa65"] }
