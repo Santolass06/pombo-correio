@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use pombo_correio_core::{
     chunk::{CHUNK_SIZE, Manifest},
     crypto::{Context, Envelope, TransferKey, open_chunk, open_manifest, seal_chunk, seal_manifest},
+    family::{Action, FamilyKey, List, Rigor, Transport},
     identity::Identity,
+    root,
 };
 use pombo_correio_net::protocol::{Acceptance, Offer, VERSION};
 
@@ -22,6 +24,26 @@ fn receiver() -> Identity {
 
 fn content(n: usize) -> Vec<u8> {
     (0..n).map(|i| ((i * 31 + 7) % 251) as u8).collect()
+}
+
+const ROOT_PASSWORD: &str = "fixed password of the compatibility vector";
+
+fn family_root() -> FamilyKey {
+    FamilyKey::from_bytes([5; 32])
+}
+
+fn family_admin() -> FamilyKey {
+    FamilyKey::from_bytes([6; 32])
+}
+
+fn family_list() -> List {
+    let (root, admin) = (family_root(), family_admin());
+    let mut list = List::new(root.public_key());
+    let appoint = Action::Appoint { admin: admin.public(), name: "Parent".into(), device: Some(receiver().public().fingerprint()) };
+    list.sign(&root, appoint, 1).unwrap();
+    list.sign(&admin, Action::Enroll { fingerprint: [9; 32], name: "Kitchen tablet".into() }, 2).unwrap();
+    list.sign(&admin, Action::Validity { days: Some(90) }, 3).unwrap();
+    list
 }
 
 const MANIFESTS: [(&str, usize); 3] =
@@ -47,6 +69,11 @@ fn generate() {
         Ok(bytes) => serde_json::from_slice::<Offer>(&bytes).unwrap().envelope.open(&receiver(), Context::File).unwrap(),
         Err(_) => TransferKey::generate(),
     };
+    writes(dir.join("list.json"), &serde_json::to_vec_pretty(&family_list().export()).unwrap());
+    writes(dir.join("paper.txt"), root::to_paper(&family_root()).join(" ").as_bytes());
+    if !dir.join("root-file.json").exists() {
+        writes(dir.join("root-file.json"), &root::encrypt(&family_root(), ROOT_PASSWORD));
+    }
     writes(dir.join("chunk-2-of-2mib-7"), &seal_chunk(&key, 2, &content(2 * CHUNK_SIZE + 7)[2 * CHUNK_SIZE..]));
     if dir.join("offer.json").exists() {
         return;
@@ -111,6 +138,21 @@ fn what_was_already_written_still_opens() {
         assert_eq!(written, Manifest::from_bytes(NAME, &content(n)), "the manifest of {file} changed");
         assert_eq!(serde_json::to_value(&written).unwrap(), json(&read_file(file)));
     }
+    let transport: Transport = serde_json::from_slice(&read_file("list.json")).unwrap();
+    assert_eq!(serde_json::to_value(&transport).unwrap(), json(&read_file("list.json")));
+    let (list, discarded) = List::import_counting(transport, Rigor::All).expect("the list no longer reads");
+    assert_eq!(discarded, 0);
+    assert_eq!(list.ids(), family_list().ids(), "the act ids changed");
+    assert_eq!(list.root(), family_root().public());
+
+    let paper = String::from_utf8(read_file("paper.txt")).unwrap();
+    assert_eq!(root::to_paper(&family_root()).join(" "), paper, "the paper code of a fixed key changed");
+    assert_eq!(root::from_paper(&paper).unwrap().public(), family_root().public());
+
+    let file = read_file("root-file.json");
+    assert_eq!(root::root_from_file(&file).unwrap(), family_root().public());
+    assert_eq!(root::decrypt(&file, ROOT_PASSWORD).unwrap().public(), family_root().public());
+
     let rest = content(2 * CHUNK_SIZE + 7);
     assert_eq!(open_chunk(&key, 2, &read_file("chunk-2-of-2mib-7")).unwrap(), &rest[2 * CHUNK_SIZE..]);
 }

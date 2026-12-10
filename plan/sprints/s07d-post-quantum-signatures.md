@@ -147,7 +147,7 @@ sender puts inside the signed offer. A guard refuses new uses of
   rather than miscorrected.
 - [ ] Metrics: app start with a full list, a full exchange, signing an offer,
   on the A10 and on Android, compared with S7c.
-- [ ] Fixed compatibility vectors for every format (identity, offer, envelope,
+- [x] Fixed compatibility vectors for every format (identity, offer, envelope,
   list, paper code), checked in a test.
 - [ ] The single reinstall on every device, then the validation between
   machines.
