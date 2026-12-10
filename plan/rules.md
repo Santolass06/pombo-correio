@@ -105,7 +105,14 @@ The rules for every session, with the reasoning. The operational summary is in [
       (`scripts/test.sh --mutation main`; a survivor is code no test watches).
       State shared between two ends gets a drawing a test reads
       ([statechart.md](statechart.md)) or a TLA+ model ([tla/](tla/README.md));
-      the numbers a person feels are compared with `scripts/metrics.py`.
+      the numbers a person feels are compared with `scripts/metrics.py`;
+    - **a Lean proof where it is worth it** (decided 2026-12-10): pure logic
+      with an algebraic or bounded claim (merge, ordering, codes, resume
+      arithmetic) gets a proof in [proofs/](../proofs/README.md), tied to the
+      code by a differential test. The proof is written when the piece
+      changes; the end of each major sprint (S7, S8, …, not S7b or S7c) is a
+      gate where every proof and its differential test pass
+      (`scripts/lean.sh`).
 
 ---
 

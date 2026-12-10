@@ -14,6 +14,7 @@ personal goes into it.
 | `cli/` | the `pombo` binary: a listener that prints the events |
 | `ui/` | the app, Tauri v2 + Svelte 5; `src-tauri/` is the bridge to the network |
 | `scripts/` | real runs (`test.sh` runs everything this machine can prove) |
+| `proofs/` | Lean proofs of pure logic, each tied to the code by a differential test ([README](proofs/README.md)) |
 | `plan/` | the plan: direction, sprints, rules, architecture ([CONTEXT.md](plan/CONTEXT.md)) |
 
 ## Commands

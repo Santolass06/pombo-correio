@@ -122,7 +122,7 @@ sender puts inside the signed offer. A guard refuses new uses of
 
 ## Pieces
 
-- [ ] The hybrid key type in `core`, checked against the RFC 10073 Appendix E
+- [x] The hybrid key type in `core`, checked against the RFC 10073 Appendix E
   vectors for `id-MLDSA65-Ed25519-SHA512` (verify the given signature, sign and
   verify again with the given key); a test that a signature with either half
   swapped, cut or zeroed fails.
@@ -145,6 +145,10 @@ sender puts inside the signed offer. A guard refuses new uses of
 - [x] Paper root v2 with interleaved Reed-Solomon; tests that a smudged group
   and scattered errors up to the limit are corrected, and that more are refused
   rather than miscorrected.
+- [x] The S7 gate in Lean: the family merge proved commutative, associative
+  and idempotent, compaction proved free to run on either side first, and no
+  act other than a presence ever lost; tied to `List::merge` by
+  `the_merge_agrees_with_the_lean_model` ([proofs/](../../proofs/README.md)).
 - [ ] Metrics: app start with a full list, a full exchange, signing an offer,
   on the A10 and on Android, compared with S7c.
 - [x] Fixed compatibility vectors for every format (identity, offer, envelope,
@@ -154,6 +158,12 @@ sender puts inside the signed offer. A guard refuses new uses of
 
 ## How it ended
 
-{What was done and where it was proven: loopback or between machines, and
-which (rule 10). One line per platform: validated, or impossible and why
-(rule 11).}
+Not closed yet: the metrics on the A10 and on Android and the single
+reinstall on every device wait for the owner, since the reinstall sets the
+old identities aside.
+
+Proven so far on this machine (Linux x64), on loopback and through the
+simulated network: `scripts/test.sh` whole, the Lean gate
+(`scripts/lean.sh`), and the fuzz targets for 30 s each. Not yet between
+machines: Linux arm64, Windows, macOS, Android and iOS wait for the
+reinstall.

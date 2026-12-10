@@ -262,7 +262,7 @@ def portuguese(path, text):
 KOTLIN = "ui/src-tauri/gen/android/app/src/main/java"
 ANDROID = "ui/src-tauri/gen/android/app"
 EVERYWHERE = ["core", "net", "cli", "ui/src", "ui/tests", "ui/src-tauri", "scripts", "plan", "design", ".github"]
-EVERY_TEXT = (".rs", ".ts", ".svelte", ".py", ".sh", ".ps1", ".md", ".kt", ".kts", ".toml", ".json", ".yml", ".html", ".tla", ".cfg", ".xml", ".css")
+EVERY_TEXT = (".lean", ".rs", ".ts", ".svelte", ".py", ".sh", ".ps1", ".md", ".kt", ".kts", ".toml", ".json", ".yml", ".html", ".tla", ".cfg", ".xml", ".css")
 
 GUARDS = [
     (bytes_over_ipc, ["ui/src-tauri/src"], (".rs",)),

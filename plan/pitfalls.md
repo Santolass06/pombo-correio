@@ -21,6 +21,7 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 | a device on the LAN can answer with an endless body; every answer is read under a limit | `clippy.toml` (`reqwest::Response::json`), `an_endless_answer_is_cut_at_the_limit` in `net/tests/compatibility.rs` |
 | a route that keeps its name across versions answers the old client with a body it cannot parse; `/identity` carries the version so both sides see a 404 | `another_version_404_says_so` in `net/tests/compatibility.rs` |
 | the same family act signed twice has one id and two signatures: the merge keeps the smaller one, or the order of merging decides | `the_same_act_signed_twice_keeps_the_smaller_signature_whichever_side_merges` in `core/src/family.rs` |
+| a merge that is commutative on the tests sampled can still depend on order for some list; the family merge is proved for every list | `the_merge_agrees_with_the_lean_model` in `core/src/family.rs` |
 | snapshots of signed messages pin everything but the signature, which changes every run | `hedged` in `net/tests/snapshots.rs` |
 | pick the LAN before Tailscale (100.64/10 goes through the relay at ~2 MB/s) | `lan_beats_tailscale` in `net/src/discovery.rs` |
 | cancellation goes through a separate channel, not the connection being cut | `cancel_reaches_both_sides_through_the_channel` in `net/tests/cancel.rs` |

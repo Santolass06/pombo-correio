@@ -1,0 +1,9 @@
+name = "proofs"
+defaultTargets = ["FamilyMerge", "family-model"]
+
+[[lean_lib]]
+name = "FamilyMerge"
+
+[[lean_exe]]
+name = "family-model"
+root = "Main"

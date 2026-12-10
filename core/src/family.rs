@@ -1760,4 +1760,88 @@ mod tests {
         flipped.entries[0].body.push(' ');
         assert!(unseal(&key, flipped, &good).is_err(), "a changed byte breaks the seal");
     }
+
+    fn sorted<T: Ord>(mut v: Vec<T>) -> Vec<T> {
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    fn rank<T: Ord>(sorted: &[T], x: &T) -> usize {
+        sorted.binary_search(x).expect("ranked from the same entries")
+    }
+
+    #[test]
+    fn the_merge_agrees_with_the_lean_model() {
+        let Some(model) = std::env::var_os("POMBO_LEAN_FAMILY_MODEL") else {
+            eprintln!("skipped: POMBO_LEAN_FAMILY_MODEL is not set; scripts/lean.sh builds the model and sets it");
+            return;
+        };
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let mut presences = 0;
+        for case in 0..30 {
+            let f = family();
+            let (mut a, mut b) = (f.list.clone(), f.list.clone());
+            let (mut signed_a, mut signed_b) = (f.list.export().entries, f.list.export().entries);
+            let admins = [&f.ana, &f.rui];
+            for when in 10..14 + next(12) {
+                let key = admins[next(2) as usize];
+                let action = if next(3) == 0 { enroll(next(4) as u8) } else { Action::Presence };
+                let side = next(3);
+                if side != 1 {
+                    signed_a.extend(a.sign(key, action.clone(), when).ok());
+                }
+                if side != 0 {
+                    signed_b.extend(b.sign(key, action, when).ok());
+                }
+            }
+            let entries: Vec<(char, Entry)> =
+                signed_a.into_iter().map(|e| ('a', e)).chain(signed_b.into_iter().map(|e| ('b', e))).collect();
+            presences += entries.iter().filter(|(_, e)| e.body.contains("\"presence\"")).count();
+            let ids = sorted(entries.iter().map(|(_, e)| e.id()).collect());
+            let signatures = sorted(entries.iter().map(|(_, e)| e.signature.bytes().to_vec()).collect());
+            let authors = sorted(entries.iter().map(|(_, e)| e.author).collect());
+            let mut input = String::new();
+            for (side, e) in &entries {
+                let body: Body = serde_json::from_str(&e.body).unwrap();
+                input += &format!(
+                    "{side} {} {} {} {} {}\n",
+                    rank(&ids, &e.id()),
+                    rank(&signatures, &e.signature.bytes().to_vec()),
+                    rank(&authors, &e.author),
+                    u8::from(matches!(body.action, Action::Presence)),
+                    body.order
+                );
+            }
+            let mut child = std::process::Command::new(&model)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("the Lean model runs");
+            std::io::Write::write_all(&mut child.stdin.take().unwrap(), input.as_bytes()).unwrap();
+            let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+            let from_lean: Vec<(usize, usize)> = out
+                .lines()
+                .map(|l| {
+                    let (i, s) = l.split_once(' ').unwrap();
+                    (i.parse().unwrap(), s.parse().unwrap())
+                })
+                .collect();
+            let joined = merged(&a, &b).export();
+            let mut from_rust: Vec<(usize, usize)> = joined
+                .entries
+                .iter()
+                .map(|e| (rank(&ids, &e.id()), rank(&signatures, &e.signature.bytes().to_vec())))
+                .collect();
+            from_rust.sort();
+            assert_eq!(from_rust, from_lean, "case {case}: the Rust merge left the model\n{input}");
+        }
+        assert!(presences > 100, "only {presences} presences: too few to test the compaction");
+    }
 }

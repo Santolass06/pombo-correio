@@ -76,6 +76,9 @@ python3 -I plan/_tools/links.py . --skip target
 step "models: TLC over plan/tla"
 scripts/tla.sh
 
+step "proofs: Lean, tied to the code"
+scripts/lean.sh
+
 if [ "${1:-}" != --quick ]; then
   step "real processes"
   cargo build --release -p pombo-correio
