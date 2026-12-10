@@ -10,6 +10,7 @@
 - [S7: membership and administration](s07/CONTEXT.md) - Membership and administration (two layers, roles, a signed list) (closed)
 - [S7b: the code in English (design, 2026-12-04, branch `english-code`)](s07b-english-code.md) (closed)
 - [S7c: post-quantum hybrid envelope](s07c-post-quantum-envelope.md) - the envelope moves to X-Wing (X25519 + ML-KEM-768), the offer signs everything it carries, and each device starts again with a new identity (in progress)
+- [S7d: post-quantum hybrid signatures](s07d-post-quantum-signatures.md) - every signature becomes hybrid ML-DSA-65 + Ed25519 (RFC 10073), the family list stays small and fast, the paper root corrects its own typos, and every device reinstalls once (planned)
 - [S8: relay: working without Tailscale](s08-relay.md) (planned)
 - [S9: browser: guests by link or QR, and the iPhone](s09-browser-and-iphone.md) (planned)
 - [S10: everyday](s10-everyday.md) (planned)

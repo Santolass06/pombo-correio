@@ -1,0 +1,155 @@
+---
+description: every signature becomes hybrid ML-DSA-65 + Ed25519 (RFC 10073), the family list stays small and fast, the paper root corrects its own typos, and every device reinstalls once
+status: planned
+---
+
+# S7d: post-quantum hybrid signatures
+
+The why is in the [roadmap](../roadmap.md) («Post-quantum encryption»):
+signatures cannot be harvested now and broken later, but the paper root and the
+identities other devices confirmed live for years, and changing them after the
+first real use would make everyone print the paper and confirm every device
+again. Decided in the detail session of 2026-12-10.
+
+## Decisions
+
+| Decision | Choice | Consequence |
+|---|---|---|
+| Hybrid or ML-DSA alone | hybrid: both signatures must verify | a forgery needs ML-DSA and Ed25519 broken at once; the cost is size, not time (measured below) |
+| Construction | Composite ML-DSA, [RFC 10073](https://www.rfc-editor.org/rfc/rfc10073), `id-MLDSA65-Ed25519-SHA512`, followed to the letter and checked with its Appendix E vectors | no combiner of our own; weak non-separability for both halves |
+| Level | ML-DSA-65 | the same category as the ML-KEM-768 of S7c; the combination the RFC defines with Ed25519; ~30% larger than ML-DSA-44 |
+| Signing | hedged (fresh randomness), as FIPS 204 recommends; deterministic only in the vector tests | a fault or a bad RNG does not leak the key the way a repeated nonce would |
+| Library | `ml-dsa =0.1.3` (RustCrypto); `ed25519-dalek` 3 as today | both published advisories are fixed in this version; no independent audit, so the RFC vectors and a differential test against a second implementation are pieces of the sprint |
+| Keys from one seed | each hybrid key is born from one 32-byte seed, expanded with BLAKE3 `derive_key` into an ML-DSA seed and an Ed25519 seed (RFC 10073 §3.1.1 allows it) | the paper root stays at 32 bytes; the identity file holds one master seed for its three keys |
+| Authors in the list | an entry names its author by a 32-byte hash of the composite public key; the full key appears once, in the act that appoints it | an entry carries ~3.4 KB of signature instead of ~5.4 KB of signature and key |
+| Encoding | binary fields in base64url instead of hexadecimal | about a third smaller than today on every key and signature |
+| Presences | only the newest presence of each admin is kept | the list stops growing with time; the merge stays a join (property test) |
+| Verifying the stored list | the list on disk carries a seal (keyed BLAKE3, key derived from the device identity); a good seal skips verification, a bad one verifies everything | opening the app does not verify thousands of signatures; any corruption of the file is caught at once |
+| Limits | at most 3000 acts per list; the delivery and list byte limits follow from it | the A10 verifies a full list from outside in under a second |
+| Redundancy | the family list needs none (every member holds a copy, every act detects its own damage); the identity and the admin key keep the previous generation beside them; the paper root gets Reed-Solomon | a damaged file is restored, a few misread letters on paper correct themselves |
+| Old identities and families | no migration, as in S7c: identity v4 is set aside, families start again | the single reinstall at the end of the sprint |
+| Fixed vectors and the single reinstall | in this sprint, after the code | the formats are frozen once, with nobody using the app yet |
+
+## Measured
+
+Optimized build, 200 runs each, hedged signing, 600-byte message
+(milliseconds, sign / verify):
+
+| | laptop (i5-1335U) | A10 server | Android tablet (arm64) |
+|---|---|---|---|
+| ML-DSA-44 | 0.26 / 0.03 | 0.81 / 0.11 | 0.30–0.46 / 0.03–0.04 |
+| ML-DSA-65 | 0.53 / 0.06 | 1.34 / 0.15 | 0.45–0.49 / 0.04–0.05 |
+| Ed25519 | 0.04 / 0.07 | 0.05 / 0.13 | 0.02 / 0.04–0.05 |
+
+Sizes (RFC 10073 Appendix A): composite public key 1984 B, composite
+signature 3373 B (ML-DSA-65 3309 ‖ Ed25519 64).
+
+## Design
+
+**One signing type.** `core` gets one hybrid key type, used by the identity,
+the root and the admin keys; nothing else in the code calls ML-DSA or Ed25519
+directly (a `clippy.toml` `disallowed-methods` entry says where to go
+instead). It signs `M' = Prefix ‖ Label ‖ len(ctx) ‖ ctx ‖ SHA-512(M)` with
+ML-DSA (context = Label) and Ed25519, and returns `mldsaSig ‖ ed25519Sig`.
+Our domains (`pombo-offer-v3`, `pombo-entry-v2`, …) go in `ctx`, so every
+signature stays bound to what it is for. Verification checks lengths first,
+then both halves, and only returns true if both pass.
+
+**Identity v5.** The file holds one 32-byte master seed and its checksum
+(`pombo-identity-v5`). The Ed25519 seed, the ML-DSA seed and the X-Wing seed
+come from it with three BLAKE3 contexts. `PublicIdentity` carries the
+composite verifying key (1984 B) and the X-Wing key (1216 B); the fingerprint
+and the safety number cover both. Discovery still announces only the short
+fingerprint and fetches `/identity` over HTTP, so the larger key does not touch
+the multicast packet. Saving keeps the previous file as `identity.prev`;
+loading falls back to it when the checksum fails, and says so.
+
+**Root on paper v2.** Still 32 bytes, still Crockford base32. The check
+letters become Reed-Solomon over GF(32), interleaved in three codewords of at
+most 31 letters, so a smudged group spreads over the three. Each codeword
+corrects a few wrong letters on its own and detects more; past that the code is
+refused, never «corrected» into another one (the decoder stops below its full
+capacity and the overall check confirms the result). Where the device already
+knows the family, the root public key derived from the code must match it.
+
+**The family list.**
+
+- `Entry { body, author: [u8; 32] hash, signature }`; `author` is resolved
+  through the appointing acts already in the list, and the root's hash is known
+  from the pin. An act whose author is unknown is refused before any signature
+  is checked.
+- Cheap checks run first (sizes, root, known authors, count), then signatures;
+  the first bad signature stops the import.
+- A presence older than another presence by the same author is dropped on
+  merge. Nothing may refer to a presence (a test), so dropping one cannot leave
+  a dangling reference. `merge(A, B) = compact(A ∪ B)` stays commutative,
+  associative and idempotent (property test).
+- The file on disk is `list ‖ seal`. A good seal loads without verifying; a
+  bad or missing seal (copied from a backup, a new identity, a damaged file)
+  verifies every act once and writes a new seal, or falls into the existing
+  «acts that do not apply» path.
+
+**Nothing depends on the bytes of a signature.** Composite ML-DSA is not
+strongly unforgeable (RFC 10073 §9.2.2): from two signatures of the same
+message, a third valid one can be built by mixing halves. Today the reception
+session id is cut from the offer's signature; it moves to a random nonce the
+sender puts inside the signed offer. A guard refuses new uses of
+`signature[..]` as an identifier.
+
+**Failure paths and pre-mortem.**
+
+- *Mixed versions:* an S7c binary meets an S7d one. The protocol version goes
+  to 5; each side refuses the other with the existing «different version»
+  message, never a half-understood signature.
+- *A list from outside full of junk:* refused at the cheap checks, or at the
+  first bad signature; at most 3000 verifications, under the existing rate
+  limit.
+- *The seal key changes* (the identity was set aside): one full verification,
+  then a new seal.
+- *The identity file is damaged:* `identity.prev` is used and the app says so;
+  if both are damaged, the existing «set aside and start again» path.
+- *Paper code with too many errors:* refused with the group to check, as today;
+  never a wrong root accepted.
+- *The connection dies mid-exchange:* nothing changes from S7c; a list is
+  applied whole or not at all.
+- *A future break of ML-DSA:* the Ed25519 half still holds against classical
+  attackers; the signature carries the algorithm in its label, so a new
+  combination is a new version, not an improvisation.
+
+## Pieces
+
+- [ ] The hybrid key type in `core`, checked against the RFC 10073 Appendix E
+  vectors for `id-MLDSA65-Ed25519-SHA512` (verify the given signature, sign and
+  verify again with the given key); a test that a signature with either half
+  swapped, cut or zeroed fails.
+- [ ] A differential test: ML-DSA-65 (and ML-KEM-768, left over from S7c)
+  against a second implementation, on the same seeds and messages.
+- [ ] The lint that sends every signing call through the hybrid type.
+- [ ] Identity v5 from one master seed, with `identity.prev`; tests for the
+  fallback, the checksum and the set-aside of v4.
+- [ ] Every signing domain moved to the hybrid type, versioned (`-v2`/`-v3`),
+  protocol version 5; a test per message that a signature for one domain does
+  not verify in another.
+- [ ] The session id from a signed nonce; the guard against signature bytes as
+  identifiers.
+- [ ] The family list: authors by hash, base64url, compacted presences,
+  cheap checks first, 3000 acts; property tests for the merge, a test that a
+  dangling author is refused before any signature is checked.
+- [ ] The seal on the stored list; tests that a flipped byte is caught, that a
+  good seal skips verification, that a foreign seal verifies everything.
+- [ ] The admin key with its previous generation beside it.
+- [ ] Paper root v2 with interleaved Reed-Solomon; tests that a smudged group
+  and scattered errors up to the limit are corrected, and that more are refused
+  rather than miscorrected.
+- [ ] Metrics: app start with a full list, a full exchange, signing an offer,
+  on the A10 and on Android, compared with S7c.
+- [ ] Fixed compatibility vectors for every format (identity, offer, envelope,
+  list, paper code), checked in a test.
+- [ ] The single reinstall on every device, then the validation between
+  machines.
+
+## How it ended
+
+{What was done and where it was proven: loopback or between machines, and
+which (rule 10). One line per platform: validated, or impossible and why
+(rule 11).}
