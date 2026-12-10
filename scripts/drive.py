@@ -39,6 +39,8 @@ DRIVER_PORT = 4444
 NATIVE_PORT = 4445
 APP_PORT = 53318
 CLI = os.path.join(ROOT, "target/release/pombo")
+with open(os.path.join(ROOT, "net/src/data_dir.rs"), encoding="utf-8") as source:
+    SET_ASIDE = re.search(r'pub const SET_ASIDE: &str = "([^"]+)";', source.read()).group(1)
 
 
 def listening(port):
@@ -349,7 +351,7 @@ def invitation_run():
 
 
 def migration_run():
-    """An identity from before S7c is set aside on start with what depended on
+    """An identity from an earlier format is set aside on start with what depended on
     it; the window has to say so (on Android there is no terminal to read it from)."""
     print("== an identity from an older version: the window says it was set aside")
     data = tempfile.mkdtemp(prefix="pombo-app.", dir="/var/tmp")
@@ -362,8 +364,8 @@ def migration_run():
     with App(data) as app:
         app.wait_text("earlier version", 30)
         check(True, "the notice about the old identity is on screen")
-        check(os.path.exists(os.path.join(old, "identity.pre-s7c")), "the old identity was set aside")
-        check(os.path.exists(os.path.join(old, "family.json.pre-s7c")), "the old family was set aside")
+        check(os.path.exists(os.path.join(old, "identity" + SET_ASIDE)), "the old identity was set aside")
+        check(os.path.exists(os.path.join(old, "family.json" + SET_ASIDE)), "the old family was set aside")
 
 
 def broken_identity_run():
