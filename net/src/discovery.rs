@@ -125,8 +125,10 @@ impl<'a> Search<'a> {
             return vec![];
         };
         let name = fullname.strip_suffix(&format!(".{SERVICE}")).unwrap_or(fullname).to_string();
-        let to_probe = if self.is_wanted(&name) {
+        if self.is_wanted(&name) {
             self.named_until.get_or_insert(now + SAME_NAME_GRACE);
+        }
+        let to_probe = if self.until_named.is_none() || self.is_wanted(&name) {
             candidates(&addresses, port).into_iter().filter(|a| self.probed.insert(*a)).collect()
         } else {
             vec![]
@@ -158,7 +160,11 @@ impl<'a> Search<'a> {
         let mut list: Vec<_> = self
             .found
             .into_iter()
-            .map(|(fullname, (discovered, _))| Found { answered: answered.get(&fullname).copied(), discovered })
+            .map(|(fullname, (mut discovered, _))| {
+                let answered = answered.get(&fullname).copied();
+                discovered.address = answered.unwrap_or(discovered.address);
+                Found { answered, discovered }
+            })
             .collect();
         list.sort_by(|a, b| a.discovered.name.cmp(&b.discovered.name));
         list
@@ -365,12 +371,17 @@ mod tests {
     }
 
     #[test]
-    fn a_search_without_a_name_listens_until_its_deadline() {
+    fn the_list_listens_until_its_deadline_and_shows_the_address_that_answered() {
         let t0 = std::time::Instant::now();
+        let fullname = format!("Box.{SERVICE}");
         let mut search = Search::new(Duration::from_secs(3), None, t0);
-        assert!(search.resolved(&format!("Box.{SERVICE}"), None, ips(&["192.168.1.17"]), 7, t0).is_empty());
-        assert_eq!(search.next_wake(t0 + Duration::from_secs(1)), Some(t0 + Duration::from_secs(3)));
+        let probed = search.resolved(&fullname, None, ips(&["172.18.0.1", "192.168.1.17"]), 7, t0);
+        assert_eq!(probed.len(), 2, "every address of every device is asked");
+        search.answered(fullname, "192.168.1.17:7".parse().unwrap());
+        assert_eq!(search.next_wake(t0 + Duration::from_secs(1)), Some(t0 + Duration::from_secs(3)), "the list ended before its deadline");
         assert_eq!(search.next_wake(t0 + Duration::from_secs(3)), None);
+        let found = search.finish();
+        assert_eq!(found[0].discovered.address, "192.168.1.17:7".parse().unwrap(), "the list shows a bridge instead of the address that answered");
     }
 
     #[test]
