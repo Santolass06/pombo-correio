@@ -80,7 +80,7 @@ start() {
   ssh "${SSH[@]}" -o ControlPath=none "$WIN" \
     "powershell -NoProfile -NonInteractive -Command \"& $PROGRAM --data (Join-Path $BASE '$FOLDER\\r') receive --port $PORT --accept '$SENDER_NUM'\"" >>"$D/r.log" 2>&1 &
   RPID=$!
-  for _ in $(seq 60); do curl -sf -m 1 -o /dev/null "http://$IP:$PORT/identity" && return; sleep 0.5; done
+  for _ in $(seq 60); do curl -sf -m 1 -o /dev/null "http://$IP:$PORT/v5/identity" && return; sleep 0.5; done
   fail "cannot reach $IP:$PORT (did the app start? is there another firewall, from an antivirus?)"
   tail -5 "$D/r.log"
   kill_receiver
@@ -102,7 +102,7 @@ LARGE=$((MIB * 1048576))
 
 linux_to_windows() {
 start || return
-CONFIRM=$(ps_ "& $PROGRAM --data (Join-Path $BASE '$FOLDER\\r') identity" | sed -n 's/^N.*mero de seguran.*: //p')
+CONFIRM=$(ps_ "& $PROGRAM --data (Join-Path $BASE '$FOLDER\\r') identity" | sed -n 's/^Safety number: //p')
 "$BINARY" --data "$D/e" devices >"$D/list" 2>&1
 grep -q "$IP:$PORT" "$D/list" && pass "discovered: $(grep "$IP:$PORT" "$D/list" | sed 's/^ *//')" || fail "Windows did not show up in discovery"
 create grande.bin $LARGE
@@ -146,7 +146,7 @@ echo "== Linux → Windows"
 linux_to_windows
 
 echo "== Windows → Linux"
-WIN_NUM=$(ps_ "& $PROGRAM --data \"\$p\\e\" identity" | sed -n 's/^N.*mero de seguran.*: //p')
+WIN_NUM=$(ps_ "& $PROGRAM --data \"\$p\\e\" identity" | sed -n 's/^Safety number: //p')
 "$BINARY" --data "$D/here" receive --port "$PORT" --accept "$WIN_NUM" >"$D/here.log" 2>&1 & LPID=$!
 for _ in $(seq 50); do ss -ltn | grep -q ":$PORT " && break; sleep 0.1; done
 HERE_NUM=$("$BINARY" --data "$D/here" identity | sed -n 's/^Safety number: //p')

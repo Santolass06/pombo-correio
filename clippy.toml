@@ -4,6 +4,9 @@ disallowed-methods = [
     { path = "std::fs::File::open", reason = "use pombo_correio_core::regular::open: only a regular file (a link opens somewhere else, a FIFO hangs the program)" },
     { path = "std::fs::OpenOptions::open", reason = "use pombo_correio_core::regular::open_with: it refuses a link, folder or FIFO before opening (a FIFO in a lock file hung the start-up)" },
     { path = "tokio::time::sleep", reason = "do not wait a fixed time: wait for what happens (Cancel::cancelled, a Notify, sleep_until a deadline; in tests, common::Events::until or common::eventually)" },
+    { path = "reqwest::Response::json", reason = "use crate::json_within with a limit: a device on the LAN can answer with a body as large as it likes" },
+    { path = "reqwest::Response::text", reason = "use crate::body_within with a limit: a device on the LAN can answer with a body as large as it likes" },
+    { path = "reqwest::Response::bytes", reason = "use crate::body_within with a limit: a device on the LAN can answer with a body as large as it likes" },
     { path = "std::thread::sleep", reason = "do not wait a fixed time: wait for what happens (in tests, common::Events::until or common::eventually)" },
 ]
 disallowed-types = [

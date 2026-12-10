@@ -14,6 +14,8 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 | file bytes never cross the Tauri IPC (it serializes to JSON and collapses) | `scripts/guards.py`, `bytes_over_ipc` |
 | one message has many valid hybrid signatures (hedged ML-DSA): nothing is named by signature bytes | `scripts/guards.py`, `signature_as_identifier` |
 | a raw Ed25519 or ML-DSA key outside `hybrid` signs without the other half or without its Domain | `clippy.toml`, `disallowed-types` |
+| a device on the LAN can answer with an endless body; every answer is read under a limit | `clippy.toml` (`reqwest::Response::json`), `an_endless_answer_is_cut_at_the_limit` in `net/tests/compatibility.rs` |
+| a route that keeps its name across versions answers the old client with a body it cannot parse; `/identity` carries the version so both sides see a 404 | `another_version_404_says_so` in `net/tests/compatibility.rs` |
 | the same family act signed twice has one id and two signatures: the merge keeps the smaller one, or the order of merging decides | `the_same_act_signed_twice_keeps_the_smaller_signature_whichever_side_merges` in `core/src/family.rs` |
 | snapshots of signed messages pin everything but the signature, which changes every run | `hedged` in `net/tests/snapshots.rs` |
 | pick the LAN before Tailscale (100.64/10 goes through the relay at ~2 MB/s) | `lan_beats_tailscale` in `net/src/discovery.rs` |

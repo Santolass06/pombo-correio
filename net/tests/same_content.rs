@@ -126,7 +126,7 @@ async fn stuck_destination(session: &'static str) -> (u16, Arc<Notify>, Identity
     let trigger = release.clone();
     let id = hex::encode(Manifest::from_bytes("origem.bin", DATA_DIR).root);
     let routes = Router::new()
-        .route("/identity", get(move || async move { Json(public) }))
+        .route(pombo_correio_net::protocol::ROUTE_IDENTITY, get(move || async move { Json(public) }))
         .route(
             "/transfer",
             post(move || async move {
@@ -202,6 +202,7 @@ async fn make_offer(app: &App) -> (Acceptance, Vec<u8>, Identity) {
     let sealed_manifest = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
     let envelope = Envelope::seal(&key, &app.public, Context::File);
     let offer = Offer::signed(&me, &app.public.encrypting, envelope, sealed_manifest, 0);
+    #[expect(clippy::disallowed_methods, reason = "the answer of this test's own local server")]
     let accepted = reqwest::Client::new()
         .post(format!("http://127.0.0.1:{}/transfer", app.port))
         .json(&offer)

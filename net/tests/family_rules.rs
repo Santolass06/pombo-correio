@@ -172,7 +172,7 @@ async fn an_enrollment_not_saved_is_not_answered_with_the_list() {
 async fn impostor(identity: PublicIdentity, status: u16, body: &'static str) -> std::net::SocketAddr {
     use axum::{Json, Router, body::Bytes, http::StatusCode, routing::{get, post}};
     let app = Router::new()
-        .route("/identity", get(move || { let id = identity.clone(); async move { Json(id) } }))
+        .route(pombo_correio_net::protocol::ROUTE_IDENTITY, get(move || { let id = identity.clone(); async move { Json(id) } }))
         .route("/family/exchange", post(move |_: Bytes| async move { (StatusCode::from_u16(status).unwrap(), body) }));
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -247,5 +247,7 @@ async fn a_revoked_device_is_refused_before_its_list_is_read() {
         .await
         .unwrap();
     assert_eq!(reply.status(), 403);
-    assert!(reply.text().await.unwrap().contains("revoked"), "a revoked device's unreadable list was not refused as revoked");
+    #[expect(clippy::disallowed_methods, reason = "the answer of this test's own local server")]
+    let answer = reply.text().await.unwrap();
+    assert!(answer.contains("revoked"), "a revoked device's unreadable list was not refused as revoked");
 }

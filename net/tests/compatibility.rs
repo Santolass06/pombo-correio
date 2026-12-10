@@ -161,9 +161,14 @@ const SAFETY_NUMBER: &str = "52999 24692 64074 33400 69026 11652";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn another_version_404_says_so() {
+    assert!(pombo_correio_net::protocol::ROUTE_IDENTITY.starts_with(&format!("/v{VERSION}/")), "the identity route names the version");
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, axum::Router::new()).await });
+    let older = axum::Router::new().route(
+        "/identity",
+        axum::routing::get(|| async { axum::Json(serde_json::json!({"verifying": [1, 2, 3], "encrypting": "00", "label": "Old"})) }),
+    );
+    tokio::spawn(async move { axum::serve(listener, older).await });
 
     let expected = pombo_correio_net::texts::for_sender(pombo_correio_net::protocol::Rejection::DifferentVersion);
     let err = pombo_correio_net::exchange::identity_at(address).await.unwrap_err();
@@ -187,4 +192,15 @@ async fn another_version_404_says_so() {
     .unwrap_err();
     assert_eq!(format!("{err:#}"), expected);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_endless_answer_is_cut_at_the_limit() {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let huge = axum::Router::new()
+        .route(pombo_correio_net::protocol::ROUTE_IDENTITY, axum::routing::get(|| async { vec![b' '; 8 << 20] }));
+    tokio::spawn(async move { axum::serve(listener, huge).await });
+    let err = pombo_correio_net::exchange::identity_at(address).await.unwrap_err();
+    assert!(format!("{err:#}").contains("larger than"), "{err:#}");
 }

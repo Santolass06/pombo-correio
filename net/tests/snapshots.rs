@@ -167,7 +167,7 @@ async fn routes() {
     ));
     let address: SocketAddr = ([127, 0, 0, 1], events.port().await).into();
     let routes = [
-        ("GET", "/identity"),
+        ("GET", pombo_correio_net::protocol::ROUTE_IDENTITY),
         ("POST", "/transfer"),
         ("PUT", "/transfer/x/chunks?session=s"),
         ("POST", "/cancel/x?session=s"),
