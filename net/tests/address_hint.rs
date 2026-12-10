@@ -12,7 +12,7 @@ fn accept_all() -> receive::Gatekeeper {
 struct Temp(std::path::PathBuf);
 impl Temp {
     fn new(n: &str) -> Self {
-        let d = std::env::temp_dir().join(format!("pombo-dica-{n}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("pombo-hint-{n}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         Self(d)
@@ -41,7 +41,7 @@ async fn receiver_up(dir: &Temp, name: &str) -> (std::net::SocketAddr, String) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn right_hint_skips_the_search() {
-    let dir = Temp::new("certa");
+    let dir = Temp::new("right");
     let (address, fingerprint) = receiver_up(&dir, "receiver").await;
 
     let clock = Instant::now();
@@ -106,4 +106,21 @@ async fn dead_hint_does_not_hang() {
         "was stuck {:?} on a dead hint",
         clock.elapsed()
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn of_every_announced_address_the_one_with_the_wanted_identity_is_chosen() {
+    let dir = Temp::new("candidates");
+    let (other, _) = receiver_up(&dir, "other").await;
+    let (wanted, fingerprint) = receiver_up(&dir, "wanted").await;
+    let reserved = tokio::net::TcpSocket::new_v4().unwrap();
+    reserved.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let dead = reserved.local_addr().unwrap();
+
+    let chosen = tokio::task::spawn_blocking(move || discovery::first_with_identity(&[dead, other, wanted], Some(&fingerprint)));
+    assert_eq!(chosen.await.unwrap(), Some(wanted), "a bridge or another device's address was taken for the destination");
+
+    let nobody = discovery::short_fingerprint(&Identity::generate("nobody").public());
+    let chosen = tokio::task::spawn_blocking(move || discovery::first_with_identity(&[dead, other], Some(&nobody)));
+    assert_eq!(chosen.await.unwrap(), None, "an address that answered with another identity was taken");
 }

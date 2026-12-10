@@ -275,6 +275,22 @@ def portuguese_commit(message):
     ]
 
 
+TEST_NAME = re.compile(r"`(?:[\w:]+::)?([a-z]+(?:_[a-z0-9]+){3,})`")
+
+
+def decisions_cite_real_tests(table):
+    """Every test plan/decisions.md cites as evidence exists in the code: a
+    renamed test must not leave a decision proven only on paper."""
+    code = "".join(
+        open(p, encoding="utf-8").read()
+        for p in files(["core", "net", "cli", "ui/src-tauri/src", "scripts"], (".rs", ".py"))
+        if os.path.abspath(p) != os.path.abspath(__file__)
+    )
+    with open(__file__, encoding="utf-8") as f:
+        code += "".join(re.findall(r"^def (\w+)\(", f.read(), re.M))
+    return [f"{name} is cited but no longer exists" for name in sorted(set(TEST_NAME.findall(table))) if name not in code]
+
+
 def commit_messages():
     known = subprocess.run(["git", "-C", ROOT, "merge-base", "--is-ancestor", ENGLISH_COMMITS_SINCE, "HEAD"], capture_output=True)
     if known.returncode != 0:
@@ -319,6 +335,7 @@ GUARDS = [
 
 
 def self_test():
+    assert decisions_cite_real_tests("held by `a_test_that_was_never_written_anywhere`")
     assert portuguese_commit("S7c: envelope X-Wing, identidade v4 e oferta assinada")
     assert portuguese("x.rs", 'let p = dir.join("origem.bin");') and portuguese("x.rs", 'dir("falhas-x")')
     assert not portuguese("x.sh", "am force-stop com.google.android.documentsui")
@@ -404,6 +421,10 @@ def main():
             for problem in guard(path, text):
                 failures += 1
                 print(f"{os.path.relpath(path, ROOT)}:{problem}  ({guard.__doc__.split(':')[0].strip()})")
+    with open(os.path.join(ROOT, "plan/decisions.md"), encoding="utf-8") as f:
+        for problem in decisions_cite_real_tests(f.read()):
+            failures += 1
+            print(f"plan/decisions.md: {problem}  (a cited test is missing)")
     for problem in commit_messages():
         failures += 1
         print(f"{problem}  ({portuguese_commit.__doc__.split(':')[0].strip()})")

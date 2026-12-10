@@ -446,6 +446,14 @@ fn same_content(path: &std::path::Path, manifest: &Manifest) -> bool {
             .is_ok_and(|n| n == manifest.expected_chunks())
 }
 
+fn already_here(destination: &std::path::Path, manifest: &Manifest) -> Option<std::path::PathBuf> {
+    let name = safe_name(&manifest.name);
+    (0..10_000)
+        .map(|n| destination.join(alternative_name(&name, n)))
+        .take_while(|target| std::fs::symlink_metadata(target).is_ok())
+        .find(|target| same_content(target, manifest))
+}
+
 fn save_without_replacing(
     source_path: &std::path::Path,
     destination: &std::path::Path,
@@ -602,8 +610,15 @@ async fn prepare(
     let start = Instant::now();
     let path = partial(&state, &id);
     let previous = state.verified.lock().unwrap().get(&id).copied();
-    let (found, manifest) = tokio::task::spawn_blocking(move || {
-        Ok((verify_partial(&path, &manifest, previous)?, manifest))
+    let destination = state.destination.clone();
+    let (found, manifest, here) = tokio::task::spawn_blocking(move || {
+        if std::fs::symlink_metadata(&path).is_err()
+            && let Some(here) = already_here(&destination, &manifest)
+        {
+            let all = Partial { good: manifest.expected_chunks(), stamp: None, parsed: false, remember: None };
+            return Ok((all, manifest, Some(here)));
+        }
+        Ok((verify_partial(&path, &manifest, previous)?, manifest, None))
     })
     .await
     .map_err(std::io::Error::other)
@@ -644,7 +659,10 @@ async fn prepare(
     });
 
     if already == total {
-        let published = publish(&state, &id, &manifest).await;
+        let published = match here {
+            Some(path) => Ok(path),
+            None => publish(&state, &id, &manifest).await,
+        };
         drop(standby);
         return match published {
             Ok(path) => {

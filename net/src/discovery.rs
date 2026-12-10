@@ -69,12 +69,28 @@ fn choose_ip(addresses: impl Iterator<Item = std::net::IpAddr>) -> Option<std::n
     ips.into_iter().next()
 }
 
+pub const SAME_NAME_GRACE: Duration = Duration::from_millis(250);
+
 pub fn search(deadline: Duration, ignore: Option<&str>) -> Result<Vec<Discovered>> {
+    Ok(browse(deadline, ignore, None)?.into_iter().map(|(d, _)| d).collect())
+}
+
+fn candidates(addresses: &std::collections::BTreeSet<std::net::IpAddr>, port: u16) -> Vec<SocketAddr> {
+    let mut ips: Vec<_> = addresses.iter().copied().filter(|i| !i.is_loopback()).collect();
+    ips.sort_by_key(|i| (preference(i), i.to_string()));
+    ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect()
+}
+
+fn browse(
+    deadline: Duration,
+    ignore: Option<&str>,
+    until_named: Option<&str>,
+) -> Result<Vec<(Discovered, Vec<SocketAddr>)>> {
     let daemon = ServiceDaemon::new().context("could not start mDNS")?;
     let receiver = daemon.browse(SERVICE).context("could not browse")?;
 
-    let end = std::time::Instant::now() + deadline;
-    let mut found: HashMap<String, Discovered> = HashMap::new();
+    let mut end = std::time::Instant::now() + deadline;
+    let mut found: HashMap<String, (Discovered, std::collections::BTreeSet<std::net::IpAddr>)> = HashMap::new();
 
     while let Some(remaining) = end.checked_duration_since(std::time::Instant::now()) {
         let Ok(event) = receiver.recv_timeout(remaining) else {
@@ -91,7 +107,11 @@ pub fn search(deadline: Duration, ignore: Option<&str>) -> Result<Vec<Discovered
                 continue;
             }
 
-            let Some(ip) = choose_ip(service.addresses.iter().map(|s| s.to_ip_addr())) else {
+            let mut addresses: std::collections::BTreeSet<_> = service.addresses.iter().map(|s| s.to_ip_addr()).collect();
+            if let Some((_, before)) = found.get(&service.fullname) {
+                addresses.extend(before);
+            }
+            let Some(ip) = choose_ip(addresses.iter().copied()) else {
                 continue;
             };
 
@@ -101,18 +121,55 @@ pub fn search(deadline: Duration, ignore: Option<&str>) -> Result<Vec<Discovered
                 .unwrap_or(&service.fullname)
                 .to_string();
 
+            if until_named.is_some_and(|wanted| name.eq_ignore_ascii_case(wanted)) {
+                end = end.min(std::time::Instant::now() + SAME_NAME_GRACE);
+            }
             found.insert(
                 service.fullname.clone(),
-                Discovered { name, address: SocketAddr::new(ip, service.port), fingerprint },
+                (Discovered { name, address: SocketAddr::new(ip, service.port), fingerprint }, addresses),
             );
         }
     }
 
     let _ = daemon.shutdown();
 
-    let mut list: Vec<_> = found.into_values().collect();
-    list.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut list: Vec<_> = found
+        .into_values()
+        .map(|(d, addresses)| {
+            let port = d.address.port();
+            (d, candidates(&addresses, port))
+        })
+        .collect();
+    list.sort_by(|a, b| a.0.name.cmp(&b.0.name));
     Ok(list)
+}
+
+pub fn first_with_identity(candidates: &[SocketAddr], fingerprint: Option<&str>) -> Option<SocketAddr> {
+    if candidates.len() < 2 {
+        return candidates.first().copied();
+    }
+    let (candidates, fingerprint) = (candidates.to_vec(), fingerprint.map(str::to_string));
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+        runtime.block_on(async {
+            let mut probes: futures_util::stream::FuturesUnordered<_> = candidates
+                .iter()
+                .map(|a| {
+                    let fingerprint = fingerprint.clone();
+                    async move { who_is_at(*a, fingerprint.as_deref()).await.then_some(*a) }
+                })
+                .collect();
+            while let Some(probe) = futures_util::StreamExt::next(&mut probes).await {
+                if probe.is_some() {
+                    return probe;
+                }
+            }
+            None
+        })
+    })
+    .join()
+    .ok()
+    .flatten()
 }
 
 pub fn literal(destination: &str, default_port: u16) -> Option<SocketAddr> {
@@ -134,12 +191,14 @@ pub fn find(
     if let Some(a) = literal(destination, default_port) {
         return Ok((a, None));
     }
-    let found = search(Duration::from_secs(3), ignore)?;
-
-    let equal: Vec<_> = found
-        .iter()
-        .filter(|d| d.name.eq_ignore_ascii_case(destination))
-        .collect();
+    let browsed = browse(Duration::from_secs(3), ignore, Some(destination))?;
+    let equal: Vec<_> = browsed.iter().filter(|(d, _)| d.name.eq_ignore_ascii_case(destination)).collect();
+    if let [(one, addresses)] = equal.as_slice() {
+        let address = first_with_identity(addresses, one.fingerprint.as_deref()).unwrap_or(one.address);
+        return Ok((address, one.fingerprint.clone()));
+    }
+    let equal: Vec<_> = equal.into_iter().map(|(d, _)| d).collect();
+    let found: Vec<_> = browsed.iter().map(|(d, _)| d).collect();
 
     match equal.as_slice() {
         [one] => Ok((one.address, one.fingerprint.clone())),

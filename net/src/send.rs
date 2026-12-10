@@ -142,7 +142,7 @@ async fn no_progress(
     cancel: &Cancel,
     sending: Duration,
     at_end: Duration,
-    after_cancel: Duration,
+    noticed: tokio::sync::oneshot::Receiver<()>,
 ) {
     let stalled = async {
         loop {
@@ -158,8 +158,7 @@ async fn no_progress(
     };
     let stuck_after_cancel = async {
         cancel.cancelled().await;
-        #[expect(clippy::disallowed_methods, reason = "the deadline a stuck request has after it is cancelled")]
-        tokio::time::sleep(after_cancel).await;
+        let _ = tokio::time::timeout(crate::NOTICE_DEADLINE, noticed).await;
     };
     tokio::select! {
         _ = stalled => {}
@@ -313,11 +312,17 @@ pub async fn send_source_with_deadlines(
         let id = accepted.id.clone();
         let session = accepted.session.clone();
         let notice = crate::protocol::sign_cancellation(me, crate::protocol::Side::Sending, &id, &session);
-        tokio::spawn(async move {
-            cancel.cancelled().await;
-            crate::notify_cancellation(&base, &id, &session, &notice).await;
-        })
+        let (noticed, noticed_rx) = tokio::sync::oneshot::channel();
+        (
+            tokio::spawn(async move {
+                cancel.cancelled().await;
+                crate::notify_cancellation(&base, &id, &session, &notice).await;
+                let _ = noticed.send(());
+            }),
+            noticed_rx,
+        )
     };
+    let (watch, noticed) = watch;
 
     let pulse = Arc::new(Mutex::new(Pulse { last: Instant::now(), all_left: false }));
     let pulse_stream = pulse.clone();
@@ -375,11 +380,13 @@ pub async fn send_source_with_deadlines(
             &cancel,
             stalled,
             stalled + deadlines.disk_slack(manifest.size),
-            deadlines.reply,
+            noticed,
         ) => None,
     };
 
-    watch.abort();
+    if !cancel.is_cancelled() {
+        watch.abort();
+    }
 
     if cancel.is_cancelled() {
         metrics.register_it("send_cancelled", serde_json::json!({ "id": accepted.id }));

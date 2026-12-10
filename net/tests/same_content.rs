@@ -190,7 +190,13 @@ async fn the_notice_reaches_the_right_send() {
     assert!(!to_b.signal_value.is_cancelled(), "an intruder's notice stopped the send");
 
     a.notify(&b, Side::Reception, &id, "5e55b0").await;
+    let pressed = std::time::Instant::now();
     assert_eq!(to_b.ends().await, send::Outcome::Cancelled);
+    assert!(
+        pressed.elapsed() < pombo_correio_net::Deadlines::default().reply,
+        "a cancelled send to a stuck destination waited {:?}, the whole reply deadline",
+        pressed.elapsed()
+    );
     assert!(!to_c.signal_value.is_cancelled());
     release_c.notify_one();
     assert_eq!(to_c.ends().await, send::Outcome::Sent);

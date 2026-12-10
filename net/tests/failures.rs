@@ -136,7 +136,7 @@ impl Receiver {
         .await
     }
 
-    async fn send(&self, name: &str, data: &[u8]) {
+    async fn send(&self, name: &str, data: &[u8]) -> Vec<Event> {
         let source_path = self.root.join("source");
         std::fs::create_dir_all(&source_path).unwrap();
         std::fs::write(source_path.join(name), data).unwrap();
@@ -164,6 +164,7 @@ impl Receiver {
                 (seen.iter().filter(|e| matches!(e, Event::Received { .. })).count() > before).then_some(())
             })
             .await;
+        std::mem::take(&mut *seen_devices.lock().unwrap())
     }
 
     async fn make_offer(&self, offer: &Offer) -> reqwest::Response {
@@ -902,4 +903,31 @@ async fn offers_without_chunks_have_a_limit() {
     }
     assert_eq!(make_offer(32).await, 503);
     assert_eq!(make_offer(0).await, 200);
+}
+
+fn resumed_from(events: &[Event]) -> Option<(u32, u32)> {
+    events.iter().find_map(|e| match e {
+        Event::Offer { resume, total, .. } => Some((*resume, *total)),
+        _ => None,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_already_here_does_not_cross_again_and_an_iteration_of_it_does() {
+    let r = Receiver::new("already-here").await;
+    let first = data(3 * CHUNK + 5, 7);
+    r.send("report.pdf", &first).await;
+
+    let (resume, total) = resumed_from(&r.send("report.pdf", &first).await).unwrap();
+    assert_eq!(resume, total, "the same content crossed the network again");
+    assert!(!r.dir().join("report (1).pdf").exists(), "the same content was saved twice");
+
+    let iteration = data(first.len(), 8);
+    let (resume, _) = resumed_from(&r.send("report.pdf", &iteration).await).unwrap();
+    assert_eq!(resume, 0, "an iteration with the same name and size was taken for the file already here");
+    equal(&r.dir().join("report.pdf"), &first);
+    equal(&r.dir().join("report (1).pdf"), &iteration);
+
+    let (resume, total) = resumed_from(&r.send("report.pdf", &iteration).await).unwrap();
+    assert_eq!(resume, total, "the iteration, already here as report (1).pdf, crossed again");
 }

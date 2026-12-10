@@ -205,6 +205,8 @@ pub(crate) async fn read_identity(
     json_within(reply, ANSWER_LIMIT).await.context("that device did not answer like a Pombo-Correio")
 }
 
+pub(crate) const NOTICE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub(crate) async fn notify_cancellation(base: &str, id: &str, session: &str, notice: &protocol::Cancellation) {
     let client = reqwest::Client::new();
     let url = format!("{base}{}?session={session}", protocol::route_for(protocol::ROUTE_CANCEL, id));
@@ -212,7 +214,7 @@ pub(crate) async fn notify_cancellation(base: &str, id: &str, session: &str, not
         if client
             .post(&url)
             .json(notice)
-            .timeout(std::time::Duration::from_secs(2))
+            .timeout(NOTICE_DEADLINE)
             .send()
             .await
             .is_ok_and(|r| r.status().is_success())
@@ -253,7 +255,7 @@ mod contract {
             for forbidden in ["println!", "print!(", "eprintln!", "eprint!(", "dbg!("] {
                 let found = code.lines().filter(|l| l.contains(forbidden) && !l.trim_start().starts_with("//")).count();
                 let here = path.ends_with("lib.rs") as usize;
-                assert!(found <= here, "{} usa {forbidden}", path.display());
+                assert!(found <= here, "{} uses {forbidden}", path.display());
             }
         }
     }

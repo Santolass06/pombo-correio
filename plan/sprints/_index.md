@@ -11,6 +11,7 @@
 - [S7b: the code in English (design, 2026-12-04, branch `english-code`)](s07b-english-code.md) (closed)
 - [S7c: post-quantum hybrid envelope](s07c-post-quantum-envelope.md) - the envelope moves to X-Wing (X25519 + ML-KEM-768), the offer signs everything it carries, and each device starts again with a new identity (in progress)
 - [S7d: post-quantum hybrid signatures](s07d-post-quantum-signatures.md) - every signature becomes hybrid ML-DSA-65 + Ed25519 (RFC 10073), the family list stays small and fast, the paper root corrects its own typos, and every device reinstalls once (planned)
+- [S7e: quality with proof](s07e-proof-of-quality.md) - the product and its checks measured against their physical limits; every remaining wait, warning and class of bug either removed or proved unavoidable, and every decision tied to its evidence (in progress)
 - [S8: relay: working without Tailscale](s08-relay.md) (planned)
 - [S9: browser: guests by link or QR, and the iPhone](s09-browser-and-iphone.md) (planned)
 - [S10: everyday](s10-everyday.md) (planned)
