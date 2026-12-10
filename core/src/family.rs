@@ -358,8 +358,12 @@ impl List {
         }
         let appointed: BTreeSet<Key> = read
             .iter()
-            .filter_map(|(_, e)| match e.action {
-                Action::Appoint { admin, .. } if e.author == root => Some(admin),
+            .filter_map(|(entry, e)| match e.action {
+                Action::Appoint { admin, .. }
+                    if e.author == root && (!signatures || verify(&keys[&root], entry).is_ok()) =>
+                {
+                    Some(admin)
+                }
                 _ => None,
             })
             .collect();
@@ -1717,6 +1721,45 @@ mod tests {
         let (list, discarded) = List::import_counting(t, Rigor::WhatCounts).unwrap();
         assert_eq!(discarded, 2, "the appointment and what it allowed both count");
         assert!(!list.members(&NOTHING).contains_key(&[9; 32]), "a device enrolled by an admin the root never appointed");
+    }
+
+    #[test]
+    fn a_request_never_removes_the_only_admin() {
+        let root = FamilyKey::generate();
+        let ana = FamilyKey::generate();
+        let mut list = List::new(root.public_key());
+        list.sign(&root, Action::Appoint { admin: ana.public(), name: "A".into(), device: None }, 1).unwrap();
+        let mut t = list.export();
+        let request = hand_made_entry(&ana, root.public(), 2, Action::RequestRemoval { admin: ana.public(), name: "A".into(), keep: vec![] });
+        let id = request.id();
+        t.entries.push(request);
+        t.keys.push(ana.public_key().clone());
+        let list = List::import(t, Rigor::All).unwrap();
+        assert_eq!(admins(&list, &matured(&[id])), [ana.public()], "the family was left without an admin");
+    }
+
+    #[test]
+    fn a_member_is_vouched_for_by_the_admin_who_enrolled_it() {
+        let mut f = family();
+        f.list.sign(&f.ana, enroll(7), 3).unwrap();
+        assert!(f.list.vouches_for(&[7; 32], &NOTHING));
+        assert!(!f.list.vouches_for(&[8; 32], &NOTHING), "an outsider was vouched for");
+    }
+
+    #[test]
+    fn an_appointment_with_a_forged_signature_lets_nothing_its_admin_signed_through() {
+        let f = family();
+        let intruder = FamilyKey::generate();
+        let mut t = f.list.export();
+        let mut forged = hand_made_entry(&f.root, f.root.public(), 9, Action::Appoint { admin: intruder.public(), name: "I".into(), device: None });
+        forged.signature = forged.signature.damaged();
+        t.entries.push(forged);
+        t.entries.push(hand_made_entry(&intruder, f.root.public(), 10, enroll(9)));
+        t.keys.push(intruder.public_key().clone());
+        let (list, discarded) = List::import_counting(t, Rigor::WhatCounts).unwrap();
+        assert_eq!(discarded, 2, "the enrollment by an admin whose appointment was forged was kept");
+        assert_eq!(list.membership(&[9; 32], &NOTHING), Membership::Outsider);
+        assert!(List::import(list.export(), Rigor::All).is_ok(), "what was kept does not stand on its own");
     }
 
     #[test]

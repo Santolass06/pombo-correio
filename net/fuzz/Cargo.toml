@@ -30,3 +30,31 @@ path = "fuzz_targets/manifest.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "family_list"
+path = "fuzz_targets/family_list.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "paper"
+path = "fuzz_targets/paper.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "acceptance"
+path = "fuzz_targets/acceptance.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "root_file"
+path = "fuzz_targets/root_file.rs"
+test = false
+doc = false
+bench = false

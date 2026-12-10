@@ -49,6 +49,7 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 | a cancelled send held for the whole reply deadline so its notice would not be aborted (S7e) | `net/tests/same_content.rs`, `the_notice_reaches_the_right_send` |
 | a file already here crossing the network again because only a partial was compared (S7e) | `net/tests/failures.rs`, `a_file_already_here_does_not_cross_again_and_an_iteration_of_it_does` |
 | an `as` cast that truncates, or a time subtraction that panics, in product code (S7e) | `Cargo.toml`, `cast_possible_truncation` and `unchecked_time_subtraction` (zero warnings in `scripts/test.sh`) |
+| a permission computed from acts before their signatures were checked: a forged appointment let its admin's acts into the list (S7e, found by fuzzing) | `core/src/family.rs`, `an_appointment_with_a_forged_signature_lets_nothing_its_admin_signed_through` |
 | a decision or a threat said to be proven by a test that no longer exists (S7e) | `scripts/guards.py`, `decisions_cite_real_tests` |
 
 ## Still in prose (they need judgment)

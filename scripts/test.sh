@@ -39,8 +39,12 @@ if [ "${1:-}" = --mutation ]; then
 fi
 if [ "${1:-}" = --fuzz ]; then
   cd net
-  mkdir -p fuzz/corpus/offer fuzz/corpus/manifest
+  mkdir -p fuzz/corpus/{offer,manifest,family_list,paper,acceptance,root_file}
   cp tests/vectors/v*/offer.json fuzz/corpus/offer/
+  cp tests/vectors/v*/list.json fuzz/corpus/family_list/
+  cp tests/vectors/v*/paper.txt fuzz/corpus/paper/
+  cp tests/vectors/v*/acceptance.json fuzz/corpus/acceptance/
+  cp tests/vectors/v*/root-file.json fuzz/corpus/root_file/
   printf '{"name":"f","size":0,"chunk_size":1048576,"root":[%s0],"chunks":[]}' \
     "$(printf '0,%.0s' $(seq 31))" >fuzz/corpus/manifest/empty.json
   for target in $(cargo +nightly fuzz list); do

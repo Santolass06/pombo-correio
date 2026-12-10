@@ -60,6 +60,7 @@ without one is listed, not hidden.
 |---|---|
 | A revoked device keeps delivering | `a_revoked_device_does_not_deliver_even_if_accepted_by_hand`, `a_revoked_device_is_refused_before_its_list_is_read` |
 | A revoked admin keeps enrolling | `a_revoked_admin_device_does_not_enroll_through_the_exchange`, `a_revoked_devices_key_does_not_renew` |
+| Slip acts into a list behind a forged appointment, to fill it to its limit or have it refused elsewhere (found by fuzzing in S7e) | only appointments whose signature checks appoint: `an_appointment_with_a_forged_signature_lets_nothing_its_admin_signed_through`, `an_appointment_not_signed_by_the_root_appoints_nobody` |
 | A forged or foreign list | `a_forged_empty_list_is_not_a_family`, `another_family_is_rejected_and_merge_does_not_renew`, `a_list_with_a_broken_entry_is_rejected_whole` |
 | Lose acts by merging in an order chosen by the attacker | the merge proved commutative, associative and idempotent in [proofs/](../proofs/README.md), tied to the code by `the_merge_agrees_with_the_lean_model` |
 | An admin removes the others at once | removal waits 48 h and the target can cancel: `the_request_only_counts_when_matured_and_the_targets_cancel_always_counts` |
@@ -89,7 +90,7 @@ without one is listed, not hidden.
 | A FIFO where a file is expected | `a_fifo_at_the_lock_does_not_hang`, `a_link_or_a_fifo_is_not_read` |
 | Flood with bad requests | `too_many_rejections_from_one_address_wait`, `memory_is_capped_and_forgets_full_buckets_first` |
 | A destination that stops answering | `silent_destination_does_not_hold_the_sender` |
-| Malformed offers and manifests | the two fuzz targets in `net/fuzz/` |
+| Malformed offers, manifests, acceptances, family lists, paper codes and root files | the six fuzz targets in `net/fuzz/`; the list target also checks that whatever is kept stands on its own when read again strictly |
 
 ## Not defended
 

@@ -2,7 +2,10 @@
 # - sync_dir: the directory fsync only shows when the power fails.
 # - Identity::read 64 * 1024 -> 64 + 1024: a real identity fits under both limits.
 # - TransferKey::drop: the key is wiped from memory, which only unsafe code could read back.
+# - the root-author guards in List::appointed and List::view: every act in a List passed
+#   `may` on its way in (import, sign, merge), so only the root's Appoint and Remove exist.
 exclude_re = [
+  "replace match guard e.author == self.root with true in List::(appointed|view)",
   "replace <impl Drop for TransferKey>::drop with \\(\\)",
   "replace sync_dir with \\(\\)",
   "replace \\* with \\+ in Identity::read",
