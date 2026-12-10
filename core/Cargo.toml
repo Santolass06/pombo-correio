@@ -21,4 +21,6 @@ zeroize = "1.9.2"
 x-wing = { version = "=0.1.1", features = ["getrandom", "zeroize"] }
 
 [dev-dependencies]
+libcrux-ml-kem = { version = "=0.0.13", default-features = false, features = ["mlkem768"] }
+libcrux-sha3 = "=0.0.13"
 proptest = "1.12.0"
