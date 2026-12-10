@@ -244,6 +244,18 @@ mod readable_tests {
 }
 
 #[cfg(test)]
+mod deadline_tests {
+    #[test]
+    fn a_big_file_gives_the_destination_one_more_second_per_20_mb_for_its_disk() {
+        let d = super::Deadlines::default();
+        assert_eq!(d.disk_slack(0), std::time::Duration::ZERO);
+        assert_eq!(d.disk_slack(19_999_999), std::time::Duration::ZERO);
+        assert_eq!(d.disk_slack(20_000_000), std::time::Duration::from_secs(1));
+        assert_eq!(d.disk_slack(4_000_000_000), std::time::Duration::from_secs(200));
+    }
+}
+
+#[cfg(test)]
 mod contract {
     #[test]
     fn the_net_crate_does_not_write_to_the_terminal() {
