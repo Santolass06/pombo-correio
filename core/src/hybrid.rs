@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_types, reason = "the one module that holds the raw ML-DSA and Ed25519 keys; everything else signs and verifies through it")]
+
 use ed25519_dalek::{Signer as _, SigningKey as EdSigning, VerifyingKey as EdVerifying};
 use ml_dsa::{ExpandedSigningKey, MlDsa65, Seed, Signature as MlDsaSignature, VerifyingKey as MlDsaVerifying};
 use sha2::{Digest, Sha512};

@@ -9,6 +9,7 @@ pub mod hybrid;
 pub mod identity;
 pub mod regular;
 pub mod root;
+pub mod rs32;
 pub mod xwing;
 
 pub use error::{Error, Result};

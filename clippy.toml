@@ -6,3 +6,9 @@ disallowed-methods = [
     { path = "tokio::time::sleep", reason = "do not wait a fixed time: wait for what happens (Cancel::cancelled, a Notify, sleep_until a deadline; in tests, common::Events::until or common::eventually)" },
     { path = "std::thread::sleep", reason = "do not wait a fixed time: wait for what happens (in tests, common::Events::until or common::eventually)" },
 ]
+disallowed-types = [
+    { path = "ed25519_dalek::SigningKey", reason = "sign through pombo_correio_core::hybrid::HybridSecret: a lone Ed25519 signature is not post-quantum and skips the Domain context" },
+    { path = "ed25519_dalek::VerifyingKey", reason = "verify through pombo_correio_core::hybrid::HybridPublic: both halves, in their Domain" },
+    { path = "ml_dsa::ExpandedSigningKey", reason = "sign through pombo_correio_core::hybrid::HybridSecret: the composite (RFC 10073) needs both halves over the same prefixed message" },
+    { path = "ml_dsa::VerifyingKey", reason = "verify through pombo_correio_core::hybrid::HybridPublic: half a composite signature proves nothing" },
+]

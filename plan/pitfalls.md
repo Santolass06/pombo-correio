@@ -13,6 +13,7 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 | checking the app means proving the interface loaded, not only that the process did not crash | `scripts/drive.py` (waits for the tabs) |
 | file bytes never cross the Tauri IPC (it serializes to JSON and collapses) | `scripts/guards.py`, `bytes_over_ipc` |
 | one message has many valid hybrid signatures (hedged ML-DSA): nothing is named by signature bytes | `scripts/guards.py`, `signature_as_identifier` |
+| a raw Ed25519 or ML-DSA key outside `hybrid` signs without the other half or without its Domain | `clippy.toml`, `disallowed-types` |
 | the same family act signed twice has one id and two signatures: the merge keeps the smaller one, or the order of merging decides | `the_same_act_signed_twice_keeps_the_smaller_signature_whichever_side_merges` in `core/src/family.rs` |
 | snapshots of signed messages pin everything but the signature, which changes every run | `hedged` in `net/tests/snapshots.rs` |
 | pick the LAN before Tailscale (100.64/10 goes through the relay at ~2 MB/s) | `lan_beats_tailscale` in `net/src/discovery.rs` |

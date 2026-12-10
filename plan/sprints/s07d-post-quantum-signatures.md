@@ -67,9 +67,12 @@ loading falls back to it when the checksum fails, and says so.
 **Root on paper v2.** Still 32 bytes, still Crockford base32. The check
 letters become Reed-Solomon over GF(32), interleaved in three codewords of at
 most 31 letters, so a smudged group spreads over the three. Each codeword
-corrects a few wrong letters on its own and detects more; past that the code is
-refused, never «corrected» into another one (the decoder stops below its full
-capacity and the overall check confirms the result). Where the device already
+carries six parity letters (52 key letters + 18 = 70, the same length as
+before), corrects up to two wrong letters and refuses up to four: the decoder
+stops at two, below the code's capacity of three, so a word with three or four
+errors is still at least three letters away from any other and is refused,
+never «corrected» into another one. A whole smudged group, or any six letters
+in a row, comes back. Where the device already
 knows the family, the root public key derived from the code must match it.
 
 **The family list.**
@@ -108,8 +111,9 @@ sender puts inside the signed offer. A guard refuses new uses of
   then a new seal.
 - *The identity file is damaged:* `identity.prev` is used and the app says so;
   if both are damaged, the existing «set aside and start again» path.
-- *Paper code with too many errors:* refused with the group to check, as today;
-  never a wrong root accepted.
+- *Paper code with too many errors:* refused, asking to check it letter by
+  letter (the parity no longer points at one group); never a wrong root
+  accepted.
 - *The connection dies mid-exchange:* nothing changes from S7c; a list is
   applied whole or not at all.
 - *A future break of ML-DSA:* the Ed25519 half still holds against classical
@@ -122,23 +126,23 @@ sender puts inside the signed offer. A guard refuses new uses of
   vectors for `id-MLDSA65-Ed25519-SHA512` (verify the given signature, sign and
   verify again with the given key); a test that a signature with either half
   swapped, cut or zeroed fails.
-- [ ] A differential test: ML-DSA-65 (and ML-KEM-768, left over from S7c)
+- [x] A differential test: ML-DSA-65 (and ML-KEM-768, left over from S7c)
   against a second implementation, on the same seeds and messages.
-- [ ] The lint that sends every signing call through the hybrid type.
-- [ ] Identity v5 from one master seed, with `identity.prev`; tests for the
+- [x] The lint that sends every signing call through the hybrid type.
+- [x] Identity v5 from one master seed, with `identity.prev`; tests for the
   fallback, the checksum and the set-aside of v4.
-- [ ] Every signing domain moved to the hybrid type, versioned (`-v2`/`-v3`),
+- [x] Every signing domain moved to the hybrid type, versioned (`-v2`/`-v3`),
   protocol version 5; a test per message that a signature for one domain does
   not verify in another.
-- [ ] The session id from a signed nonce; the guard against signature bytes as
+- [x] The session id from a signed nonce; the guard against signature bytes as
   identifiers.
-- [ ] The family list: authors by hash, base64url, compacted presences,
+- [x] The family list: authors by hash, base64url, compacted presences,
   cheap checks first, 3000 acts; property tests for the merge, a test that a
   dangling author is refused before any signature is checked.
-- [ ] The seal on the stored list; tests that a flipped byte is caught, that a
+- [x] The seal on the stored list; tests that a flipped byte is caught, that a
   good seal skips verification, that a foreign seal verifies everything.
-- [ ] The admin key with its previous generation beside it.
-- [ ] Paper root v2 with interleaved Reed-Solomon; tests that a smudged group
+- [x] The admin key with its previous generation beside it.
+- [x] Paper root v2 with interleaved Reed-Solomon; tests that a smudged group
   and scattered errors up to the limit are corrected, and that more are refused
   rather than miscorrected.
 - [ ] Metrics: app start with a full list, a full exchange, signing an offer,

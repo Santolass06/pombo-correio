@@ -11,12 +11,15 @@ const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 pub const GROUPS: usize = 14;
 const KEY_LETTERS: usize = 52;
 
+const RUNS: usize = 3;
+const LETTERS: usize = KEY_LETTERS + RUNS * crate::rs32::PARITY;
+const _: () = assert!(LETTERS == GROUPS * 5 && KEY_LETTERS.div_ceil(RUNS) + crate::rs32::PARITY <= crate::rs32::MAX_WORD);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeError {
     Letter(char),
     Size { letters: usize },
-    Group(usize),
-    Overall,
+    TooManyWrong,
 }
 
 impl std::fmt::Display for CodeError {
@@ -24,60 +27,51 @@ impl std::fmt::Display for CodeError {
         match self {
             CodeError::Letter(c) => write!(f, "«{}» is not part of the code", c.escape_default()),
             CodeError::Size { letters } => {
-                write!(f, "the code has {letters} letters and should have {}", GROUPS * 5)
+                write!(f, "the code has {letters} letters and should have {LETTERS}")
             }
-            CodeError::Group(g) => write!(f, "group {g} does not match: check it letter by letter"),
-            CodeError::Overall => {
-                write!(f, "the code does not match: check group {GROUPS}, or more than one letter is wrong")
-            }
+            CodeError::TooManyWrong => write!(
+                f,
+                "too many letters are wrong to put back (a smudged group, or up to six letters in a row, are): check it letter by letter"
+            ),
         }
     }
 }
 
 impl std::error::Error for CodeError {}
 
-fn check_letter(index: usize, letters: &[u8]) -> u8 {
-    let mut h = blake3::Hasher::new();
-    h.update(b"pombo-root-group-v1");
-    h.update(&[index as u8]);
-    h.update(letters);
-    ALPHABET[(h.finalize().as_bytes()[0] % 32) as usize]
-}
-
-fn overall_check(key: &[u8; 32]) -> [u8; 5] {
-    let mut h = blake3::Hasher::new();
-    h.update(b"pombo-root-v1");
-    h.update(key);
-    let b = h.finalize();
-    let bits = u32::from_be_bytes([b.as_bytes()[0], b.as_bytes()[1], b.as_bytes()[2], b.as_bytes()[3]]) >> 7;
-    std::array::from_fn(|i| ALPHABET[((bits >> (20 - 5 * i)) & 31) as usize])
+fn runs(letters: &[u8]) -> [Zeroizing<Vec<u8>>; RUNS] {
+    std::array::from_fn(|w| Zeroizing::new(letters.iter().skip(w).step_by(RUNS).copied().collect()))
 }
 
 pub fn to_paper(key: &FamilyKey) -> Zeroizing<Vec<String>> {
     let bytes = Zeroizing::new(key.bytes());
-    let mut letters = Zeroizing::new(Vec::with_capacity(KEY_LETTERS));
+    let mut values = Zeroizing::new(Vec::with_capacity(LETTERS));
     let (mut accumulated, mut bits) = (0u32, 0u32);
     for &b in bytes.iter() {
         accumulated = (accumulated << 8) | u32::from(b);
         bits += 8;
         while bits >= 5 {
             bits -= 5;
-            letters.push(ALPHABET[((accumulated >> bits) & 31) as usize]);
+            values.push(((accumulated >> bits) & 31) as u8);
         }
     }
-    letters.push(ALPHABET[((accumulated << (5 - bits)) & 31) as usize]);
-    let mut groups: Zeroizing<Vec<String>> = Zeroizing::new(Vec::with_capacity(GROUPS));
-    for (i, four) in letters.chunks(4).enumerate() {
-        let mut g = four.to_vec();
-        g.push(check_letter(i, four));
-        groups.push(String::from_utf8(g).expect("the alphabet is ASCII"));
+    values.push(((accumulated << (5 - bits)) & 31) as u8);
+    let parities = runs(&values).map(|w| crate::rs32::parity(&w));
+    let mut taken = [0; RUNS];
+    for i in KEY_LETTERS..LETTERS {
+        let w = i % RUNS;
+        values.push(parities[w][taken[w]]);
+        taken[w] += 1;
     }
-    groups.push(String::from_utf8(overall_check(&bytes).to_vec()).expect("the alphabet is ASCII"));
+    let mut groups: Zeroizing<Vec<String>> = Zeroizing::new(Vec::with_capacity(GROUPS));
+    for five in values.chunks(5) {
+        groups.push(five.iter().map(|&v| char::from(ALPHABET[usize::from(v)])).collect());
+    }
     groups
 }
 
 fn normalize(text: &str) -> Result<Zeroizing<Vec<u8>>, CodeError> {
-    let mut letters = Zeroizing::new(Vec::with_capacity(GROUPS * 5));
+    let mut letters = Zeroizing::new(Vec::with_capacity(LETTERS));
     for c in text.chars() {
         let c = match c.to_ascii_uppercase() {
             ' ' | '-' | '\t' | '\n' | '\r' => continue,
@@ -93,26 +87,26 @@ fn normalize(text: &str) -> Result<Zeroizing<Vec<u8>>, CodeError> {
     Ok(letters)
 }
 
-fn value_of(letter: u8) -> u32 {
-    ALPHABET.iter().position(|&a| a == letter).expect("already normalised") as u32
+fn value_of(letter: u8) -> u8 {
+    ALPHABET.iter().position(|&a| a == letter).expect("already normalised") as u8
 }
 
 pub fn from_paper(text: &str) -> Result<FamilyKey, CodeError> {
     let letters = normalize(text)?;
-    if letters.len() != GROUPS * 5 {
+    if letters.len() != LETTERS {
         return Err(CodeError::Size { letters: letters.len() });
     }
-    let mut of_key = Zeroizing::new(Vec::with_capacity(KEY_LETTERS));
-    for (i, group) in letters[..13 * 5].chunks(5).enumerate() {
-        if check_letter(i, &group[..4]) != group[4] {
-            return Err(CodeError::Group(i + 1));
-        }
-        of_key.extend_from_slice(&group[..4]);
+    let values: Zeroizing<Vec<u8>> = Zeroizing::new(letters.iter().map(|&l| value_of(l)).collect());
+    let mut corrected = runs(&values);
+    for w in corrected.iter_mut() {
+        crate::rs32::correct(w).map_err(|_| CodeError::TooManyWrong)?;
     }
+    let key_letters: Zeroizing<Vec<u8>> =
+        Zeroizing::new((0..KEY_LETTERS).map(|i| corrected[i % RUNS][i / RUNS]).collect());
     let mut bytes = Zeroizing::new([0u8; 32]);
     let (mut accumulated, mut bits, mut n) = (0u32, 0u32, 0);
-    for &l in of_key.iter() {
-        accumulated = (accumulated << 5) | value_of(l);
+    for &v in key_letters.iter() {
+        accumulated = (accumulated << 5) | u32::from(v);
         bits += 5;
         if bits >= 8 && n < 32 {
             bits -= 8;
@@ -120,8 +114,8 @@ pub fn from_paper(text: &str) -> Result<FamilyKey, CodeError> {
             n += 1;
         }
     }
-    if accumulated & ((1 << bits) - 1) != 0 || overall_check(&bytes)[..] != letters[13 * 5..] {
-        return Err(CodeError::Overall);
+    if accumulated & ((1 << bits) - 1) != 0 {
+        return Err(CodeError::TooManyWrong);
     }
     Ok(FamilyKey::from_bytes(*bytes))
 }
@@ -368,37 +362,36 @@ mod tests {
         }
     }
 
+    fn smudged(groups: &[String], places: &[usize]) -> String {
+        let mut letters = groups.concat().into_bytes();
+        for &p in places {
+            letters[p] = if letters[p] == b'A' { b'B' } else { b'A' };
+        }
+        String::from_utf8(letters).unwrap()
+    }
+
     #[test]
-    fn a_swapped_letter_names_the_group_and_the_rest_is_caught() {
-        let root = FamilyKey::generate();
-        let groups = to_paper(&root);
-        let mut caught_in_group = 0;
-        for g in 0..13 {
-            for position in 0..5 {
-                let mut wrong: Vec<String> = groups.to_vec();
-                let mut letters = wrong[g].clone().into_bytes();
-                letters[position] = if letters[position] == b'A' { b'B' } else { b'A' };
-                wrong[g] = String::from_utf8(letters).unwrap();
-                match from_paper(&wrong.join(" ")) {
-                    Err(CodeError::Group(n)) => {
-                        assert_eq!(n, g + 1);
-                        caught_in_group += 1;
-                    }
-                    Err(CodeError::Overall) => {}
-                    other => panic!("a wrong code passed: {other:?}"),
-                }
+    fn a_smudged_group_is_put_back_and_more_is_refused_not_guessed() {
+        for _ in 0..20 {
+            let root = FamilyKey::generate();
+            let groups = to_paper(&root);
+            for g in 0..GROUPS {
+                let whole_group: Vec<usize> = (g * 5..g * 5 + 5).collect();
+                assert_eq!(from_paper(&smudged(&groups, &whole_group)).unwrap().public(), root.public());
+            }
+            for start in 0..LETTERS - 6 {
+                let six: Vec<usize> = (start..start + 6).collect();
+                assert_eq!(from_paper(&smudged(&groups, &six)).unwrap().public(), root.public());
+            }
+            for start in 0..LETTERS - 12 {
+                let twelve: Vec<usize> = (start..start + 12).collect();
+                assert_eq!(from_paper(&smudged(&groups, &twelve)).err(), Some(CodeError::TooManyWrong));
             }
         }
-        assert!(caught_in_group >= 55, "only {caught_in_group} of 65 named the group");
         assert_eq!(from_paper("ABCDE").err(), Some(CodeError::Size { letters: 5 }));
         assert_eq!(CodeError::Size { letters: 5 }.to_string(), "the code has 5 letters and should have 70");
         assert!(!CodeError::Letter('\u{1b}').to_string().contains('\u{1b}'));
-        let mut last: Vec<String> = groups.to_vec();
-        let mut letters = last[13].clone().into_bytes();
-        letters[2] = if letters[2] == b'A' { b'B' } else { b'A' };
-        last[13] = String::from_utf8(letters).unwrap();
-        assert_eq!(from_paper(&last.join(" ")).err(), Some(CodeError::Overall));
-        let mut with_u = groups.join(" ");
+        let mut with_u = to_paper(&FamilyKey::generate()).join(" ");
         with_u.replace_range(0..1, "U");
         assert_eq!(from_paper(&with_u).err(), Some(CodeError::Letter('U')));
     }

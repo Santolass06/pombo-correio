@@ -139,7 +139,10 @@ can run while `pombo receive` or the app uses the same data folder: each one
 merges the other's changes from disk before writing.
 
 `criar` shows the family's root key as 14 groups of 5 characters, to write down
-on paper, then asks for two of them back before saving anything. The root key
+on paper, then asks for two of them back before saving anything. The last
+letters are Reed-Solomon parity: a smudged group, or up to six wrong letters in
+a row, are put back when the code is typed in; more than that is refused, never
+read as another key. The root key
 is never stored on the device: whoever holds the paper (or the file and its
 password) controls the family, so keep it away from the devices. Giving up at
 the confirmation leaves no family behind.
