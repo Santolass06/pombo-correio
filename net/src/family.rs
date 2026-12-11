@@ -801,6 +801,8 @@ mod tests {
 
         let copy = reopened.repair().unwrap();
         assert_eq!(std::fs::read(&copy).unwrap(), before);
+        let copy_name = copy.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(copy_name.strip_prefix("family.json.broken-").is_some_and(|n| n.chars().all(|c| c.is_ascii_digit())), "{copy_name}");
         assert!(reopened.problem().is_none());
         reopened.merge_at(&with_presence(&reopened, &m.admin, 1), T0 + 11 * DAY).unwrap();
         assert!(Family::load(path).problem().is_none());
