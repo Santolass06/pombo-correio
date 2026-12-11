@@ -68,18 +68,13 @@ fn choose_ip(addresses: impl Iterator<Item = std::net::IpAddr>) -> Option<std::n
 pub const SAME_NAME_GRACE: Duration = Duration::from_millis(250);
 
 pub fn search(deadline: Duration, ignore: Option<&str>) -> Result<Vec<Discovered>> {
-    Ok(browse(deadline, ignore, None)?.into_iter().map(|f| f.discovered).collect())
+    browse(deadline, ignore, None)
 }
 
 fn candidates(addresses: &std::collections::BTreeSet<std::net::IpAddr>, port: u16) -> Vec<SocketAddr> {
     let mut ips: Vec<_> = addresses.iter().copied().filter(|i| !i.is_loopback()).collect();
     ips.sort_by_key(|i| (preference(i), i.to_string()));
     ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect()
-}
-
-struct Found {
-    discovered: Discovered,
-    answered: Option<SocketAddr>,
 }
 
 type Addresses = std::collections::BTreeSet<std::net::IpAddr>;
@@ -155,18 +150,17 @@ impl<'a> Search<'a> {
         }
     }
 
-    fn finish(self) -> Vec<Found> {
+    fn finish(self) -> Vec<Discovered> {
         let answered = self.answered;
         let mut list: Vec<_> = self
             .found
             .into_iter()
             .map(|(fullname, (mut discovered, _))| {
-                let answered = answered.get(&fullname).copied();
-                discovered.address = answered.unwrap_or(discovered.address);
-                Found { answered, discovered }
+                discovered.address = answered.get(&fullname).copied().unwrap_or(discovered.address);
+                discovered
             })
             .collect();
-        list.sort_by(|a, b| a.discovered.name.cmp(&b.discovered.name));
+        list.sort_by(|a, b| a.name.cmp(&b.name));
         list
     }
 }
@@ -176,7 +170,11 @@ enum Heard {
     Answered(String, SocketAddr),
 }
 
-fn browse(deadline: Duration, ignore: Option<&str>, until_named: Option<&str>) -> Result<Vec<Found>> {
+fn ignored(fingerprint: Option<&str>, ignore: Option<&str>) -> bool {
+    ignore.is_some() && fingerprint == ignore
+}
+
+fn browse(deadline: Duration, ignore: Option<&str>, until_named: Option<&str>) -> Result<Vec<Discovered>> {
     let daemon = ServiceDaemon::new().context("could not start mDNS")?;
     let receiver = daemon.browse(SERVICE).context("could not browse")?;
     let (heard, hearing) = std::sync::mpsc::channel();
@@ -205,7 +203,7 @@ fn browse(deadline: Duration, ignore: Option<&str>, until_named: Option<&str>) -
             Heard::Mdns(_) => continue,
         };
         let fingerprint = service.txt_properties.get_property_val_str(FP_KEY).map(str::to_string);
-        if ignore.is_some() && fingerprint.as_deref() == ignore {
+        if ignored(fingerprint.as_deref(), ignore) {
             continue;
         }
         let addresses = service.addresses.iter().map(mdns_sd::ScopedIp::to_ip_addr);
@@ -250,15 +248,11 @@ pub fn find(
     if let Some(a) = literal(destination, default_port) {
         return Ok((a, None));
     }
-    let browsed = browse(Duration::from_secs(3), ignore, Some(destination))?;
-    let equal: Vec<_> = browsed.iter().filter(|f| f.discovered.name.eq_ignore_ascii_case(destination)).collect();
-    if let [one] = equal.as_slice() {
-        let address = one.answered.unwrap_or(one.discovered.address);
-        return Ok((address, one.discovered.fingerprint.clone()));
-    }
-    let equal: Vec<_> = equal.into_iter().map(|f| &f.discovered).collect();
-    let found: Vec<_> = browsed.iter().map(|f| &f.discovered).collect();
+    pick(destination, &browse(Duration::from_secs(3), ignore, Some(destination))?)
+}
 
+fn pick(destination: &str, found: &[Discovered]) -> Result<(SocketAddr, Option<String>)> {
+    let equal: Vec<_> = found.iter().filter(|d| d.name.eq_ignore_ascii_case(destination)).collect();
     match equal.as_slice() {
         [one] => Ok((one.address, one.fingerprint.clone())),
         [] if found.is_empty() => {
@@ -366,8 +360,8 @@ mod tests {
         assert_eq!(search.next_wake(t0 + ms(450)), None, "kept searching after the destination answered");
 
         let found = search.finish();
-        let chosen = found.iter().find(|f| f.discovered.name == "Box").unwrap();
-        assert_eq!(chosen.answered, Some("192.168.1.17:7".parse().unwrap()), "a bridge or a silent address was taken");
+        let chosen = found.iter().find(|d| d.name == "Box").unwrap();
+        assert_eq!(chosen.address, "192.168.1.17:7".parse().unwrap(), "a bridge or a silent address was taken");
     }
 
     #[test]
@@ -381,7 +375,42 @@ mod tests {
         assert_eq!(search.next_wake(t0 + Duration::from_secs(1)), Some(t0 + Duration::from_secs(3)), "the list ended before its deadline");
         assert_eq!(search.next_wake(t0 + Duration::from_secs(3)), None);
         let found = search.finish();
-        assert_eq!(found[0].discovered.address, "192.168.1.17:7".parse().unwrap(), "the list shows a bridge instead of the address that answered");
+        assert_eq!(found[0].address, "192.168.1.17:7".parse().unwrap(), "the list shows a bridge instead of the address that answered");
+    }
+
+    #[test]
+    fn the_grace_for_a_second_device_ends_at_its_very_instant() {
+        let t0 = std::time::Instant::now();
+        let wanted = format!("Box.{SERVICE}");
+        let mut search = Search::new(Duration::from_secs(3), Some("Box"), t0);
+        search.resolved(&wanted, None, ips(&["192.168.1.17"]), 7, t0);
+        search.answered(wanted, "192.168.1.17:7".parse().unwrap());
+        assert_eq!(search.next_wake(t0 + SAME_NAME_GRACE), None);
+    }
+
+    #[test]
+    fn only_our_own_fingerprint_is_left_out_of_a_search() {
+        assert!(ignored(Some("ab"), Some("ab")));
+        assert!(!ignored(Some("ab"), Some("cd")));
+        assert!(!ignored(Some("ab"), None));
+        assert!(!ignored(None, None), "a device without a fingerprint was left out when nothing was to be");
+    }
+
+    #[test]
+    fn a_name_picks_its_one_device_or_says_what_was_found_instead() {
+        let device = |name: &str, last: u8| Discovered {
+            name: name.into(),
+            address: SocketAddr::from(([192, 168, 1, last], 7)),
+            fingerprint: Some(format!("fp{last}")),
+        };
+        let (one, other) = (device("Box", 1), device("Tablet", 2));
+        assert_eq!(pick("box", &[device("Box", 1), device("Tablet", 2)]).unwrap(), (one.address, one.fingerprint.clone()));
+        let nothing = pick("Box", &[]).unwrap_err().to_string();
+        assert!(nothing.contains("nor any other device"), "{nothing}");
+        let elsewhere = pick("Box", std::slice::from_ref(&other)).unwrap_err().to_string();
+        assert!(elsewhere.contains("Waiting: Tablet"), "{elsewhere}");
+        let twins = pick("Box", &[one, device("box", 3)]).unwrap_err().to_string();
+        assert!(twins.contains("there are 2 devices"), "{twins}");
     }
 
     #[test]

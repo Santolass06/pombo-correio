@@ -160,13 +160,43 @@ mod tests {
         for _ in 0..10 {
             l.spend_at(ip(0), t0);
         }
+        let later = t0 + Duration::from_millis(1);
         for i in 1..u32::try_from(MAX).unwrap() {
-            l.spend_at(ip(i), t0);
+            l.spend_at(ip(i), later);
         }
         assert_eq!(l.remembered(), MAX);
         let after = t0 + REFILL * 2;
         l.spend_at(ip(5000), after);
-        assert!(l.remembered() <= MAX);
+        assert_eq!(l.remembered(), 2, "only the exhausted one and the newcomer are kept");
         assert!(!l.may_at(ip(0), t0 + REFILL / 2), "the exhausted one was not forgotten");
+    }
+
+    #[test]
+    fn a_known_address_never_pushes_out_another_when_memory_is_full() {
+        let l = Limit::default();
+        let t0 = Instant::now();
+        let ip = |i: u32| IpAddr::V4(std::net::Ipv4Addr::from(0x0a00_0000 + i));
+        for _ in 0..10 {
+            l.spend_at(ip(0), t0);
+        }
+        let later = t0 + Duration::from_millis(1);
+        for i in 1..u32::try_from(MAX).unwrap() {
+            l.spend_at(ip(i), later);
+        }
+        l.spend_at(ip(5), later);
+        assert_eq!(l.remembered(), MAX);
+        assert!(!l.may_at(ip(0), later), "the exhausted one was pushed out and got its ten back");
+    }
+
+    #[test]
+    fn the_last_whole_token_still_lets_one_through() {
+        let l = Limit::default();
+        let t0 = Instant::now();
+        let ip: IpAddr = "192.168.1.9".parse().unwrap();
+        for _ in 0..9 {
+            l.spend_at(ip, t0);
+        }
+        assert!(l.reserve_at(ip, t0));
+        assert!(!l.reserve_at(ip, t0));
     }
 }

@@ -17,6 +17,10 @@
 # - save_new, what follows a failed hard_link: only a filesystem without hard links (FAT, some
 #   Android storage) gets there, and no test machine mounts one.
 # - sync_dir, the empty-parent check: the folder fsync only shows when the power fails.
+# - send::read_chunk, full < len with <=: a read into an empty buffer returns 0 and ends the
+#   loop the same way.
+# - discovery::search and browse returning nothing: only multicast on a real network reaches
+#   them; the send by name between machines proves them (plan/sprints/s07e-proof-of-quality.md).
 exclude_re = [
   "replace <impl Drop for Secret>::drop with \\(\\)",
   "replace \\| with \\^ in (to_paper|from_paper)",
@@ -28,6 +32,8 @@ exclude_re = [
   "replace <impl Drop for TransferKey>::drop with \\(\\)",
   "replace sync_dir with \\(\\)",
   "delete ! in sync_dir",
+  "replace < with <= in read_chunk",
+  "replace (search|browse) -> Result<Vec<Discovered>> with Ok\\(vec!\\[\\]\\)",
   "replace match guard e.kind\\(\\) != std::io::ErrorKind::Unsupported with (true|false) in lock_file",
   "replace != with == in lock_file",
   "replace match guard e.kind\\(\\) != std::io::ErrorKind::NotFound with false in (open_with|save_new)",

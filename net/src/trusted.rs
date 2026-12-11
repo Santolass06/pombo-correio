@@ -30,8 +30,7 @@ pub struct Trusted {
 
 impl Trusted {
     pub fn load(path: PathBuf) -> Self {
-        let map = crate::disk::read_record_map(&path);
-        Self { path: Some(path), map: Mutex::new(map), ..Self::in_memory() }
+        Self { path: Some(path), ..Self::in_memory() }
     }
 
     pub fn in_memory() -> Self {
@@ -128,6 +127,17 @@ mod tests {
         a.accept_number(&tablet.safety_number().replace(' ', ""));
         assert_eq!(a.item(&Identity::generate("Other").public()).unwrap(), Admission::NotYetAccepted);
         assert!(matches!(a.item(&tablet).unwrap(), Admission::Acceptance { .. }));
+    }
+
+    #[test]
+    fn using_one_number_given_in_advance_keeps_the_others() {
+        let a = Trusted::in_memory();
+        let (tablet, phone) = (Identity::generate("Tablet").public(), Identity::generate("Phone").public());
+        a.accept_number(&tablet.safety_number());
+        a.accept_number(&phone.safety_number());
+        assert!(matches!(a.item(&tablet).unwrap(), Admission::Acceptance { .. }));
+        assert_eq!(a.numbers.lock().unwrap().len(), 1, "the number used stayed behind");
+        assert!(matches!(a.item(&phone).unwrap(), Admission::Acceptance { .. }), "the other number was lost");
     }
 
     #[test]

@@ -256,6 +256,34 @@ mod deadline_tests {
 }
 
 #[cfg(test)]
+mod answer_limit_tests {
+    fn streamed(n: usize) -> axum::body::Body {
+        let half = vec![b'x'; n / 2];
+        let rest = vec![b'x'; n - n / 2];
+        axum::body::Body::from_stream(futures_util::stream::iter([half, rest].map(|b| Ok::<_, std::io::Error>(bytes::Bytes::from(b)))))
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_answer_of_exactly_the_limit_is_read_and_one_byte_more_is_refused() {
+        use axum::routing::get;
+        let app = axum::Router::new()
+            .route("/sized/100", get(|| async { vec![b'x'; 100] }))
+            .route("/sized/101", get(|| async { vec![b'x'; 101] }))
+            .route("/streamed/100", get(|| async { streamed(100) }))
+            .route("/streamed/101", get(|| async { streamed(101) }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let client = reqwest::Client::new();
+        for (path, fits) in [("sized/100", true), ("sized/101", false), ("streamed/100", true), ("streamed/101", false)] {
+            let reply = client.get(format!("{base}/{path}")).send().await.unwrap();
+            assert_eq!(reply.content_length().is_some(), path.starts_with("sized"), "{path}");
+            assert_eq!(super::body_within(reply, 100).await.map(|b| b.len()).ok(), fits.then_some(100), "{path}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod contract {
     #[test]
     fn the_net_crate_does_not_write_to_the_terminal() {

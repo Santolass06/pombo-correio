@@ -54,6 +54,35 @@ fn verify_acceptance(accepted: &Acceptance, manifest: &Manifest, from: &PublicId
 }
 
 #[cfg(test)]
+mod friendly_tests {
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_way_a_connection_fails_reads_as_its_own_sentence() {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let hangs_up = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (silent_at, hangs_up_at) = (silent.local_addr().unwrap(), hangs_up.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((s, _)) = silent.accept().await {
+                held.push(s);
+            }
+        });
+        tokio::spawn(async move {
+            while let Ok((s, _)) = hangs_up.accept().await {
+                drop(s);
+            }
+        });
+        let client = reqwest::Client::new();
+        let failure = |url: String| {
+            let request = client.get(url).timeout(std::time::Duration::from_millis(300));
+            async move { super::friendly(&request.send().await.unwrap_err()) }
+        };
+        assert_eq!(failure("http://127.0.0.1:0/".into()).await, super::texts::NO_CONNECTION);
+        assert_eq!(failure(format!("http://{silent_at}/")).await, super::texts::TOOK);
+        assert_eq!(failure(format!("http://{hangs_up_at}/")).await, super::texts::CONNECTION_ENDED);
+    }
+}
+
+#[cfg(test)]
 mod rejection_tests {
     use super::*;
 
