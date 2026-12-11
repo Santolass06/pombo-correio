@@ -27,6 +27,9 @@
 #   seen_saved already equals its max_seen and whose stamp is the file's.
 # - family::read_from_disk and Family::leave without the stamp: the next call only reads the
 #   file again.
+# - exchange::EXCHANGE_INTERVAL, 10 * 60 with + or /: the background exchange's period, seen
+#   only by waiting it out; exchange_on_network, like search below, reaches devices only by
+#   multicast on a real network.
 # - discovery::search and browse returning nothing: only multicast on a real network reaches
 #   them; the send by name between machines proves them (plan/sprints/s07e-proof-of-quality.md).
 exclude_re = [
@@ -46,6 +49,8 @@ exclude_re = [
   "replace && with \\|\\| in save_merging",
   "delete field stamp from struct State expression in (read_from_disk|Family::leave)",
   "replace (search|browse) -> Result<Vec<Discovered>> with Ok\\(vec!\\[\\]\\)",
+  "net/src/exchange.rs:\\d+:\\d+: replace \\* with [+/]$",
+  "replace exchange_on_network -> usize with [01]",
   "replace match guard e.kind\\(\\) != std::io::ErrorKind::Unsupported with (true|false) in lock_file",
   "replace != with == in lock_file",
   "replace match guard e.kind\\(\\) != std::io::ErrorKind::NotFound with false in (open_with|save_new)",
