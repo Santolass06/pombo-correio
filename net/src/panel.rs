@@ -510,6 +510,36 @@ mod tests {
     }
 
     #[test]
+    fn with_three_admins_a_request_counts_until_its_author_or_its_target_leaves() {
+        let appoint = |home: &Home| {
+            let (b, c) = (FamilyKey::generate(), FamilyKey::generate());
+            for (k, name) in [(&b, "B"), (&c, "C")] {
+                home.family.sign(&home.root, Action::Appoint { admin: k.public(), name: name.into(), device: None }).unwrap();
+            }
+            let a = home.family.my_key(&home.admin()).unwrap().public();
+            home.family.sign(&b, Action::RequestRemoval { admin: a, name: "A".into(), keep: vec![] }).unwrap();
+            (a, b)
+        };
+        let remove = |home: &Home, admin: Key| {
+            home.family.sign(&home.root, Action::Remove { admin, name: "x".into(), keep: vec![] }).unwrap();
+        };
+        let home = Home::new("three-author");
+        let (_, b) = appoint(&home);
+        let p = home.panel();
+        assert!(!p.requests[0].not_applicable, "a request among three admins did not count");
+        assert_eq!(p.requests[0].author, "B");
+        let mut names: Vec<_> = p.admins.iter().map(|a| a.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["B", "C", "Laptop"]);
+        remove(&home, b.public());
+        assert!(home.panel().requests[0].not_applicable, "its author left and it still counted");
+        let home = Home::new("three-target");
+        let (a, _) = appoint(&home);
+        remove(&home, a);
+        assert!(home.panel().requests[0].not_applicable, "its target left and it still counted");
+    }
+
+    #[test]
     fn the_panel_says_which_device_administers_and_caps_the_members() {
         let home = Home::new("administra");
         let p = home.panel();

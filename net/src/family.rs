@@ -871,6 +871,33 @@ mod tests {
     }
 
     #[test]
+    fn a_request_seen_more_than_48_hours_ago_has_matured_by_the_system_clock() {
+        let m = setup();
+        let other = FamilyKey::generate();
+        let mut list = m.list;
+        list.sign(&m.root, Action::Appoint { admin: other.public(), name: "O".into(), device: None }, 0).unwrap();
+        let id = list.sign(&other, Action::RequestRemoval { admin: m.admin.public(), name: "A".into(), keep: vec![] }, 0).unwrap().id();
+        let f = Family::none();
+        f.follow_at(list, 1_000_000_000).unwrap();
+        assert!(f.matured().contains(&id));
+    }
+
+    #[test]
+    fn this_devices_admin_key_names_its_family_without_a_pinned_root() {
+        let d = dir("admin-key-root");
+        let path = d.join(FAMILY_FILE);
+        Family::load(path.clone()).create(Founding::new(&Identity::generate("Laptop").public()).unwrap(), &d.join(ADMIN_KEY_FILE)).unwrap();
+        assert!(std::fs::remove_file(d.join(PIN)).is_ok());
+        let mut g: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        g["list"] = serde_json::to_value(setup().list.export()).unwrap();
+        assert!(g.as_object_mut().unwrap().remove("seal").is_some());
+        std::fs::write(&path, serde_json::to_vec(&g).unwrap()).unwrap();
+        let problem = Family::load(path).problem().unwrap_or_default();
+        assert!(problem.contains("another family"), "{problem}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn merging_a_list_with_nothing_new_leaves_the_file_alone() {
         let d = dir("merge-nothing");
         let m = setup();
