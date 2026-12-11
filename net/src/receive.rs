@@ -925,7 +925,7 @@ async fn receive_chunks(
 
         if index >= total || last_event.elapsed().as_millis() >= 100 {
             let dt = last_event.elapsed().as_secs_f64();
-            let bytes_per_sec = if dt > 0.0 { (moved - bytes_at_last_event) as f64 / dt } else { 0.0 };
+            let bytes_per_sec = per_second(moved - bytes_at_last_event, dt);
             last_event = std::time::Instant::now();
             bytes_at_last_event = moved;
             (state.listener)(Event::Progress {
@@ -972,6 +972,10 @@ async fn receive_chunks(
     state.metrics.register_it("reception_end", summary);
 
     Ok(End::Complete(final_))
+}
+
+fn per_second(bytes: u64, seconds: f64) -> f64 {
+    if seconds > 0.0 { bytes as f64 / seconds } else { 0.0 }
 }
 
 fn mb_per_s(bytes: u64, seconds: f64) -> f64 {
@@ -1297,6 +1301,27 @@ mod tests {
     fn the_speed_in_the_metrics_is_megabytes_per_second() {
         assert!((mb_per_s(30_000_000, 2.0) - 15.0).abs() < 1e-9);
         assert!(mb_per_s(1, 0.0).is_finite());
+        assert!((per_second(3_000, 1.5) - 2_000.0).abs() < 1e-9);
+        assert!(per_second(3_000, 0.0).abs() < f64::EPSILON, "no time passed and the speed was not 0");
+    }
+
+    #[test]
+    fn only_a_partial_with_good_chunks_and_untouched_since_is_remembered() {
+        let dir = std::env::temp_dir().join(format!("pombo-partial-remember-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let content = vec![7u8; 10];
+        let manifest = Manifest::from_reader("f", std::io::Cursor::new(content.clone())).unwrap();
+        let path = dir.join("f.partial");
+        std::fs::write(&path, [0u8; 10]).unwrap();
+        let none_good = verify_partial(&path, &manifest, None).unwrap();
+        assert_eq!(none_good.good, 0);
+        assert!(none_good.remember.is_none(), "a partial with nothing good in it was remembered");
+        std::fs::write(&path, &content).unwrap();
+        let whole = verify_partial(&path, &manifest, None).unwrap();
+        assert_eq!(whole.good, 1);
+        assert_eq!(whole.remember.is_some(), cfg!(unix));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
