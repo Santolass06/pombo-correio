@@ -19,6 +19,8 @@
 # - sync_dir, the empty-parent check: the folder fsync only shows when the power fails.
 # - send::read_chunk, full < len with <=: a read into an empty buffer returns 0 and ends the
 #   loop the same way.
+# - receive::prepare, already > 0 with >=: only adds a metrics line for a partial with
+#   nothing in it.
 # - discovery::search and browse returning nothing: only multicast on a real network reaches
 #   them; the send by name between machines proves them (plan/sprints/s07e-proof-of-quality.md).
 exclude_re = [
@@ -33,6 +35,7 @@ exclude_re = [
   "replace sync_dir with \\(\\)",
   "delete ! in sync_dir",
   "replace < with <= in read_chunk",
+  "replace > with >= in prepare$",
   "replace (search|browse) -> Result<Vec<Discovered>> with Ok\\(vec!\\[\\]\\)",
   "replace match guard e.kind\\(\\) != std::io::ErrorKind::Unsupported with (true|false) in lock_file",
   "replace != with == in lock_file",

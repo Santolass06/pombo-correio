@@ -507,6 +507,24 @@ async fn stalled_sender_frees_the_receiver() {
     drop(put);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_shorter_than_the_inactivity_deadline_is_waited_out() {
+    let deadlines = Deadlines { inactivity: Duration::from_secs(2), ..Default::default() };
+    let r = Receiver::with_deadlines("pause", deadlines).await;
+    let d = data(2 * CHUNK, 17);
+    let (target, chunks) = r.propose("f.bin", &d).await;
+    let mut put = r.open_put(&target, chunks.iter().map(Vec::len).sum()).await;
+    let (start, rest) = chunks[0].split_at(chunks[0].len() / 2);
+    put.write_all(start).await.unwrap();
+    common::nothing_within(Duration::from_millis(500)).await;
+    assert!(!r.events.any(failed), "a half-second pause in the middle of a chunk ended the reception");
+    put.write_all(rest).await.unwrap();
+    put.write_all(&chunks[1]).await.unwrap();
+    assert!(r.wait(|e| matches!(e, Event::Received { .. })).await);
+    equal(&r.dir().join("f.bin"), &d);
+    assert!(r.events.any(|e| matches!(e, Event::Progress { done: 2, total: 2, .. })), "the last chunk was never shown");
+}
+
 fn cancelled(e: &Event) -> bool {
     matches!(e, Event::Cancelled { .. })
 }

@@ -439,13 +439,11 @@ fn alternative_name(name: &str, n: u32) -> String {
     }
     let suffix = if n == 0 { String::new() } else { format!(" ({n})") };
     let leftover = LIMIT - suffix.len() - extension.len();
-    if root.len() > leftover {
-        let mut end = leftover;
-        while !root.is_char_boundary(end) {
-            end -= 1;
-        }
-        root.truncate(end);
+    let mut end = leftover.min(root.len());
+    while !root.is_char_boundary(end) {
+        end -= 1;
     }
+    root.truncate(end);
     format!("{root}{suffix}{extension}")
 }
 
@@ -1289,6 +1287,20 @@ mod tests {
         assert_eq!(alternative_name(&fair, 1), format!("f (1).{}", "x".repeat(31)));
         let oversized = format!("f.{}", "x".repeat(32));
         assert_eq!(alternative_name(&oversized, 1), format!("{oversized} (1)"));
+    }
+
+    #[test]
+    fn a_folder_that_cannot_take_the_file_is_an_error_at_once() {
+        let dir = std::env::temp_dir().join(format!("pombo-publish-nowhere-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let partial = dir.join("f.partial");
+        std::fs::write(&partial, [1u8; 10]).unwrap();
+        let manifest = Manifest::from_reader("f", std::io::Cursor::new(vec![1u8; 10])).unwrap();
+        let error = save_without_replacing(&partial, &dir.join("missing"), &manifest).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+        assert!(partial.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
