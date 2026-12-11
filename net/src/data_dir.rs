@@ -188,6 +188,16 @@ mod tests {
     }
 
     #[test]
+    fn each_record_keeps_the_file_name_earlier_installs_wrote() {
+        let data = DataDir::new("/data");
+        let name = |p: PathBuf| p.strip_prefix("/data").unwrap().to_string_lossy().into_owned();
+        assert_eq!(
+            [data.identity(), data.trusted(), data.destinations(), data.received(), data.family(), data.admin_key()].map(name),
+            ["identity", "trusted.json", "destinations.json", "received", "family.json", "admin-key"]
+        );
+    }
+
+    #[test]
     fn a_second_set_aside_keeps_the_first_copy() {
         let d = dir("twice");
         older_identity(&d.join("identity"));
@@ -214,6 +224,7 @@ mod tests {
         let data = DataDir::new(&d);
         let (_, notices) = data.open("x").unwrap();
         assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(notices[0].contains("new safety number"), "told it keeps an identity it lost: {notices:?}");
         assert!(d.join("identidade.pre-s7d").exists() && d.join("aceites.json.pre-s7d").exists());
         assert_eq!(std::fs::read(data.received().join("photo.jpg")).unwrap(), b"x");
         let _ = std::fs::remove_dir_all(&d);

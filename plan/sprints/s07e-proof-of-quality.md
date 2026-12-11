@@ -106,8 +106,26 @@ marked as not proven, with what would prove it.
   and denied in the app, whose one `unsafe` (an environment variable set
   before any thread on Linux ARM) is the only exception.
 - [ ] Mutation testing on `core` and `net`: every survivor killed by a test
-  or explained.
-- [ ] Fuzzing longer, every target, with its corpus kept.
+  or explained. `core` done (2026-12-10, on the Raspberry Pi and this
+  laptop): of 966 mutants, every survivor now fails a test or is excluded in
+  `.cargo/mutants.toml` with the reason no test can tell it apart (a
+  filesystem without locks or hard links, a power cut, memory wiped on drop,
+  arithmetic that cannot differ). The survivors found two real gaps, both
+  now locked: a forged appointment let its admin's acts into a family list
+  (`an_appointment_with_a_forged_signature_lets_nothing_its_admin_signed_through`),
+  and nothing proved that saving refuses a link in the previous generation's
+  place (`saving_never_writes_through_a_link_in_place_of_the_previous_generation`).
+  They also showed code that did nothing, now removed: a second Reed-Solomon
+  check Forney's correction makes redundant, an X-Wing key check the decoder
+  already makes, the search's `answered` field and a branch after it that
+  could not be reached, and a first read in `Trusted::load` that every miss
+  repeats. `net` (914 mutants) in progress.
+- [x] Fuzzing longer, every target: six targets (`offer`, `manifest`,
+  `family_list`, `paper`, `acceptance`, `root_file`; the last four new) ran
+  45 minutes each on the Raspberry Pi (2026-12-10), 3.5 to 90 million runs
+  each, no crash. The first run of `family_list` found the forged
+  appointment above. The corpus stays on the machine that grew it, out of
+  git; `scripts/test.sh` seeds every target from the test fixtures.
 - [x] [The threat model](../threat-model.md): 37 attacks, each with the
   test that defeats it, and ten not defended with why. A guard fails if a
   cited test disappears.

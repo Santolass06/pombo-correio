@@ -67,6 +67,14 @@ mod tests {
         assert_eq!(choose([Some("x".repeat(100))]).len(), MAX_NAME);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_command_counts_only_when_it_succeeds_and_says_what_it_printed() {
+        assert_eq!(command("echo", &["Tablet"]), Some("Tablet\n".into()));
+        assert_eq!(command("false", &[]), None);
+        assert_eq!(command("/no/such/program", &[]), None);
+    }
+
     #[test]
     fn this_system_says_its_name() {
         assert_ne!(from_system(), NO_NAME);

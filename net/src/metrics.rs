@@ -145,6 +145,13 @@ mod tests {
     }
 
     #[test]
+    fn the_phases_are_written_in_whole_milliseconds_under_their_names() {
+        let ms = Duration::from_millis;
+        let phases = Phases { network: ms(1), decrypts: ms(2), verifies: ms(3), disk: Duration::from_micros(4999) };
+        assert_eq!(phases.json(), json!({ "network_ms": 1, "decrypt_ms": 2, "verify_ms": 3, "disk_ms": 4 }));
+    }
+
+    #[test]
     fn the_log_counts_every_byte_it_writes_and_rotates_at_the_limit() {
         let d = std::env::temp_dir().join(format!("pombo-metrics-count-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
