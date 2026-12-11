@@ -51,6 +51,7 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 | an `as` cast that truncates, or a time subtraction that panics, in product code (S7e) | `Cargo.toml`, `cast_possible_truncation` and `unchecked_time_subtraction` (zero warnings in `scripts/test.sh`) |
 | a permission computed from acts before their signatures were checked: a forged appointment let its admin's acts into the list (S7e, found by fuzzing) | `core/src/family.rs`, `an_appointment_with_a_forged_signature_lets_nothing_its_admin_signed_through` |
 | a decision or a threat said to be proven by a test that no longer exists (S7e) | `scripts/guards.py`, `decisions_cite_real_tests` |
+| a test that removes a JSON field by a name that was later renamed removes nothing and proves nothing (S7e, found by mutation) | `scripts/guards.py`, `unchecked_key_removal` |
 
 ## Still in prose (they need judgment)
 

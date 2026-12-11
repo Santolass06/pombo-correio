@@ -917,7 +917,7 @@ mod tests {
         )
         .unwrap();
         let mut g: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        g.as_object_mut().unwrap().remove("pedidos_vistos");
+        assert!(g.as_object_mut().unwrap().remove("seen_requests").is_some());
         std::fs::write(&path, serde_json::to_vec(&g).unwrap()).unwrap();
 
         let seen = |path: &Path| -> Option<u64> {
@@ -926,8 +926,17 @@ mod tests {
         };
         drop(Family::load(path.clone()));
         let first = seen(&path).expect("opening did not save when the request was seen");
+        let file = |path: &Path| {
+            #[cfg(unix)]
+            return std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(path).unwrap());
+            #[cfg(not(unix))]
+            return std::fs::read(path).unwrap().len() as u64;
+        };
+        let before = file(&path);
         drop(Family::load(path.clone()));
         assert_eq!(seen(&path), Some(first));
+        assert_eq!(file(&path), before, "opening rewrote the file with nothing new to save");
+        assert!(clock() > T0 - 2_500_000_000, "the clock is not the system's");
         let _ = std::fs::remove_dir_all(&d);
     }
 

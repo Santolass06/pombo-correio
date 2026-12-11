@@ -68,6 +68,18 @@ def fixed_sleeps_in_tests(path, text):
     ]
 
 
+def unchecked_key_removal(path, text):
+    """A test that removes a JSON field checks it was there: a field renamed
+    later otherwise turns the test into one that removes nothing and proves
+    nothing (S7e: a test removed `pedidos_vistos` long after it became
+    `seen_requests`). Wrap the removal in `assert!(… .is_some())`."""
+    return [
+        f"{i}: a JSON field removed without checking it was there"
+        for i, line in enumerate(text.splitlines(), 1)
+        if re.search(r"\.remove\(\s*\"[^\"]+\"\s*\)", line) and "as_object_mut" in line and "assert" not in line
+    ]
+
+
 def comments(path, text):
     """Code carries no comments: they go stale and stop nothing. A reason
     goes into a name, a test, a lint message or an #[expect(..., reason)];
@@ -319,6 +331,7 @@ GUARDS = [
     (signature_as_identifier, RUST + ["core/tests", "net/tests", "cli/tests"], (".rs",)),
     (fixed_sleeps_in_tests, ["net/tests", "cli/tests", "core/tests"], (".rs",)),
     (comments, RUST + ["core/tests", "net/tests", "cli/tests"], (".rs",)),
+    (unchecked_key_removal, RUST + ["core/tests", "net/tests", "cli/tests"], (".rs",)),
     (freed_ports_in_tests, ["net/tests", "cli/tests", "core/tests"], (".rs",)),
     (comments, ["ui/src", "ui/tests"], (".ts", ".svelte")),
     (timers_outside_their_zone, ["ui/src"], (".ts", ".svelte")),
@@ -361,6 +374,8 @@ def self_test():
     assert not signature_as_identifier("x.rs", "Some((kept, _)) if kept.signature.bytes() <= candidate.0.signature.bytes() => {}")
     assert fixed_sleeps_in_tests("net/tests/x.rs", "    sleep(Duration::from_millis(200)).await;")
     assert not fixed_sleeps_in_tests("net/tests/common/mod.rs", "    tokio::time::sleep(window).await;")
+    assert unchecked_key_removal("x.rs", '        g.as_object_mut().unwrap().remove("pedidos_vistos");')
+    assert not unchecked_key_removal("x.rs", '        assert!(g.as_object_mut().unwrap().remove("seen_requests").is_some());')
     assert comments("x.rs", "    // why this is fine")
     assert comments("x.rs", "let a = 1; // why")
     assert not comments("x.rs", "        // SAFETY: before any thread")
