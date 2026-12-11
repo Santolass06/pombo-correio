@@ -143,4 +143,22 @@ mod tests {
         assert_eq!(new.lines().count(), 1, "started over");
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    #[test]
+    fn the_log_counts_every_byte_it_writes_and_rotates_at_the_limit() {
+        let d = std::env::temp_dir().join(format!("pombo-metrics-count-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("events.jsonl");
+        std::fs::write(&path, vec![b'x'; usize::try_from(MAX_LOG - 10).unwrap()]).unwrap();
+        let mut log = Log::open(path.clone()).unwrap();
+        log.write("12345678");
+        log.write("x");
+        assert!(!path.with_extension("1.jsonl").exists(), "rotated one byte before the limit");
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), MAX_LOG + 1);
+        log.write("y");
+        assert_eq!(std::fs::metadata(path.with_extension("1.jsonl")).unwrap().len(), MAX_LOG + 1);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "y\n");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
