@@ -29,7 +29,7 @@
 #   file again.
 # - exchange::EXCHANGE_INTERVAL, 10 * 60 with + or /: the background exchange's period, seen
 #   only by waiting it out; exchange_on_network, like search below, reaches devices only by
-#   multicast on a real network.
+#   multicast on a real network; exchange_periodically runs that round on that period.
 # - discovery::search and browse returning nothing: only multicast on a real network reaches
 #   them; the send by name between machines proves them (plan/sprints/s07e-proof-of-quality.md).
 exclude_re = [
@@ -51,6 +51,7 @@ exclude_re = [
   "replace (search|browse) -> Result<Vec<Discovered>> with Ok\\(vec!\\[\\]\\)",
   "net/src/exchange.rs:\\d+:\\d+: replace \\* with [+/]$",
   "replace exchange_on_network -> usize with [01]",
+  "in exchange_periodically$",
   "replace match guard e.kind\\(\\) != std::io::ErrorKind::Unsupported with (true|false) in lock_file",
   "replace != with == in lock_file",
   "replace match guard e.kind\\(\\) != std::io::ErrorKind::NotFound with false in (open_with|save_new)",
