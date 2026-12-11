@@ -256,15 +256,20 @@ impl State {
     }
 }
 
+fn readable_again(bytes: &[u8]) -> Result<()> {
+    if bytes.len() as u64 > LIST_LIMIT {
+        bail!("the family list would grow too large to read");
+    }
+    Ok(())
+}
+
 fn write(path: &Path, state: &State) -> Result<()> {
     let mut saved = state.saved();
     if let (Some(t), Some(key)) = (&saved.list, seal_key(path, true)) {
         saved.seal = Some(pombo_correio_core::b64::encode(&pombo_correio_core::family::seal(&key, t)));
     }
     let bytes = serde_json::to_vec_pretty(&saved)?;
-    if bytes.len() as u64 > LIST_LIMIT {
-        bail!("the family list would grow too large to read");
-    }
+    readable_again(&bytes)?;
     crate::disk::write_whole(path, &bytes).with_context(|| format!("could not save {}", path.display()))
 }
 
@@ -1064,6 +1069,65 @@ mod tests {
     }
 
     #[test]
+    fn a_list_written_must_fit_under_the_limit_it_is_read_with() {
+        assert!(readable_again(&vec![b' '; usize::try_from(LIST_LIMIT).unwrap()]).is_ok());
+        assert!(readable_again(&vec![b' '; usize::try_from(LIST_LIMIT).unwrap() + 1]).is_err());
+    }
+
+    #[test]
+    fn the_seal_key_is_made_only_when_asked_and_never_over_a_file_already_there() {
+        let d = dir("seal-key");
+        let path = d.join(FAMILY_FILE);
+        assert_eq!(seal_key(&path, false), None);
+        assert!(!d.join(SEAL).exists(), "reading made a seal key");
+        std::fs::write(d.join(SEAL), [9u8; 31]).unwrap();
+        assert_eq!(seal_key(&path, true), None);
+        assert_eq!(std::fs::read(d.join(SEAL)).unwrap(), [9u8; 31], "a seal key was written over a file already there");
+        std::fs::remove_file(d.join(SEAL)).unwrap();
+        let made = seal_key(&path, true).unwrap();
+        assert_eq!(seal_key(&path, false), Some(made));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn what_was_seen_is_saved_once_an_hour() {
+        let d = dir("seen-hourly");
+        let m = setup();
+        let path = d.join(FAMILY_FILE);
+        let f = Family::load(path.clone());
+        f.follow_at(m.list, T0).unwrap();
+        let saved_seen = || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap()["max_seen"].as_u64().unwrap();
+        assert_eq!(saved_seen(), T0);
+        let _ = f.membership_at(&m.tablet, T0 + 60 * 60 - 1);
+        assert_eq!(saved_seen(), T0, "saved before the hour");
+        let _ = f.membership_at(&m.tablet, T0 + 60 * 60);
+        assert_eq!(saved_seen(), T0 + 60 * 60);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_list_this_device_sealed_is_read_without_checking_each_signature_again() {
+        let d = dir("sealed-read");
+        let me = Identity::generate("Laptop").public();
+        let path = d.join(FAMILY_FILE);
+        let f = Family::load(path.clone());
+        f.create(Founding::new(&me).unwrap(), &d.join(ADMIN_KEY_FILE)).unwrap();
+        let mut g: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let last = g["list"]["entries"].as_array().unwrap().len() - 1;
+        let written = g["list"]["entries"][last]["signature"].as_str().unwrap().to_string();
+        let swapped = format!("{}{}", if written.starts_with('0') { '1' } else { '0' }, &written[1..]);
+        g["list"]["entries"][last]["signature"] = swapped.into();
+        let t: Transport = serde_json::from_value(g["list"].clone()).unwrap();
+        let key: [u8; 32] = std::fs::read(d.join(SEAL)).unwrap().try_into().unwrap();
+        g["seal"] = pombo_correio_core::b64::encode(&pombo_correio_core::family::seal(&key, &t)).into();
+        std::fs::write(&path, serde_json::to_vec(&g).unwrap()).unwrap();
+        let reopened = Family::load(path);
+        assert_eq!(reopened.problem(), None);
+        assert_eq!(reopened.list().unwrap().len(), f.list().unwrap().len(), "the sealed list was checked again and lost an act");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_repeated_entry_in_the_file_is_not_a_problem() {
         let d = dir("repetido");
         let m = setup();
@@ -1183,6 +1247,7 @@ mod tests {
         let admin = d.join(ADMIN_KEY_FILE);
         assert!(f.presence_at(&admin, T0).unwrap(), "the first presence");
         assert!(!f.presence_at(&admin, T0 + DAY).unwrap(), "another on the same day");
+        assert!(!f.presence_at(&admin, T0 + 6 * DAY).unwrap(), "another before the week is over");
         let week = PRESENCE_INTERVAL.as_secs();
         assert!(f.presence_at(&admin, T0 + week).unwrap());
         assert!(!Family::none().presence_at(&admin, T0).unwrap());

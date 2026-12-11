@@ -23,6 +23,9 @@
 #   nothing in it.
 # - Cancellables::warned, at.elapsed() < EARLY_FOR with <=: an early notice exactly 30 s old to
 #   the nanosecond.
+# - family::save_merging, && with ||: with a problem the state is the disk's own, whose
+#   seen_saved already equals its max_seen and whose stamp is the file's.
+# - family::read_from_disk without its stamp: the next call only reads the file again.
 # - discovery::search and browse returning nothing: only multicast on a real network reaches
 #   them; the send by name between machines proves them (plan/sprints/s07e-proof-of-quality.md).
 exclude_re = [
@@ -39,6 +42,8 @@ exclude_re = [
   "replace < with <= in read_chunk",
   "replace > with >= in prepare$",
   "replace < with <= in Cancellables::warned",
+  "replace && with \\|\\| in save_merging",
+  "delete field stamp from struct State expression in read_from_disk",
   "replace (search|browse) -> Result<Vec<Discovered>> with Ok\\(vec!\\[\\]\\)",
   "replace match guard e.kind\\(\\) != std::io::ErrorKind::Unsupported with (true|false) in lock_file",
   "replace != with == in lock_file",
