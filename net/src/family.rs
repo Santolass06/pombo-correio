@@ -862,6 +862,12 @@ mod tests {
         let f = Family::none();
         f.follow_at(setup().list, T0).unwrap();
         assert!(!f.expired());
+        let m = setup();
+        let mut monthly = m.list;
+        monthly.sign(&m.admin, Action::Validity { days: Some(30) }, 0).unwrap();
+        let long_ago = Family::none();
+        long_ago.follow_at(monthly, 1_000_000_000).unwrap();
+        assert!(long_ago.expired(), "renewed in 2001 for 30 days and still valid");
     }
 
     #[test]
