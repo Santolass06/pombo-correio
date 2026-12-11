@@ -119,7 +119,20 @@ marked as not proven, with what would prove it.
   check Forney's correction makes redundant, an X-Wing key check the decoder
   already makes, the search's `answered` field and a branch after it that
   could not be reached, and a first read in `Trusted::load` that every miss
-  repeats. `net` (914 mutants) in progress.
+  repeats. `net` done (2026-12-11, its 914 mutants split between the
+  Raspberry Pi and this laptop overnight, every survivor rechecked): each
+  survivor fails a new test or is excluded with why (multicast on a real
+  network, a period only waiting shows, a stamp whose absence only costs a
+  read). What the survivors showed in `net`: a test that removed a field by
+  its pre-S7b Portuguese name, `pedidos_vistos`, so it removed nothing and
+  never asked opening to save (now locked by the guard
+  `unchecked_key_removal`); nothing proved that a list envelope's signature
+  covers its whole sealed content, that a save from a stale state keeps what
+  another process wrote since, or that a short pause in the middle of a chunk
+  is waited out; and three more redundancies, now gone (a condition in the
+  name cut, and the speed and the reply check written inline twice, now one
+  tested function each). A last full run of both crates on the final code is
+  under way on the Raspberry Pi.
 - [x] Fuzzing longer, every target: six targets (`offer`, `manifest`,
   `family_list`, `paper`, `acceptance`, `root_file`; the last four new) ran
   45 minutes each on the Raspberry Pi (2026-12-10), 3.5 to 90 million runs
