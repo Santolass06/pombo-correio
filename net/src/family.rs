@@ -851,6 +851,51 @@ mod tests {
         assert!(f.unknown(&me));
         f.recognized();
         assert!(!f.unknown(&me), "a member exchanged");
+        let alone = Family::none();
+        alone.follow_at(m.list, T0).unwrap();
+        assert!(!alone.unknown(&m.tablet), "unknown with no other member to recognise it");
+    }
+
+    #[test]
+    fn a_device_outside_any_family_or_in_one_that_never_expires_has_not_expired() {
+        assert!(!Family::none().expired());
+        let f = Family::none();
+        f.follow_at(setup().list, T0).unwrap();
+        assert!(!f.expired());
+    }
+
+    #[test]
+    fn merging_a_list_with_nothing_new_leaves_the_file_alone() {
+        let d = dir("merge-nothing");
+        let m = setup();
+        let path = d.join(FAMILY_FILE);
+        let f = Family::load(path.clone());
+        f.follow_at(m.list.clone(), T0).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert_eq!(f.merge_at(&m.list, T0 + 1).unwrap(), 0);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_save_from_a_stale_state_keeps_what_another_process_wrote_since() {
+        let d = dir("stale-save");
+        let m = setup();
+        let path = d.join(FAMILY_FILE);
+        let app = Family::load(path.clone());
+        app.follow_at(m.list.clone(), T0).unwrap();
+        let terminal = Family::load(path.clone());
+        app.sign_at(&m.admin, Action::Enroll { fingerprint: [1; 32], name: "Phone".into() }, T0 + 1).unwrap();
+        let mut stale = terminal.state.lock().unwrap();
+        let mut list = stale.list.clone().unwrap();
+        list.sign(&m.admin, Action::Enroll { fingerprint: [2; 32], name: "Watch".into() }, T0 + 2).unwrap();
+        let new = State { list: Some(list), ..stale.clone() };
+        terminal.exchange(&mut stale, new).unwrap();
+        drop(stale);
+        let members = Family::load(path).list().unwrap().members(&Matured::new());
+        assert!(members.contains_key(&[1; 32]), "the other process's act was written over");
+        assert!(members.contains_key(&[2; 32]));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -1113,6 +1158,8 @@ mod tests {
         assert_eq!(saved_seen(), T0, "saved before the hour");
         let _ = f.membership_at(&m.tablet, T0 + 60 * 60);
         assert_eq!(saved_seen(), T0 + 60 * 60);
+        let _ = f.membership_at(&m.tablet, T0 + 60 * 60 + 1);
+        assert_eq!(saved_seen(), T0 + 60 * 60, "saved again a second after the hourly save");
         let _ = std::fs::remove_dir_all(&d);
     }
 
