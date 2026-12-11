@@ -199,6 +199,14 @@ mod tests {
     }
 
     #[test]
+    fn the_root_pairs_each_level_and_carries_an_odd_one_up() {
+        let (a, b, c) = (hash_chunk(0, b"a"), hash_chunk(1, b"b"), hash_chunk(2, b"c"));
+        assert_eq!(merkle_root(&[a]), a.0);
+        assert_eq!(merkle_root(&[a, b]), hash_pair(&a.0, &b.0));
+        assert_eq!(merkle_root(&[a, b, c]), hash_pair(&hash_pair(&a.0, &b.0), &c.0));
+    }
+
+    #[test]
     fn fragmented_reads_do_not_change_the_manifest() {
         struct Slow(Vec<u8>, usize);
         impl std::io::Read for Slow {
