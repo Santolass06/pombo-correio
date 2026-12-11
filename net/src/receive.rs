@@ -84,6 +84,16 @@ struct Proposal {
     cancel: crate::Cancel,
 }
 
+impl Proposal {
+    fn first_announcement(&mut self, session: &str) -> bool {
+        if self.session != session || self.announced {
+            return false;
+        }
+        self.announced = true;
+        true
+    }
+}
+
 struct ServerState {
     me: Identity,
     destination: std::path::PathBuf,
@@ -212,10 +222,9 @@ async fn announce_cancellation(state: &ServerState, id: &str, session: &str) {
     let (signal_value, destination) = {
         let mut map = state.in_progress.lock().unwrap();
         let Some(Phase::Pending(p)) = map.get_mut(id) else { return };
-        if p.session != session || p.announced {
+        if !p.first_announcement(session) {
             return;
         }
-        p.announced = true;
         let destination = (p.reply_port != 0).then(|| std::net::SocketAddr::new(p.sender_ip, p.reply_port));
         (p.cancel.clone(), destination)
     };
@@ -1207,6 +1216,60 @@ mod tests {
                 "{name:?} → {components:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_cancellation_is_announced_once_and_only_for_its_own_session() {
+        let manifest = Manifest::from_reader("f", std::io::Cursor::new(vec![1u8; 10])).unwrap();
+        let mut p = Proposal {
+            session: "5e55".into(),
+            have: 0,
+            stamp: None,
+            manifest,
+            key: TransferKey::generate(),
+            reply_port: 0,
+            sender_ip: std::net::Ipv4Addr::LOCALHOST.into(),
+            announced: false,
+            cancel: crate::Cancel::default(),
+        };
+        assert!(!p.first_announcement("another"));
+        assert!(p.first_announcement("5e55"));
+        assert!(!p.first_announcement("5e55"), "announced twice");
+    }
+
+    #[test]
+    fn an_offer_is_remembered_until_4096_newer_ones_push_it_out() {
+        let mut seen = SeenOffers::default();
+        let nonce = |i: usize| {
+            let mut n = [0u8; 16];
+            n[..8].copy_from_slice(&(i as u64).to_le_bytes());
+            n
+        };
+        for i in 0..OFFERS_REMEMBERED {
+            assert!(seen.first_time(nonce(i)));
+        }
+        assert!(!seen.first_time(nonce(0)), "forgotten while still among the last 4096");
+        assert!(seen.first_time(nonce(OFFERS_REMEMBERED)));
+        assert!(seen.first_time(nonce(0)), "remembered past 4096");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_partial_that_cannot_be_opened_is_an_error_not_a_fresh_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("pombo-partial-locked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("f.partial");
+        std::fs::write(&path, [1u8; 10]).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let manifest = Manifest::from_reader("f", std::io::Cursor::new(vec![1u8; 10])).unwrap();
+        if std::fs::File::open(&path).is_err() {
+            assert_eq!(prepare_partial(&path, &manifest).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        }
+        assert!(Stamp::read(&path.join("inside")).is_err(), "a path through a file read as a file that is not there");
+        assert_eq!(Stamp::read(&dir.join("absent")).unwrap(), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

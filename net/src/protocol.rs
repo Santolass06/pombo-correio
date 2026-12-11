@@ -462,9 +462,12 @@ mod encrypted_list_tests {
         let mut wrapped = good.clone();
         wrapped.envelope.nonce[0] ^= 1;
         let forged = e.encrypt(&m, &n.public());
-        let mut older = good;
+        let mut older = good.clone();
         older.version -= 1;
-        for bad in [swapped, resealed, wrapped, forged, older] {
+        let elsewhere = DeliveredList::sign(&m, Purpose::Exchange, r#"{"root":"m"}"#.into(), &n.public()).encrypt(&m, &n.public());
+        let mut repacked = good;
+        (repacked.envelope, repacked.sealed) = (elsewhere.envelope, elsewhere.sealed);
+        for bad in [swapped, resealed, wrapped, forged, older, repacked] {
             assert!(bad.open(&n).is_none());
         }
     }
