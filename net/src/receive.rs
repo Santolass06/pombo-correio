@@ -943,7 +943,7 @@ async fn receive_chunks(
             let mut sample = phases.json();
             sample["chunks"] = index.into();
             sample["bytes"] = moved.into();
-            sample["mb_per_s"] = (moved as f64 / 1e6 / s.max(1e-9)).into();
+            sample["mb_per_s"] = mb_per_s(moved, s).into();
             state.metrics.register_it("reception_sample", sample);
         }
     }
@@ -968,10 +968,14 @@ async fn receive_chunks(
     summary["id"] = id.into();
     summary["bytes"] = moved.into();
     summary["seconds"] = s.into();
-    summary["mb_per_s"] = (moved as f64 / 1e6 / s.max(1e-9)).into();
+    summary["mb_per_s"] = mb_per_s(moved, s).into();
     state.metrics.register_it("reception_end", summary);
 
     Ok(End::Complete(final_))
+}
+
+fn mb_per_s(bytes: u64, seconds: f64) -> f64 {
+    bytes as f64 / 1e6 / seconds.max(1e-9)
 }
 
 pub async fn serve(
@@ -1287,6 +1291,12 @@ mod tests {
         assert_eq!(alternative_name(&fair, 1), format!("f (1).{}", "x".repeat(31)));
         let oversized = format!("f.{}", "x".repeat(32));
         assert_eq!(alternative_name(&oversized, 1), format!("{oversized} (1)"));
+    }
+
+    #[test]
+    fn the_speed_in_the_metrics_is_megabytes_per_second() {
+        assert!((mb_per_s(30_000_000, 2.0) - 15.0).abs() < 1e-9);
+        assert!(mb_per_s(1, 0.0).is_finite());
     }
 
     #[test]

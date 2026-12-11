@@ -21,6 +21,8 @@
 #   loop the same way.
 # - receive::prepare, already > 0 with >=: only adds a metrics line for a partial with
 #   nothing in it.
+# - Cancellables::warned, at.elapsed() < EARLY_FOR with <=: an early notice exactly 30 s old to
+#   the nanosecond.
 # - discovery::search and browse returning nothing: only multicast on a real network reaches
 #   them; the send by name between machines proves them (plan/sprints/s07e-proof-of-quality.md).
 exclude_re = [
@@ -36,6 +38,7 @@ exclude_re = [
   "delete ! in sync_dir",
   "replace < with <= in read_chunk",
   "replace > with >= in prepare$",
+  "replace < with <= in Cancellables::warned",
   "replace (search|browse) -> Result<Vec<Discovered>> with Ok\\(vec!\\[\\]\\)",
   "replace match guard e.kind\\(\\) != std::io::ErrorKind::Unsupported with (true|false) in lock_file",
   "replace != with == in lock_file",

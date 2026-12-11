@@ -70,6 +70,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_rejection_prints_the_receivers_sentence() {
+        assert_eq!(Rejection::Busy.to_string(), for_receiver(Rejection::Busy));
+        assert!(!Rejection::Busy.to_string().is_empty());
+    }
+
+    #[test]
     fn the_codes_on_the_wire_do_not_change() {
         let everyone = [
             (Rejection::DifferentVersion, "different_version"),

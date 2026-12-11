@@ -162,4 +162,49 @@ mod tests {
         reg.enroll(Side::Sending, "id", "s1", &receiver.public(), &again);
         assert!(!again.is_cancelled());
     }
+
+    #[test]
+    fn a_notice_repeated_many_times_is_kept_once_and_pushes_out_no_other() {
+        let receiver = Identity::generate("B");
+        let reg = Cancellables::default();
+        let first = sign_cancellation(&receiver, Side::Reception, "first", "s1");
+        assert_eq!(reg.warned("first", "s1", &first), Warned::Nobody);
+        let repeated = sign_cancellation(&receiver, Side::Reception, "again", "s2");
+        for _ in 0..EARLY_MAX {
+            assert_eq!(reg.warned("again", "s2", &repeated), Warned::Nobody);
+        }
+        assert_eq!(reg.0.lock().unwrap().early.len(), 2);
+        let send = Cancel::default();
+        reg.enroll(Side::Sending, "first", "s1", &receiver.public(), &send);
+        assert!(send.is_cancelled(), "the first notice was pushed out by copies of another");
+    }
+
+    #[test]
+    fn a_send_that_ended_in_any_way_leaves_the_registry() {
+        let receiver = Identity::generate("B");
+        let reg = Cancellables::default();
+        let ends = [
+            Event::Sent { id: "a".into() },
+            Event::Cancelled { id: "a".into() },
+            Event::Failed { id: "a".into(), error: String::new() },
+        ];
+        for end in ends {
+            let send = Cancel::default();
+            let follow = reg.follow_send(send, crate::silence());
+            follow(Event::Destination { who: receiver.public() });
+            follow(Event::Offer {
+                id: "a".into(),
+                session: "s".into(),
+                from: receiver.public(),
+                file: "f".into(),
+                size: 1,
+                previous_name: None,
+                resume: 0,
+                total: 1,
+            });
+            assert_eq!(reg.0.lock().unwrap().running.len(), 1);
+            follow(end);
+            assert!(reg.0.lock().unwrap().running.is_empty(), "a send that ended stayed registered");
+        }
+    }
 }
