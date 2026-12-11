@@ -246,7 +246,7 @@ PORTUGUESE_WORDS = (
     "recebido recebida cancelado cancelada preso encravado terceiro intruso origem mudo teste telemovel portatil "
     "sala cozinha quarto pai mae filho filha irmao oferta por_aceitar aceitar progresso enviado enviada "
     "grande pequeno nome por-nome pediu bloco blocos tenho pasta dados parcial corrompido apagar estragado "
-    "foto origem curto longo outro dois falhas errada botao mesmo principio envia trocado pendente encravado processos igual aceitou recusou lixo curta corrida"
+    "foto origem curto longo outro dois falhas errada botao mesmo principio envia trocado pendente encravado processos igual aceitou recusou lixo curta corrida revogar duas vezes vistos pedidos"
 ).split()
 PORTUGUESE = re.compile(
     r"[ãõçâêôàÃÕÇÂÊÔÀ]|[áéíóú]\w|\w[áéíóú]|(?<![\w.\-/:'])(" + "|".join(PORTUGUESE_WORDS) + r")(?![\w:]|-\d|\.(?!(?:bin|jpg|png|txt|json|pdf|exe)\b)\w)",

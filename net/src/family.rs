@@ -1399,7 +1399,7 @@ mod tests {
 
     #[test]
     fn saving_seen_requests_does_not_erase_another_processs_entry() {
-        let d = dir("pedidos-juntando");
+        let d = dir("requests-merging");
         let m = setup();
         let path = d.join(FAMILY_FILE);
         Family::load(path.clone())

@@ -24,6 +24,10 @@ fn read_list(delivered: &DeliveredList, expected_root: Option<Key>) -> Option<Li
     List::import(t, Rigor::WhatCounts).ok()
 }
 
+fn from_the_destination(theirs: &DeliveredList, destination: &PublicIdentity, me: &PublicIdentity) -> bool {
+    theirs.from == *destination && theirs.verify(Purpose::Exchange, me)
+}
+
 fn export(list: &List) -> Result<String> {
     Ok(serde_json::to_string(&list.export())?)
 }
@@ -240,7 +244,7 @@ pub async fn exchange(
     let (f, me_, who) = (family.clone(), me.clone(), destination.clone());
     tokio::task::spawn_blocking(move || -> Result<usize> {
         let theirs = theirs.open(&me_).context("the exchange reply was not for this device")?;
-        if theirs.from != who || !theirs.verify(Purpose::Exchange, &me_.public()) {
+        if !from_the_destination(&theirs, &who, &me_.public()) {
             bail!("the exchange reply did not come from the destination");
         }
         f.recognized();
@@ -372,6 +376,42 @@ mod tests {
 
         let huge = carried(export(&mine).unwrap() + &" ".repeat(usize::try_from(crate::family::LIST_LIMIT).unwrap()));
         assert!(read_list(&huge, Some(mine.root())).is_none(), "a list above the limit was parsed");
+
+        let exported = export(&mine).unwrap();
+        let limit = usize::try_from(crate::family::LIST_LIMIT).unwrap();
+        let exact = carried(exported.clone() + &" ".repeat(limit - exported.len()));
+        assert!(read_list(&exact, Some(mine.root())).is_some(), "a list of exactly the limit was refused");
+        let mut t = mine.export();
+        let one = t.entries[0].clone();
+        t.entries = vec![one; pombo_correio_core::family::MAX_ENTRIES];
+        let full = carried(serde_json::to_string(&t).unwrap());
+        assert!(read_list(&full, Some(mine.root())).is_some(), "exactly the limit of entries was refused");
+    }
+
+    #[test]
+    fn a_reply_counts_only_from_the_destination_and_signed_by_it() {
+        let (me, destination, other) = (Identity::generate("me"), Identity::generate("dest"), Identity::generate("other"));
+        let from = |who: &Identity| DeliveredList::sign(who, Purpose::Exchange, "{}".into(), &me.public());
+        assert!(from_the_destination(&from(&destination), &destination.public(), &me.public()));
+        assert!(!from_the_destination(&from(&other), &destination.public(), &me.public()), "another device's reply counted");
+        let mut posing = from(&other);
+        posing.from = destination.public();
+        assert!(!from_the_destination(&posing, &destination.public(), &me.public()), "a reply not signed by the destination counted");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_exchange_client_gives_up_at_its_deadline() {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = silent.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((s, _)) = silent.accept().await {
+                held.push(s);
+            }
+        });
+        let request = client_with(Duration::from_millis(300)).unwrap().get(format!("http://{at}/")).send();
+        let outcome = tokio::time::timeout(Duration::from_secs(20), request).await.expect("the client never gave up");
+        assert!(outcome.unwrap_err().is_timeout());
     }
 
     #[test]

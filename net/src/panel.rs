@@ -434,7 +434,8 @@ mod tests {
         let candidates = [("aaaa1111", "Tablet"), ("bbbb2222", "Telefone"), ("aaaa1111", "Tablet")];
         assert_eq!(choose(candidates.into_iter(), "Tablet", "thing").unwrap(), "aaaa1111");
         assert_eq!(choose(candidates.into_iter(), "BBBB", "thing").unwrap(), "bbbb2222");
-        assert!(choose(candidates.into_iter(), "bbb", "thing").is_err(), "fewer than 4 digits");
+        let short = choose(candidates.into_iter(), "bbb", "thing").unwrap_err().to_string();
+        assert!(short.contains("there is no thing"), "fewer than 4 digits: {short}");
     }
 
     #[test]
@@ -606,14 +607,14 @@ mod tests {
 
     #[test]
     fn revoke_and_validity_show_in_the_panel_and_the_log() {
-        let c = Home::new("revogar");
+        let c = Home::new("revoke");
         let other = Identity::generate("Tablet").public();
         let me = c.family.my_key(&c.admin()).unwrap();
         c.family
             .sign(&me, Action::Enroll { fingerprint: other.fingerprint(), name: "Tablet\u{202e}".into() })
             .unwrap();
         c.family.revoke(&other.fingerprint(), &c.admin()).unwrap();
-        assert!(c.family.revoke(&other.fingerprint(), &c.admin()).is_err(), "revogar duas vezes");
+        assert!(c.family.revoke(&other.fingerprint(), &c.admin()).is_err(), "revoked twice");
         assert!(c.family.revoke(&[9; 32], &c.admin()).is_err(), "a non-member");
         c.family.change_validity(Some(365), &c.admin()).unwrap();
         assert!(c.family.change_validity(Some(7), &c.admin()).is_err(), "a validity that does not exist");
@@ -625,6 +626,17 @@ mod tests {
         assert_eq!(p.log[0].action, LogAction::Validity);
         assert_eq!(p.log[0].target, "365");
         assert_eq!(p.log[1].action, LogAction::Revoke);
+    }
+
+    #[test]
+    fn a_member_is_revoked_by_its_name() {
+        let c = Home::new("revoke-by-name");
+        let tablet = Identity::generate("Tablet").public();
+        let me = c.family.my_key(&c.admin()).unwrap();
+        c.family.sign(&me, Action::Enroll { fingerprint: tablet.fingerprint(), name: "Tablet".into() }).unwrap();
+        assert!(c.family.revoke_by_name("Phone", &c.admin()).is_err());
+        c.family.revoke_by_name("Tablet", &c.admin()).unwrap();
+        assert_eq!(c.family.membership(&tablet), Membership::Revoked);
     }
 
     #[test]
