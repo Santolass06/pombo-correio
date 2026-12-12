@@ -158,4 +158,23 @@ marked as not proven, with what would prove it.
 
 ## How it ended
 
-{What was done and where it was proven.}
+The code is done and proven on `s7e`; the sprint stays open for what needs
+other devices (below).
+
+On this Linux laptop (2026-12-12), `scripts/test.sh` whole, with nothing
+skipped: tests, clippy at zero, audit and deny, guards, links, TLA+, the Lean
+proofs tied to the code, real processes with discovery on the LAN, family,
+terminal, the app through WebDriver and the simulated network. Between
+machines, `scripts/processes.sh --remote` to the A10 over the home Wi-Fi:
+`kill -9` on each side and resume, a corrupted partial, simultaneous sends and
+the send by name, every file identical. The mutation testing and the fuzzing
+are in the pieces above.
+
+`cargo audit` still lists two unmaintained crates, neither with a known
+vulnerability nor in what ships: `chrono` is only in the lock file, built for
+no target, and `proc-macro-error2` comes through the test-only
+`libcrux-ml-dsa`.
+
+Not done yet: the app's start measured on Android; the single reinstall and
+the validation on Windows, Android, macOS, iOS and Linux arm64, shared with
+[S7d](s07d-post-quantum-signatures.md); the CI.

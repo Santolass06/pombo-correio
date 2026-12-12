@@ -3,8 +3,8 @@
 **Now:** S7 (membership and administration) and S7b (code in English) are on
 `main` since 2026-12-06. The code of S7c (the post-quantum hybrid envelope)
 and S7d (hybrid signatures and the fixed vectors) is done, on the `s7e`
-branch, not yet on `main`. S7e, quality with proof, is being finished on top
-of it: the last mutation runs and the measurements on Android
+branch, not yet on `main`. The code of S7e, quality with proof, is done on top
+of it; only the measurements on Android and the CI are missing
 ([s07e-proof-of-quality.md](sprints/s07e-proof-of-quality.md)). Waiting for
 the devices: the single reinstall and the validation between machines
 ([s07d-post-quantum-signatures.md](sprints/s07d-post-quantum-signatures.md)).
