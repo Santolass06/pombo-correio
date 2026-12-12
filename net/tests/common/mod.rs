@@ -3,9 +3,13 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pombo_correio_net::{Event, Listener};
+use pombo_correio_net::{Deadlines, Event, Listener};
 
-pub const PATIENCE: Duration = Duration::from_secs(20);
+pub const PATIENCE: Duration = Duration::from_secs(120);
+
+pub fn patient_deadlines() -> Deadlines {
+    Deadlines { link: PATIENCE, reply: PATIENCE, ..Default::default() }
+}
 
 #[derive(Default)]
 pub struct Events {

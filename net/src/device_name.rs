@@ -79,4 +79,10 @@ mod tests {
     fn this_system_says_its_name() {
         assert_ne!(from_system(), NO_NAME);
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn on_linux_the_name_is_the_one_the_kernel_answers_with() {
+        assert_eq!(from_system(), limit_to(&command("uname", &["-n"]).unwrap()));
+    }
 }

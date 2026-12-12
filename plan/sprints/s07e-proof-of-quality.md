@@ -132,7 +132,11 @@ marked as not proven, with what would prove it.
   name cut, and the speed and the reply check written inline twice, now one
   tested function each). A last run over the final code (2026-12-12, on both
   machines): `core`, 930 mutants, 779 caught, 7 that never end and are stopped
-  by the time limit, 144 that do not compile, none survived; `net` under way.
+  by the time limit, 144 that do not compile, none survived. Four of those
+  catches, and some twenty in `net`, were a network test that only ran out of
+  its 10 s on a machine overloaded by the run itself: the tests now wait with
+  the shared patience, and every mutant not caught by an exact unit test is
+  being run again, fewer at a time.
 - [x] Fuzzing longer, every target: six targets (`offer`, `manifest`,
   `family_list`, `paper`, `acceptance`, `root_file`; the last four new) ran
   45 minutes each on the Raspberry Pi (2026-12-10), 3.5 to 90 million runs

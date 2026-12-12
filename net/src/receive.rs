@@ -263,9 +263,7 @@ fn close_pending(state: &ServerState, id: &str, session: Option<&str>) {
 fn safe_name(raw: &str) -> String {
     let base = std::path::Path::new(raw)
         .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .filter(|n| !n.is_empty() && n != "." && n != "..")
-        .unwrap_or_else(|| "received".into())
+        .map_or_else(|| "received".into(), |n| n.to_string_lossy().into_owned())
         .replace('\0', "_");
 
     #[cfg(windows)]
@@ -1159,7 +1157,9 @@ mod tests {
     fn path_traversal_is_neutralized() {
         assert_eq!(safe_name("/etc/passwd"), "passwd");
         assert_eq!(safe_name("../../../etc/passwd"), "passwd");
-        assert_eq!(safe_name(".."), "received");
+        for nothing in ["..", ".", "./", "a/..", "//"] {
+            assert_eq!(safe_name(nothing), "received", "{nothing}");
+        }
         assert_eq!(safe_name("/"), "received");
         assert_eq!(safe_name(""), "received");
     }
@@ -1317,6 +1317,13 @@ mod tests {
         let none_good = verify_partial(&path, &manifest, None).unwrap();
         assert_eq!(none_good.good, 0);
         assert!(none_good.remember.is_none(), "a partial with nothing good in it was remembered");
+        std::fs::write(&path, []).unwrap();
+        let empty = verify_partial(&path, &manifest, None).unwrap();
+        assert!(empty.remember.is_none(), "an empty partial was remembered");
+        std::fs::write(&path, [&content[..], &[1]].concat()).unwrap();
+        let cut = verify_partial(&path, &manifest, None).unwrap();
+        assert_eq!(cut.good, 1);
+        assert!(cut.remember.is_none(), "a partial changed while it was read was remembered");
         std::fs::write(&path, &content).unwrap();
         let whole = verify_partial(&path, &manifest, None).unwrap();
         assert_eq!(whole.good, 1);

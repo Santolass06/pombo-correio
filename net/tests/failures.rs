@@ -123,15 +123,16 @@ impl Receiver {
     async fn outcome(&self, name: &str) -> anyhow::Result<send::Outcome> {
         let source_path = self.root.join(name);
         std::fs::write(&source_path, [9u8; 100]).unwrap();
-        send::send(
+        send::send_source_with_deadlines(
             &Identity::generate("sender"),
-            &source_path,
+            &PathSource(source_path),
             ([127, 0, 0, 1], self.port).into(),
             pombo_correio_net::silence(),
             no_cancellation(),
             &Metrics::off(),
             0,
             &|_| Ok(()),
+            common::patient_deadlines(),
         )
         .await
     }
@@ -143,15 +144,16 @@ impl Receiver {
         let seen_devices: Arc<Mutex<Vec<Event>>> = Default::default();
         let guard = seen_devices.clone();
         let before = self.received();
-        send::send(
+        send::send_source_with_deadlines(
             &Identity::generate("sender"),
-            &source_path.join(name),
+            &PathSource(source_path.join(name)),
             ([127, 0, 0, 1], self.port).into(),
             Arc::new(move |e| guard.lock().unwrap().push(e)),
             no_cancellation(),
             &Metrics::off(),
             0,
             &|_| Ok(()),
+            common::patient_deadlines(),
         )
         .await
         .unwrap();
@@ -585,6 +587,32 @@ async fn the_button_on_a_pending_offer_closes_at_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn cancelling_a_pending_offer_tells_the_sender_at_its_reply_port() {
+    let (told, mut notices) = tokio::sync::mpsc::unbounded_channel();
+    let app = Router::new().route(
+        pombo_correio_net::protocol::ROUTE_CANCEL,
+        post(move |axum::extract::Path(id): axum::extract::Path<String>, Json(notice): Json<Cancellation>| async move {
+            let _ = told.send((id, notice));
+        }),
+    );
+    let tcp_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let reply_port = tcp_listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(tcp_listener, app).await });
+
+    let r = Receiver::with("button-notice", Deadlines::default(), true).await;
+    let key = TransferKey::generate();
+    let manifest = Manifest::from_bytes("f.bin", &data(100, 17));
+    let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
+    let envelope = Envelope::seal(&key, &r.public, Context::File);
+    let offer = Offer::signed(&Identity::generate("sender"), &r.public.encrypting, envelope, sealed, reply_port);
+    let accepted: Acceptance = r.make_offer(&offer).await.json().await.unwrap();
+
+    let (id, notice) = timeout(common::PATIENCE, notices.recv()).await.expect("the sender was not told").unwrap();
+    assert_eq!(id, accepted.id);
+    assert!(notice.verify(&r.public, Side::Reception, &id, &accepted.session));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_second_offer_during_reception_does_not_spoil_it() {
     let r = Receiver::new("ocupado").await;
     let d = data(2 * CHUNK, 15);
@@ -745,6 +773,18 @@ async fn destination_that_stalls(size: usize) -> std::net::SocketAddr {
 }
 
 async fn destination_that_stalls_saying(size: usize, stuck: Arc<Notify>) -> std::net::SocketAddr {
+    destination_with_chunks(
+        size,
+        put(move |body: Body| async move {
+            stuck.notify_one();
+            std::future::pending::<()>().await;
+            drop(body);
+        }),
+    )
+    .await
+}
+
+async fn destination_with_chunks(size: usize, chunks: axum::routing::MethodRouter) -> std::net::SocketAddr {
     let me = Identity::generate("stalled");
     let public = me.public();
     let id = hex::encode(Manifest::from_bytes("f", &vec![1u8; size]).root);
@@ -757,18 +797,22 @@ async fn destination_that_stalls_saying(size: usize, stuck: Arc<Notify>) -> std:
             })
             .layer(DefaultBodyLimit::disable()),
         )
-        .route(
-            "/transfer/{id}/chunks",
-            put(move |body: Body| async move {
-                stuck.notify_one();
-                std::future::pending::<()>().await;
-                drop(body);
-            }),
-        );
+        .route("/transfer/{id}/chunks", chunks);
     let tcp_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let addr = tcp_listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(tcp_listener, app).await });
     addr
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_the_destination_refuses_at_the_end_is_not_reported_as_sent() {
+    let refuses = put(|_: axum::body::Bytes| async {
+        (axum::http::StatusCode::INTERNAL_SERVER_ERROR, r#"{"code":"not_saved","detail":""}"#)
+    });
+    let (finished, events) = short_send("refused", destination_with_chunks(100, refuses).await, 100).await;
+    assert!(finished);
+    assert!(events.iter().any(failed), "{events:?}");
+    assert!(!events.iter().any(|e| matches!(e, Event::Sent { .. })), "{events:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

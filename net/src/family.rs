@@ -1346,6 +1346,33 @@ mod tests {
     }
 
     #[test]
+    fn presence_is_signed_by_the_system_clock() {
+        let d = dir("presence-now");
+        let f = Family::load(d.join(FAMILY_FILE));
+        let admin = d.join(ADMIN_KEY_FILE);
+        f.create(Founding::new(&Identity::generate("Laptop").public()).unwrap(), &admin).unwrap();
+        assert!(f.presence(&admin).unwrap());
+        assert!(!f.presence(&admin).unwrap());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_root_file_is_never_written_over_and_says_why_it_was_not_saved() {
+        let d = dir("root-file");
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("root");
+        let root = FamilyKey::generate();
+        save_encrypted_root(&path, &root, "any-test-phrase-at-all").unwrap();
+        let saved = std::fs::read(&path).unwrap();
+        let again = save_encrypted_root(&path, &root, "any-test-phrase-at-all").unwrap_err().to_string();
+        assert!(again.contains("already exists; choose another name"), "{again}");
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+        let no_folder = save_encrypted_root(&path.join("x"), &root, "any-test-phrase-at-all").unwrap_err().to_string();
+        assert!(no_folder.contains("could not save"), "{no_folder}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn presence_is_signed_once_a_week_and_renews_whoever_receives_it() {
         let d = dir("presence");
         let me = Identity::generate("Laptop").public();

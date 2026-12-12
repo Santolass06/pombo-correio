@@ -123,9 +123,7 @@ fn admin_names(list: &List) -> std::collections::BTreeMap<Key, String> {
         .log()
         .into_iter()
         .filter_map(|e| match &e.action {
-            Action::Appoint { admin, name, .. } if e.author == list.root() => {
-                Some((*admin, displayable(name)))
-            }
+            Action::Appoint { admin, name, .. } => Some((*admin, displayable(name))),
             _ => None,
         })
         .collect()

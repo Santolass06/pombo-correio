@@ -276,6 +276,22 @@ pub async fn exchange_on_network(me: &Identity, family: &Arc<Family>, admin_path
     exchange_with_seen(me, family, admin_path, seen_devices).await
 }
 
+fn members_seen(
+    seen_devices: Vec<crate::discovery::Discovered>,
+    members: &std::collections::BTreeSet<String>,
+) -> std::collections::BTreeMap<String, std::net::SocketAddr> {
+    let mut chosen = std::collections::BTreeMap::new();
+    for d in seen_devices {
+        if let Some(announced) = d.fingerprint
+            && members.contains(&announced)
+            && chosen.len() < MAX_ANNOUNCEMENTS
+        {
+            chosen.entry(announced).or_insert(d.address);
+        }
+    }
+    chosen
+}
+
 pub async fn exchange_with_seen(
     me: &Identity,
     family: &Arc<Family>,
@@ -288,15 +304,7 @@ pub async fn exchange_with_seen(
     let short = |i: &[u8; 32]| hex::encode(i)[..16].to_string();
     let members: std::collections::BTreeSet<String> =
         list.members(&family.matured()).keys().filter(|i| **i != me.public().fingerprint()).map(short).collect();
-    let mut chosen = std::collections::BTreeMap::new();
-    for d in seen_devices {
-        if let Some(announced) = d.fingerprint.clone()
-            && members.contains(&announced)
-            && chosen.len() < MAX_ANNOUNCEMENTS
-        {
-            chosen.entry(announced).or_insert(d.address);
-        }
-    }
+    let chosen = members_seen(seen_devices, &members);
     let turn = Arc::new(tokio::sync::Semaphore::new(AT_ONCE));
     let mut tasks = tokio::task::JoinSet::new();
     for (announced, address) in chosen {
@@ -356,6 +364,23 @@ mod tests {
     fn enroll(f: &Family, d: &Path, who: &PublicIdentity) {
         let key = f.my_key(&d.join("admin-key")).unwrap();
         f.sign(&key, Action::Enroll { fingerprint: who.fingerprint(), name: who.label.clone() }).unwrap();
+    }
+
+    #[test]
+    fn a_round_takes_at_most_sixteen_members_each_at_its_first_address() {
+        let seen = |fingerprint: Option<String>, port: u16| crate::discovery::Discovered {
+            name: "x".into(),
+            address: ([127, 0, 0, 1], port).into(),
+            fingerprint,
+        };
+        let members: std::collections::BTreeSet<String> = (0..20).map(|i| format!("member-{i:02}")).collect();
+        let few = members_seen(
+            vec![seen(None, 1), seen(Some("stranger".into()), 2), seen(Some("member-03".into()), 3), seen(Some("member-03".into()), 4)],
+            &members,
+        );
+        assert_eq!(few.into_iter().collect::<Vec<_>>(), [("member-03".to_string(), ([127, 0, 0, 1], 3).into())]);
+        let all = members.iter().map(|m| seen(Some(m.clone()), 5)).collect();
+        assert_eq!(members_seen(all, &members).len(), 16);
     }
 
     #[test]
