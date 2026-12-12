@@ -53,6 +53,12 @@ fn verify_acceptance(accepted: &Acceptance, manifest: &Manifest, from: &PublicId
     Ok(())
 }
 
+fn stop_watching_unless_cancelled(watch: &tokio::task::JoinHandle<()>, cancel: &Cancel) {
+    if !cancel.is_cancelled() {
+        watch.abort();
+    }
+}
+
 fn left_to_send(manifest: &Manifest, have: u32) -> u64 {
     manifest.size - u64::from(have) * u64::from(manifest.chunk_size)
 }
@@ -68,6 +74,21 @@ mod sentence_and_size_tests {
         assert_eq!(left_to_send(&manifest, 0), 2 * CHUNK_SIZE as u64 + 5);
         assert_eq!(left_to_send(&manifest, 1), CHUNK_SIZE as u64 + 5);
         assert_eq!(left_to_send(&manifest, 2), 5);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_finished_send_stops_watching_and_a_cancelled_one_ends_its_notice() {
+        let cancel = Cancel::default();
+        let watch = tokio::spawn(std::future::pending());
+        stop_watching_unless_cancelled(&watch, &cancel);
+        assert!(watch.await.unwrap_err().is_cancelled());
+
+        let (end, ended) = tokio::sync::oneshot::channel::<()>();
+        let watch = tokio::spawn(async move { ended.await.unwrap() });
+        cancel.cancel();
+        stop_watching_unless_cancelled(&watch, &cancel);
+        end.send(()).unwrap();
+        watch.await.unwrap();
     }
 
     #[test]
@@ -437,9 +458,7 @@ pub async fn send_source_with_deadlines(
         ) => None,
     };
 
-    if !cancel.is_cancelled() {
-        watch.abort();
-    }
+    stop_watching_unless_cancelled(&watch, &cancel);
 
     if cancel.is_cancelled() {
         metrics.register_it("send_cancelled", serde_json::json!({ "id": accepted.id }));
