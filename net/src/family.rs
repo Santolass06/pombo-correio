@@ -1695,12 +1695,12 @@ mod tests {
         assert_eq!(f.membership_at(&m.tablet, T0 + 100 * DAY), Membership::Outsider);
         drop(f);
 
-        let f = Family::load(path.clone());
+        let f = Family::load(path);
         assert_eq!(f.membership_at(&m.tablet, T0 + DAY), Membership::Outsider);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(std::fs::metadata(dir.join(FAMILY_FILE)).unwrap().permissions().mode() & 0o777, 0o600);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
