@@ -12,6 +12,7 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 |---|---|
 | checking the app means proving the interface loaded, not only that the process did not crash | `scripts/drive.py` (waits for the tabs) |
 | file bytes never cross the Tauri IPC (it serializes to JSON and collapses) | `scripts/guards.py`, `bytes_over_ipc` |
+| a refusal answered while the file is still arriving, and the connection closed with bytes unread: Windows throws the answer away and the sender sees a dropped connection instead of why (S7e) | `net/tests/failures.rs`, `a_refused_sender_can_still_read_why_while_its_file_is_on_the_way` |
 | a key kept inline (35 KB for an expanded ML-DSA key) overflows the 1 MB main stack of Windows, unseen on Linux with its 8 MB (S7e) | `cli/tests/e2e.rs`, `every_command_runs_in_half_the_stack_windows_gives_the_main_thread`; `core/src/identity.rs`, `an_identity_moves_without_copying_its_keys_across_the_stack`; `Cargo.toml`, `large_stack_frames` and `large_futures` |
 | one message has many valid hybrid signatures (hedged ML-DSA): nothing is named by signature bytes | `scripts/guards.py`, `signature_as_identifier` |
 | a raw Ed25519 or ML-DSA key outside `hybrid` signs without the other half or without its Domain | `clippy.toml`, `disallowed-types` |

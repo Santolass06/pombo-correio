@@ -167,7 +167,9 @@ proofs tied to the code, real processes with discovery on the LAN, family,
 terminal, the app through WebDriver and the simulated network. Between
 machines, `scripts/processes.sh --remote` to the A10 over the home Wi-Fi:
 `kill -9` on each side and resume, a corrupted partial, simultaneous sends and
-the send by name, every file identical. The mutation testing and the fuzzing
+the send by name, every file identical. On Linux arm64 (a Raspberry Pi 5),
+every check that needs no window, and a file each way with this laptop. 
+The mutation testing and the fuzzing
 are in the pieces above.
 
 The first CI run (2026-12-12) found what no Linux machine could: in a test
@@ -179,11 +181,17 @@ it on the stack: the test build went from needing up to 2 MB to under 384 KB,
 the release from up to 1 MB to under 256 KB, and a Linux test runs every command
 in 512 KB.
 
+The second run found another, also only on Windows: a destination that refuses
+(cancelled, out of space, a damaged chunk) answered and closed with the file
+still arriving, and Windows then discards the answer, so the sender read "the
+connection dropped" instead of the reason. The destination now goes on reading
+for up to 2 s after a refusal.
+
 `cargo audit` still lists two unmaintained crates, neither with a known
 vulnerability nor in what ships: `chrono` is only in the lock file, built for
 no target, and `proc-macro-error2` comes through the test-only
 `libcrux-ml-dsa`.
 
 Not done yet: the app's start measured on Android; the single reinstall and
-the validation on Windows, Android, macOS, iOS and Linux arm64, shared with
-[S7d](s07d-post-quantum-signatures.md); the CI.
+the validation on real Windows, Android, macOS and iOS devices, shared with
+[S7d](s07d-post-quantum-signatures.md); a green CI.

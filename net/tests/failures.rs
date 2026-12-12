@@ -647,6 +647,23 @@ async fn cancelling_midway_tells_the_sender_at_its_reply_port() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_refused_sender_can_still_read_why_while_its_file_is_on_the_way() {
+    for (name, cancels) in [("refused-before", true), ("refused-midway", false)] {
+        let r = Receiver::with(name, Deadlines::default(), cancels).await;
+        let (target, _) = r.propose("f.bin", &data(100, 19)).await;
+        assert!(!cancels || r.wait(cancelled).await);
+        let mut put = r.open_put(&target, 64 << 20).await;
+        put.write_all(&[0; 1000]).await.unwrap();
+        let mut reply = [0u8; 10];
+        put.read_exact(&mut reply).await.unwrap();
+        assert_eq!(&reply, b"HTTP/1.1 4", "{name}");
+        for _ in 0..16 {
+            put.write_all(&vec![0; 1 << 20]).await.unwrap_or_else(|e| panic!("{name}: closed on a sender still sending: {e}"));
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_second_offer_during_reception_does_not_spoil_it() {
     let r = Receiver::new("ocupado").await;
     let d = data(2 * CHUNK, 15);

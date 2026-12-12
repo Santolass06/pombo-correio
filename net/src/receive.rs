@@ -8,7 +8,7 @@ use std::{
 use anyhow::{Context, Result, bail};
 use axum::{
     Json, Router,
-    body::Body,
+    body::{Body, BodyDataStream},
     extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State},
     http::StatusCode,
     routing::{get, post, put},
@@ -788,10 +788,23 @@ async fn chunks(
     if to_announce {
         announce_cancellation(&state, &id, &session).await;
     }
-    let (standby, proposal) = Standby::for_chunks(&state, &id, &session)?;
+    let body = body.into_data_stream();
+    let (standby, proposal) = match Standby::for_chunks(&state, &id, &session) {
+        Ok(accepted) => accepted,
+        Err(refused) => {
+            keep_reading_so_the_reply_arrives(body);
+            return Err(refused);
+        }
+    };
     tokio::spawn(receive(standby, proposal, from, sender.ip(), body))
         .await
         .map_err(|_| rejection(Rejection::Internal))?
+}
+
+fn keep_reading_so_the_reply_arrives(mut body: BodyDataStream) {
+    tokio::spawn(tokio::time::timeout(crate::NOTICE_DEADLINE, async move {
+        while let Some(Ok(_)) = body.next().await {}
+    }));
 }
 
 enum End {
@@ -804,14 +817,14 @@ async fn receive(
     proposal: Box<Proposal>,
     from: u32,
     sender_ip: std::net::IpAddr,
-    body: Body,
+    mut body: BodyDataStream,
 ) -> Result<&'static str, Rejected> {
     let state = standby.state.clone();
     let id = standby.id.clone();
-    let end = receive_chunks(&state, &id, &proposal, from, body).await;
+    let end = receive_chunks(&state, &id, &proposal, from, &mut body).await;
     drop(standby);
 
-    match end {
+    let reply = match end {
         Ok(End::Complete(path)) => {
             (state.listener)(Event::Received { id, path });
             Ok("ok")
@@ -832,7 +845,11 @@ async fn receive(
             (state.listener)(Event::Failed { id, error: texts::for_receiver(code).into() });
             Err(rejection(code))
         }
+    };
+    if reply.is_err() {
+        keep_reading_so_the_reply_arrives(body);
     }
+    reply
 }
 
 async fn receive_chunks(
@@ -840,7 +857,7 @@ async fn receive_chunks(
     id: &str,
     proposal: &Proposal,
     from: u32,
-    body: Body,
+    stream: &mut BodyDataStream,
 ) -> Result<End> {
     let Proposal { have: already, stamp, manifest, key, cancel, .. } = proposal;
 
@@ -863,7 +880,6 @@ async fn receive_chunks(
 
     let total = manifest.expected_chunks();
     let mut index = from;
-    let mut stream = body.into_data_stream();
     let mut leftover: Vec<u8> = Vec::new();
     let mut moved: u64 = 0;
     let mut pace = Pace::new(Instant::now());
