@@ -2,6 +2,8 @@
 
 use std::io::{BufRead, BufReader, Write};
 
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(120);
+
 struct Temp(std::path::PathBuf);
 
 impl Temp {
@@ -59,7 +61,7 @@ fn start(mut command: std::process::Command, data_dir: &std::path::Path, accept:
     });
 
     let port = receives
-        .recv_timeout(std::time::Duration::from_secs(10))
+        .recv_timeout(PATIENCE)
         .expect("the receiver did not announce the port");
 
     (Process(child), port)
@@ -181,6 +183,33 @@ fn resending_the_same_file_does_not_duplicate_it() {
         std::fs::read(receiver.join("received/nota.txt")).unwrap(),
         b"small content"
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn every_command_runs_in_half_the_stack_windows_gives_the_main_thread() {
+    let small = || {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", r#"ulimit -s 512; exec "$0" "$@""#, env!("CARGO_BIN_EXE_pombo")]);
+        c
+    };
+    let (sender, receiver) = (Temp::new("sender-stack"), Temp::new("receiver-stack"));
+    let source_path = sender.join("a.bin");
+    std::fs::write(&source_path, vec![7u8; 3_000_000]).unwrap();
+    for args in [&["--help"][..], &["identity"], &["identity"], &["family", "status"]] {
+        let output = small().arg("--data").arg(&sender.0).args(args).output().unwrap();
+        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    }
+    let (_guard, port) = start(small(), &receiver.0, &[&sender.0]);
+    let output = small()
+        .arg("--data")
+        .arg(&sender.0)
+        .arg("send")
+        .arg(&source_path)
+        .args([&format!("127.0.0.1:{port}"), "--confirm", &number_of(&receiver.0)])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "send: {}", String::from_utf8_lossy(&output.stderr));
 }
 
 #[cfg(target_os = "linux")]

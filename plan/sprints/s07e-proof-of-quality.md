@@ -170,6 +170,15 @@ machines, `scripts/processes.sh --remote` to the A10 over the home Wi-Fi:
 the send by name, every file identical. The mutation testing and the fuzzing
 are in the pieces above.
 
+The first CI run (2026-12-12) found what no Linux machine could: in a test
+build, `pombo` overflowed the 1 MB main stack of Windows at once, even for
+`--help`, and the release build fitted with less than half of it to spare.
+Every `Identity` carried its expanded ML-DSA key inline, 35 KB copied at each
+move. The key is now boxed, which also stops each move from leaving a copy of
+it on the stack: the test build went from needing up to 2 MB to under 384 KB,
+the release from up to 1 MB to under 256 KB, and a Linux test runs every command
+in 512 KB.
+
 `cargo audit` still lists two unmaintained crates, neither with a known
 vulnerability nor in what ships: `chrono` is only in the lock file, built for
 no target, and `proc-macro-error2` comes through the test-only

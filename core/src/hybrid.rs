@@ -196,7 +196,7 @@ impl<'de> serde::Deserialize<'de> for HybridSignature {
 }
 
 pub struct HybridSecret {
-    mldsa: ExpandedSigningKey<MlDsa65>,
+    mldsa: Box<ExpandedSigningKey<MlDsa65>>,
     ed: EdSigning,
     seed: Zeroizing<[u8; 32]>,
     public: HybridPublic,
@@ -216,7 +216,7 @@ impl HybridSecret {
     }
 
     fn from_components(mldsa_seed: &[u8; 32], ed_seed: &[u8; 32], seed: &[u8; 32]) -> Self {
-        let mldsa = ExpandedSigningKey::<MlDsa65>::from_seed(&Seed::from(*mldsa_seed));
+        let mldsa = Box::new(ExpandedSigningKey::<MlDsa65>::from_seed(&Seed::from(*mldsa_seed)));
         let ed = EdSigning::from_bytes(ed_seed);
         let mut bytes = Vec::with_capacity(PUBLIC_LEN);
         bytes.extend_from_slice(&mldsa.verifying_key().encode());

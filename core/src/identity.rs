@@ -267,6 +267,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_identity_moves_without_copying_its_keys_across_the_stack() {
+        let sizes = [size_of::<Identity>(), size_of::<PublicIdentity>(), size_of::<crate::family::FamilyKey>()];
+        assert!(sizes.iter().all(|&s| s <= 1024), "{sizes:?} bytes: Windows gives the main thread 1 MB");
+    }
+
+    #[test]
     fn signature_verifies_and_detects_tampering() {
         let id = Identity::generate("laptop");
         let pubk = id.public();
