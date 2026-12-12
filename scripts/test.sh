@@ -82,6 +82,10 @@ scripts/tla.sh
 
 step "proofs: Lean, tied to the code"
 scripts/lean.sh
+if LAKE=/nonexistent/lean scripts/lean.sh >/dev/null 2>&1; then
+  echo "  FAILED: the Lean proof gate can be skipped"
+  exit 1
+fi
 
 if [ "${1:-}" != --quick ]; then
   step "real processes"

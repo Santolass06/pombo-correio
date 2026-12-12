@@ -1,3 +1,5 @@
+set_option autoImplicit false
+
 structure Body where
   author : Nat
   presence : Bool

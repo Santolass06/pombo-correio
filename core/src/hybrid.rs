@@ -89,6 +89,9 @@ pub struct HybridPublic(std::sync::Arc<Parsed>);
 impl HybridPublic {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let bytes: [u8; PUBLIC_LEN] = bytes.try_into().map_err(|_| refused("wrong length"))?;
+        if bytes[32..MLDSA_PUBLIC].iter().all(|&b| b == 0) {
+            return Err(refused("an ML-DSA key with no high bits (no key generation makes one)"));
+        }
         let encoded = ml_dsa::EncodedVerifyingKey::<MlDsa65>::try_from(&bytes[..MLDSA_PUBLIC]).expect("1952 bytes");
         let mldsa = MlDsaVerifying::<MlDsa65>::decode(&encoded);
         if mldsa.encode() != encoded {
@@ -402,6 +405,20 @@ mod tests {
         assert_eq!(a.ed.to_bytes(), ed_seed);
         assert_ne!(HybridSecret::from_seed(&[8; 32]).public(), a.public());
         assert_eq!(format!("{a:?}"), "HybridSecret(<redacted>)");
+    }
+
+    #[test]
+    fn a_degenerate_mldsa_key_is_refused() {
+        let good = HybridSecret::from_seed(&[10; 32]).public().bytes().to_vec();
+        let mut no_high_bits = good.clone();
+        no_high_bits[32..MLDSA_PUBLIC].fill(0);
+        assert!(
+            HybridPublic::parse(&no_high_bits).is_err(),
+            "accepted an ML-DSA key with no high bits"
+        );
+        let mut zero_half = good;
+        zero_half[..MLDSA_PUBLIC].fill(0);
+        assert!(HybridPublic::parse(&zero_half).is_err(), "accepted an all-zero ML-DSA half");
     }
 
     #[test]

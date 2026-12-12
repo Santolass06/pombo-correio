@@ -51,6 +51,9 @@ pub fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if link(path) {
         return Err(std::io::Error::other("the record is a symbolic link"));
     }
+    if std::fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) {
+        return Err(not_regular(path));
+    }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -227,6 +230,19 @@ mod tests {
         assert_eq!(read(&d.join("family.json.old"), 10).unwrap(), b"one");
         assert_eq!(read(&d.join("family.json.old-1"), 10).unwrap(), b"two");
         assert!(!f.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_whole_refuses_a_name_that_is_not_a_regular_file() {
+        let d = dir("write-whole-kinds");
+        assert!(std::process::Command::new("mkfifo").arg(d.join("fifo")).status().unwrap().success());
+        std::fs::create_dir(d.join("folder")).unwrap();
+        std::os::unix::fs::symlink(d.join("target"), d.join("link")).unwrap();
+        for name in ["fifo", "folder", "link"] {
+            assert!(write_whole(&d.join(name), b"x").is_err(), "{name} was written");
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

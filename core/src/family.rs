@@ -293,17 +293,44 @@ fn superseded(entries: &BTreeMap<EntryId, (Entry, Admission)>) -> BTreeSet<Entry
 
 pub struct AlreadyVerified(Transport);
 
-fn seal_of(key: &[u8; 32], t: &Transport) -> [u8; 32] {
-    let bytes = serde_json::to_vec(t).expect("a transport always serializes");
-    *blake3::keyed_hash(key, &bytes).as_bytes()
+fn seal_of(
+    key: &[u8; 32],
+    t: &Transport,
+    renewed: u64,
+    max_seen: u64,
+    seen_requests: &BTreeMap<String, u64>,
+) -> [u8; 32] {
+    let mut h = blake3::Hasher::new_keyed(key);
+    h.update(&serde_json::to_vec(t).expect("a transport always serializes"));
+    h.update(&renewed.to_le_bytes());
+    h.update(&max_seen.to_le_bytes());
+    h.update(&serde_json::to_vec(seen_requests).expect("a map of seen requests always serializes"));
+    *h.finalize().as_bytes()
 }
 
-pub fn seal(key: &[u8; 32], t: &Transport) -> [u8; 32] {
-    seal_of(key, t)
+pub fn seal(
+    key: &[u8; 32],
+    t: &Transport,
+    renewed: u64,
+    max_seen: u64,
+    seen_requests: &BTreeMap<String, u64>,
+) -> [u8; 32] {
+    seal_of(key, t, renewed, max_seen, seen_requests)
 }
 
-pub fn unseal(key: &[u8; 32], t: Transport, seal: &[u8; 32]) -> std::result::Result<AlreadyVerified, Transport> {
-    if blake3::Hash::from(seal_of(key, &t)) == blake3::Hash::from(*seal) { Ok(AlreadyVerified(t)) } else { Err(t) }
+pub fn unseal(
+    key: &[u8; 32],
+    t: Transport,
+    renewed: u64,
+    max_seen: u64,
+    seen_requests: &BTreeMap<String, u64>,
+    seal: &[u8; 32],
+) -> std::result::Result<AlreadyVerified, Transport> {
+    if blake3::Hash::from(seal_of(key, &t, renewed, max_seen, seen_requests)) == blake3::Hash::from(*seal) {
+        Ok(AlreadyVerified(t))
+    } else {
+        Err(t)
+    }
 }
 
 impl List {
@@ -1878,15 +1905,21 @@ mod tests {
         let i = t.entries.iter().position(|e| e.author == f.ana.public()).unwrap();
         t.entries[i].signature = t.entries[i].signature.damaged();
         let key = [7; 32];
-        let good = seal(&key, &t);
-        let sealed = unseal(&key, t.clone(), &good).ok().unwrap();
+        let seen: BTreeMap<String, u64> = BTreeMap::new();
+        let good = seal(&key, &t, 4, 9, &seen);
+        let sealed = unseal(&key, t.clone(), 4, 9, &seen, &good).ok().unwrap();
         let (skipped, discarded) = List::import_verified(sealed).unwrap();
         assert_eq!((skipped.len(), discarded), (t.entries.len(), 0), "a good seal does not verify again");
-        let foreign = unseal(&[8; 32], t.clone(), &good).err().unwrap();
+        let foreign = unseal(&[8; 32], t.clone(), 4, 9, &seen, &good).err().unwrap();
         assert_eq!(List::import_counting(foreign, Rigor::WhatCounts).unwrap().1, 1);
+        assert!(unseal(&key, t.clone(), 5, 9, &seen, &good).is_err(), "the renewed time is not sealed");
+        assert!(unseal(&key, t.clone(), 4, 10, &seen, &good).is_err(), "the clock is not sealed");
+        let mut other_seen = seen.clone();
+        other_seen.insert("a".into(), 1);
+        assert!(unseal(&key, t.clone(), 4, 9, &other_seen, &good).is_err(), "the requests are not sealed");
         let mut flipped = t.clone();
         flipped.entries[0].body.push(' ');
-        assert!(unseal(&key, flipped, &good).is_err(), "a changed byte breaks the seal");
+        assert!(unseal(&key, flipped, 4, 9, &seen, &good).is_err(), "a changed byte breaks the seal");
     }
 
     fn sorted<T: Ord>(mut v: Vec<T>) -> Vec<T> {
@@ -1913,7 +1946,7 @@ mod tests {
             seed % n
         };
         let mut presences = 0;
-        for case in 0..30 {
+        for case in 0..300 {
             let f = family();
             let (mut a, mut b) = (f.list.clone(), f.list.clone());
             let (mut signed_a, mut signed_b) = (f.list.export().entries, f.list.export().entries);

@@ -4,6 +4,7 @@ identity
 identity.lock
 metrics
 metrics/events.jsonl
+received
 receiver:
 identity
 identity.lock
@@ -11,4 +12,5 @@ metrics
 metrics/events.jsonl
 received
 received/file.bin
+seen-offers
 trusted.json

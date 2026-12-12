@@ -39,6 +39,9 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit,cargo-deny
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: proofs
       - run: scripts/test.sh --quick
       # No discovery: the CI runners do not guarantee multicast.
       - run: cargo build --release -p pombo-correio && NO_DISCOVERY=1 MIB=100 scripts/processes.sh

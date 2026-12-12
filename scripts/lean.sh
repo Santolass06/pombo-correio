@@ -13,9 +13,9 @@ fi
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 LAKE=${LAKE:-$(command -v lake || echo "$HOME/.elan/bin/lake")}
-[ -x "$LAKE" ] || { echo "  SKIPPED: needs lake (https://github.com/leanprover/elan)"; exit 0; }
+[ -x "$LAKE" ] || { echo "  FAILED: needs lake (https://github.com/leanprover/elan); this check may not be skipped"; exit 1; }
 cd "$ROOT/proofs" || exit 2
-"$LAKE" build >/dev/null 2>"/var/tmp/pombo-lean-build.log" || { cat /var/tmp/pombo-lean-build.log; echo "  FAILED: the proofs do not build"; exit 1; }
+"$LAKE" build --wfail >"/var/tmp/pombo-lean-build.log" 2>&1 || { cat /var/tmp/pombo-lean-build.log; echo "  FAILED: the proofs do not build without warnings (a sorry is one)"; exit 1; }
 axioms=$("$LAKE" env lean Axioms.lean 2>&1)
 if grep -q sorryAx <<<"$axioms" || ! grep -q "depends on axioms" <<<"$axioms"; then
   echo "$axioms"; echo "  FAILED: a theorem rests on sorry, or the axiom check did not run"; exit 1

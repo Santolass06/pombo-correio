@@ -111,14 +111,36 @@ struct ServerState {
 }
 
 const OFFERS_REMEMBERED: usize = 4096;
+const SEEN_OFFERS_FILE: &str = "seen-offers";
 
 #[derive(Default)]
 struct SeenOffers {
     order: std::collections::VecDeque<[u8; 16]>,
     set: std::collections::HashSet<[u8; 16]>,
+    path: Option<std::path::PathBuf>,
 }
 
 impl SeenOffers {
+    fn load(path: Option<std::path::PathBuf>) -> Self {
+        let mut seen = Self { path, ..Self::default() };
+        let Some(bytes) = seen.path.as_deref().and_then(crate::disk::read) else { return seen };
+        let Ok(encoded) = serde_json::from_slice::<Vec<String>>(&bytes) else { return seen };
+        for nonce in encoded {
+            let Ok(nonce) = hex::decode(&nonce).and_then(|b| <[u8; 16]>::try_from(b).map_err(|_| hex::FromHexError::InvalidStringLength)) else {
+                continue;
+            };
+            if seen.set.insert(nonce) {
+                seen.order.push_back(nonce);
+            }
+        }
+        while seen.order.len() > OFFERS_REMEMBERED {
+            if let Some(oldest) = seen.order.pop_front() {
+                seen.set.remove(&oldest);
+            }
+        }
+        seen
+    }
+
     fn first_time(&mut self, nonce: [u8; 16]) -> bool {
         if !self.set.insert(nonce) {
             return false;
@@ -129,7 +151,16 @@ impl SeenOffers {
         {
             self.set.remove(&oldest);
         }
+        self.save();
         true
+    }
+
+    fn save(&self) {
+        let Some(path) = &self.path else { return };
+        let encoded: Vec<String> = self.order.iter().map(hex::encode).collect();
+        if let Ok(bytes) = serde_json::to_vec(&encoded) {
+            let _ = crate::disk::write_whole(path, &bytes);
+        }
     }
 }
 
@@ -588,7 +619,11 @@ async fn propose(
     Json(offer): Json<Offer>,
 ) -> Result<Json<Acceptance>, Rejected> {
     let (manifest, key, previous_name) = open_offer(&state, &offer)?;
-    if !state.seen_offers.lock().unwrap().first_time(offer.nonce) {
+    let (remembering, nonce) = (state.clone(), offer.nonce);
+    let first_time = tokio::task::spawn_blocking(move || remembering.seen_offers.lock().unwrap().first_time(nonce))
+        .await
+        .map_err(|_| rejection(Rejection::Internal))?;
+    if !first_time {
         return Err(rejection(Rejection::Unknown));
     }
     let id = hex::encode(manifest.root);
@@ -1026,6 +1061,7 @@ pub async fn serve_with_deadlines(
     family: Arc<crate::family::Family>,
 ) -> Result<()> {
     tokio::fs::create_dir_all(&destination).await?;
+    let seen_offers_path = destination.parent().map(|p| p.join(SEEN_OFFERS_FILE));
 
     let state = Arc::new(ServerState {
         me,
@@ -1040,7 +1076,7 @@ pub async fn serve_with_deadlines(
         deadlines,
         family,
         limit: Default::default(),
-        seen_offers: Default::default(),
+        seen_offers: Mutex::new(SeenOffers::load(seen_offers_path)),
     });
 
     let limited = || axum::middleware::from_fn_with_state(state.clone(), per_address);
@@ -1352,5 +1388,21 @@ mod tests {
     #[test]
     fn a_name_that_vanishes_entirely_has_a_fallback() {
         assert_eq!(acceptable_on_windows("..."), "received");
+    }
+
+    #[test]
+    fn the_offers_seen_survive_a_restart() {
+        let d = std::env::temp_dir().join(format!("pombo-seen-offers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join(SEEN_OFFERS_FILE);
+        let mut first = SeenOffers::load(Some(path.clone()));
+        assert!(first.first_time([7; 16]));
+        assert!(!first.first_time([7; 16]));
+        let mut second = SeenOffers::load(Some(path.clone()));
+        assert!(!second.first_time([7; 16]), "a replayed nonce survived the restart");
+        assert!(second.first_time([8; 16]));
+        assert!(SeenOffers::load(Some(path)).set.contains(&[8; 16]));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
