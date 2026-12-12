@@ -127,8 +127,10 @@ machine names. Those are noted outside the repository.
 **Everything in the repository is in English** (decided on 2026-12-09):
 identifiers, file names, the protocol on the wire, the names on disk, the
 bridge (IPC), the terminal's commands, options, help and output, the
-interface, error messages, test names and data, commit messages from
-2026-12-09 on, and the development documents (`AGENTS.md`, `plan/`). The
+interface, error messages, test names and data, commit messages from the
+S7c merge (`07a205a`, 2026-12-10) on, and the development documents
+(`AGENTS.md`, `plan/`). The S7c history up to that merge, which describes the
+Portuguese it fixed, stays as it was written. The
 old data folder and file names (`identidade`, `familia`, ...) stay only where
 they are read for compatibility. The `portuguese` guard in
 `scripts/guards.py` keeps Portuguese from coming back. The conversation with

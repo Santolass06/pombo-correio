@@ -24,7 +24,7 @@ again. Decided in the detail session of 2026-12-10.
 | Authors in the list | an entry names its author by a 32-byte hash of the composite public key; the full key appears once, in the act that appoints it | an entry carries ~3.4 KB of signature instead of ~5.4 KB of signature and key |
 | Encoding | binary fields in base64url instead of hexadecimal | about a third smaller than today on every key and signature |
 | Presences | only the newest presence of each admin is kept | the list stops growing with time; the merge stays a join (property test) |
-| Verifying the stored list | the list on disk carries a seal (keyed BLAKE3, key derived from the device identity); a good seal skips verification, a bad one verifies everything | opening the app does not verify thousands of signatures; any corruption of the file is caught at once |
+| Verifying the stored list | the list and the local wait/validity fields carry a seal (keyed BLAKE3, the key kept in `family-seal` beside the list and set aside with the identity); a good seal skips verification, a bad one verifies everything and starts the local wait again | opening the app does not verify thousands of signatures; a changed act, wait or validity is caught at once |
 | Limits | at most 3000 acts per list; the delivery and list byte limits follow from it | the A10 verifies a full list from outside in under a second |
 | Redundancy | the family list needs none (every member holds a copy, every act detects its own damage); the identity and the admin key keep the previous generation beside them; the paper root gets Reed-Solomon | a damaged file is restored, a few misread letters on paper correct themselves |
 | Old identities and families | no migration, as in S7c: identity v4 is set aside, families start again | the single reinstall at the end of the sprint |
@@ -53,7 +53,9 @@ instead). It signs `M' = Prefix ‖ Label ‖ len(ctx) ‖ ctx ‖ SHA-512(M)` w
 ML-DSA (context = Label) and Ed25519, and returns `mldsaSig ‖ ed25519Sig`.
 Our domains (`pombo-offer-v3`, `pombo-entry-v2`, …) go in `ctx`, so every
 signature stays bound to what it is for. Verification checks lengths first,
-then both halves, and only returns true if both pass.
+then both halves, and only returns true if both pass. A public key whose
+ML-DSA half has no high bits is refused: a key no KeyGen makes would let the
+challenge cancel and the half be forged.
 
 **Identity v5.** The file holds one 32-byte master seed and its checksum
 (`pombo-identity-v5`). The Ed25519 seed, the ML-DSA seed and the X-Wing seed
@@ -61,8 +63,10 @@ come from it with three BLAKE3 contexts. `PublicIdentity` carries the
 composite verifying key (1984 B) and the X-Wing key (1216 B); the fingerprint
 and the safety number cover both. Discovery still announces only the short
 fingerprint and fetches `/identity` over HTTP, so the larger key does not touch
-the multicast packet. Saving keeps the previous file as `identity.prev`;
-loading falls back to it when the checksum fails, and says so.
+the multicast packet. Saving keeps the previous file as `identity.prev` only when the
+current reads; loading falls back to it when the checksum fails, and says so. A
+missing current beside a `.prev` stops the start instead of creating another
+identity, and a `.prev` of another identity is set aside.
 
 **Root on paper v2.** Still 32 bytes, still Crockford base32. The check
 letters become Reed-Solomon over GF(32), interleaved in three codewords of at
@@ -87,17 +91,23 @@ knows the family, the root public key derived from the code must match it.
   merge. Nothing may refer to a presence (a test), so dropping one cannot leave
   a dangling reference. `merge(A, B) = compact(A ∪ B)` stays commutative,
   associative and idempotent (property test).
-- The file on disk is `list ‖ seal`. A good seal loads without verifying; a
-  bad or missing seal (copied from a backup, a new identity, a damaged file)
-  verifies every act once and writes a new seal, or falls into the existing
-  «acts that do not apply» path.
+- The file on disk is the list, the local wait/validity fields and the seal.
+  The seal covers all of them. A good seal loads without verifying; a bad or
+  missing seal (copied from a backup, a new identity, a damaged file) verifies
+  every act once, resets the local wait and validity, and writes a new seal, or
+  falls into the existing «acts that do not apply» path.
+- A damaged or missing `family-root` is not a reason to trust a file from
+  another family: a damaged pin is reported and the repair writes it from the
+  verified list; a missing pin is pinned only on the first join.
 
 **Nothing depends on the bytes of a signature.** Composite ML-DSA is not
 strongly unforgeable (RFC 10073 §9.2.2): from two signatures of the same
 message, a third valid one can be built by mixing halves. Today the reception
 session id is cut from the offer's signature; it moves to a random nonce the
 sender puts inside the signed offer. A guard refuses new uses of
-`signature[..]` as an identifier.
+`signature[..]` as an identifier. The nonces of the offers already taken are
+kept in `seen-offers` beside `received`, so a restart does not take an old
+offer again.
 
 **Failure paths and pre-mortem.**
 
@@ -107,10 +117,13 @@ sender puts inside the signed offer. A guard refuses new uses of
 - *A list from outside full of junk:* refused at the cheap checks, or at the
   first bad signature; at most 3000 verifications, under the existing rate
   limit.
-- *The seal key changes* (the identity was set aside): one full verification,
-  then a new seal.
-- *The identity file is damaged:* `identity.prev` is used and the app says so;
-  if both are damaged, the existing «set aside and start again» path.
+- *The seal key changes* (`family-seal` is set aside with the identity): one
+  full verification, then a new seal.
+- *The identity file is damaged:* `identity.prev` is used only if it belongs to
+  the same identity, and the app says so; if the current is missing beside a
+  `.prev`, the start stops instead of creating another identity; a `.prev` of
+  another identity is set aside. If both are damaged, the existing «set aside
+  and start again» path.
 - *Paper code with too many errors:* refused, asking to check it letter by
   letter (the parity no longer points at one group); never a wrong root
   accepted.
@@ -130,7 +143,8 @@ sender puts inside the signed offer. A guard refuses new uses of
   against a second implementation, on the same seeds and messages.
 - [x] The lint that sends every signing call through the hybrid type.
 - [x] Identity v5 from one master seed, with `identity.prev`; tests for the
-  fallback, the checksum and the set-aside of v4.
+  fallback, the checksum, the set-aside of v4, a missing current beside a
+  `.prev`, a `.prev` of another identity and a FIFO at `.prev`.
 - [x] Every signing domain moved to the hybrid type, versioned (`-v2`/`-v3`),
   protocol version 5; a test per message that a signature for one domain does
   not verify in another.
@@ -139,8 +153,9 @@ sender puts inside the signed offer. A guard refuses new uses of
 - [x] The family list: authors by hash, base64url, compacted presences,
   cheap checks first, 3000 acts; property tests for the merge, a test that a
   dangling author is refused before any signature is checked.
-- [x] The seal on the stored list; tests that a flipped byte is caught, that a
-  good seal skips verification, that a foreign seal verifies everything.
+- [x] The seal on the list and the wait/validity fields; tests that a flipped
+  byte or a changed wait is caught, that a good seal skips verification, that a
+  foreign or missing seal verifies everything and starts the wait again.
 - [x] The admin key with its previous generation beside it.
 - [x] Paper root v2 with interleaved Reed-Solomon; tests that a smudged group
   and scattered errors up to the limit are corrected, and that more are refused
@@ -148,7 +163,9 @@ sender puts inside the signed offer. A guard refuses new uses of
 - [x] The S7 gate in Lean: the family merge proved commutative, associative
   and idempotent, compaction proved free to run on either side first, and no
   act other than a presence ever lost; tied to `List::merge` by
-  `the_merge_agrees_with_the_lean_model` ([proofs/](../../proofs/README.md)).
+  `the_merge_agrees_with_the_lean_model` on 300 deterministic lists
+  ([proofs/](../../proofs/README.md)). The gate fails without `lake` and on a
+  `sorry` anywhere in the build; the CI installs Lean.
 - [ ] Metrics: app start with a full list, a full exchange, signing an offer,
   on the A10 and on Android, compared with S7c. **A10 done** (2026-12-10):
   `scripts/metrics.py`, the S7c binary against S7d's, 7 interleaved pairs,
@@ -179,6 +196,16 @@ Between machines on 2026-12-10, Linux x64 to Linux x64 over the home LAN:
 `scripts/processes.sh --remote` to the A10 (kills, resumes, simultaneous
 sends, discovery and send by name), ALL GOOD, before and after AUD-P18; the
 metrics above.
+
+The S7d review (2026-12-12) found, on `21a72ce`, an old `identity.prev` that
+could come back after a new identity, a FIFO at `identity.prev` that blocked
+the save, an all-zero ML-DSA half accepted and forged, an offer replayed
+after a restart, a seal that did not cover the local wait, a damaged
+`family-root` that trusted a foreign file, a Lean gate that could be skipped,
+and Portuguese left in tests. The fixes and their tests are on `s7d-review`
+from `21a72ce`; the full `scripts/test.sh`, `scripts/lean.sh` and the review
+probes pass there. The report is in
+`pombo-correio-auditoria/revisoes/s7d/RELATORIO_REVISAO.md`.
 
 Proven so far on this machine (Linux x64), on loopback and through the
 simulated network: `scripts/test.sh` whole, the Lean gate

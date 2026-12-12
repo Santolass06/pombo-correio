@@ -45,17 +45,20 @@ fn save_merging(path: &Path, state: &State) -> State {
     if f.problem.is_none() && write(path, &f).is_ok() {
         f.seen_saved = f.max_seen;
         f.stamp = stamp(path);
+        f.sealed = true;
     }
     f
 }
 
-fn pin_root_if_missing(path: &Path, state: &State) {
+fn pin_root(path: &Path, state: &State) {
     let pin = path.with_file_name(PIN);
-    if let (Some(list), None) = (&state.list, &state.problem)
-        && std::fs::symlink_metadata(&pin).is_err()
-        && admin_key_root(&path.with_file_name(ADMIN_KEY_FILE)).is_none()
-    {
-        let _ = crate::disk::write_whole(&pin, hex::encode(list.root()).as_bytes());
+    if let (Some(list), None) = (&state.list, &state.problem) {
+        let root = list.root();
+        let missing = std::fs::symlink_metadata(&pin).is_err();
+        let admin = admin_key_root(&path.with_file_name(ADMIN_KEY_FILE));
+        if read_pin(&pin) != Some(root) && (missing || admin.is_some()) {
+            let _ = crate::disk::write_whole(&pin, hex::encode(root).as_bytes());
+        }
     }
 }
 
@@ -83,6 +86,7 @@ struct State {
     seen_saved: u64,
     seen_requests: BTreeMap<EntryId, u64>,
     problem: Option<String>,
+    sealed: bool,
     stamp: Option<Stamp>,
 }
 
@@ -95,6 +99,7 @@ impl State {
             seen_saved: 0,
             seen_requests: BTreeMap::new(),
             problem: None,
+            sealed: false,
             stamp: None,
         }
     }
@@ -159,22 +164,36 @@ fn interpret(path: &Path, exists: bool, bytes: Option<Vec<u8>>) -> State {
     let mut problem = (exists && parsed.is_none()).then(|| {
         format!("could not read {}: the family list and the revocations do not apply", path.display())
     });
+    let not_followed = |why: &str| {
+        format!("{} {why}: not followed; to start over, move it away", path.display())
+    };
+    let pin_path = path.with_file_name(PIN);
+    let pin_exists = std::fs::symlink_metadata(&pin_path).is_ok();
+    let pin = read_pin(&pin_path);
+    let admin_root = admin_key_root(&path.with_file_name(ADMIN_KEY_FILE));
+    if pin_exists && pin.is_none() && admin_root.is_none() && problem.is_none() {
+        problem = Some(not_followed("has a damaged family pin"));
+    }
+    let key_root = admin_root.or(pin);
     let g = parsed.unwrap_or_default();
     let mut list = None;
+    let mut sealed = false;
+    let mut renewed = g.renewed;
+    let mut max_seen = g.max_seen;
     if let Some(t) = g.list {
-        let key_root = admin_key_root(&path.with_file_name(ADMIN_KEY_FILE))
-            .or_else(|| read_pin(&path.with_file_name(PIN)));
-        let not_followed = |why: &str| {
-            format!("{} {why}: not followed; to start over, move it away", path.display())
-        };
         let seal = g.seal.as_deref().and_then(pombo_correio_core::b64::decode).and_then(|b| <[u8; 32]>::try_from(b).ok());
-        let imported = match (seal_key(path, false), seal) {
-            (Some(key), Some(seal)) => match pombo_correio_core::family::unseal(&key, t, &seal) {
-                Ok(verified) => List::import_verified(verified),
-                Err(t) => List::import_counting(t, Rigor::WhatCounts),
+        let (imported, verified) = match (seal_key(path, false), seal) {
+            (Some(key), Some(seal)) => match pombo_correio_core::family::unseal(&key, t, renewed, max_seen, &g.seen_requests, &seal) {
+                Ok(verified) => (List::import_verified(verified), true),
+                Err(t) => (List::import_counting(t, Rigor::WhatCounts), false),
             },
-            _ => List::import_counting(t, Rigor::WhatCounts),
+            _ => (List::import_counting(t, Rigor::WhatCounts), false),
         };
+        sealed = verified;
+        if !sealed {
+            renewed = 0;
+            max_seen = 0;
+        }
         match imported {
             Err(_) => problem = Some(not_followed("is not a readable list")),
             Ok((l, _)) if l.admins(&Matured::new()).is_empty() => {
@@ -195,18 +214,22 @@ fn interpret(path: &Path, exists: bool, bytes: Option<Vec<u8>>) -> State {
             }
         }
     }
-    let seen_requests = g
-        .seen_requests
-        .iter()
-        .filter_map(|(id, t)| Some((hex::decode(id).ok()?.try_into().ok()?, *t)))
-        .collect();
+    let seen_requests = if sealed {
+        g.seen_requests
+            .iter()
+            .filter_map(|(id, t)| Some((hex::decode(id).ok()?.try_into().ok()?, *t)))
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
     State {
         list,
-        renewed: g.renewed,
-        max_seen: g.max_seen,
-        seen_saved: g.max_seen,
+        renewed,
+        max_seen,
+        seen_saved: max_seen,
         seen_requests,
         problem,
+        sealed,
         stamp: None,
     }
 }
@@ -259,7 +282,13 @@ impl State {
 fn write(path: &Path, state: &State) -> Result<()> {
     let mut saved = state.saved();
     if let (Some(t), Some(key)) = (&saved.list, seal_key(path, true)) {
-        saved.seal = Some(pombo_correio_core::b64::encode(&pombo_correio_core::family::seal(&key, t)));
+        saved.seal = Some(pombo_correio_core::b64::encode(&pombo_correio_core::family::seal(
+            &key,
+            t,
+            saved.renewed,
+            saved.max_seen,
+            &saved.seen_requests,
+        )));
     }
     let bytes = serde_json::to_vec_pretty(&saved)?;
     if bytes.len() as u64 > LIST_LIMIT {
@@ -291,10 +320,12 @@ impl Family {
         let mut state = read_from_disk(&path);
         let before = state.seen_requests.len();
         state.see_requests(state.max_seen.max(clock()));
-        if state.seen_requests.len() > before && state.problem.is_none() {
+        if state.problem.is_none()
+            && (state.seen_requests.len() > before || (!state.sealed && state.list.is_some()))
+        {
             state = save_merging(&path, &state);
         }
-        pin_root_if_missing(&path, &state);
+        pin_root(&path, &state);
         Self {
             path: Some(path),
             state: Mutex::new(state),
@@ -311,9 +342,11 @@ impl Family {
             let disk = read_from_disk(c);
             let no_disk = disk.list.as_ref().map(List::ids);
             let mut f = merge_with_disk(&g, disk, c);
-            if f.problem.is_none() && f.list.as_ref().map(List::ids) != no_disk && write(c, &f).is_ok() {
+            let changed = f.list.as_ref().map(List::ids) != no_disk;
+            if f.problem.is_none() && (changed || (!f.sealed && f.list.is_some())) && write(c, &f).is_ok() {
                 f.seen_saved = f.max_seen;
                 f.stamp = stamp(c);
+                f.sealed = true;
             }
             *g = f;
         }
@@ -343,10 +376,18 @@ impl Family {
             .find(|c| std::fs::symlink_metadata(c).is_err())
             .context("there are already too many damaged copies beside it")?;
         crate::disk::save_new(&copy, &original).with_context(|| format!("could not save {}", copy.display()))?;
-        let mut clean = State { problem: None, ..parsed };
+        let mut clean = State { problem: None, sealed: false, ..parsed };
         write(path, &clean)?;
+        if let Some(list) = &clean.list {
+            let pin = path.with_file_name(PIN);
+            if read_pin(&pin) != Some(list.root()) {
+                crate::disk::write_whole(&pin, hex::encode(list.root()).as_bytes())
+                    .with_context(|| format!("could not save {}", pin.display()))?;
+            }
+        }
         clean.seen_saved = clean.max_seen;
         clean.stamp = stamp(path);
+        clean.sealed = true;
         *g = clean;
         Ok(copy)
     }
@@ -382,7 +423,8 @@ impl Family {
             write(path, &new)?;
             new.stamp = stamp(path);
         }
-        *state = State { seen_saved: new.max_seen, ..new };
+        let sealed = new.sealed || self.path.is_some();
+        *state = State { seen_saved: new.max_seen, sealed, ..new };
         Ok(())
     }
 
@@ -1064,6 +1106,70 @@ mod tests {
     }
 
     #[test]
+    fn a_tampered_wait_is_caught_and_starts_again() {
+        let d = dir("tampered-wait");
+        let path = d.join(FAMILY_FILE);
+        let mut m = setup();
+        let other = FamilyKey::generate();
+        m.list
+            .sign(
+                &m.root,
+                Action::Appoint {
+                    admin: other.public(),
+                    name: "B".into(),
+                    device: None,
+                },
+                0,
+            )
+            .unwrap();
+        m.list
+            .sign(
+                &other,
+                Action::RequestRemoval {
+                    admin: m.admin.public(),
+                    name: "A".into(),
+                    keep: vec![],
+                },
+                0,
+            )
+            .unwrap();
+        let f = Family::load(path.clone());
+        f.follow_at(m.list, T0).unwrap();
+        let request = f.list().unwrap().requests()[0].id;
+
+        let mut g: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        g["seen_requests"] = serde_json::json!({ hex::encode(request): 0 });
+        g["max_seen"] = serde_json::json!(u64::MAX / 2);
+        std::fs::write(&path, serde_json::to_vec(&g).unwrap()).unwrap();
+
+        let f = Family::load(path);
+        assert!(f.problem().is_none(), "{:?}", f.problem());
+        assert!(!f.matured().contains(&request), "a tampered wait skipped the 48 hours");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_damaged_pin_is_reported_and_repaired() {
+        let d = dir("damaged-pin");
+        let path = d.join(FAMILY_FILE);
+        let m = setup();
+        let f = Family::load(path.clone());
+        f.follow_at(m.list, T0).unwrap();
+        let pin = d.join(PIN);
+        assert!(read_pin(&pin).is_some());
+        std::fs::write(&pin, b"not a root\n").unwrap();
+
+        let f = Family::load(path.clone());
+        assert!(f.problem().is_some_and(|p| p.contains("damaged family pin")), "{:?}", f.problem());
+        let copy = f.repair().unwrap();
+        assert!(copy.exists());
+        assert!(read_pin(&pin).is_some());
+        let f = Family::load(path);
+        assert!(f.problem().is_none(), "{:?}", f.problem());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_repeated_entry_in_the_file_is_not_a_problem() {
         let d = dir("repetido");
         let m = setup();
@@ -1243,7 +1349,7 @@ mod tests {
 
     #[test]
     fn saving_seen_requests_does_not_erase_another_processs_entry() {
-        let d = dir("pedidos-juntando");
+        let d = dir("requests-merging");
         let m = setup();
         let path = d.join(FAMILY_FILE);
         Family::load(path.clone())

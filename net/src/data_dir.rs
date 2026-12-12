@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use pombo_correio_core::identity::{Identity, Loaded};
+use pombo_correio_core::identity::{Identity, Loaded, PREVIOUS};
 
 #[derive(Debug, Clone)]
 pub struct DataDir {
@@ -57,18 +57,83 @@ impl DataDir {
     }
 
     pub fn open(&self, label: impl Into<String>) -> anyhow::Result<(Identity, Vec<String>)> {
+        self.ensure_root()?;
         let mut notices = self.move_received();
+        notices.extend(self.ensure_received()?);
         notices.extend(self.set_aside_an_older_identity());
         let (identity, loaded) = Identity::load_or_create_reporting(&self.identity(), label)?;
+        if loaded == Loaded::Current {
+            notices.extend(self.set_aside_a_foreign_previous(&identity));
+        }
         if loaded == Loaded::Previous {
             notices.push(format!(
                 "{} is damaged: this device is using the copy from the previous save ({}{}), and the damaged file stays where it is",
                 self.identity().display(),
                 self.identity().display(),
-                pombo_correio_core::identity::PREVIOUS
+                PREVIOUS
             ));
         }
         Ok((identity, notices))
+    }
+
+    fn ensure_root(&self) -> anyhow::Result<()> {
+        std::fs::create_dir_all(&self.root)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(())
+    }
+
+    fn ensure_received(&self) -> anyhow::Result<Vec<String>> {
+        let path = self.received();
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.is_dir() => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+                }
+                Ok(Vec::new())
+            }
+            Ok(_) => anyhow::bail!("{} is not a folder", path.display()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(&path)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+                }
+                Ok(Vec::new())
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn set_aside_a_foreign_previous(&self, identity: &Identity) -> Vec<String> {
+        let mut name = self.identity().as_os_str().to_owned();
+        name.push(PREVIOUS);
+        let previous = PathBuf::from(name);
+        if std::fs::symlink_metadata(&previous).is_err() {
+            return Vec::new();
+        }
+        match Identity::load(&previous) {
+            Ok(old) if old.public().fingerprint() == identity.public().fingerprint() => Vec::new(),
+            Ok(_) => self.set_aside_previous(&previous, "it belongs to another identity"),
+            Err(_) => self.set_aside_previous(&previous, "it cannot be read"),
+        }
+    }
+
+    fn set_aside_previous(&self, previous: &Path, why: &str) -> Vec<String> {
+        match pombo_correio_core::regular::set_aside(previous, ".other") {
+            Ok(to) => vec![format!(
+                "{} {why}; it was set aside as {}",
+                previous.display(),
+                to.display()
+            )],
+            Err(e) => vec![format!("could not set aside {}: {e}", previous.display())],
+        }
     }
 
     fn move_received(&self) -> Vec<String> {
@@ -159,7 +224,7 @@ mod tests {
     fn an_older_identity_is_set_aside_with_what_depended_on_it() {
         let d = dir("older");
         older_identity(&d.join("identity"));
-        for name in ["identity.lock", "trusted.json", "destinations.json", "family.json", "family.lock", "family-root", "admin-key", "family.json.broken-1"] {
+        for name in ["identity.lock", "trusted.json", "destinations.json", "family.json", "family.lock", "family-root", "family-seal", "admin-key", "family.json.broken-1"] {
             std::fs::write(d.join(name), b"{}").unwrap();
         }
         std::fs::write(d.join("familia.json.pre-s7b"), b"{}").unwrap();
@@ -295,6 +360,46 @@ mod tests {
         assert!(!d.join("identity.pre-s7d").exists());
         assert_eq!(notices.len(), 1, "{notices:?}");
         assert!(notices[0].contains("keeps its identity"), "{notices:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_previous_copy_of_another_identity_is_set_aside() {
+        let d = dir("foreign-previous");
+        let a = Identity::generate("A");
+        a.save(&d.join("identity")).unwrap();
+        a.save(&d.join("identity")).unwrap();
+        let b = Identity::generate("B");
+        let b_path = d.join("b");
+        b.save(&b_path).unwrap();
+        std::fs::remove_file(d.join("identity")).unwrap();
+        pombo_correio_core::regular::write_whole(&d.join("identity"), &std::fs::read(&b_path).unwrap()).unwrap();
+
+        let (opened, notices) = DataDir::new(&d).open("B").unwrap();
+        assert_eq!(opened.public().fingerprint(), b.public().fingerprint());
+        assert!(notices.iter().any(|n| n.contains("another identity")), "{notices:?}");
+        assert!(!d.join("identity.prev").exists(), "the foreign previous copy stayed in place");
+        assert!(d.join("identity.prev.other").exists(), "the previous copy was not kept");
+
+        let mut bad = std::fs::read(d.join("identity")).unwrap();
+        let last = bad.len() - 1;
+        bad[last] ^= 1;
+        std::fs::write(d.join("identity"), &bad).unwrap();
+        assert!(DataDir::new(&d).open("B").is_err(), "the old identity came back");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_data_and_received_folders_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("owner-only");
+        let data = DataDir::new(&d);
+        data.open("A").unwrap();
+        for path in [d.clone(), data.received()] {
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{} is {mode:o}", path.display());
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

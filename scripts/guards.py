@@ -16,7 +16,7 @@ import subprocess
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUST = ["core", "net", "cli", "ui/src-tauri/src"]
-SKIP = {"target", "node_modules", "gen", "generated", "build", "fuzz", ".git"}
+SKIP = {"target", "node_modules", "generated", "build", "fuzz", ".git"}
 
 
 def files(dirs, exts):
@@ -234,7 +234,8 @@ PORTUGUESE_WORDS = (
     "recebido recebida cancelado cancelada preso encravado terceiro intruso origem mudo teste telemovel portatil "
     "sala cozinha quarto pai mae filho filha irmao oferta por_aceitar aceitar progresso enviado enviada "
     "grande pequeno nome por-nome pediu bloco blocos tenho pasta dados parcial corrompido apagar estragado "
-    "foto origem curto longo outro dois falhas errada botao mesmo principio envia trocado pendente encravado processos igual"
+    "foto origem curto longo outro dois falhas errada botao mesmo principio envia trocado pendente encravado processos igual "
+    "devia passou releitura fechada juntando"
 ).split()
 PORTUGUESE = re.compile(
     r"[ãõçâêôàÃÕÇÂÊÔÀ]|[áéíóú]\w|\w[áéíóú]|(?<![\w.\-/:'])(" + "|".join(PORTUGUESE_WORDS) + r")(?![\w:]|-\d|\.(?!(?:bin|jpg|png|txt|json|pdf|exe)\b)\w)",
@@ -242,11 +243,12 @@ PORTUGUESE = re.compile(
 )
 OLD_SIGNING_NAMES = re.compile(r"([`\"])(assinatura\.properties|ficheiro|senha|alcunha)\1")
 COMPATIBILITY_NAMES = re.compile(
-    r"\b(identidade|recebidos|familia|destinos|aceites|administracao|nome-dispositivo|sem-localizacao|partilha-pendente|pombo_rececao)(\.json)?\b"
+    r"\b(identidade|recebidos|familia|destinos|aceites|administracao|nome-dispositivo|sem-localizacao|partilha-pendente|pombo_rececao|pedidos_vistos)(\.json)?\b"
 )
 
 
 INLINE_CODE = re.compile(r"`[^`]+`")
+PORTUGUESE_EXACT = re.compile(r"pedidos-juntando", re.I)
 
 
 def portuguese(path, text):
@@ -259,6 +261,7 @@ def portuguese(path, text):
         f"{i}: Portuguese"
         for i, line in enumerate(text.splitlines(), 1)
         if PORTUGUESE.search(COMPATIBILITY_NAMES.sub("", quoted.sub("", line)))
+        or PORTUGUESE_EXACT.search(quoted.sub("", line))
     ]
 
 
@@ -266,8 +269,9 @@ ENGLISH_COMMITS_SINCE = "07a205a"
 
 
 def portuguese_commit(message):
-    """Commit messages are in English: the history before 2026-12-09 stays as
-    it was written, since rewording it would rewrite what the reviews cite."""
+    """Commit messages are in English: the S7c history up to the S7c merge
+    (`07a205a`) stays as it was written, since rewording it would rewrite what
+    the reviews cite."""
     return [
         f"{i}: Portuguese in the commit message"
         for i, line in enumerate(message.splitlines(), 1)
@@ -321,6 +325,10 @@ GUARDS = [
 def self_test():
     assert portuguese_commit("S7c: envelope X-Wing, identidade v4 e oferta assinada")
     assert portuguese("x.rs", 'let p = dir.join("origem.bin");') and portuguese("x.rs", 'dir("falhas-x")')
+    assert portuguese("x.rs", '"devia ser recusado"') and portuguese("x.rs", '"o impostor passou"')
+    assert portuguese("x.rs", 'Receiver::new("releitura")') and portuguese("x.rs", 'Receiver::new("fechada")')
+    assert portuguese("x.rs", 'dir("pedidos-juntando")')
+    assert not portuguese("x.rs", 'g.remove("pedidos_vistos")')
     assert not portuguese("x.sh", "am force-stop com.google.android.documentsui")
     assert not portuguese("x.md", "receber-1, enviar-9 (the audit's own finding names)")
     assert not portuguese_commit("The old `identidade` file is set aside\n\nCo-Authored-By: Claude")

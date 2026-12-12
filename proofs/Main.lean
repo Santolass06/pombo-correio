@@ -1,5 +1,8 @@
 import FamilyMerge
 
+set_option autoImplicit false
+
+
 structure Line where
   side : String
   id : Nat

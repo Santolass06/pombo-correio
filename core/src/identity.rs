@@ -171,12 +171,15 @@ impl Identity {
         let previous = beside(path, PREVIOUS);
         reject_link(&previous)?;
         if Self::read_file(path).is_ok() {
-            std::fs::copy(path, &previous)?;
+            let current = Zeroizing::new(crate::regular::read(path, 64 * 1024)?);
+            crate::regular::write_whole(&previous, &current)?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
                 std::fs::set_permissions(&previous, std::fs::Permissions::from_mode(0o600))?;
             }
+        } else if std::fs::symlink_metadata(&previous).is_ok() {
+            crate::regular::set_aside(&previous, ".other")?;
         }
         crate::regular::write_whole(path, &self.file_bytes())?;
         Ok(())
@@ -237,6 +240,11 @@ impl Identity {
         reject_link(path)?;
         match Self::load_reporting(path) {
             Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                if std::fs::symlink_metadata(beside(path, PREVIOUS)).is_ok() {
+                    return Err(broken(
+                        "the identity is missing but a previous copy exists; restore it or move it away",
+                    ));
+                }
                 let id = Self::generate(label);
                 id.save(path)?;
                 Ok((id, Loaded::Current))
@@ -498,6 +506,66 @@ mod tests {
         std::fs::write(beside(&path, PREVIOUS), &bad_previous).unwrap();
         assert!(Identity::load(&path).is_err(), "both damaged: refused, never a new identity");
         assert!(Identity::load_or_create(&path, "x").is_err());
+    }
+
+    #[test]
+    fn a_missing_identity_is_not_replaced_while_a_previous_copy_exists() {
+        let dir = Temp::new("missing-with-previous");
+        let path = dir.join("id");
+        let id = Identity::generate("Laptop");
+        id.save(&path).unwrap();
+        id.save(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        assert!(Identity::load_or_create(&path, "Other").is_err());
+        assert!(!path.exists(), "a new identity was created");
+        assert!(beside(&path, PREVIOUS).exists(), "the previous copy was removed");
+    }
+
+    #[test]
+    fn a_direct_save_with_a_missing_current_sets_the_old_previous_copy_aside() {
+        let dir = Temp::new("missing-direct-save");
+        let path = dir.join("id");
+        Identity::generate("A").save(&path).unwrap();
+        Identity::generate("A").save(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        let b = Identity::generate("B");
+        b.save(&path).unwrap();
+        assert_eq!(Identity::load(&path).unwrap().public(), b.public());
+        assert!(!beside(&path, PREVIOUS).exists(), "a stale previous copy stayed in place");
+        assert!(dir.join("id.prev.other").exists(), "the old previous copy was not kept");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_at_the_previous_copy_does_not_block_a_save() {
+        let dir = Temp::new("fifo-previous");
+        let path = dir.join("id");
+        let id = Identity::generate("A");
+        id.save(&path).unwrap();
+        id.save(&path).unwrap();
+        let previous = beside(&path, PREVIOUS);
+        std::fs::remove_file(&previous).unwrap();
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&previous)
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let saved = path.clone();
+        let clone = id.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(clone.save(&saved).is_err());
+        });
+        assert_eq!(
+            rx.recv_timeout(std::time::Duration::from_secs(2)),
+            Ok(true),
+            "saving did not refuse a FIFO at identity.prev"
+        );
     }
 
     #[test]

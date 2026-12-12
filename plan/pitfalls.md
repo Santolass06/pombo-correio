@@ -22,11 +22,20 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 | a route that keeps its name across versions answers the old client with a body it cannot parse; `/identity` carries the version so both sides see a 404 | `another_version_404_says_so` in `net/tests/compatibility.rs` |
 | the same family act signed twice has one id and two signatures: the merge keeps the smaller one, or the order of merging decides | `the_same_act_signed_twice_keeps_the_smaller_signature_whichever_side_merges` in `core/src/family.rs` |
 | a merge that is commutative on the tests sampled can still depend on order for some list; the family merge is proved for every list | `the_merge_agrees_with_the_lean_model` in `core/src/family.rs` |
-| a commit message written in Portuguese after the rule that everything is in English (two slipped through on 2026-12-09) | `portuguese_commit` in `scripts/guards.py` |
+| a commit message written in Portuguese after the rule that everything is in English (the S7c history up to `07a205a` is history) | `portuguese_commit` in `scripts/guards.py` |
 | a test script on a fixed port: another `pombo` on the network answers in its place and a check passes falsely (AUD-P18) | `scripts/processes.sh`, a free port read from the receiver's log |
 | a throughput that swings between two levels with the same binary blamed on the app, when it is the disk syncing the file | `scripts/metrics.py`, which says to time a synced `dd` of the same size first |
 | our heavy crates unoptimized in tests: signatures and 3000-act lists made the suite take 66 s instead of 27 s | `opt-level = 1` for `pombo-correio-core` and `pombo-correio-net` in `Cargo.toml` |
 | a Portuguese word hidden in a file name or before a hyphen (`origem.bin`, `falhas-x`) | the stricter `PORTUGUESE` pattern in `scripts/guards.py`, with its self-test |
+| a missing identity beside an `identity.prev` from another generation resurrects that old identity | `a_missing_identity_is_not_replaced_while_a_previous_copy_exists` in `core/src/identity.rs`; `a_previous_copy_of_another_identity_is_set_aside` in `net/src/data_dir.rs` |
+| a FIFO or a hard link at `identity.prev` blocks or truncates the identity save | `a_fifo_at_the_previous_copy_does_not_block_a_save` in `core/src/identity.rs`; `write_whole_refuses_a_name_that_is_not_a_regular_file` in `core/src/regular.rs` |
+| an all-zero ML-DSA half is accepted and its signature forged, leaving only Ed25519 | `a_degenerate_mldsa_key_is_refused` in `core/src/hybrid.rs` |
+| a signed offer replayed after the receiver restarts is taken again | `the_offers_seen_survive_a_restart` in `net/src/receive.rs` |
+| a local edit to the removal wait or validity passes the family seal | `a_tampered_wait_is_caught_and_starts_again` in `net/src/family.rs` |
+| a damaged `family-root` lets a file from another family in | `a_damaged_pin_is_reported_and_repaired` in `net/src/family.rs` |
+| the family seal outlives the identity it was made for | `an_older_identity_is_set_aside_with_what_depended_on_it` in `net/src/data_dir.rs` |
+| another user on the machine reads the received files | `the_data_and_received_folders_are_owner_only` in `net/src/data_dir.rs` |
+| the Lean gate passes without Lean or with a `sorry` outside the six printed theorems | `scripts/lean.sh` fails without lake and on sorry; `scripts/test.sh` checks the skip |
 | a fixed `sleep` in a script for something that leaves a trace (the receiver noticing a drop) | `scripts/processes.sh` polls the receiver's log under one patience |
 | snapshots of signed messages pin everything but the signature, which changes every run | `hedged` in `net/tests/snapshots.rs` |
 | pick the LAN before Tailscale (100.64/10 goes through the relay at ~2 MB/s) | `lan_beats_tailscale` in `net/src/discovery.rs` |

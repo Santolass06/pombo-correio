@@ -92,7 +92,7 @@ async fn unknown_is_rejected_until_accepted() {
     std::fs::write(&source_path, [3u8; 1234]).unwrap();
     let phone = Identity::generate("Phone");
 
-    let error = send_from(&phone, &r, &source_path).await.expect_err("devia ser recusado");
+    let error = send_from(&phone, &r, &source_path).await.expect_err("should have been refused");
     assert!(error.downcast_ref::<NotYetAccepted>().is_some(), "was not rejected as awaiting acceptance: {error:#}");
     assert_eq!(r.requests(), [(phone.public(), "photo.jpg".to_string(), 1234)]);
     assert!(r.offers().is_empty());
@@ -104,7 +104,7 @@ async fn unknown_is_rejected_until_accepted() {
     assert_eq!(std::fs::read(r.root.join("received/photo.jpg")).unwrap(), [3u8; 1234]);
 
     let impostor = Identity::generate("Phone");
-    let error = send_from(&impostor, &r, &source_path).await.expect_err("o impostor passou");
+    let error = send_from(&impostor, &r, &source_path).await.expect_err("the impostor got through");
     assert!(error.downcast_ref::<NotYetAccepted>().is_some());
 }
 

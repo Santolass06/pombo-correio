@@ -380,7 +380,7 @@ async fn altered_byte_in_partial_does_not_reach_the_file() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn repeated_offers_do_not_reread_an_unchanged_partial() {
-    let r = Receiver::new("releitura").await;
+    let r = Receiver::new("reread").await;
     let d = data(2 * CHUNK + 100, 31);
     std::fs::write(r.partial("f.bin", &d), &d[..CHUNK]).unwrap();
     age(&r.partial("f.bin", &d));
@@ -640,10 +640,10 @@ async fn cancel_by_the_receiver_arrives_as_cancellation_not_failure() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn closed_port_is_explained_in_portuguese() {
+async fn closed_port_is_explained_in_english() {
     let reserved = tokio::net::TcpSocket::new_v4().unwrap();
     reserved.bind(([127, 0, 0, 1], 0).into()).unwrap();
-    let mut r = Receiver::new("fechada").await;
+    let mut r = Receiver::new("closed").await;
     r.port = reserved.local_addr().unwrap().port();
     let error = r.outcome("f.bin").await.unwrap_err();
     assert!(error.to_string().contains("could not reach the destination"), "{error}");
