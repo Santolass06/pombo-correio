@@ -168,7 +168,8 @@ terminal, the app through WebDriver and the simulated network. Between
 machines, `scripts/processes.sh --remote` to the A10 over the home Wi-Fi:
 `kill -9` on each side and resume, a corrupted partial, simultaneous sends and
 the send by name, every file identical. On Linux arm64 (a Raspberry Pi 5),
-every check that needs no window, and a file each way with this laptop.
+every check that needs no window, and a file each way with this laptop. The
+CI is green on Linux x64 and arm64, Windows, macOS and Android (`d2254fa`).
 The mutation testing and the fuzzing are in the pieces above.
 
 The first CI run (2026-12-12) found what no Linux machine could: in a test
@@ -193,4 +194,4 @@ no target, and `proc-macro-error2` comes through the test-only
 
 Not done yet: the app's start measured on Android; the single reinstall and
 the validation on real Windows, Android, macOS and iOS devices, shared with
-[S7d](s07d-post-quantum-signatures.md); a green CI.
+[S7d](s07d-post-quantum-signatures.md).
