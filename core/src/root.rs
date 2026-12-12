@@ -435,6 +435,18 @@ mod tests {
     }
 
     #[test]
+    fn each_way_a_root_file_does_not_open_reads_as_its_own_sentence() {
+        for (error, said) in [
+            (FileError::Format, "not a root file"),
+            (FileError::Excessive, "more memory or time than is accepted"),
+            (FileError::OutOfMemory, "not enough free memory"),
+            (FileError::Password, "wrong password"),
+        ] {
+            assert!(error.to_string().contains(said), "{error:?}: {error}");
+        }
+    }
+
+    #[test]
     fn touching_the_header_breaks_and_excessive_parameters_are_rejected() {
         let root = FamilyKey::generate();
         let file = encrypt(&root, "any-test-phrase-at-all");
