@@ -129,19 +129,20 @@ impl SeenOffers {
             let Ok(nonce) = hex::decode(&nonce).and_then(|b| <[u8; 16]>::try_from(b).map_err(|_| hex::FromHexError::InvalidStringLength)) else {
                 continue;
             };
-            if seen.set.insert(nonce) {
-                seen.order.push_back(nonce);
-            }
-        }
-        while seen.order.len() > OFFERS_REMEMBERED {
-            if let Some(oldest) = seen.order.pop_front() {
-                seen.set.remove(&oldest);
-            }
+            seen.remember(nonce);
         }
         seen
     }
 
     fn first_time(&mut self, nonce: [u8; 16]) -> bool {
+        let new = self.remember(nonce);
+        if new {
+            self.save();
+        }
+        new
+    }
+
+    fn remember(&mut self, nonce: [u8; 16]) -> bool {
         if !self.set.insert(nonce) {
             return false;
         }
@@ -151,7 +152,6 @@ impl SeenOffers {
         {
             self.set.remove(&oldest);
         }
-        self.save();
         true
     }
 

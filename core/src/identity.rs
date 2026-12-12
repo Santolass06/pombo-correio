@@ -13,6 +13,7 @@ const HEADER: usize = MAGIC.len() + 1 + 32;
 const CHECKSUM: usize = 32;
 const SIGNING_SEED: &str = "pombo-identity-v5 signing seed";
 const XWING_SEED: &str = "pombo-identity-v5 X-Wing seed";
+const MAX_FILE: u64 = 65_536;
 pub const PREVIOUS: &str = ".prev";
 
 fn checksum(bytes: &[u8]) -> [u8; CHECKSUM] {
@@ -171,7 +172,7 @@ impl Identity {
         let previous = beside(path, PREVIOUS);
         reject_link(&previous)?;
         if Self::read_file(path).is_ok() {
-            let current = Zeroizing::new(crate::regular::read(path, 64 * 1024)?);
+            let current = Zeroizing::new(crate::regular::read(path, MAX_FILE)?);
             crate::regular::write_whole(&previous, &current)?;
             #[cfg(unix)]
             {
@@ -186,11 +187,11 @@ impl Identity {
     }
 
     pub fn is_older_file(path: &std::path::Path) -> bool {
-        crate::regular::read(path, 64 * 1024).is_ok_and(|bytes| an_older_format(&bytes))
+        crate::regular::read(path, MAX_FILE).is_ok_and(|bytes| an_older_format(&bytes))
     }
 
     fn read_file(path: &std::path::Path) -> Result<Self> {
-        let bytes = Zeroizing::new(crate::regular::read(path, 64 * 1024)?);
+        let bytes = Zeroizing::new(crate::regular::read(path, MAX_FILE)?);
         if an_older_format(&bytes) {
             return Err(Error::InvalidKey("an identity file from an earlier version, which this one does not read".into()));
         }

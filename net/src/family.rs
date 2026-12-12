@@ -45,7 +45,6 @@ fn save_merging(path: &Path, state: &State) -> State {
     if f.problem.is_none() && write(path, &f).is_ok() {
         f.seen_saved = f.max_seen;
         f.stamp = stamp(path);
-        f.sealed = true;
     }
     f
 }
@@ -54,9 +53,7 @@ fn pin_root(path: &Path, state: &State) {
     let pin = path.with_file_name(PIN);
     if let (Some(list), None) = (&state.list, &state.problem) {
         let root = list.root();
-        let missing = std::fs::symlink_metadata(&pin).is_err();
-        let admin = admin_key_root(&path.with_file_name(ADMIN_KEY_FILE));
-        if read_pin(&pin) != Some(root) && (missing || admin.is_some()) {
+        if read_pin(&pin) != Some(root) {
             let _ = crate::disk::write_whole(&pin, hex::encode(root).as_bytes());
         }
     }
@@ -86,7 +83,7 @@ struct State {
     seen_saved: u64,
     seen_requests: BTreeMap<EntryId, u64>,
     problem: Option<String>,
-    sealed: bool,
+    sealed_on_disk: bool,
     stamp: Option<Stamp>,
 }
 
@@ -99,7 +96,7 @@ impl State {
             seen_saved: 0,
             seen_requests: BTreeMap::new(),
             problem: None,
-            sealed: false,
+            sealed_on_disk: false,
             stamp: None,
         }
     }
@@ -229,7 +226,7 @@ fn interpret(path: &Path, exists: bool, bytes: Option<Vec<u8>>) -> State {
         seen_saved: max_seen,
         seen_requests,
         problem,
-        sealed,
+        sealed_on_disk: sealed,
         stamp: None,
     }
 }
@@ -326,7 +323,7 @@ impl Family {
         let before = state.seen_requests.len();
         state.see_requests(state.max_seen.max(clock()));
         if state.problem.is_none()
-            && (state.seen_requests.len() > before || (!state.sealed && state.list.is_some()))
+            && (state.seen_requests.len() > before || (!state.sealed_on_disk && state.list.is_some()))
         {
             state = save_merging(&path, &state);
         }
@@ -348,10 +345,9 @@ impl Family {
             let no_disk = disk.list.as_ref().map(List::ids);
             let mut f = merge_with_disk(&g, disk, c);
             let changed = f.list.as_ref().map(List::ids) != no_disk;
-            if f.problem.is_none() && (changed || (!f.sealed && f.list.is_some())) && write(c, &f).is_ok() {
+            if f.problem.is_none() && (changed || (!f.sealed_on_disk && f.list.is_some())) && write(c, &f).is_ok() {
                 f.seen_saved = f.max_seen;
                 f.stamp = stamp(c);
-                f.sealed = true;
             }
             *g = f;
         }
@@ -381,7 +377,7 @@ impl Family {
             .find(|c| std::fs::symlink_metadata(c).is_err())
             .context("there are already too many damaged copies beside it")?;
         crate::disk::save_new(&copy, &original).with_context(|| format!("could not save {}", copy.display()))?;
-        let mut clean = State { problem: None, sealed: false, ..parsed };
+        let mut clean = State { problem: None, ..parsed };
         write(path, &clean)?;
         if let Some(list) = &clean.list {
             let pin = path.with_file_name(PIN);
@@ -392,7 +388,6 @@ impl Family {
         }
         clean.seen_saved = clean.max_seen;
         clean.stamp = stamp(path);
-        clean.sealed = true;
         *g = clean;
         Ok(copy)
     }
@@ -428,8 +423,7 @@ impl Family {
             write(path, &new)?;
             new.stamp = stamp(path);
         }
-        let sealed = new.sealed || self.path.is_some();
-        *state = State { seen_saved: new.max_seen, sealed, ..new };
+        *state = State { seen_saved: new.max_seen, ..new };
         Ok(())
     }
 
@@ -1280,6 +1274,60 @@ mod tests {
         let reopened = Family::load(path);
         assert_eq!(reopened.problem(), None);
         assert_eq!(reopened.list().unwrap().len(), f.list().unwrap().len(), "the sealed list was checked again and lost an act");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn rewrite_sealed(path: &Path, change: impl Fn(&mut serde_json::Value)) {
+        let mut g: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        change(&mut g);
+        let key: [u8; 32] = std::fs::read(path.with_file_name(SEAL)).unwrap().try_into().unwrap();
+        let saved: Saved = serde_json::from_value(g.clone()).unwrap();
+        let seal = pombo_correio_core::family::seal(&key, &saved.list.unwrap(), saved.renewed, saved.max_seen, &saved.seen_requests);
+        g["seal"] = pombo_correio_core::b64::encode(&seal).into();
+        std::fs::write(path, serde_json::to_vec(&g).unwrap()).unwrap();
+    }
+
+    fn on_disk(path: &Path) -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_list_without_a_seal_is_sealed_once_and_a_sealed_one_is_left_alone() {
+        let d = dir("reseal");
+        let path = d.join(FAMILY_FILE);
+        let open = Family::load(path.clone());
+        open.follow_at(setup().list, T0).unwrap();
+        let strip = || {
+            let mut g = on_disk(&path);
+            g["seal"] = serde_json::Value::Null;
+            std::fs::write(&path, serde_json::to_vec(&g).unwrap()).unwrap();
+        };
+        strip();
+        Family::load(path.clone());
+        assert!(on_disk(&path)["seal"].is_string(), "opening did not seal the list");
+        strip();
+        assert!(open.list().is_some());
+        assert!(on_disk(&path)["seal"].is_string(), "reading again did not seal the list");
+
+        rewrite_sealed(&path, |_| {});
+        let before = std::fs::read(&path).unwrap();
+        assert!(open.list().is_some());
+        assert_eq!(std::fs::read(&path).unwrap(), before, "a sealed list was written again");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn opening_a_sealed_list_saves_when_it_first_saw_a_request() {
+        let d = dir("sealed-request");
+        let path = d.join(FAMILY_FILE);
+        let mut m = setup();
+        let other = FamilyKey::generate();
+        m.list.sign(&m.root, Action::Appoint { admin: other.public(), name: "B".into(), device: None }, 0).unwrap();
+        m.list.sign(&other, Action::RequestRemoval { admin: m.admin.public(), name: "A".into(), keep: vec![] }, 0).unwrap();
+        Family::load(path.clone()).follow_at(m.list, T0).unwrap();
+        rewrite_sealed(&path, |g| g["seen_requests"] = serde_json::json!({}));
+        Family::load(path.clone());
+        assert_eq!(on_disk(&path)["seen_requests"].as_object().unwrap().len(), 1, "the wait starts again at each opening");
         let _ = std::fs::remove_dir_all(&d);
     }
 
