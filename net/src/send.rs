@@ -53,6 +53,30 @@ fn verify_acceptance(accepted: &Acceptance, manifest: &Manifest, from: &PublicId
     Ok(())
 }
 
+fn left_to_send(manifest: &Manifest, have: u32) -> u64 {
+    manifest.size - u64::from(have) * u64::from(manifest.chunk_size)
+}
+
+#[cfg(test)]
+mod sentence_and_size_tests {
+    use super::*;
+    use pombo_correio_core::chunk::CHUNK_SIZE;
+
+    #[test]
+    fn a_resumed_send_counts_only_the_bytes_the_destination_lacks() {
+        let manifest = Manifest::from_bytes("a.bin", &vec![7; 2 * CHUNK_SIZE + 5]);
+        assert_eq!(left_to_send(&manifest, 0), 2 * CHUNK_SIZE as u64 + 5);
+        assert_eq!(left_to_send(&manifest, 1), CHUNK_SIZE as u64 + 5);
+        assert_eq!(left_to_send(&manifest, 2), 5);
+    }
+
+    #[test]
+    fn waiting_for_acceptance_names_the_device() {
+        let destination = Identity::generate("Tablet").public();
+        assert_eq!(NotYetAccepted { destination }.to_string(), "«Tablet» has not accepted this device yet");
+    }
+}
+
 #[cfg(test)]
 mod friendly_tests {
     #[tokio::test(flavor = "multi_thread")]
@@ -424,7 +448,7 @@ pub async fn send_source_with_deadlines(
     }
 
     let s = beginning.elapsed().as_secs_f64();
-    let sent = manifest.size - u64::from(accepted.have) * u64::from(manifest.chunk_size);
+    let sent = left_to_send(&manifest, accepted.have);
 
     let failed = |id: String, error: String| {
         listener(Event::Failed { id, error });
@@ -452,7 +476,7 @@ pub async fn send_source_with_deadlines(
         Ok(_) => {
             metrics.register_it(
                 "send_end",
-                serde_json::json!({ "id": accepted.id, "bytes": sent, "seconds": s, "mb_per_s": sent as f64 / 1e6 / s.max(1e-9) }),
+                serde_json::json!({ "id": accepted.id, "bytes": sent, "seconds": s, "mb_per_s": crate::receive::mb_per_s(sent, s) }),
             );
             listener(Event::Sent { id: accepted.id });
             Ok(Outcome::Sent)

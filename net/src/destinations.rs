@@ -50,8 +50,7 @@ pub struct Destinations {
 
 impl Destinations {
     pub fn load(path: PathBuf) -> Self {
-        let map = crate::disk::read_record_map(&path);
-        Self { path: Some(path), map: Mutex::new(map), ..Self::in_memory() }
+        Self { path: Some(path), ..Self::in_memory() }
     }
 
     pub fn in_memory() -> Self {
