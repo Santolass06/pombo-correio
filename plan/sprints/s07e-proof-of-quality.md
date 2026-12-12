@@ -168,9 +168,8 @@ terminal, the app through WebDriver and the simulated network. Between
 machines, `scripts/processes.sh --remote` to the A10 over the home Wi-Fi:
 `kill -9` on each side and resume, a corrupted partial, simultaneous sends and
 the send by name, every file identical. On Linux arm64 (a Raspberry Pi 5),
-every check that needs no window, and a file each way with this laptop. 
-The mutation testing and the fuzzing
-are in the pieces above.
+every check that needs no window, and a file each way with this laptop.
+The mutation testing and the fuzzing are in the pieces above.
 
 The first CI run (2026-12-12) found what no Linux machine could: in a test
 build, `pombo` overflowed the 1 MB main stack of Windows at once, even for
