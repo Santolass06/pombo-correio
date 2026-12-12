@@ -426,7 +426,7 @@ impl Family {
                 }
             }
         }
-        *state = State { stamp: self.path.as_deref().and_then(stamp), ..State::empty() };
+        *state = State::empty();
         *self.recognition.lock().unwrap() = Recognition::default();
         Ok(())
     }
@@ -907,6 +907,22 @@ mod tests {
         let before = std::fs::read(&path).unwrap();
         assert_eq!(f.merge_at(&m.list, T0 + 1).unwrap(), 0);
         assert_eq!(std::fs::read(&path).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn what_was_read_is_kept_with_the_stamp_of_its_file_so_it_is_not_read_again() {
+        let d = dir("read-stamp");
+        let m = setup();
+        let path = d.join(FAMILY_FILE);
+        let f = Family::load(path.clone());
+        f.follow_at(m.list, T0).unwrap();
+        let of_the_file = stamp(&path);
+        assert!(of_the_file.is_some());
+        assert!(read_from_disk(&path).stamp == of_the_file);
+        f.state.lock().unwrap().stamp = None;
+        f.repair().unwrap_err();
+        assert!(f.state.lock().unwrap().stamp == of_the_file);
         let _ = std::fs::remove_dir_all(&d);
     }
 
