@@ -122,8 +122,7 @@ marked as not proven, with what would prove it.
   repeats. `net` done (2026-12-11, its 914 mutants split between the
   Raspberry Pi and this laptop overnight, every survivor rechecked): each
   survivor fails a new test or is excluded with why (multicast on a real
-  network, a period only waiting shows, a stamp whose absence only costs a
-  read). What the survivors showed in `net`: a test that removed a field by
+  network, a period only waiting shows). What the survivors showed in `net`: a test that removed a field by
   its pre-S7b Portuguese name, `pedidos_vistos`, so it removed nothing and
   never asked opening to save (now locked by the guard
   `unchecked_key_removal`); nothing proved that a list envelope's signature

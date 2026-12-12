@@ -1,6 +1,6 @@
 ---
 description: every signature becomes hybrid ML-DSA-65 + Ed25519 (RFC 10073), the family list stays small and fast, the paper root corrects its own typos, and every device reinstalls once
-status: planned
+status: in progress
 ---
 
 # S7d: post-quantum hybrid signatures

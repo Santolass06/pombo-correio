@@ -1,12 +1,14 @@
 # The plan: where to start
 
 **Now:** S7 (membership and administration) and S7b (code in English) are on
-`main` since 2026-12-06. S7c, the post-quantum hybrid envelope, is being
-built on the `s7c` branch, together with the fixes from the S7/S7b review and
-the move of everything in the repository to English
-([s07c-post-quantum-envelope.md](sprints/s07c-post-quantum-envelope.md));
-then S7d (ML-DSA signatures), the fixed vectors and the single reinstall
-([roadmap.md](roadmap.md)).
+`main` since 2026-12-06. The code of S7c (the post-quantum hybrid envelope)
+and S7d (hybrid signatures and the fixed vectors) is done, on the `s7e`
+branch, not yet on `main`. S7e, quality with proof, is being finished on top
+of it: the last mutation runs and the measurements on Android
+([s07e-proof-of-quality.md](sprints/s07e-proof-of-quality.md)). Waiting for
+the devices: the single reinstall and the validation between machines
+([s07d-post-quantum-signatures.md](sprints/s07d-post-quantum-signatures.md)).
+Next is S8 ([roadmap.md](roadmap.md)).
 
 | For | Open |
 |---|---|

@@ -94,6 +94,19 @@ mod tests {
     }
 
     #[test]
+    fn each_refusal_says_why_and_what_to_compare() {
+        let who = Identity::generate("Tablet").public();
+        let number = who.safety_number();
+        let said = |changed| ToConfirm { who: who.clone(), changed }.to_string();
+        assert_eq!(said(false), format!("destination not confirmed yet; compare the safety number {number}"));
+        assert_eq!(
+            said(true),
+            format!("the destination changed key since it was confirmed; compare the safety number {number}")
+        );
+        assert_eq!(Revoked { who }.to_string(), "«Tablet» was revoked by the family; nothing is sent to it");
+    }
+
+    #[test]
     fn only_proceeds_with_this_identitys_number() {
         let d = Destinations::in_memory();
         let tablet = Identity::generate("Tablet").public();
