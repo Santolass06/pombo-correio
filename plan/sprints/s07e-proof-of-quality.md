@@ -130,8 +130,9 @@ marked as not proven, with what would prove it.
   another process wrote since, or that a short pause in the middle of a chunk
   is waited out; and three more redundancies, now gone (a condition in the
   name cut, and the speed and the reply check written inline twice, now one
-  tested function each). A last full run of both crates on the final code is
-  under way on the Raspberry Pi.
+  tested function each). A last run over the final code (2026-12-12, on both
+  machines): `core`, 930 mutants, 779 caught, 7 that never end and are stopped
+  by the time limit, 144 that do not compile, none survived; `net` under way.
 - [x] Fuzzing longer, every target: six targets (`offer`, `manifest`,
   `family_list`, `paper`, `acceptance`, `root_file`; the last four new) ran
   45 minutes each on the Raspberry Pi (2026-12-10), 3.5 to 90 million runs
