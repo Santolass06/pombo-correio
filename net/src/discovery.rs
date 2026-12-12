@@ -338,6 +338,22 @@ mod tests {
     }
 
     #[test]
+    fn an_announcement_dropped_leaves_no_daemon_announcing() {
+        let me = pombo_correio_core::identity::Identity::generate("Box");
+        let announcement = announce(&me.public(), 9).unwrap();
+        let daemon = announcement.daemon.clone();
+        drop(announcement);
+        let patience = std::time::Instant::now() + Duration::from_secs(120);
+        let running = || match daemon.status() {
+            Ok(answer) => !matches!(answer.recv_timeout(Duration::from_millis(100)), Ok(mdns_sd::DaemonStatus::Shutdown)),
+            Err(e) => !matches!(e, mdns_sd::Error::DaemonShutdown),
+        };
+        while running() {
+            assert!(std::time::Instant::now() < patience, "the daemon went on after its announcement");
+        }
+    }
+
+    #[test]
     fn of_every_announced_address_the_one_with_the_wanted_identity_is_chosen() {
         let t0 = std::time::Instant::now();
         let ms = Duration::from_millis;

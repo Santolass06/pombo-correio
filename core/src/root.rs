@@ -468,9 +468,9 @@ mod tests {
         let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();
         f["encrypted"] = "00".repeat(100).into();
         assert_eq!(decrypt(&serde_json::to_vec(&f).unwrap(), "x").err(), Some(FileError::Format));
-        assert_eq!(root_from_file(&vec![b' '; MAX_FILE + 1]).err(), Some(FileError::Format));
+        assert_eq!(root_from_file(&vec![b' '; 65_537]).err(), Some(FileError::Format));
         let mut padded = file.clone();
-        padded.resize(MAX_FILE, b' ');
+        padded.resize(65_536, b' ');
         assert_eq!(root_from_file(&padded), Ok(root.public()), "a file of exactly the limit is refused");
         let with = |field: &str, value: u64| {
             let mut f: serde_json::Value = serde_json::from_slice(&file).unwrap();

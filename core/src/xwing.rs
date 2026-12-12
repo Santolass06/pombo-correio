@@ -19,12 +19,7 @@ const P: [u8; 32] = [
 ];
 
 fn below_p(u: &[u8; 32]) -> bool {
-    for i in (0..32).rev() {
-        if u[i] != P[i] {
-            return u[i] < P[i];
-        }
-    }
-    false
+    u.iter().rev().lt(P.iter().rev())
 }
 
 fn refused(why: &str) -> Error {

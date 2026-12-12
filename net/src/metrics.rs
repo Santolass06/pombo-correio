@@ -1,7 +1,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -105,8 +105,44 @@ impl Phases {
     }
 }
 
+pub(crate) struct Every {
+    period: Duration,
+    last: Instant,
+}
+
+impl Every {
+    pub(crate) fn new(period: Duration, now: Instant) -> Self {
+        Self { period, last: now }
+    }
+
+    pub(crate) fn due(&mut self, now: Instant, at_once: bool) -> Option<Duration> {
+        let passed = now.duration_since(self.last);
+        (at_once || passed >= self.period).then(|| {
+            self.last = now;
+            passed
+        })
+    }
+}
+
+pub(crate) struct Pace {
+    turn: Every,
+    moved: u64,
+}
+
+impl Pace {
+    pub(crate) fn new(now: Instant) -> Self {
+        Self { turn: Every::new(Duration::from_millis(100), now), moved: 0 }
+    }
+
+    pub(crate) fn bytes_per_sec(&mut self, now: Instant, moved: u64, finished: bool) -> Option<f64> {
+        let passed = self.turn.due(now, finished)?.as_secs_f64();
+        let since = moved - std::mem::replace(&mut self.moved, moved);
+        Some(if passed > 0.0 { since as f64 / passed } else { 0.0 })
+    }
+}
+
 pub fn time_it<T>(phase: &mut Duration, f: impl FnOnce() -> T) -> T {
-    let start = std::time::Instant::now();
+    let start = Instant::now();
     let r = f();
     *phase += start.elapsed();
     r
@@ -142,6 +178,19 @@ mod tests {
         let new = std::fs::read_to_string(&path).unwrap();
         assert_eq!(new.lines().count(), 1, "started over");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn progress_is_told_every_tenth_of_a_second_with_the_speed_since_the_last_one() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut pace = Pace::new(t0);
+        assert_eq!(pace.bytes_per_sec(at(99), 500, false), None, "told before its time");
+        assert_eq!(pace.bytes_per_sec(at(125), 1_000, false), Some(8_000.0));
+        assert_eq!(pace.bytes_per_sec(at(224), 1_100, false), None, "the period did not restart");
+        assert_eq!(pace.bytes_per_sec(at(225), 1_500, false), Some(5_000.0), "the speed counts bytes already told");
+        assert_eq!(pace.bytes_per_sec(at(225), 1_600, true), Some(0.0), "no time passed and the speed was not 0");
+        assert_eq!(pace.bytes_per_sec(at(475), 1_850, true), Some(1_000.0), "the last one waited for its turn");
     }
 
     #[test]

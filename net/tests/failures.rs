@@ -586,9 +586,8 @@ async fn the_button_on_a_pending_offer_closes_at_once() {
     assert!(!r.dir().join("f.bin").exists());
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn cancelling_a_pending_offer_tells_the_sender_at_its_reply_port() {
-    let (told, mut notices) = tokio::sync::mpsc::unbounded_channel();
+async fn sender_that_hears_cancellations() -> (u16, tokio::sync::mpsc::UnboundedReceiver<(String, Cancellation)>) {
+    let (told, notices) = tokio::sync::mpsc::unbounded_channel();
     let app = Router::new().route(
         pombo_correio_net::protocol::ROUTE_CANCEL,
         post(move |axum::extract::Path(id): axum::extract::Path<String>, Json(notice): Json<Cancellation>| async move {
@@ -598,18 +597,53 @@ async fn cancelling_a_pending_offer_tells_the_sender_at_its_reply_port() {
     let tcp_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let reply_port = tcp_listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(tcp_listener, app).await });
+    (reply_port, notices)
+}
 
+async fn offer_answered_at(
+    r: &Receiver,
+    me: &Identity,
+    key: &TransferKey,
+    data: &[u8],
+    reply_port: u16,
+) -> Acceptance {
+    let manifest = Manifest::from_bytes("f.bin", data);
+    let sealed = seal_manifest(key, &serde_json::to_vec(&manifest).unwrap());
+    let envelope = Envelope::seal(key, &r.public, Context::File);
+    let offer = Offer::signed(me, &r.public.encrypting, envelope, sealed, reply_port);
+    r.make_offer(&offer).await.json().await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_a_pending_offer_tells_the_sender_at_its_reply_port() {
+    let (reply_port, mut notices) = sender_that_hears_cancellations().await;
     let r = Receiver::with("button-notice", Deadlines::default(), true).await;
-    let key = TransferKey::generate();
-    let manifest = Manifest::from_bytes("f.bin", &data(100, 17));
-    let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
-    let envelope = Envelope::seal(&key, &r.public, Context::File);
-    let offer = Offer::signed(&Identity::generate("sender"), &r.public.encrypting, envelope, sealed, reply_port);
-    let accepted: Acceptance = r.make_offer(&offer).await.json().await.unwrap();
+    let me = Identity::generate("sender");
+    let accepted = offer_answered_at(&r, &me, &TransferKey::generate(), &data(100, 17), reply_port).await;
 
     let (id, notice) = timeout(common::PATIENCE, notices.recv()).await.expect("the sender was not told").unwrap();
     assert_eq!(id, accepted.id);
     assert!(notice.verify(&r.public, Side::Reception, &id, &accepted.session));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_midway_tells_the_sender_at_its_reply_port() {
+    let (reply_port, mut notices) = sender_that_hears_cancellations().await;
+    let r = Receiver::new("midway-notice").await;
+    let (me, key, d) = (Identity::generate("sender"), TransferKey::generate(), data(2 * CHUNK, 18));
+    let Acceptance { id, session, .. } = offer_answered_at(&r, &me, &key, &d, reply_port).await;
+    let first = seal_chunk(&key, 0, &d[..CHUNK]);
+    let mut put = r.open_put(&format!("{id}/chunks?from=0&session={session}"), 2 * first.len()).await;
+    put.write_all(&first).await.unwrap();
+    let partial = r.partial("f.bin", &d);
+    common::eventually("the first chunk on disk", || std::fs::metadata(&partial).map_or(0, |m| m.len()) >= CHUNK as u64)
+        .await;
+
+    assert_eq!(notify(&r, &id, &session, Some(&sign_cancellation(&me, Side::Sending, &id, &session))).await, 200);
+    let (told, notice) = timeout(common::PATIENCE, notices.recv()).await.expect("the sender was not told").unwrap();
+    assert_eq!(told, id);
+    assert!(notice.verify(&r.public, Side::Reception, &id, &session));
+    assert!(r.wait(cancelled).await);
 }
 
 #[tokio::test(flavor = "multi_thread")]

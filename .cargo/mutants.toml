@@ -16,6 +16,8 @@
 #   error comes back from the very next call on the same path, for the same cause.
 # - save_new, what follows a failed hard_link: only a filesystem without hard links (FAT, some
 #   Android storage) gets there, and no test machine mounts one.
+#   receive::publish_at has the same way out. save_new's AlreadyExists guard with false: the next
+#   arm finds the same file there and gives the same error.
 # - sync_dir, the empty-parent check: the folder fsync only shows when the power fails.
 # - send::read_chunk, full < len with <=: a read into an empty buffer returns 0 and ends the
 #   loop the same way.
@@ -53,7 +55,8 @@ exclude_re = [
   "replace != with == in lock_file",
   "replace match guard e.kind\\(\\) != std::io::ErrorKind::NotFound with false in (open_with|save_new)",
   "replace match guard e.kind\\(\\) == std::io::ErrorKind::NotFound with true in set_aside",
-  "replace match guard e.kind\\(\\) == std::io::ErrorKind::AlreadyExists with true in save_new",
+  "replace match guard e.kind\\(\\) == std::io::ErrorKind::AlreadyExists with (true|false) in save_new",
+  "replace match guard e.kind\\(\\) == std::io::ErrorKind::AlreadyExists with true in publish_at",
   "replace == with != in save_new",
   "replace match guard std::fs::symlink_metadata\\(path\\).is_ok\\(\\) with (true|false) in save_new",
 ]

@@ -408,8 +408,7 @@ pub async fn send_source_with_deadlines(
     let stream = type_it(async_stream::try_stream! {
         let mut buf = vec![0u8; m.chunk_size as usize];
         let mut moved: u64 = 0;
-        let mut last_event = std::time::Instant::now();
-        let mut bytes_at_last_event: u64 = 0;
+        let mut pace = crate::metrics::Pace::new(Instant::now());
 
         for index in accepted.have..total {
             pulse_stream.lock().unwrap().last = Instant::now();
@@ -428,11 +427,7 @@ pub async fn send_source_with_deadlines(
 
             moved += expected as u64;
             let done = index + 1;
-            if done >= total || last_event.elapsed().as_millis() >= 100 {
-                let dt = last_event.elapsed().as_secs_f64();
-                let bytes_per_sec = if dt > 0.0 { (moved - bytes_at_last_event) as f64 / dt } else { 0.0 };
-                last_event = std::time::Instant::now();
-                bytes_at_last_event = moved;
+            if let Some(bytes_per_sec) = pace.bytes_per_sec(Instant::now(), moved, done >= total) {
                 stream_listener(Event::Progress { id: stream_id.clone(), done, total, bytes: moved, bytes_per_sec });
             }
         }

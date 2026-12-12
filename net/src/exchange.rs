@@ -104,22 +104,11 @@ pub(crate) fn serve_exchange(me: &Identity, family: &Family, delivered: &Deliver
     Ok(Some(DeliveredList::sign(me, Purpose::Exchange, list, &delivered.from)))
 }
 
-fn client_with(deadline: Duration) -> Result<reqwest::Client> {
+fn client_with(deadline: Duration, silence: Duration) -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))
+        .read_timeout(silence)
         .timeout(deadline)
-        .build()?)
-}
-
-fn client() -> Result<reqwest::Client> {
-    client_with(Duration::from_secs(30))
-}
-
-fn exchange_client() -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(5))
-        .read_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(60))
         .build()?)
 }
 
@@ -129,7 +118,7 @@ async fn rejection_of(reply: reqwest::Response) -> Option<Rejection> {
 
 pub async fn identity_at(address: SocketAddr) -> Result<PublicIdentity> {
     crate::read_identity(
-        client_with(Duration::from_secs(10))?.get(format!("http://{address}{ROUTE_IDENTITY}")),
+        client_with(Duration::from_secs(10), Duration::from_secs(10))?.get(format!("http://{address}{ROUTE_IDENTITY}")),
         "could not reach that device",
     )
     .await
@@ -174,7 +163,7 @@ pub async fn invite(
         Ok((list, enrolled, body))
     })
     .await??;
-    let reply = client()?
+    let reply = client_with(Duration::from_secs(30), Duration::from_secs(30))?
         .post(format!("http://{address}{ROUTE_INVITATION}"))
         .json(&body)
         .send()
@@ -217,7 +206,7 @@ pub async fn exchange(
     })
     .await??;
     let Some((mine, body)) = prepared else { return Ok(0) };
-    let reply = exchange_client()?
+    let reply = client_with(Duration::from_secs(60), Duration::from_secs(5))?
         .post(format!("http://{address}{ROUTE_EXCHANGE}"))
         .json(&body)
         .send()
@@ -425,7 +414,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_exchange_client_gives_up_at_its_deadline() {
+    async fn a_device_that_never_answers_is_given_up_at_the_deadline_or_by_its_silence() {
         let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = silent.local_addr().unwrap();
         tokio::spawn(async move {
@@ -434,9 +423,13 @@ mod tests {
                 held.push(s);
             }
         });
-        let request = client_with(Duration::from_millis(300)).unwrap().get(format!("http://{at}/")).send();
-        let outcome = tokio::time::timeout(Duration::from_secs(20), request).await.expect("the client never gave up");
-        assert!(outcome.unwrap_err().is_timeout());
+        let (short, long) = (Duration::from_millis(300), Duration::from_secs(600));
+        for (why, deadline, silence) in [("deadline", short, long), ("silence", long, short)] {
+            let request = client_with(deadline, silence).unwrap().get(format!("http://{at}/")).send();
+            let outcome = tokio::time::timeout(Duration::from_secs(120), request).await;
+            let outcome = outcome.unwrap_or_else(|_| panic!("the {why} was not kept"));
+            assert!(outcome.unwrap_err().is_timeout(), "{why}");
+        }
     }
 
     #[test]

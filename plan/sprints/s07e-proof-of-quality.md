@@ -105,7 +105,7 @@ marked as not proven, with what would prove it.
 - [x] `unsafe` forbidden in `core`, `net` and `cli` (`#![forbid(unsafe_code)]`)
   and denied in the app, whose one `unsafe` (an environment variable set
   before any thread on Linux ARM) is the only exception.
-- [ ] Mutation testing on `core` and `net`: every survivor killed by a test
+- [x] Mutation testing on `core` and `net`: every survivor killed by a test
   or explained. `core` done (2026-12-10, on the Raspberry Pi and this
   laptop): of 966 mutants, every survivor now fails a test or is excluded in
   `.cargo/mutants.toml` with the reason no test can tell it apart (a
@@ -130,13 +130,20 @@ marked as not proven, with what would prove it.
   another process wrote since, or that a short pause in the middle of a chunk
   is waited out; and three more redundancies, now gone (a condition in the
   name cut, and the speed and the reply check written inline twice, now one
-  tested function each). A last run over the final code (2026-12-12, on both
-  machines): `core`, 930 mutants, 779 caught, 7 that never end and are stopped
-  by the time limit, 144 that do not compile, none survived. Four of those
-  catches, and some twenty in `net`, were a network test that only ran out of
-  its 10 s on a machine overloaded by the run itself: the tests now wait with
-  the shared patience, and every mutant not caught by an exact unit test is
-  being run again, fewer at a time.
+  tested function each). A last run (2026-12-12, on both
+  machines) first counted false catches: a machine overloaded by the run
+  itself made network tests run out of their 10 s. The tests now wait with the
+  shared patience, and every mutant not caught by an exact unit test, 274 of
+  1837, ran again with fewer at a time. Eleven had survived unseen: six now
+  fail a test, three were code that did not need to exist and is gone, and two
+  are excluded with why. They showed that nothing proved that a file refused
+  at the end is not told as sent, that a cancellation midway reaches the
+  sender at its reply port, that the family exchange gives up on a device that
+  never answers, or that dropping an announcement stops it; and that sending
+  and receiving each had their own copy of the progress speed, now one tested
+  type (`Pace`). What changed after that ran again: no survivor left in
+  `core` or `net`. Twelve of those 274 never end and the time limit stops
+  them, which is how an endless loop shows.
 - [x] Fuzzing longer, every target: six targets (`offer`, `manifest`,
   `family_list`, `paper`, `acceptance`, `root_file`; the last four new) ran
   45 minutes each on the Raspberry Pi (2026-12-10), 3.5 to 90 million runs
