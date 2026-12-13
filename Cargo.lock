@@ -117,6 +117,7 @@ dependencies = [
  "blake2",
  "cpufeatures",
  "password-hash",
+ "zeroize",
 ]
 
 [[package]]
@@ -3166,6 +3167,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sha3",
+ "shake",
  "thiserror 2.0.19",
  "x-wing",
  "x25519-dalek",

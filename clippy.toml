@@ -7,6 +7,7 @@ disallowed-methods = [
     { path = "reqwest::Response::json", reason = "use crate::json_within with a limit: a device on the LAN can answer with a body as large as it likes" },
     { path = "reqwest::Response::text", reason = "use crate::body_within with a limit: a device on the LAN can answer with a body as large as it likes" },
     { path = "reqwest::Response::bytes", reason = "use crate::body_within with a limit: a device on the LAN can answer with a body as large as it likes" },
+    { path = "x_wing::EncapsulationKey::encapsulate_deterministic", reason = "encapsulate through XWingPublic::encapsulate: randomness chosen by the caller, even once, gives the secret away (x-wing leaves this callable without its hazmat feature)" },
     { path = "std::thread::sleep", reason = "do not wait a fixed time: wait for what happens (in tests, common::Events::until or common::eventually)" },
 ]
 disallowed-types = [

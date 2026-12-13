@@ -213,6 +213,15 @@ mod tests {
     use super::*;
     use rand::rand_core::{TryCryptoRng, TryRng, utils};
 
+    #[test]
+    fn the_hashers_that_see_keys_wipe_their_state_on_drop() {
+        fn wiped<T: ZeroizeOnDrop>() {}
+        wiped::<shake::Shake256>();
+        wiped::<sha3::Sha3_256>();
+        wiped::<sha3::Sha3_512>();
+        wiped::<sha2::Sha512>();
+    }
+
     struct Replay(Vec<u8>);
 
     impl TryRng for Replay {
