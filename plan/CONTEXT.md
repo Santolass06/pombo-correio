@@ -1,14 +1,11 @@
 # The plan: where to start
 
-**Now:** S7 (membership and administration) and S7b (code in English) are on
-`main` since 2026-12-06. The code of S7c (the post-quantum hybrid envelope)
-and S7d (hybrid signatures and the fixed vectors) is done, on the `s7e`
-branch, not yet on `main`. The code of S7e, quality with proof, is done on top
-of it; only the measurements on Android are missing
-([s07e-proof-of-quality.md](sprints/s07e-proof-of-quality.md)). Waiting for
-the devices: the single reinstall and the validation between machines
-([s07d-post-quantum-signatures.md](sprints/s07d-post-quantum-signatures.md)).
-Next is S8 ([roadmap.md](roadmap.md)).
+**Now:** S7 is whole on `main` since 2026-12-13: membership and administration,
+the code in English, the post-quantum envelope and signatures (S7c, S7d) and
+quality with proof (S7e). Still owed from it: the validation on real Windows
+and macOS devices, and one mutation run over the whole of `core` and `net`
+([s07e-proof-of-quality.md](sprints/s07e-proof-of-quality.md)). Next is S8, the
+relay, with forward secrecy first ([roadmap.md](roadmap.md)).
 
 | For | Open |
 |---|---|

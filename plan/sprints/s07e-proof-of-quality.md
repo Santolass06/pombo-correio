@@ -1,6 +1,6 @@
 ---
 description: the product and its checks measured against their physical limits; every remaining wait, warning and class of bug either removed or proved unavoidable, and every decision tied to its evidence
-status: in progress
+status: closed
 ---
 
 # S7e: quality with proof
@@ -169,7 +169,8 @@ machines, `scripts/processes.sh --remote` to the A10 over the home Wi-Fi:
 `kill -9` on each side and resume, a corrupted partial, simultaneous sends and
 the send by name, every file identical. On Linux arm64 (a Raspberry Pi 5),
 every check that needs no window, and a file each way with this laptop. The
-CI is green on Linux x64 and arm64, Windows, macOS and Android (`d2254fa`).
+CI is green on Linux x64 and arm64, Windows, macOS and Android (`5393d93`, with
+the S7d review in).
 The mutation testing and the fuzzing are in the pieces above.
 
 The first CI run (2026-12-12) found what no Linux machine could: in a test
@@ -192,6 +193,8 @@ vulnerability nor in what ships: `chrono` is only in the lock file, built for
 no target, and `proc-macro-error2` comes through the test-only
 `libcrux-ml-dsa`.
 
-Not done yet: the app's start measured on Android; the single reinstall and
-the validation on real Windows, Android, macOS and iOS devices, shared with
-[S7d](s07d-post-quantum-signatures.md).
+Closed on 2026-12-13 by the owner's decision. The app's start on Android and
+the validation between Linux and Android are in
+[S7d](s07d-post-quantum-signatures.md). Still owed: the validation on real
+Windows and macOS devices, and one mutation run over the whole of `core` and
+`net` on the final code (so far each change was covered by its own run).

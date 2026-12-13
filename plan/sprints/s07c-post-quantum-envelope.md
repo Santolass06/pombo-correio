@@ -1,6 +1,6 @@
 ---
 description: the envelope moves to X-Wing (X25519 + ML-KEM-768), the offer signs everything it carries, and each device starts again with a new identity
-status: in progress
+status: closed
 ---
 
 # S7c: post-quantum hybrid envelope
@@ -159,4 +159,6 @@ processes with discovery on the LAN, family, terminal, the app through
 WebDriver, the simulated network) and `scripts/test.sh --fuzz`. Between
 machines, the metrics ran on the A10 against the pre-S7c binary. There was no
 reinstall between machines on this branch: S7d changes the identity again,
-and the single reinstall happens there (rule 10).
+and the single reinstall happens there (rule 10). Closed on 2026-12-13 with
+[S7d](s07d-post-quantum-signatures.md). The proposals to `x-wing` stay open:
+they change nothing here and wait for the owner to approve their text.

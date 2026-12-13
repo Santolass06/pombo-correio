@@ -1,6 +1,6 @@
 ---
 description: every signature becomes hybrid ML-DSA-65 + Ed25519 (RFC 10073), the family list stays small and fast, the paper root corrects its own typos, and every device reinstalls once
-status: in progress
+status: closed
 ---
 
 # S7d: post-quantum hybrid signatures
@@ -166,7 +166,7 @@ offer again.
   `the_merge_agrees_with_the_lean_model` on 300 deterministic lists
   ([proofs/](../../proofs/README.md)). The gate fails without `lake` and on a
   `sorry` anywhere in the build; the CI installs Lean.
-- [ ] Metrics: app start with a full list, a full exchange, signing an offer,
+- [x] Metrics: app start with a full list, a full exchange, signing an offer,
   on the A10 and on Android, compared with S7c. **A10 done** (2026-12-10):
   `scripts/metrics.py`, the S7c binary against S7d's, 7 interleaved pairs,
   200 MiB, medians: receiver ready 0.00 / 0.01 s, a small file by address
@@ -177,20 +177,31 @@ offer again.
   1.75 ms. The resend's two levels are the disk: the receiver waits in
   `fsync`, the CPU time does not change, and a synced `dd` alone swings the
   same way. The resend also carries the whole file again, since the receiver
-  only notices at the end that it already has it. **Android waits for the
-  tablet.**
+  only notices at the end that it already has it. **Android done**
+  (2026-12-13, an arm64 tablet with Android 16): 200 MiB received over Wi-Fi at
+  30 MB/s; cold start 208 ms, the same as the S7b build beside it (medians of
+  11 interleaved starts, both compiled the same way by Android; right after an
+  install a start takes about 45 ms more); every signature of a full list
+  checked in 397 ms, signing one act 0.8 ms. Not measured: the app's start
+  with a full list in place, and an S7c build on Android.
 - [x] Fixed compatibility vectors for every format (identity, offer, envelope,
   list, paper code), checked in a test.
-- [ ] The single reinstall on every device, then the validation between
-  machines.
+- [x] The single reinstall and the validation between machines, on Linux and
+  Android. Windows and macOS move to the next sprint, by the owner's decision
+  (2026-12-13).
 
 ## How it ended
 
-Not closed yet: the owner allowed the reinstall, but on 2026-12-10 the
-tablet was not connected and the Windows PC was off, so the reinstall there,
-the metrics on Android and the validation between those machines wait for
-them. The A10 needs no reinstall (it keeps no identity; the scripts use
-temporary folders) and this laptop has no installed app.
+Closed on 2026-12-13 by the owner's decision, with Windows and macOS proven
+only by the CI: their validation on real devices is still owed. The A10 needs
+no reinstall (it keeps no identity; the scripts use temporary folders) and the
+laptop has no installed app.
+
+Between machines on 2026-12-13, a Linux x64 laptop and an Android 16 tablet
+over Wi-Fi, with the S7d review in: `scripts/android.sh` (acceptance,
+discovery, 200 MiB, screen off, the app killed and the Wi-Fi cut halfway, both
+resumed) and `scripts/android-send.sh` (a photo and a video with location, by
+the picker and by the share sheet), ALL GOOD.
 
 Between machines on 2026-12-10, Linux x64 to Linux x64 over the home LAN:
 `scripts/processes.sh --remote` to the A10 (kills, resumes, simultaneous
@@ -202,13 +213,14 @@ could come back after a new identity, a FIFO at `identity.prev` that blocked
 the save, an all-zero ML-DSA half accepted and forged, an offer replayed
 after a restart, a seal that did not cover the local wait, a damaged
 `family-root` that trusted a foreign file, a Lean gate that could be skipped,
-and Portuguese left in tests. The fixes and their tests are on `s7d-review`
-from `21a72ce`; the full `scripts/test.sh`, `scripts/lean.sh` and the review
-probes pass there. The report is in
-`pombo-correio-auditoria/revisoes/s7d/RELATORIO_REVISAO.md`.
+and Portuguese left in tests. The fixes went in with three corrections: the
+Lean gate builds with `--wfail`, because it looked for the `sorry` warning with
+the wrong quotes; the seen offers are saved off the async threads; and only
+folders the app creates get an owner-only mode. Mutation testing on what the
+review changed: 70 mutants, 52 caught, 18 that do not compile, none survived.
+The report is outside the repository.
 
 Proven so far on this machine (Linux x64), on loopback and through the
 simulated network: `scripts/test.sh` whole, the Lean gate
-(`scripts/lean.sh`), and the fuzz targets for 30 s each. Not yet between
-machines: Linux arm64, Windows, macOS, Android and iOS wait for the
-reinstall.
+(`scripts/lean.sh`), and the fuzz targets for 30 s each. Linux arm64 was proven
+between machines in [S7e](s07e-proof-of-quality.md). The iPhone waits for S9.
