@@ -101,7 +101,7 @@ today.
 - [x] `cargo audit` and `cargo deny` in `scripts/test.sh` and in the CI (`deny.toml`; the unmaintained `chrono` comes through Tauri, accepted warning)
 - [x] compatibility vectors: moved to S7d, which changes the identity, the offer and the list again and fixes every format once
 - [x] `scripts/metrics.py` before and after, the pre-S7c binary against the current one, interleaved, on the A10 (7 pairs, 200 MiB): receiver ready 0.00–0.01 s, a small file by address 0.05 s, by name ~3.1 s in both; large file and resend are bimodal in **both** versions (~32 or ~74 MB/s; ~3 or ~7.3 s), so S7c changes nothing a person feels. On the laptop the throughput swings from 9 to 325 MB/s between runs of the same binary, too noisy to compare. The two fixed levels of the resend are an open finding (below)
-- [ ] proposals to `x-wing`, checked in the 0.1.1 source: `encapsulate_deterministic` public without `hazmat` (and hidden from the docs even with it), `sha3`/`shake` states and seed buffers not wiped (the `zeroize` feature does not forward to them), the README on draft 06 while its vectors are draft-11, `getrandom`'s `wasm_js` on WASM; the text waits for approval before it is published
+- [x] reports to `x-wing`, each with a test run on 0.1.1 and on their master (2026-12-13): `encapsulate_deterministic` callable without `hazmat` ([472](https://github.com/RustCrypto/KEMs/issues/472)) and the `zeroize` feature not reaching `sha3` and `shake` ([473](https://github.com/RustCrypto/KEMs/issues/473)). Dropped: wiping stack temporaries, which they refuse by policy, and the README on draft 06, since their vectors are the same from draft 06 to 11
 - [x] the S7/S7b review findings that survive S7c (AUD-P1 to P4, P7, P9 to P14, P16, P18 to P22): atomic writes through `core::regular`, `set_aside` that never replaces a copy, `open_with` that refuses a FIFO, the start-up failure shown in the window, `Trusted`/`Destinations` merged with the file, timers in `timing.ts`, the layer and comment guards, the family drawing read by a test
 - [x] everything in the repository in English (AUD-P23): code, texts a person reads, tests, scripts, `plan/`; the `portuguese` guard
 
@@ -160,5 +160,4 @@ WebDriver, the simulated network) and `scripts/test.sh --fuzz`. Between
 machines, the metrics ran on the A10 against the pre-S7c binary. There was no
 reinstall between machines on this branch: S7d changes the identity again,
 and the single reinstall happens there (rule 10). Closed on 2026-12-13 with
-[S7d](s07d-post-quantum-signatures.md). The proposals to `x-wing` stay open:
-they change nothing here and wait for the owner to approve their text.
+[S7d](s07d-post-quantum-signatures.md).
