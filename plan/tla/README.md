@@ -27,3 +27,27 @@ cancels on the sender's side before the answer arrives. The sender says
 and checked, and each side tells the truth of what it saw. `scripts/tla.sh`
 requires TLC to keep finding it; if it stops finding it, the model stopped
 describing the code.
+
+## Relay.tla: deposit, collect, confirm, cancel and deadline
+
+The sender deposits chunks at the relay, the relay syncs them to disk and may
+lose power (a bounded number of times) before it syncs, the receiver collects
+only what is on disk and publishes when it has every chunk, and its
+confirmation can be lost; a receiver that sees the deposit again with the file
+whole here confirms again without asking. The sender may cancel and the
+deadline may pass at any moment. It models the design in
+[s08-relay.md](../sprints/s08-relay.md), written before `relay/`.
+
+| Property | Says | Result |
+|---|---|---|
+| `KeptMeansOnDisk` | «kept» only once every chunk is synced at the relay | holds |
+| `ReceivedMeansWhole` | only a whole file is published | holds |
+| `DeliveredMeansReceived`, `SenderDeliveredMeansReceived` | «delivered» at the relay or the sender only after the receiver published | holds |
+| `DeletedOnlyWithCause` | the relay deletes what was not delivered only on a cancel or the deadline | holds |
+| `CollectsOnlyWhatIsOnDisk` | the receiver never reads a chunk the relay has not synced | holds |
+| `KeptEndsDeliveredOrWithCause`, `SenderAlwaysLearns` | with a relay that ends up staying on, a kept file is delivered unless cancelled or past the deadline, and the sender always learns the end | holds |
+
+Checked to fail when broken (2026-12-16): answering the sender before the
+sync breaks `KeptMeansOnDisk`, and serving unsynced chunks breaks
+`CollectsOnlyWhatIsOnDisk`. With power lost without bound, nothing can end:
+TLC found it, hence the bound.
