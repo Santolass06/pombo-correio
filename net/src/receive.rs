@@ -1117,6 +1117,10 @@ fn refused((_, Json(body)): Rejected) -> anyhow::Error {
 }
 
 pub const RETRY_A_DEPOSIT_AFTER: Duration = Duration::from_secs(60);
+
+pub fn retry_a_deposit_after(failures: u32) -> Duration {
+    Duration::from_secs(1u64 << failures.saturating_sub(1).min(6)).min(RETRY_A_DEPOSIT_AFTER)
+}
 const RELAY_UNREACHABLE_AT_MOST: Duration = Duration::from_secs(60);
 
 fn proof(state: &ServerState, pinned: &crate::relayed::RelayAt, path: &str) -> String {
@@ -1186,6 +1190,7 @@ async fn collect_from(weak: std::sync::Weak<ServerState>, pinned: crate::relayed
     let mut proven = false;
     let mut published = None;
     let mut retry_at: HashMap<String, Instant> = HashMap::new();
+    let mut failures: HashMap<String, u32> = HashMap::new();
     let mut unreachable = Duration::from_secs(1);
     loop {
         let Some(state) = weak.upgrade() else { return };
@@ -1217,6 +1222,7 @@ async fn collect_from(weak: std::sync::Weak<ServerState>, pinned: crate::relayed
         unreachable = Duration::from_secs(1);
         let now = Instant::now();
         retry_at.retain(|id, at| *at > now && waiting.iter().any(|w| &w.id == id));
+        failures.retain(|id, _| waiting.iter().any(|w| &w.id == id));
         let due: Vec<_> = waiting.iter().filter(|w| !retry_at.contains_key(&w.id)).collect();
         if due.is_empty() {
             if let Some(next) = retry_at.values().min() {
@@ -1228,7 +1234,9 @@ async fn collect_from(weak: std::sync::Weak<ServerState>, pinned: crate::relayed
             let Some(state) = weak.upgrade() else { return };
             if let Err(e) = collect_one(&state, &http, &pinned, w).await {
                 state.metrics.register_it("collection_failed", serde_json::json!({ "deposit": w.id, "error": format!("{e:#}") }));
-                retry_at.insert(w.id.clone(), Instant::now() + RETRY_A_DEPOSIT_AFTER);
+                let failed = failures.entry(w.id.clone()).or_default();
+                *failed += 1;
+                retry_at.insert(w.id.clone(), Instant::now() + retry_a_deposit_after(*failed));
             }
         }
     }
@@ -1342,6 +1350,13 @@ pub async fn serve_with_deadlines(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_collection_is_tried_again_soon_then_less_often_up_to_a_minute() {
+        let pauses: Vec<u64> = (1..=9).map(|n| retry_a_deposit_after(n).as_secs()).collect();
+        assert_eq!(pauses, [1, 2, 4, 8, 16, 32, 60, 60, 60]);
+        assert_eq!(retry_a_deposit_after(u32::MAX), RETRY_A_DEPOSIT_AFTER);
+    }
 
     #[test]
     fn each_code_has_its_status_and_the_body_only_carries_the_code() {

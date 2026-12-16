@@ -12,6 +12,7 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 |---|---|
 | An answer cut by the network read as a forgery («did not prove its key») | `a_deposit_cut_anywhere_still_arrives_whole` in `relay/tests/collecting.rs` |
 | A lost «deposited» answer leaving an orphan deposit at the relay for 7 days | `a_deposit_cut_anywhere_still_arrives_whole` in `relay/tests/collecting.rs` |
+| A collection cut by a blip waiting a whole minute before it is tried again | `a_failed_collection_is_tried_again_soon_then_less_often_up_to_a_minute` in `net/src/receive.rs`, `a_collection_cut_anywhere_resumes_and_arrives_whole` in `relay/tests/collecting.rs` |
 | An upload whose connection went silent holding the deposit, so the resume is refused as busy | `a_new_upload_takes_over_from_one_that_went_silent` in `relay/tests/relay.rs` |
 | checking the app means proving the interface loaded, not only that the process did not crash | `scripts/drive.py` (waits for the tabs) |
 | file bytes never cross the Tauri IPC (it serializes to JSON and collapses) | `scripts/guards.py`, `bytes_over_ipc` |

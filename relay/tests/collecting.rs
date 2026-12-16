@@ -212,3 +212,47 @@ async fn a_deposit_cut_anywhere_still_arrives_whole() {
         assert_eq!(std::fs::read(&path).unwrap(), data, "cut toward {toward:?} after {after} bytes");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_collection_cut_anywhere_resumes_and_arrives_whole() {
+    let data: Vec<u8> = (0..3_000_000u32).map(|i| u8::try_from(i % 239).unwrap()).collect();
+    let cuts = [
+        (common::Toward::Device, 3_000),
+        (common::Toward::Device, 60_000),
+        (common::Toward::Device, 900_000),
+        (common::Toward::Device, 2_600_000),
+        (common::Toward::Relay, 2_000),
+        (common::Toward::Relay, 9_000),
+        (common::Toward::Relay, 30_000),
+    ];
+    for (n, (toward, after)) in cuts.into_iter().enumerate() {
+        let dir = folder(&format!("collect-cut-{n}"));
+        let r = relay(&dir).await;
+        let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
+        let (_, first_run) = start_receiver(&dir, receiver.clone(), r.at);
+        let fingerprint = hex::encode(receiver.public().fingerprint());
+        eventually("the receiver to publish its key", || {
+            std::fs::read_to_string(dir.join("relay/keys.json")).ok().filter(|k| k.contains(&fingerprint))
+        })
+        .await;
+        first_run.abort();
+        let _ = first_run.await;
+        std::fs::write(dir.join("report.pdf"), &data).unwrap();
+        let to = receiver.public().fingerprint();
+        let outcome = send::deposit(&sender, &PathSource(dir.join("report.pdf")), &r.at, &to, pombo_correio_net::silence(), no_cancellation(), &|_| Ok(())).await;
+        assert!(matches!(outcome, Ok(Outcome::Kept)), "{outcome:?}");
+        let relay_me = pombo_correio_net::send::relay_identity_at(r.address).await.unwrap();
+        let id = common::waiting(&reqwest::Client::new(), &format!("http://{}", r.address), &receiver, &relay_me).await[0].id.clone();
+
+        let through = common::cutting_once(r.address, toward, after).await;
+        let (seen, _collecting) = start_receiver(&dir, receiver, pombo_correio_net::relayed::RelayAt { address: through, ..r.at });
+        let path = eventually("the file to arrive", || {
+            seen.lock().unwrap().iter().find_map(|e| if let Event::Received { path, .. } = e { Some(path.clone()) } else { None })
+        })
+        .await;
+        assert_eq!(std::fs::read(&path).unwrap(), data, "cut toward {toward:?} after {after} bytes");
+        assert_eq!(settled(r.address, &id).await.state, DepositState::Delivered, "cut toward {toward:?} after {after} bytes");
+        let received: Vec<_> = std::fs::read_dir(dir.join("receiver/received")).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(received, ["report.pdf"], "cut toward {toward:?} after {after} bytes");
+    }
+}
