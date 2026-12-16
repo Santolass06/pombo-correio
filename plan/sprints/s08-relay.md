@@ -135,6 +135,20 @@ steps, each with its own commit:
    time. The relay holds that derived key for each family it serves, never
    the secret itself. At each revocation the secret changes, so a revoked
    device is refused at the relay too.
+   **Open, for the owner (2026-12-16):** the list today names members by
+   fingerprint and holds no shared secret, so this needs a new act in the
+   list (the secret sealed to each member, new at each revocation and
+   enrolment), and the relay needs to learn each new access key from someone
+   it trusts. Who: (a) the admins, whose keys the relay is given at setup and
+   which they keep up to date; the relay learns the admins' keys and nothing
+   about the members; a lost admin replaced with the root must set the relay
+   up again; or (b) the whole signed list, checked from the root as the
+   devices check it; nothing to keep up to date by hand, but the relay learns
+   every member's name and fingerprint. The access key is a signing key
+   derived from the secret and the relay's fingerprint, so the relay holds
+   only its public half, cannot forge a deposit, and one relay's key opens no
+   other. Recommendation: (a), because the relay should know as little as
+   possible about who is in the family.
 4. **The sender inside the envelope** (protocol 7). The offer's sender, today
    in the clear, moves into the sealed part, on the local network too: the
    relay and anyone watching stop learning who sends. The receiver opens the
