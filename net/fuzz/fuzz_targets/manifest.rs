@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use pombo_correio_core::chunk::{CHUNK_SIZE, Manifest, merkle_root};
+use pombo_correio_core::chunk::{Manifest, merkle_root};
 
 fuzz_target!(|bytes: &[u8]| {
     let Ok(mut m) = serde_json::from_slice::<Manifest>(bytes) else { return };
@@ -12,7 +12,7 @@ fuzz_target!(|bytes: &[u8]| {
     let mut checksum = 0u64;
     for i in 0..m.expected_chunks() {
         let n = m.plain_len(i).expect("index within the total");
-        assert!(n <= CHUNK_SIZE);
+        assert!(n <= m.chunk_size as usize);
         checksum += n as u64;
     }
     assert_eq!(checksum, m.size);

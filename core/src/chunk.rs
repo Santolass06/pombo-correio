@@ -4,13 +4,42 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
 
-pub const CHUNK_SIZE: usize = 1 << 20;
+pub const MAX_SIZE: u64 = 128 << 30;
 
-pub const CHUNK_SIZE_U32: u32 = 1 << 20;
+pub const SMALL_FILE_CHUNK: usize = 1 << 18;
 
-const _: () = assert!(CHUNK_SIZE_U32 as usize == CHUNK_SIZE);
+pub const CHUNK_RANGES: [(u64, u32); 3] = [(256 << 20, 1 << 18), (16 << 30, 1 << 20), (MAX_SIZE, 1 << 22)];
 
-pub const MAX_CHUNKS: u32 = 1 << 17;
+pub const fn chunk_size_for(size: u64) -> u32 {
+    let mut i = 0;
+    while i + 1 < CHUNK_RANGES.len() && size > CHUNK_RANGES[i].0 {
+        i += 1;
+    }
+    CHUNK_RANGES[i].1
+}
+
+pub const MAX_CHUNKS: u32 = most_chunks();
+
+const fn most_chunks() -> u32 {
+    let (mut i, mut most, mut lower) = (0, 0, 0);
+    while i < CHUNK_RANGES.len() {
+        let (upto, chunk) = CHUNK_RANGES[i];
+        assert!(upto > lower && upto % chunk as u64 == 0);
+        let n = upto / chunk as u64;
+        if n > most {
+            most = n;
+        }
+        lower = upto;
+        i += 1;
+    }
+    assert!(most <= u32::MAX as u64);
+    as_u32_checked_above(most)
+}
+
+#[expect(clippy::cast_possible_truncation, reason = "a const fn cannot call try_from; the caller asserts it fits")]
+const fn as_u32_checked_above(n: u64) -> u32 {
+    n as u32
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChunkHash(pub [u8; 32]);
@@ -58,13 +87,18 @@ pub struct Manifest {
 }
 
 fn too_big() -> Error {
-    Error::BadManifest(format!("larger than {} GiB: not sent", (u64::from(MAX_CHUNKS) * CHUNK_SIZE as u64) >> 30))
+    Error::BadManifest(format!("larger than {} GiB: not sent", MAX_SIZE >> 30))
+}
+
+fn changed_while_read() -> Error {
+    Error::BadManifest("the file changed size while it was read: try again".into())
 }
 
 impl Manifest {
     pub fn from_bytes(name: impl Into<String>, data: &[u8]) -> Self {
+        let chunk_size = chunk_size_for(data.len() as u64);
         let chunks: Vec<ChunkHash> = data
-            .chunks(CHUNK_SIZE)
+            .chunks(chunk_size as usize)
             .enumerate()
             .map(|(i, c)| hash_chunk(u32::try_from(i).expect("a slice in memory has fewer than 2^32 chunks"), c))
             .collect();
@@ -72,47 +106,48 @@ impl Manifest {
         Self {
             name: name.into(),
             size: data.len() as u64,
-            chunk_size: CHUNK_SIZE_U32,
+            chunk_size,
             root: merkle_root(&chunks),
             chunks,
         }
     }
 
-    pub fn from_reader<R: std::io::Read>(name: impl Into<String>, r: R) -> Result<Self> {
-        Self::from_reader_up_to(name, r, MAX_CHUNKS)
-    }
-
-    fn from_reader_up_to<R: std::io::Read>(name: impl Into<String>, mut r: R, max_chunks: u32) -> Result<Self> {
+    pub fn from_reader<R: std::io::Read>(name: impl Into<String>, size: u64, mut r: R) -> Result<Self> {
+        if !Self::fits(size) {
+            return Err(too_big());
+        }
+        let chunk_size = chunk_size_for(size);
         let mut chunks = Vec::new();
-        let mut buf = Vec::with_capacity(CHUNK_SIZE);
-        let mut size: u64 = 0;
+        let mut buf = Vec::with_capacity(chunk_size as usize);
+        let mut read: u64 = 0;
         let mut index: u32 = 0;
 
-        loop {
+        while read < size {
             buf.clear();
-            let filled = r.by_ref().take(CHUNK_SIZE as u64).read_to_end(&mut buf)?;
-            if filled == 0 {
-                break;
-            }
-            if index >= max_chunks {
-                return Err(too_big());
+            let wanted = u64::from(chunk_size).min(size - read);
+            let filled = r.by_ref().take(wanted).read_to_end(&mut buf)? as u64;
+            if filled < wanted {
+                return Err(changed_while_read());
             }
             chunks.push(hash_chunk(index, &buf));
-            size += filled as u64;
+            read += filled;
             index += 1;
+        }
+        if r.read(&mut [0u8; 1])? != 0 {
+            return Err(changed_while_read());
         }
 
         Ok(Self {
             name: name.into(),
             size,
-            chunk_size: CHUNK_SIZE_U32,
+            chunk_size,
             root: merkle_root(&chunks),
             chunks,
         })
     }
 
     pub fn fits(size: u64) -> bool {
-        size <= u64::from(MAX_CHUNKS) * CHUNK_SIZE as u64
+        size <= MAX_SIZE
     }
 
     pub fn expected_chunks(&self) -> u32 {
@@ -135,14 +170,16 @@ impl Manifest {
     }
 
     pub fn validate(&self) -> Result<()> {
-        if self.chunk_size != CHUNK_SIZE_U32 {
-            return Err(Error::BadManifest(format!(
-                "chunks of {} bytes; they must be {CHUNK_SIZE}",
-                self.chunk_size
-            )));
-        }
         if !Self::fits(self.size) || self.chunks.len() > MAX_CHUNKS as usize {
             return Err(too_big());
+        }
+        if self.chunk_size != chunk_size_for(self.size) {
+            return Err(Error::BadManifest(format!(
+                "chunks of {} bytes; for {} bytes they must be {}",
+                self.chunk_size,
+                self.size,
+                chunk_size_for(self.size)
+            )));
         }
         if self.chunks.len() != self.expected_chunks() as usize {
             return Err(Error::BadManifest(format!(
@@ -192,9 +229,9 @@ mod tests {
 
     #[test]
     fn manifest_matches_between_memory_and_streaming() {
-        let d = data(CHUNK_SIZE * 2 + 12_345);
+        let d = data(SMALL_FILE_CHUNK * 2 + 12_345);
         let a = Manifest::from_bytes("v.mp4", &d);
-        let b = Manifest::from_reader("v.mp4", std::io::Cursor::new(&d)).unwrap();
+        let b = Manifest::from_reader("v.mp4", d.len() as u64, std::io::Cursor::new(&d)).unwrap();
         assert_eq!(a, b);
     }
 
@@ -218,9 +255,9 @@ mod tests {
             }
         }
 
-        let d = data(CHUNK_SIZE + 5000);
+        let d = data(SMALL_FILE_CHUNK + 5000);
         let expected = Manifest::from_bytes("x", &d);
-        let obtained = Manifest::from_reader("x", Slow(d, 0)).unwrap();
+        let obtained = Manifest::from_reader("x", d.len() as u64, Slow(d, 0)).unwrap();
         assert_eq!(expected, obtained);
     }
 
@@ -242,7 +279,7 @@ mod tests {
 
     #[test]
     fn validate_accepts_intact_manifest() {
-        assert!(Manifest::from_bytes("x", &data(CHUNK_SIZE * 3)).validate().is_ok());
+        assert!(Manifest::from_bytes("x", &data(SMALL_FILE_CHUNK * 3)).validate().is_ok());
     }
 
     #[test]
@@ -271,17 +308,48 @@ mod tests {
     #[test]
     fn a_size_whose_count_once_wrapped_to_zero_is_invalid() {
         let mut m = Manifest::from_bytes("f", b"");
-        m.size = (1u64 << 32) * CHUNK_SIZE as u64;
+        m.size = (1u64 << 32) * u64::from(chunk_size_for(MAX_SIZE));
+        m.chunk_size = chunk_size_for(MAX_SIZE);
         m.chunks = vec![];
         m.root = merkle_root(&[]);
         assert_eq!(m.expected_chunks(), u32::MAX, "the count wraps again instead of saturating");
-        assert!(m.validate().is_err(), "accepted 4 PiB with no chunks");
+        assert!(m.validate().is_err(), "accepted 16 PiB with no chunks");
     }
 
     #[test]
-    fn more_chunks_than_the_limit_is_invalid_and_not_read() {
+    fn each_range_has_its_chunk_and_the_edges_belong_to_the_smaller() {
+        assert_eq!(chunk_size_for(0), 1 << 18);
+        assert_eq!(chunk_size_for(256 << 20), 1 << 18);
+        assert_eq!(chunk_size_for((256 << 20) + 1), 1 << 20);
+        assert_eq!(chunk_size_for(16 << 30), 1 << 20);
+        assert_eq!(chunk_size_for((16 << 30) + 1), 1 << 22);
+        assert_eq!(chunk_size_for(MAX_SIZE), 1 << 22);
+        assert_eq!(chunk_size_for(u64::MAX), 1 << 22);
+        assert_eq!(MAX_CHUNKS, 1 << 15);
+        for size in [0, 1, 256 << 20, (256 << 20) + 1, 16 << 30, (16 << 30) + 1, MAX_SIZE] {
+            let chunks = size.div_ceil(u64::from(chunk_size_for(size)));
+            assert!(chunks <= u64::from(MAX_CHUNKS), "{size} bytes need {chunks} chunks");
+        }
+    }
+
+    #[test]
+    fn a_file_in_the_middle_range_gets_one_mib_chunks() {
+        let size = (256u64 << 20) + 1;
+        let m = Manifest::from_reader("f", size, std::io::repeat(3).take(size)).unwrap();
+        assert_eq!(m.chunk_size, 1 << 20);
+        assert_eq!(m.expected_chunks(), 257);
+        assert_eq!(m.plain_len(256), Some(1));
+        m.validate().unwrap();
+        let mut smaller = m;
+        smaller.chunk_size = 1 << 18;
+        assert!(smaller.validate().is_err(), "chunks from another range were accepted");
+    }
+
+    #[test]
+    fn past_the_limit_is_refused_before_anything_is_read() {
         let mut m = Manifest::from_bytes("f", b"x");
-        m.size = u64::from(MAX_CHUNKS) * CHUNK_SIZE as u64 + 1;
+        m.size = MAX_SIZE + 1;
+        m.chunk_size = chunk_size_for(m.size);
         m.chunks = vec![ChunkHash([0; 32]); MAX_CHUNKS as usize + 1];
         m.root = merkle_root(&m.chunks);
         assert!(m.validate().unwrap_err().to_string().contains("larger than"), "refused, but not for its size");
@@ -290,50 +358,56 @@ mod tests {
         assert!(m.validate().unwrap_err().to_string().contains("larger than"), "a size past the limit passes with chunks at the limit");
         m.size -= 1;
         assert!(m.validate().is_ok(), "the largest file allowed is refused");
-        assert!(Manifest::fits(u64::from(MAX_CHUNKS) * CHUNK_SIZE as u64));
-        assert!(!Manifest::fits(u64::from(MAX_CHUNKS) * CHUNK_SIZE as u64 + 1));
+        assert!(Manifest::fits(MAX_SIZE));
+        assert!(!Manifest::fits(MAX_SIZE + 1));
 
-        struct AlmostEndless(u64);
-        impl std::io::Read for AlmostEndless {
+        struct Counting(u64);
+        impl std::io::Read for Counting {
             fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                let n = buf.len().min(usize::try_from(10 * CHUNK_SIZE as u64 - self.0).unwrap());
-                self.0 += n as u64;
-                buf[..n].fill(7);
-                Ok(n)
+                self.0 += buf.len() as u64;
+                Ok(buf.len())
             }
         }
-        let mut reader = AlmostEndless(0);
-        assert!(Manifest::from_reader_up_to("f", &mut reader, 3).is_err());
-        assert!(reader.0 <= 4 * CHUNK_SIZE as u64, "read {} bytes", reader.0);
-        let exact = Manifest::from_reader_up_to("f", &data(3 * CHUNK_SIZE)[..], 3).unwrap();
-        exact.validate().unwrap();
+        let mut reader = Counting(0);
+        assert!(Manifest::from_reader("f", MAX_SIZE + 1, &mut reader).is_err());
+        assert_eq!(reader.0, 0, "it read before refusing");
+    }
+
+    #[test]
+    fn a_file_that_grows_or_shrinks_while_read_is_refused() {
+        let d = data(3 * SMALL_FILE_CHUNK + 9);
+        let size = d.len() as u64;
+        assert!(Manifest::from_reader("f", size, &d[..]).is_ok());
+        assert!(Manifest::from_reader("f", size - 1, &d[..]).unwrap_err().to_string().contains("changed size"));
+        assert!(Manifest::from_reader("f", size + 1, &d[..]).unwrap_err().to_string().contains("changed size"));
+        assert!(Manifest::from_reader("f", 0, &d[..]).is_err());
     }
 
     #[test]
     fn validate_detects_inconsistent_count() {
-        let mut m = Manifest::from_bytes("x", &data(CHUNK_SIZE * 2));
+        let mut m = Manifest::from_bytes("x", &data(SMALL_FILE_CHUNK * 2));
         m.chunks.pop();
         assert!(matches!(m.validate(), Err(Error::BadManifest(_))));
     }
 
     #[test]
     fn verify_chunk_accepts_the_right_chunk_and_rejects_the_altered_one() {
-        let d = data(CHUNK_SIZE + 100);
+        let d = data(SMALL_FILE_CHUNK + 100);
         let m = Manifest::from_bytes("x", &d);
 
-        assert!(m.verify_chunk(0, &d[..CHUNK_SIZE]).is_ok());
-        assert!(m.verify_chunk(1, &d[CHUNK_SIZE..]).is_ok());
+        assert!(m.verify_chunk(0, &d[..SMALL_FILE_CHUNK]).is_ok());
+        assert!(m.verify_chunk(1, &d[SMALL_FILE_CHUNK..]).is_ok());
 
-        let mut bad = d[..CHUNK_SIZE].to_vec();
+        let mut bad = d[..SMALL_FILE_CHUNK].to_vec();
         bad[0] ^= 1;
         assert!(m.verify_chunk(0, &bad).is_err());
     }
 
     #[test]
     fn right_chunk_at_wrong_index_is_rejected() {
-        let d = data(CHUNK_SIZE * 2);
+        let d = data(SMALL_FILE_CHUNK * 2);
         let m = Manifest::from_bytes("x", &d);
-        assert!(m.verify_chunk(1, &d[..CHUNK_SIZE]).is_err());
+        assert!(m.verify_chunk(1, &d[..SMALL_FILE_CHUNK]).is_err());
     }
 
     #[test]
@@ -347,7 +421,7 @@ mod tests {
 
     #[test]
     fn plain_len_adds_up_to_the_total_size() {
-        for size in [1, 5000, CHUNK_SIZE, CHUNK_SIZE + 1, CHUNK_SIZE * 3 + 77] {
+        for size in [1, 5000, SMALL_FILE_CHUNK, SMALL_FILE_CHUNK + 1, SMALL_FILE_CHUNK * 3 + 77] {
             let m = Manifest::from_bytes("x", &data(size));
             let checksum: usize = (0..m.expected_chunks()).map(|i| m.plain_len(i).unwrap()).sum();
             assert_eq!(checksum as u64, m.size, "failed with {size} bytes");
@@ -356,9 +430,9 @@ mod tests {
 
     #[test]
     fn exact_multiple_of_the_chunk_has_no_empty_last_chunk() {
-        let m = Manifest::from_bytes("x", &data(CHUNK_SIZE * 2));
+        let m = Manifest::from_bytes("x", &data(SMALL_FILE_CHUNK * 2));
         assert_eq!(m.expected_chunks(), 2);
-        assert_eq!(m.plain_len(1), Some(CHUNK_SIZE));
+        assert_eq!(m.plain_len(1), Some(SMALL_FILE_CHUNK));
         assert_eq!(m.plain_len(2), None);
     }
 

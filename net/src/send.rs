@@ -66,7 +66,7 @@ fn left_to_send(manifest: &Manifest, have: u32) -> u64 {
 #[cfg(test)]
 mod sentence_and_size_tests {
     use super::*;
-    use pombo_correio_core::chunk::CHUNK_SIZE;
+    use pombo_correio_core::chunk::SMALL_FILE_CHUNK as CHUNK_SIZE;
 
     #[test]
     fn a_resumed_send_counts_only_the_bytes_the_destination_lacks() {
@@ -134,7 +134,7 @@ mod rejection_tests {
     #[test]
     fn an_acceptance_that_does_not_match_the_offer_or_its_signer_is_rejected() {
         use pombo_correio_core::crypto::{Context, Envelope, TransferKey, seal_manifest};
-        let manifest = Manifest::from_reader("f", std::io::Cursor::new(vec![1u8; 3 << 20])).unwrap();
+        let manifest = Manifest::from_reader("f", 3 << 20, std::io::Cursor::new(vec![1u8; 3 << 20])).unwrap();
         let (receiver, sender) = (Identity::from_master(&[2; 32], "Receiver"), Identity::from_master(&[4; 32], "Sender"));
         let key = TransferKey::generate();
         let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
@@ -314,12 +314,13 @@ pub async fn send_source_with_deadlines(
 
     let name = source.name();
     let opened = source.open().context("could not open the file to send")?;
-    if opened.metadata().is_ok_and(|m| !Manifest::fits(m.len())) {
+    let size = opened.metadata().context("could not read the file's size")?.len();
+    if !Manifest::fits(size) {
         bail!("the file is over 128 GiB: it is not sent");
     }
     let reader = CancellableReader { inside: opened, cancel: cancel.clone() };
     let n = name.clone();
-    let summary = tokio::task::spawn_blocking(move || Manifest::from_reader(&n, reader)).await?;
+    let summary = tokio::task::spawn_blocking(move || Manifest::from_reader(&n, size, reader)).await?;
     if cancel.is_cancelled() {
         listener(Event::Cancelled { id: String::new() });
         return Ok(Outcome::Cancelled);

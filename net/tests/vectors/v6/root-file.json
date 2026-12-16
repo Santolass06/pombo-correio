@@ -1,0 +1,12 @@
+{
+  "format": "pombo-root-v2",
+  "root": "lGJZCxaLWiyyRPWkIZJWkOsIWMwzPPbmLJehHGN7tB8",
+  "kdf": {
+    "memory_kib": 65536,
+    "steps": 3,
+    "lanes": 1
+  },
+  "salt": "rbxsDvNGWu6htGWkIZKpng",
+  "nonce": "ths_Aqe_LwpBghBiI8WAKGyj3XJoEvU0",
+  "encrypted": "-qk6l9Qb4C1ahHEgk-uwlSD7uWqf_MYzIvjjICxfAx7W9przx7cdghhTxwShS5RF"
+}

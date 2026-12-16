@@ -145,7 +145,7 @@ fn file_crosses_the_network_byte_for_byte() {
     let sender = Temp::new("sender");
     let receiver = Temp::new("receiver");
 
-    let size = pombo_correio_core::chunk::CHUNK_SIZE * 3 + 12_345;
+    let size = pombo_correio_core::chunk::SMALL_FILE_CHUNK * 3 + 12_345;
     let content: Vec<u8> = (0..size).map(|i| u8::try_from(i % 251).unwrap()).collect();
 
     let source_path = sender.join("holidays.bin");
@@ -215,12 +215,12 @@ fn every_command_runs_in_half_the_stack_windows_gives_the_main_thread() {
 #[cfg(target_os = "linux")]
 #[test]
 fn full_disk_at_destination_exits_with_error_code() {
-    use pombo_correio_core::chunk::CHUNK_SIZE;
+    const PAST_THE_ULIMIT_BELOW: usize = 3 << 20;
 
     let sender = Temp::new("sender3");
     let receiver = Temp::new("receiver3");
     let source_path = sender.join("a.bin");
-    std::fs::write(&source_path, vec![5u8; 3 * CHUNK_SIZE]).unwrap();
+    std::fs::write(&source_path, vec![5u8; PAST_THE_ULIMIT_BELOW]).unwrap();
 
     let mut limited = std::process::Command::new("sh");
     limited.args(["-c", r#"ulimit -f 2048; trap '' XFSZ; exec "$0" "$@""#, env!("CARGO_BIN_EXE_pombo")]);

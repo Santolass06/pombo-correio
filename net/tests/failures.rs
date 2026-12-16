@@ -14,7 +14,7 @@ use axum::{
     routing::{get, post, put},
 };
 use pombo_correio_core::{
-    chunk::{CHUNK_SIZE, ChunkHash, Manifest, merkle_root},
+    chunk::{ChunkHash, Manifest, SMALL_FILE_CHUNK as CHUNK_SIZE, merkle_root},
     crypto::{Context, Envelope, TransferKey, seal_chunk, seal_manifest},
     identity::{Identity, PublicIdentity},
 };
@@ -285,11 +285,12 @@ async fn resume_from_aligned_partial_arrives_identical() {
 async fn offer_of_a_20_gib_file_is_accepted() {
     let r = Receiver::new("large").await;
     let me = Identity::generate("sender");
-    let chunks = vec![ChunkHash([7; 32]); 20 * 1024];
+    let chunk_size = pombo_correio_core::chunk::chunk_size_for(20 << 30);
+    let chunks = vec![ChunkHash([7; 32]); (20 << 30) / chunk_size as usize];
     let manifest = Manifest {
-        name: "filme.mkv".into(),
-        size: chunks.len() as u64 * CHUNK as u64,
-        chunk_size: pombo_correio_core::chunk::CHUNK_SIZE_U32,
+        name: "film.mkv".into(),
+        size: 20 << 30,
+        chunk_size,
         root: merkle_root(&chunks),
         chunks,
     };

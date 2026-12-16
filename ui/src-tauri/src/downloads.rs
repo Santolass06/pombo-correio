@@ -112,7 +112,9 @@ pub(crate) fn hand_over(app: &AppHandle, id: String, path: PathBuf) {
 
 fn id_of(path: &Path) -> anyhow::Result<String> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    Ok(hex::encode(Manifest::from_reader(name, regular::open(path)?)?.root))
+    let file = regular::open(path)?;
+    let size = file.metadata()?.len();
+    Ok(hex::encode(Manifest::from_reader(name, size, file)?.root))
 }
 
 fn not_delivered(e: &anyhow::Error) -> ToInterface {

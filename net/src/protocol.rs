@@ -6,9 +6,9 @@ use pombo_correio_core::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
-pub const ROUTE_IDENTITY: &str = "/v5/identity";
+pub const ROUTE_IDENTITY: &str = "/v6/identity";
 pub const ROUTE_TRANSFER: &str = "/transfer";
 pub const ROUTE_CHUNKS: &str = "/transfer/{id}/chunks";
 pub const ROUTE_CANCEL: &str = "/cancel/{id}";
@@ -531,7 +531,7 @@ mod refusal_tests {
 mod limit_tests {
     use super::*;
     use pombo_correio_core::{
-        chunk::{CHUNK_SIZE, ChunkHash, MAX_CHUNKS, Manifest},
+        chunk::{ChunkHash, MAX_CHUNKS, MAX_SIZE, Manifest, chunk_size_for},
         crypto::{TransferKey, seal_manifest},
         identity::Identity,
     };
@@ -546,7 +546,8 @@ mod limit_tests {
             })
             .collect();
         let mut manifest = Manifest::from_bytes("é".repeat(127) + "x", b"x");
-        manifest.size = u64::from(MAX_CHUNKS) * CHUNK_SIZE as u64;
+        manifest.size = MAX_SIZE;
+        manifest.chunk_size = chunk_size_for(MAX_SIZE);
         manifest.chunks = chunks;
         manifest.root = pombo_correio_core::chunk::merkle_root(&manifest.chunks);
         manifest.validate().unwrap();

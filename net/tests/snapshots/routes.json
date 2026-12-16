@@ -1,5 +1,5 @@
 [
-  "GET /v5/identity",
+  "GET /v6/identity",
   "POST /transfer",
   "PUT /transfer/x/chunks?session=s",
   "POST /cancel/x?session=s",

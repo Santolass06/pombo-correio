@@ -86,7 +86,7 @@ check, and an attack without one is listed, not hidden.
 | Write outside the chosen folder | `path_traversal_is_neutralized`, `any_received_name_gives_a_file_inside_the_folder`, `symlink_in_place_of_the_partial_does_not_touch_the_target` |
 | Overwrite a file already there | `same_name_with_other_content_does_not_erase_the_previous` |
 | A body that never ends | `an_endless_answer_is_cut_at_the_limit`, `the_limit_rejects_before_reading_the_body` |
-| Too many offers or chunks | `offers_without_chunks_have_a_limit`, `more_chunks_than_the_limit_is_invalid_and_not_read` |
+| Too many offers or chunks | `offers_without_chunks_have_a_limit`, `past_the_limit_is_refused_before_anything_is_read` |
 | A list built to freeze the panel | `more_acts_than_the_limit_are_refused_before_anything_is_read`, `a_large_or_hostile_list_does_not_freeze_or_break_the_panel` |
 | A FIFO where a file is expected | `a_fifo_at_the_lock_does_not_hang`, `a_link_or_a_fifo_is_not_read` |
 | Flood with bad requests | `too_many_rejections_from_one_address_wait`, `memory_is_capped_and_forgets_full_buckets_first` |

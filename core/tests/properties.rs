@@ -1,5 +1,5 @@
 use pombo_correio_core::{
-    chunk::{CHUNK_SIZE, CHUNK_SIZE_U32, ChunkHash, Manifest, merkle_root},
+    chunk::{ChunkHash, Manifest, SMALL_FILE_CHUNK as CHUNK_SIZE, chunk_size_for, merkle_root},
     crypto::{TransferKey, open_chunk, seal_chunk},
 };
 use proptest::prelude::*;
@@ -25,7 +25,7 @@ proptest! {
     fn manifest_seal_and_open_return_the_original(data in content()) {
         let m = Manifest::from_bytes("f", &data);
         prop_assert!(m.validate().is_ok());
-        prop_assert_eq!(&m, &Manifest::from_reader("f", &data[..]).unwrap());
+        prop_assert_eq!(&m, &Manifest::from_reader("f", data.len() as u64, &data[..]).unwrap());
 
         let key = TransferKey::generate();
         let mut reassembled = Vec::new();
@@ -76,7 +76,7 @@ proptest! {
         let m = Manifest {
             name: "f".into(),
             size,
-            chunk_size: CHUNK_SIZE_U32,
+            chunk_size: chunk_size_for(size),
             root: merkle_root(&chunks),
             chunks,
         };

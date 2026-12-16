@@ -1205,7 +1205,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let content = vec![7u8; 3000];
-        let manifest = Manifest::from_reader("photo.jpg", std::io::Cursor::new(content.clone())).unwrap();
+        let manifest = Manifest::from_reader("photo.jpg", content.len() as u64, std::io::Cursor::new(content.clone())).unwrap();
         std::os::unix::fs::symlink(d.join("missing"), d.join("photo.jpg")).unwrap();
         let source_path = d.join("x.partial");
         std::fs::write(&source_path, &content).unwrap();
@@ -1219,7 +1219,7 @@ mod tests {
         assert!(!source_path.exists());
         std::fs::write(d.join("fora.jpg"), &content).unwrap();
         std::os::unix::fs::symlink(d.join("outside.jpg"), d.join("another.jpg")).unwrap();
-        let manifest = Manifest::from_reader("another.jpg", std::io::Cursor::new(content.clone())).unwrap();
+        let manifest = Manifest::from_reader("another.jpg", content.len() as u64, std::io::Cursor::new(content.clone())).unwrap();
         std::fs::write(&source_path, &content).unwrap();
         let published = save_without_replacing(&source_path, &d, &manifest).unwrap();
         assert_eq!(published, d.join("another (1).jpg"));
@@ -1332,7 +1332,7 @@ mod tests {
 
     #[test]
     fn a_cancellation_is_announced_once_and_only_for_its_own_session() {
-        let manifest = Manifest::from_reader("f", std::io::Cursor::new(vec![1u8; 10])).unwrap();
+        let manifest = Manifest::from_reader("f", 10, std::io::Cursor::new(vec![1u8; 10])).unwrap();
         let mut p = Proposal {
             session: "5e55".into(),
             have: 0,
@@ -1375,7 +1375,7 @@ mod tests {
         let path = dir.join("f.partial");
         std::fs::write(&path, [1u8; 10]).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let manifest = Manifest::from_reader("f", std::io::Cursor::new(vec![1u8; 10])).unwrap();
+        let manifest = Manifest::from_reader("f", 10, std::io::Cursor::new(vec![1u8; 10])).unwrap();
         if std::fs::File::open(&path).is_err() {
             assert_eq!(prepare_partial(&path, &manifest).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
         }
@@ -1415,7 +1415,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let content = vec![7u8; 10];
-        let manifest = Manifest::from_reader("f", std::io::Cursor::new(content.clone())).unwrap();
+        let manifest = Manifest::from_reader("f", content.len() as u64, std::io::Cursor::new(content.clone())).unwrap();
         let path = dir.join("f.partial");
         std::fs::write(&path, [0u8; 10]).unwrap();
         let none_good = verify_partial(&path, &manifest, None).unwrap();
@@ -1442,7 +1442,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let partial = dir.join("f.partial");
         std::fs::write(&partial, [1u8; 10]).unwrap();
-        let manifest = Manifest::from_reader("f", std::io::Cursor::new(vec![1u8; 10])).unwrap();
+        let manifest = Manifest::from_reader("f", 10, std::io::Cursor::new(vec![1u8; 10])).unwrap();
         let error = save_without_replacing(&partial, &dir.join("missing"), &manifest).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
         assert!(partial.exists());

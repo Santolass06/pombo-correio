@@ -1,7 +1,7 @@
 {
   "name": "holidays by the sea.txt",
   "size": 0,
-  "chunk_size": 1048576,
+  "chunk_size": 262144,
   "root": [
     73,
     157,

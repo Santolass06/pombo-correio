@@ -110,8 +110,15 @@ Then, in order:
       goes on the next start. While it is handed over it takes twice its size. Sending the same file again
       does not duplicate it, unless the one in Downloads changed: proven on
       loopback, still to run on the tablet. Android 8 and 9 ask for a permission: not tried.
-- [ ] **Chunk ranges**, with the 4 MiB one measured, and not sending the whole
-      list again on a resume weighed. The file's date is kept; the permission
+- [x] **Chunk ranges** (protocol 6): 256 KiB up to 256 MiB, 1 MiB up to
+      16 GiB, 4 MiB up to 128 GiB; a manifest with any other size is refused,
+      and a file that changes size while it is hashed is refused before the
+      offer. At most 32 768 chunks, a quarter of before, so the largest offer
+      shrank too. On this laptop, a 256 MiB file costs the same CPU with 256 KiB
+      as with 1 MiB chunks; the disk's sync varies from 0.8 to 4 s in both.
+      Still owed: the 4 MiB range measured with cuts, and not sending the whole
+      list again on a resume weighed.
+- [ ] **The file's date** kept on arrival; the permission
       to run is not.
 - [ ] **Space** at the receiver checked before starting.
 - [ ] **Daily keys**, with a test that an old key no longer opens anything.

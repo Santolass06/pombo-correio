@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use pombo_correio_core::{
-    chunk::{CHUNK_SIZE, Manifest},
+    chunk::{Manifest, SMALL_FILE_CHUNK as CHUNK_SIZE},
     crypto::{Context, Envelope, TransferKey, open_chunk, open_manifest, seal_chunk, seal_manifest},
     family::{Action, FamilyKey, List, Rigor, Transport},
     identity::Identity,
@@ -47,7 +47,7 @@ fn family_list() -> List {
 }
 
 const MANIFESTS: [(&str, usize); 3] =
-    [("manifest-empty.json", 0), ("manifest-2mib.json", 2 * CHUNK_SIZE), ("manifest-2mib-7.json", 2 * CHUNK_SIZE + 7)];
+    [("manifest-empty.json", 0), ("manifest-two-chunks.json", 2 * CHUNK_SIZE), ("manifest-two-chunks-7.json", 2 * CHUNK_SIZE + 7)];
 
 fn generate() {
     let writes = |path: PathBuf, bytes: &[u8]| {
@@ -74,7 +74,7 @@ fn generate() {
     if !dir.join("root-file.json").exists() {
         writes(dir.join("root-file.json"), &root::encrypt(&family_root(), ROOT_PASSWORD));
     }
-    writes(dir.join("chunk-2-of-2mib-7"), &seal_chunk(&key, 2, &content(2 * CHUNK_SIZE + 7)[2 * CHUNK_SIZE..]));
+    writes(dir.join("chunk-2-of-two-chunks-7"), &seal_chunk(&key, 2, &content(2 * CHUNK_SIZE + 7)[2 * CHUNK_SIZE..]));
     if let Ok(bytes) = std::fs::read(dir.join("offer.json")) {
         let offer: Offer = serde_json::from_slice(&bytes).unwrap();
         let manifest = Manifest::from_bytes(NAME, CONTENT);
@@ -154,7 +154,7 @@ fn what_was_already_written_still_opens() {
     assert_eq!(root::decrypt(&file, ROOT_PASSWORD).unwrap().public(), family_root().public());
 
     let rest = content(2 * CHUNK_SIZE + 7);
-    assert_eq!(open_chunk(&key, 2, &read_file("chunk-2-of-2mib-7")).unwrap(), &rest[2 * CHUNK_SIZE..]);
+    assert_eq!(open_chunk(&key, 2, &read_file("chunk-2-of-two-chunks-7")).unwrap(), &rest[2 * CHUNK_SIZE..]);
 }
 
 const SAFETY_NUMBER: &str = "52999 24692 64074 33400 69026 11652";
