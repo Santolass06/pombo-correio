@@ -18,6 +18,7 @@ Every named proof exists in the file given; `scripts/guards.py` checks it.
 | the list already carries the address (no new search) | Devices → a device | `right_hint_skips_the_search` in `net/tests/address_hint.rs` |
 | compare the safety number the first time | the first send to a destination | `unknown_destination_receives_nothing_until_confirmed` in `net/tests/confirmed_destination.rs` |
 | accept a device that wants to send | the «wants to send» card on the receiving side | `unknown_is_rejected_until_accepted` in `net/tests/acceptance.rs` |
+| find and open a received file (Android) | the Downloads folder, or Transfers → Open | `scripts/android.sh` |
 | share from another app (Android) | Files → Share → Pombo-Correio | `scripts/android-send.sh` |
 
 ## Transfers

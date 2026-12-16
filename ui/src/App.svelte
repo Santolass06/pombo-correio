@@ -10,6 +10,7 @@
     resumeSend,
     devices,
     isAndroid,
+    openReceived,
     sendAndroid,
     sendFile,
     sendShared,
@@ -200,6 +201,14 @@
         notice = texts.request.accepted;
       } else await rejectDevice(fingerprint);
       requests = requests.filter((x) => x.fingerprint !== fingerprint);
+    } catch (error) {
+      notice = String(error);
+    }
+  }
+
+  async function openFile(key: string) {
+    try {
+      await openReceived(key);
     } catch (error) {
       notice = String(error);
     }
@@ -411,6 +420,13 @@
             {#if t.detail}
               <div class="card-meta text-muted truncate" style="margin-top: var(--space-2)">
                 {t.detail}
+              </div>
+            {/if}
+            {#if t.canOpen}
+              <div class="row" style="margin-top: var(--space-2)">
+                <button class="btn btn-primary" aria-label="{texts.openReceived} {t.file}" onclick={() => openFile(t.key)}>
+                  {texts.openReceived}
+                </button>
               </div>
             {/if}
           </div>

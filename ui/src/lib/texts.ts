@@ -1,4 +1,5 @@
 export const texts = {
+  openReceived: "Open",
   confirm: {
     title: (name: string) => `Confirm «${name}»`,
     body:

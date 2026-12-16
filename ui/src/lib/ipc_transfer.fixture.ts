@@ -89,6 +89,7 @@ export const events: Event[] = [
     "total": 2
   },
   {
+    "can_open": false,
     "key": "k",
     "kind": "received",
     "path": "c"

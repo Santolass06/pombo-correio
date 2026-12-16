@@ -49,6 +49,10 @@ impl DataDir {
         self.root.join("received")
     }
 
+    pub fn delivered(&self) -> PathBuf {
+        self.root.join("delivered.json")
+    }
+
     pub fn family(&self) -> PathBuf {
         self.root.join(crate::family::FAMILY_FILE)
     }

@@ -56,7 +56,7 @@ export type Event =
       bytes: number;
       bytes_per_sec: number;
     }
-  | { kind: "received"; key: string; path: string }
+  | { kind: "received"; key: string; path: string; can_open: boolean }
   | { kind: "sent"; key: string }
   | { kind: "cancelled"; key: string }
   | { kind: "failed"; key: string; error: string }
@@ -80,6 +80,8 @@ export const pendingShare = () => invoke<SharedItem[]>("pending_share");
 
 export const sendShared = (destination: Neighbor, files: SharedItem[]) =>
   invoke<void>("send_shared", { destination, files });
+
+export const openReceived = (key: string) => invoke<void>("open_received", { key });
 
 export const isAndroid = () => /Android/i.test(navigator.userAgent);
 

@@ -211,6 +211,47 @@ fn signed_offer(app: &App, me: &Identity) -> (Offer, TransferKey) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_that_moved_on_is_not_received_again_unless_it_changed() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("same-moved-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (received, moved) = (root.join("received"), root.join("Downloads.bin"));
+    std::fs::create_dir_all(&received).unwrap();
+    std::fs::write(root.join("source.bin"), DATA_DIR).unwrap();
+    let there = moved.clone();
+    let find: receive::FindMoved = Arc::new(move |id| {
+        assert_eq!(id, hex::encode(Manifest::from_bytes("source.bin", DATA_DIR).root));
+        let file = pombo_correio_core::regular::open(&there).ok()?;
+        Some(receive::Moved { path: there.clone(), file })
+    });
+    let destination = receive::Destination::whose_files_move_on(received.clone(), find);
+    let events = common::Events::new();
+    tokio::spawn(receive::serve(
+        Identity::generate("receiver"), destination, accept_all(), 0, events.listener(), Default::default(), Metrics::off(),
+    ));
+    let port = events.port().await;
+    let send = || async {
+        send::send(
+            &Identity::generate("sender"), &root.join("source.bin"), ([127, 0, 0, 1], port).into(),
+            Arc::new(|_| {}), Default::default(), &Metrics::off(), 0, &|_| Ok(()),
+        )
+        .await
+        .unwrap()
+    };
+
+    assert_eq!(send().await, send::Outcome::Sent);
+    std::fs::rename(received.join("source.bin"), &moved).unwrap();
+    assert_eq!(send().await, send::Outcome::Sent);
+    assert!(!received.join("source.bin").exists(), "a file already delivered was received again");
+
+    let mut altered = DATA_DIR.to_vec();
+    altered[9] ^= 1;
+    std::fs::write(&moved, altered).unwrap();
+    assert_eq!(send().await, send::Outcome::Sent);
+    assert!(received.join("source.bin").exists(), "a delivered file that changed counted as the original");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_same_signed_offer_is_taken_once() {
     let app = App::new("a-replay", false).await;
     let (offer, _) = signed_offer(&app, &Identity::generate("third"));

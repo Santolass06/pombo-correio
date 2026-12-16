@@ -13,7 +13,7 @@ const offer = (id: string, resume = 0, key = id, outgoing = false): TransferEven
 const progress = (key: string): TransferEvent =>
   ({ kind: "progress", key: key, done: 2, total: 4, bytes: 5, bytes_per_sec: 100 });
 const finals: ((id: string) => TransferEvent)[] = [
-  (key) => ({ kind: "received", key: key, path: "/x" }),
+  (key) => ({ kind: "received", key: key, path: "/x", can_open: false }),
   (key) => ({ kind: "sent", key: key }),
   (key) => ({ kind: "cancelled", key: key }),
   (key) => ({ kind: "failed", key: key, error: "dropped" }),
@@ -37,6 +37,14 @@ test("each final event closes the card, with or without progress before", () => 
       assert.notEqual(list[0].status, "running", end("a").kind);
     }
   }
+});
+
+test("only a file the device can open gets the button", () => {
+  const ended = (can_open: boolean) =>
+    run([offer("a"), { kind: "received", key: "a", path: "Downloads/a.bin", can_open }]).list[0];
+  assert.equal(ended(true).canOpen, true);
+  assert.equal(ended(false).canOpen, false);
+  assert.equal(run([offer("a"), finals[1]("a")]).list[0].canOpen, undefined);
 });
 
 test("late progress does not reopen a closed card", () => {

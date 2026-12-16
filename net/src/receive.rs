@@ -94,9 +94,43 @@ impl Proposal {
     }
 }
 
+pub struct Moved {
+    pub path: std::path::PathBuf,
+    pub file: std::fs::File,
+}
+
+pub type FindMoved = Arc<dyn Fn(&str) -> Option<Moved> + Send + Sync>;
+
+#[derive(Clone)]
+pub struct Destination {
+    folder: std::path::PathBuf,
+    find_moved: Option<FindMoved>,
+}
+
+impl From<std::path::PathBuf> for Destination {
+    fn from(folder: std::path::PathBuf) -> Self {
+        Self { folder, find_moved: None }
+    }
+}
+
+impl Destination {
+    pub fn whose_files_move_on(folder: std::path::PathBuf, find_moved: FindMoved) -> Self {
+        Self { folder, find_moved: Some(find_moved) }
+    }
+
+    fn already_has(&self, manifest: &Manifest) -> Option<std::path::PathBuf> {
+        already_here(&self.folder, manifest).or_else(|| {
+            let moved = self.find_moved.as_ref()?(&hex::encode(manifest.root))?;
+            let whole = moved.file.metadata().is_ok_and(|m| m.len() == manifest.size)
+                && good_chunks(&moved.file, manifest).is_ok_and(|n| n == manifest.expected_chunks());
+            whole.then_some(moved.path)
+        })
+    }
+}
+
 struct ServerState {
     me: Identity,
-    destination: std::path::PathBuf,
+    destination: Destination,
     in_progress: Mutex<HashMap<String, Phase>>,
     publication: Arc<tokio::sync::Mutex<()>>,
     verified: Mutex<HashMap<String, Verified>>,
@@ -308,6 +342,18 @@ fn safe_name(raw: &str) -> String {
 
 const PARTIAL_SUFFIX: &str = ".partial";
 
+pub fn finished_files(received: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(received) else { return Vec::new() };
+    let mut files: Vec<_> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter(|e| !e.file_name().to_string_lossy().ends_with(PARTIAL_SUFFIX))
+        .map(|e| e.path())
+        .collect();
+    files.sort();
+    files
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 fn acceptable_on_windows(name: &str) -> String {
     const FORBIDDEN_CHARS: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
@@ -342,7 +388,7 @@ fn acceptable_on_windows(name: &str) -> String {
 }
 
 fn partial(state: &ServerState, id: &str) -> std::path::PathBuf {
-    state.destination.join(format!("{id}{PARTIAL_SUFFIX}"))
+    state.destination.folder.join(format!("{id}{PARTIAL_SUFFIX}"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -538,7 +584,7 @@ fn publish_at(source_path: &std::path::Path, target: &std::path::Path) -> std::i
 
 async fn publish(state: &ServerState, id: &str, manifest: &Manifest) -> Result<std::path::PathBuf> {
     let turn = state.publication.clone().lock_owned().await;
-    let (source_path, destination, manifest) = (partial(state, id), state.destination.clone(), manifest.clone());
+    let (source_path, destination, manifest) = (partial(state, id), state.destination.folder.clone(), manifest.clone());
     let path = tokio::task::spawn_blocking(move || {
         let _turn = turn;
         save_without_replacing(&source_path, &destination, &manifest)
@@ -654,7 +700,7 @@ async fn prepare(
     let destination = state.destination.clone();
     let (found, manifest, here) = tokio::task::spawn_blocking(move || {
         if std::fs::symlink_metadata(&path).is_err()
-            && let Some(here) = already_here(&destination, &manifest)
+            && let Some(here) = destination.already_has(&manifest)
         {
             let all = Partial { good: manifest.expected_chunks(), stamp: None, parsed: false, remember: None };
             return Ok((all, manifest, Some(here)));
@@ -1023,7 +1069,7 @@ pub(crate) fn mb_per_s(bytes: u64, seconds: f64) -> f64 {
 
 pub async fn serve(
     me: Identity,
-    destination: std::path::PathBuf,
+    destination: impl Into<Destination>,
     gatekeeper: Gatekeeper,
     port: u16,
     listener: Listener,
@@ -1037,7 +1083,7 @@ pub async fn serve(
 #[allow(clippy::too_many_arguments)]
 pub async fn serve_in_family(
     me: Identity,
-    destination: std::path::PathBuf,
+    destination: impl Into<Destination>,
     gatekeeper: Gatekeeper,
     port: u16,
     listener: Listener,
@@ -1051,7 +1097,7 @@ pub async fn serve_in_family(
 #[allow(clippy::too_many_arguments)]
 pub async fn serve_with_deadlines(
     me: Identity,
-    destination: std::path::PathBuf,
+    destination: impl Into<Destination>,
     gatekeeper: Gatekeeper,
     port: u16,
     listener: Listener,
@@ -1060,8 +1106,9 @@ pub async fn serve_with_deadlines(
     deadlines: Deadlines,
     family: Arc<crate::family::Family>,
 ) -> Result<()> {
-    tokio::fs::create_dir_all(&destination).await?;
-    let seen_offers_path = destination.parent().map(|p| p.join(SEEN_OFFERS_FILE));
+    let destination = destination.into();
+    tokio::fs::create_dir_all(&destination.folder).await?;
+    let seen_offers_path = destination.folder.parent().map(|p| p.join(SEEN_OFFERS_FILE));
 
     let state = Arc::new(ServerState {
         me,
@@ -1232,6 +1279,23 @@ mod tests {
         assert_eq!(acceptable_on_windows("con.txt"), "_con.txt");
         assert_eq!(acceptable_on_windows("COM1.log"), "_COM1.log");
         assert_eq!(acceptable_on_windows("console.txt"), "console.txt");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn finished_files_leave_out_partials_folders_and_links() {
+        let dir = std::env::temp_dir().join(format!("pombo-finished-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |name: &str| dir.join(name);
+        for name in ["b.jpg", "a.cpp", "0f.partial", "x.partial_"] {
+            std::fs::write(at(name), name).unwrap();
+        }
+        std::fs::create_dir(at("folder")).unwrap();
+        std::os::unix::fs::symlink(at("a.cpp"), at("link")).unwrap();
+        assert_eq!(finished_files(&dir), [at("a.cpp"), at("b.jpg"), at("x.partial_")]);
+        assert!(finished_files(&at("missing")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

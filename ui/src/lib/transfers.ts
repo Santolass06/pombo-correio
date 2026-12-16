@@ -10,6 +10,7 @@ export type Transfer = {
   total: number;
   status: "running" | "done" | "cancelled" | "failed";
   detail?: string;
+  canOpen?: boolean;
   speed: number;
 };
 
@@ -59,7 +60,7 @@ export function apply(
       case "progress":
         return { ...t, done: e.done, speed: e.bytes_per_sec };
       case "received":
-        return { ...t, status: "done", done: t.total, detail: e.path };
+        return { ...t, status: "done", done: t.total, detail: e.path, canOpen: e.can_open };
       case "sent":
         return { ...t, status: "done", done: t.total };
       case "cancelled":

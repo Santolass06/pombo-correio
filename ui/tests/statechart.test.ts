@@ -18,7 +18,7 @@ function diagram(heading: string): [string, string, string][] {
 const transferEvents: Record<string, TransferEvent> = {
   offer: { kind: "offer", key: "k", id: "f", outgoing: false, from: "Laptop", safety_number: "1", file: "f.bin", size: 10, previous_name: null, resume: 0, total: 4 },
   progress: { kind: "progress", key: "k", done: 2, total: 4, bytes: 5, bytes_per_sec: 1 },
-  received: { kind: "received", key: "k", path: "/x" },
+  received: { kind: "received", key: "k", path: "/x", can_open: false },
   sent: { kind: "sent", key: "k" },
   cancelled: { kind: "cancelled", key: "k" },
   failed: { kind: "failed", key: "k", error: "dropped" },

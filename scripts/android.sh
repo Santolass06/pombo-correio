@@ -7,6 +7,7 @@ drives the device and checks what arrived; the files go over the network.
 Uses the test variant (`scripts/apk.sh --test`), which lives alongside the
 installed app. **Turns the device's Wi-Fi off** during one of the scenarios
 and back on. Only deletes the files it sent itself.
+Received files are looked for in the device's Downloads, where a person finds them.
 
   scripts/android.sh            # variables: BINARY, PACKAGE, MIB,
                                 # NO_WIFI_CUT=1 (when `adb` is over Wi-Fi:
@@ -14,6 +15,11 @@ and back on. Only deletes the files it sent itself.
 
 Notes:
   - Runs a command inside the app's data folder.
+  - What arrived is handed over to Downloads just after the sender is told: the
+    comparison waits for it, and the app's own copy has to be gone.
+  - A file left in the app's folder (the app died before handing it over) is
+    put in Downloads on the next start.
+  - «Open» has to bring another app, or the system's list of apps, to the front.
   - The other variants listen on the same port: they are stopped (not uninstalled).
   - The app shows the number in Settings, out of the script's reach. A send
     without it sends nothing and says which it is; the script accepts it,
@@ -40,6 +46,7 @@ IP=$(device_ip)
 [ -n "$IP" ] || { echo "the device has no Wi-Fi on"; exit 2; }
 
 D=$(mktemp -d /var/tmp/pombo-android.XXXXXX)
+DOWNLOADS=/sdcard/Download
 failures=0 sent=()
 pass() { echo "  ok: $1"; }
 fail() { echo "  FAILED: $1"; failures=$((failures + 1)); }
@@ -48,7 +55,7 @@ in_app() { "$ADB" shell "run-as $PACKAGE sh -c \"$1\"" | tr -d '\r'; }
 cleanup() {
   "$ADB" shell svc wifi enable >/dev/null 2>&1
   "$ADB" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1
-  for f in "${sent[@]}"; do in_app "rm -f 'received/$f'"; done
+  for f in "${sent[@]}"; do in_app "rm -f 'received/$f'"; "$ADB" shell "rm -f '$DOWNLOADS/$f'"; done
   in_app 'rm -f received/*.partial'
   rm -rf "$D"
 }
@@ -71,9 +78,16 @@ send() { "$BINARY" --data "$D/e" send "$D/$1" "$IP:53318" ${CONFIRM:+--confirm "
 compare() {
   local here there
   here=$(sha256sum <"$D/$1" | cut -d' ' -f1)
-  there=$(in_app "sha256sum 'received/${2:-$1}' 2>/dev/null" | cut -d' ' -f1)
-  [ "$here" = "$there" ] && pass "identical: ${2:-$1}" || fail "different or missing: ${2:-$1}"
+  for _ in $(seq 60); do
+    there=$(in_downloads "${2:-$1}")
+    [ "$here" = "$there" ] && break
+    sleep 0.5
+  done
+  [ "$here" = "$there" ] && pass "identical in Downloads: ${2:-$1}" || fail "different or missing: ${2:-$1}"
+  [ -z "$(in_app "ls 'received/$1' 2>/dev/null")" ] && pass "no second copy in the app" || fail "the app kept a copy of $1"
 }
+in_downloads() { "$ADB" shell "sha256sum '$DOWNLOADS/$1' 2>/dev/null" | tr -d '\r' | cut -d' ' -f1; }
+focus() { "$ADB" shell dumpsys window | tr -d '\r' | grep -m1 -oE 'mCurrentFocus=.*'; }
 partial() { local n; n=$(in_app 'stat -c %s received/*.partial 2>/dev/null'); echo "${n:-0}"; }
 send_until() {
   "$BINARY" --data "$D/e" send "$D/$1" "$IP:53318" ${CONFIRM:+--confirm "$CONFIRM"} >"$D/send.log" 2>&1 &
@@ -125,11 +139,34 @@ echo "== empty file, and the same name twice"
 create pombo-test-empty.bin 0
 send pombo-test-empty.bin; compare pombo-test-empty.bin
 create pombo-test-name.bin 100000; send pombo-test-name.bin
-first=$(in_app "sha256sum received/pombo-test-name.bin" | cut -d' ' -f1)
+compare pombo-test-name.bin; first=$(in_downloads pombo-test-name.bin)
 head -c 200000 /dev/urandom >"$D/pombo-test-name.bin"; send pombo-test-name.bin
 sent+=("pombo-test-name (1).bin")
 compare pombo-test-name.bin "pombo-test-name (1).bin"
-[ "$(in_app "sha256sum received/pombo-test-name.bin" | cut -d' ' -f1)" = "$first" ] && pass "the first stayed intact" || fail "the first changed"
+[ "$(in_downloads pombo-test-name.bin)" = "$first" ] && pass "the first stayed intact" || fail "the first changed"
+
+send pombo-test-name.bin
+sleep 3
+[ -z "$("$ADB" shell "ls '$DOWNLOADS/pombo-test-name (2).bin' 2>/dev/null")" ] && pass "sending it again does not duplicate it" || { fail "a second copy appeared"; sent+=("pombo-test-name (2).bin"); }
+
+echo "== source code, no extension, accents, and «Open»"
+for f in pombo-test.cpp pombo-test-README "pombo-test Zürich Ångström.txt"; do
+  create "$f" 60; send "$f"; compare "$f"
+done
+r=$(dom "(()=>{ const b=[...document.querySelectorAll('button')]; b.find(x=>x.textContent.trim().startsWith('Transfers'))?.click(); return new Promise(r=>setTimeout(()=>{ const o=document.querySelector('[aria-label=\"Open pombo-test Zürich Ångström.txt\"]'); o?.click(); r(o?'pressed':'no button') },500)) })()")
+[ "$r" = pressed ] && pass "the card has «Open»" || fail "«Open»: $r"
+for _ in $(seq 20); do focus | grep -q "$PACKAGE" || break; sleep 0.5; done
+focus | grep -q "$PACKAGE" && fail "nothing opened" || pass "it opened outside the app: $(focus | grep -oE '[a-z.]+/[A-Za-z.]+' | head -1)"
+"$ADB" shell input keyevent KEYCODE_BACK
+
+echo "== a file the app had not handed over yet"
+"$ADB" shell am force-stop "$PACKAGE"
+create pombo-test-left.txt 5000
+"$ADB" push "$D/pombo-test-left.txt" /data/local/tmp/ >/dev/null
+in_app 'cp /data/local/tmp/pombo-test-left.txt received/'
+"$ADB" shell rm /data/local/tmp/pombo-test-left.txt
+start
+compare pombo-test-left.txt
 
 echo "== app in the background and screen off"
 "$ADB" shell input keyevent KEYCODE_HOME

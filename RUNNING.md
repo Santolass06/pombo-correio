@@ -301,7 +301,7 @@ accepted to send here), `destinations.json` (destinations whose safety number wa
 confirmed), `family.json` (the family list, once the device belongs to one),
 `admin-key` (this device's administrator key, if it created the family;
 `0600`), `family-root` (the family root this device joined; a `family.json`
-from another family is not followed) and `received/` (received files). If
+from another family is not followed) and `received/` (received files; on Android they move on to Downloads). If
 `family.json` exists but cannot be read, the program says so at startup and
 does not write over it. If only `family.json` disappears while the program
 runs, the list it holds in memory is saved again; deleting both `family.json` and `family-root` is leaving the

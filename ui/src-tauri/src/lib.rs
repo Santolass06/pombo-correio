@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+#[cfg(target_os = "android")]
+mod downloads;
 mod family;
 
 use pombo_correio_core::identity::{Identity, PublicIdentity};
@@ -512,6 +514,20 @@ async fn send_shared(
 }
 
 #[tauri::command]
+async fn open_received(app: tauri::AppHandle, key: String) -> Result<(), String> {
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, key);
+        Err("only on Android".into())
+    }
+    #[cfg(target_os = "android")]
+    {
+        let downloads = app.state::<downloads::Downloads>().inner().clone();
+        tokio::task::spawn_blocking(move || downloads.open(&app, &key)).await.map_err(|e| e.to_string())?
+    }
+}
+
+#[tauri::command]
 fn cancel(state: tauri::State<'_, State>, key: String) {
     if let Some(signal_value) = state.sends.lock().unwrap().get(&key) {
         signal_value.cancel();
@@ -602,7 +618,7 @@ enum ToInterface {
         bytes_per_sec: f64,
     },
 
-    Received { key: String, path: String },
+    Received { key: String, path: String, can_open: bool },
 
     Sent { key: String },
 
@@ -667,6 +683,7 @@ fn to_interface(e: Event, outgoing: Option<&str>) -> ToInterface {
         Event::Received { id, path } => ToInterface::Received {
             key: key(&id),
             path: path.display().to_string(),
+            can_open: false,
         },
         Event::Sent { id } => ToInterface::Sent { key: key(&id) },
         Event::Cancelled { id } => ToInterface::Cancelled { key: key(&id) },
@@ -715,14 +732,31 @@ pub fn run() {
             let invitations: family::Invitations = Default::default();
             let (saved, window, recorded, arrived) =
                 (reception.clone(), app.handle().clone(), requests.clone(), invitations.clone());
+            #[cfg(target_os = "android")]
+            {
+                app.manage(downloads::Downloads::load(dirs.delivered()));
+                downloads::deliver_what_was_left(app.handle(), dirs.received());
+            }
             let listener: pombo_correio_net::Listener = Arc::new(move |e| {
+                #[cfg(target_os = "android")]
+                let e = match e {
+                    Event::Received { id, path } => return downloads::hand_over(&window, id, path),
+                    e => e,
+                };
                 if let Some(notice) = of_receiver(&saved, &recorded, &arrived, e) {
                     let _ = window.emit(CHANNEL, notice);
                 }
             });
             let (saved, window) = (reception.clone(), app.handle().clone());
             let receiver = me.clone();
-            let destination = dirs.received();
+            #[cfg(not(target_os = "android"))]
+            let destination = receive::Destination::from(dirs.received());
+            #[cfg(target_os = "android")]
+            let destination = {
+                let app = app.handle().clone();
+                let find = Arc::new(move |id: &str| app.state::<downloads::Downloads>().find(&app, id));
+                receive::Destination::whose_files_move_on(dirs.received(), find)
+            };
             let family = Arc::new(pombo_correio_net::family::Family::load(dirs.family()));
             if let Some(problem) = family.problem() {
                 eprintln!("Warning: {problem}.");
@@ -785,6 +819,7 @@ pub fn run() {
             send_android,
             pending_share,
             send_shared,
+            open_received,
             cancel,
             resume_send,
             pending,
@@ -856,7 +891,7 @@ mod ipc_contract {
             ToInterface::Request { fingerprint: s("p"), name: s("n"), safety_number: s("1"), file: s("f"), size: 1 },
             ToInterface::Destination { name: s("n"), safety_number: s("1") },
             ToInterface::Progress { key: s("k"), done: 1, total: 2, bytes: 3, bytes_per_sec: 4.5 },
-            ToInterface::Received { key: s("k"), path: s("c") },
+            ToInterface::Received { key: s("k"), path: s("c"), can_open: false },
             ToInterface::Sent { key: s("k") },
             ToInterface::Cancelled { key: s("k") },
             ToInterface::Failed { key: s("k"), error: s("e") },
