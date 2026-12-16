@@ -314,7 +314,8 @@ pub async fn send_source_with_deadlines(
 
     let name = source.name();
     let opened = source.open().context("could not open the file to send")?;
-    let size = opened.metadata().context("could not read the file's size")?.len();
+    let metadata = opened.metadata().context("could not read the file's size")?;
+    let (size, modified) = (metadata.len(), metadata.modified().ok());
     if !Manifest::fits(size) {
         bail!("the file is over 128 GiB: it is not sent");
     }
@@ -325,7 +326,7 @@ pub async fn send_source_with_deadlines(
         listener(Event::Cancelled { id: String::new() });
         return Ok(Outcome::Cancelled);
     }
-    let manifest = summary?;
+    let manifest = summary?.with_modified(modified);
 
     let key = TransferKey::generate();
     let sealed_manifest = seal_manifest(&key, &serde_json::to_vec(&manifest)?);

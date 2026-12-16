@@ -84,6 +84,8 @@ pub struct Manifest {
     pub chunk_size: u32,
     pub root: [u8; 32],
     pub chunks: Vec<ChunkHash>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<u64>,
 }
 
 fn too_big() -> Error {
@@ -109,6 +111,7 @@ impl Manifest {
             chunk_size,
             root: merkle_root(&chunks),
             chunks,
+            modified: None,
         }
     }
 
@@ -143,7 +146,17 @@ impl Manifest {
             chunk_size,
             root: merkle_root(&chunks),
             chunks,
+            modified: None,
         })
+    }
+
+    pub fn modified_at(&self) -> Option<std::time::SystemTime> {
+        std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(self.modified?))
+    }
+
+    pub fn with_modified(mut self, when: Option<std::time::SystemTime>) -> Self {
+        self.modified = when.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
+        self
     }
 
     pub fn fits(size: u64) -> bool {

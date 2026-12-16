@@ -293,6 +293,7 @@ async fn offer_of_a_20_gib_file_is_accepted() {
         chunk_size,
         root: merkle_root(&chunks),
         chunks,
+        modified: None,
     };
     let key = TransferKey::generate();
     let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());

@@ -80,6 +80,9 @@ fn copy_to_downloads(app: &AppHandle, path: &Path) -> anyhow::Result<(FsUri, Str
         let mut target = afs.open_file_writable(&uri)?;
         let copied = std::io::copy(&mut source, &mut target)?;
         anyhow::ensure!(copied == size, "{copied} of {size} bytes were copied");
+        if let Ok(when) = source.metadata().and_then(|m| m.modified()) {
+            let _ = target.set_modified(when);
+        }
         target.sync_all()?;
         drop(target);
         afs.public_storage().set_pending(&uri, false)?;

@@ -118,8 +118,10 @@ Then, in order:
       as with 1 MiB chunks; the disk's sync varies from 0.8 to 4 s in both.
       Still owed: the 4 MiB range measured with cuts, and not sending the whole
       list again on a resume weighed.
-- [ ] **The file's date** kept on arrival; the permission
-      to run is not.
+- [x] **The file's date** travels sealed in the manifest and is set on
+      arrival (to the second); the permission to run is not carried. Proven on
+      loopback with the real program; on Android it is set on the copy in
+      Downloads, not yet seen on the tablet.
 - [ ] **Space** at the receiver checked before starting.
 - [ ] **Daily keys**, with a test that an old key no longer opens anything.
 - [ ] **Deposit and collect** (`relay/`), resumable both ways, with the

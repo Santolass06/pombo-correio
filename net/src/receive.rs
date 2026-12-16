@@ -546,6 +546,9 @@ fn save_without_replacing(
     if partial.metadata()?.len() != manifest.size {
         return Err(std::io::Error::other("the partial file does not have the file's size"));
     }
+    if let Some(when) = manifest.modified_at() {
+        let _ = partial.set_modified(when);
+    }
     partial.sync_all()?;
     drop(partial);
 
@@ -1296,6 +1299,23 @@ mod tests {
         assert_eq!(finished_files(&dir), [at("a.cpp"), at("b.jpg"), at("x.partial_")]);
         assert!(finished_files(&at("missing")).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_saved_file_keeps_the_date_the_sender_gave() {
+        let d = std::env::temp_dir().join(format!("pombo-date-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let when = std::time::UNIX_EPOCH + Duration::from_secs(1_577_934_245);
+        let manifest = Manifest::from_bytes("old.txt", b"x").with_modified(Some(when));
+        std::fs::write(d.join("a.partial"), b"x").unwrap();
+        let saved = save_without_replacing(&d.join("a.partial"), &d, &manifest).unwrap();
+        assert_eq!(std::fs::metadata(&saved).unwrap().modified().unwrap(), when);
+        let undated = Manifest::from_bytes("new.txt", b"y");
+        std::fs::write(d.join("b.partial"), b"y").unwrap();
+        let saved = save_without_replacing(&d.join("b.partial"), &d, &undated).unwrap();
+        assert!(std::fs::metadata(&saved).unwrap().modified().unwrap() > when);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

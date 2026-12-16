@@ -79,6 +79,7 @@ proptest! {
             chunk_size: chunk_size_for(size),
             root: merkle_root(&chunks),
             chunks,
+            modified: None,
         };
         if m.validate().is_ok() {
             let checksum: u64 = (0..u32::try_from(m.chunks.len()).unwrap())
