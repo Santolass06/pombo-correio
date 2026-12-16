@@ -105,6 +105,38 @@ How deposit and collect work (decided 2026-12-16, written before the code):
 - **Until "who may use it" lands**, the relay listens on loopback only and
   every test runs there; it is not exposed to a network.
 
+Who may use the relay (decided 2026-12-16, written before the code), in four
+steps, each with its own commit:
+
+1. **The relay's own key.** `pombo-relay` makes an identity in its folder on
+   the first start and shows its safety number. A device confirms it once,
+   like another device, and keeps it pinned (`relays.json`); later the family
+   list carries it. The relay signs «deposited» and every «kept» answer over
+   a random number the device sent with the request, so a machine posing as
+   the relay cannot make the sender believe a file is kept. What the
+   collector reads needs no signature: the chunks are checked end to end, and
+   a posing relay can only withhold.
+2. **The collector's proof.** Each request for a device's waiting list,
+   chunks or confirmation carries that device's signature over the relay's
+   fingerprint, the route and the time (within five minutes either way),
+   under its own domain. The relay checks it against the identity the device
+   published with its key. Others get nothing, not even whether something
+   waits.
+3. **The family's secret.** Depositing and publishing a key need a proof made
+   with a key derived from the family's secret, over the request and the
+   time. The relay holds that derived key for each family it serves, never
+   the secret itself. At each revocation the secret changes, so a revoked
+   device is refused at the relay too.
+4. **The sender inside the envelope** (protocol 7). The offer's sender, today
+   in the clear, moves into the sealed part, on the local network too: the
+   relay and anyone watching stop learning who sends. The receiver opens the
+   envelope, then checks the signature. Cancelling at the relay then uses a
+   random token chosen by the sender, of which the relay keeps only the hash.
+
+Pre-mortem: if the connection dies after the relay kept a chunk but before the
+signed answer arrives, the sender asks again and gets a signed «kept» for what
+is there; a sender never counts as kept what it did not see signed.
+
 **The family's secret** changes by itself at each revocation. A device that was
 off is refused with the old one, proves its identity, and receives the new list
 and secret sealed to it. A revoked device gets neither.
