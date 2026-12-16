@@ -122,7 +122,12 @@ Then, in order:
       arrival (to the second); the permission to run is not carried. Proven on
       loopback with the real program; on Android it is set on the copy in
       Downloads, not yet seen on the tablet.
-- [ ] **Space** at the receiver checked before starting.
+- [x] **Space** at the receiver checked before starting: the file's missing
+      bytes, plus its copy on the way to Downloads on Android, plus 64 MiB kept
+      free. The sender is told nothing was sent; the receiver, how many MB to
+      free. When the space cannot be read, nothing is blocked. Proven on
+      loopback; the Windows call (`GetDiskFreeSpaceExW`, the one `unsafe` in
+      `net`) is checked only by the CI at the end of the sprint.
 - [ ] **Daily keys**, with a test that an old key no longer opens anything.
 - [ ] **Deposit and collect** (`relay/`), resumable both ways, with the
       deadline, the memory and disk rule and the limits per address and family.

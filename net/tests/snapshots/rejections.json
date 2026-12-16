@@ -55,5 +55,8 @@
   },
   {
     "code": "not_member"
+  },
+  {
+    "code": "no_space"
   }
 ]

@@ -93,5 +93,10 @@
     "code": "not_member",
     "receiver": "a device outside the family tried to exchange the list",
     "sender": "that device does not recognise this one as a family member"
+  },
+  {
+    "code": "no_space",
+    "receiver": "there is not enough space for this file",
+    "sender": "the destination does not have enough space for this file: nothing was sent"
   }
 ]

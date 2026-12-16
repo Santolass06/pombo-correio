@@ -21,6 +21,7 @@ pub fn for_receiver(r: Rejection) -> &'static str {
         Rejection::Revoked => "a device revoked by the family tried to send",
         Rejection::AlreadyInFamily => "an invitation arrived, but this device is already in a family",
         Rejection::NotMember => "a device outside the family tried to exchange the list",
+        Rejection::NoSpace => "there is not enough space for this file",
         Rejection::UnknownCode => "refused",
     }
 }
@@ -46,6 +47,7 @@ pub fn for_sender(r: Rejection) -> &'static str {
         Rejection::Revoked => "this device was revoked by the destination's family",
         Rejection::AlreadyInFamily => "that device is already in a family",
         Rejection::NotMember => "that device does not recognise this one as a family member",
+        Rejection::NoSpace => "the destination does not have enough space for this file: nothing was sent",
         Rejection::UnknownCode => "the destination refused for a reason this version does not know: update the app",
     }
 }
@@ -57,6 +59,11 @@ impl std::fmt::Display for Rejection {
 }
 
 impl std::error::Error for Rejection {}
+
+pub fn not_enough_space(file: &str, missing: u64) -> String {
+    let mb = missing.div_ceil(1_000_000);
+    format!("not enough space for «{file}»: free {mb} MB more and ask for it again")
+}
 
 pub const NO_CONNECTION: &str = "could not connect to the destination: is it open and on the same network?";
 pub const TOOK: &str = "the destination took too long to respond";
@@ -97,6 +104,7 @@ mod tests {
             (Rejection::Revoked, "revoked"),
             (Rejection::AlreadyInFamily, "already_in_family"),
             (Rejection::NotMember, "not_member"),
+            (Rejection::NoSpace, "no_space"),
         ];
         assert_eq!(everyone.len(), Rejection::ALL.len(), "a code without its wire name here");
         for (r, name) in everyone {

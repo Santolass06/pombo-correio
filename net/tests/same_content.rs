@@ -252,6 +252,48 @@ async fn a_file_that_moved_on_is_not_received_again_unless_it_changed() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_that_does_not_fit_is_refused_before_any_chunk_and_says_how_much_is_missing() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("same-space-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("received")).unwrap();
+    std::fs::write(root.join("source.bin"), DATA_DIR).unwrap();
+    let start = |free_space: fn(&Path) -> Option<u64>| {
+        let events = common::Events::new();
+        let destination = receive::Destination::from(root.join("received")).measuring_free_space_with(free_space);
+        tokio::spawn(receive::serve(
+            Identity::generate("receiver"), destination, accept_all(), 0, events.listener(), Default::default(), Metrics::off(),
+        ));
+        events
+    };
+    let send = |port: u16| {
+        let source = root.join("source.bin");
+        async move {
+            send::send(
+                &Identity::generate("sender"), &source, ([127, 0, 0, 1], port).into(),
+                Arc::new(|_| {}), Default::default(), &Metrics::off(), 0, &|_| Ok(()),
+            )
+            .await
+        }
+    };
+
+    let full = start(|_| Some(receive::KEPT_FREE));
+    let error = send(full.port().await).await.unwrap_err();
+    assert_eq!(format!("{error:#}"), pombo_correio_net::texts::for_sender(pombo_correio_net::protocol::Rejection::NoSpace));
+    let told = full
+        .until("the refusal", |seen| seen.iter().find_map(|e| if let Event::Failed { error, .. } = e { Some(error.clone()) } else { None }))
+        .await;
+    assert!(told.contains("free 1 MB more"), "{told}");
+    assert!(std::fs::read_dir(root.join("received")).unwrap().next().is_none(), "something was written");
+
+    let room = start(|_| Some(receive::KEPT_FREE + DATA_DIR.len() as u64));
+    assert_eq!(send(room.port().await).await.unwrap(), send::Outcome::Sent);
+    let unknown = start(|_| None);
+    std::fs::remove_file(root.join("received/source.bin")).unwrap();
+    assert_eq!(send(unknown.port().await).await.unwrap(), send::Outcome::Sent, "not knowing the space must not block");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_same_signed_offer_is_taken_once() {
     let app = App::new("a-replay", false).await;
     let (offer, _) = signed_offer(&app, &Identity::generate("third"));

@@ -138,12 +138,13 @@ pub enum Rejection {
     Revoked,
     AlreadyInFamily,
     NotMember,
+    NoSpace,
     #[serde(other)]
     UnknownCode,
 }
 
 impl Rejection {
-    pub const ALL: [Rejection; 19] = [Rejection::DifferentVersion, Rejection::InvalidSignature, Rejection::NotForMe, Rejection::InvalidManifest, Rejection::NotYetAccepted, Rejection::Busy, Rejection::Full, Rejection::Unknown, Rejection::Cancelled, Rejection::NotSaved, Rejection::Changed, Rejection::Mismatch, Rejection::OutOfOrder, Rejection::Dropped, Rejection::WentSilent, Rejection::Internal, Rejection::Revoked, Rejection::AlreadyInFamily, Rejection::NotMember];
+    pub const ALL: [Rejection; 20] = [Rejection::DifferentVersion, Rejection::InvalidSignature, Rejection::NotForMe, Rejection::InvalidManifest, Rejection::NotYetAccepted, Rejection::Busy, Rejection::Full, Rejection::Unknown, Rejection::Cancelled, Rejection::NotSaved, Rejection::Changed, Rejection::Mismatch, Rejection::OutOfOrder, Rejection::Dropped, Rejection::WentSilent, Rejection::Internal, Rejection::Revoked, Rejection::AlreadyInFamily, Rejection::NotMember, Rejection::NoSpace];
 
     pub const fn position(self) -> Option<usize> {
         Some(match self {
@@ -166,6 +167,7 @@ impl Rejection {
             Rejection::Revoked => 16,
             Rejection::AlreadyInFamily => 17,
             Rejection::NotMember => 18,
+            Rejection::NoSpace => 19,
             Rejection::UnknownCode => return None,
         })
     }

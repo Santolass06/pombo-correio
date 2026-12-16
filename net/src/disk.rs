@@ -20,6 +20,41 @@ pub(crate) fn read_with_limit(path: &Path, limit: u64) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= limit).then_some(bytes)
 }
 
+pub fn free_space(folder: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        let s = rustix::fs::statvfs(folder).ok()?;
+        s.f_bavail.checked_mul(s.f_frsize)
+    }
+    #[cfg(windows)]
+    {
+        free_space_on_windows(folder)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = folder;
+        None
+    }
+}
+
+#[cfg(windows)]
+#[expect(unsafe_code, reason = "Windows gives the free space only through GetDiskFreeSpaceExW")]
+fn free_space_on_windows(folder: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = folder.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut available = 0u64;
+    // SAFETY: `wide` is NUL-terminated and outlives the call, `available` is a valid u64, the two other outputs may be null.
+    let ok = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &raw mut available,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(available)
+}
+
 pub(crate) type Log = std::collections::HashMap<String, String>;
 
 pub(crate) fn read_record_map(path: &Path) -> Log {
@@ -55,6 +90,13 @@ pub(crate) fn append(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_free_space_of_a_real_folder_is_known_and_of_a_missing_one_is_not() {
+        let here = free_space(&std::env::temp_dir()).expect("no free space for the temporary folder");
+        assert!(here > 0);
+        assert_eq!(free_space(Path::new("/this/folder/does/not/exist")), None);
+    }
     use pombo_correio_core::regular::beside;
     use std::path::PathBuf;
 

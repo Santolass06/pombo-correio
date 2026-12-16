@@ -45,6 +45,7 @@ fn rejection(code: Rejection) -> Rejected {
         Rejection::NotYetAccepted => StatusCode::FORBIDDEN,
         Rejection::Busy => StatusCode::LOCKED,
         Rejection::Full => StatusCode::SERVICE_UNAVAILABLE,
+        Rejection::NoSpace => StatusCode::INSUFFICIENT_STORAGE,
         Rejection::Cancelled | Rejection::AlreadyInFamily => StatusCode::CONFLICT,
         Rejection::NotSaved | Rejection::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         Rejection::InvalidManifest
@@ -101,21 +102,36 @@ pub struct Moved {
 
 pub type FindMoved = Arc<dyn Fn(&str) -> Option<Moved> + Send + Sync>;
 
+pub const KEPT_FREE: u64 = 64 << 20;
+
 #[derive(Clone)]
 pub struct Destination {
     folder: std::path::PathBuf,
     find_moved: Option<FindMoved>,
+    free_space: fn(&std::path::Path) -> Option<u64>,
 }
 
 impl From<std::path::PathBuf> for Destination {
     fn from(folder: std::path::PathBuf) -> Self {
-        Self { folder, find_moved: None }
+        Self { folder, find_moved: None, free_space: crate::disk::free_space }
     }
 }
 
 impl Destination {
     pub fn whose_files_move_on(folder: std::path::PathBuf, find_moved: FindMoved) -> Self {
-        Self { folder, find_moved: Some(find_moved) }
+        Self { find_moved: Some(find_moved), ..Self::from(folder) }
+    }
+
+    pub fn measuring_free_space_with(self, free_space: fn(&std::path::Path) -> Option<u64>) -> Self {
+        Self { free_space, ..self }
+    }
+
+    fn space_missing(&self, manifest: &Manifest, already: u32) -> Option<u64> {
+        let left = manifest.size.saturating_sub(u64::from(already) * u64::from(manifest.chunk_size));
+        let copy_on_the_way = if self.find_moved.is_some() { manifest.size } else { 0 };
+        let needed = left + copy_on_the_way + KEPT_FREE;
+        let free = (self.free_space)(&self.folder)?;
+        needed.checked_sub(free).filter(|&missing| missing > 0)
     }
 
     fn already_has(&self, manifest: &Manifest) -> Option<std::path::PathBuf> {
@@ -732,6 +748,14 @@ async fn prepare(
         );
     }
 
+    if already < total
+        && let Some(missing) = state.destination.space_missing(&manifest, already)
+    {
+        state.metrics.register_it("reception_refused_space", serde_json::json!({ "id": id, "missing": missing }));
+        (state.listener)(Event::Failed { id, error: texts::not_enough_space(&manifest.name, missing) });
+        return Err(rejection(Rejection::NoSpace));
+    }
+
     let session = if already == total { String::new() } else { offer.session() };
     let cancel: crate::Cancel = Default::default();
     state.cancellables.enroll(Side::Reception, &id, &session, &offer.from, &cancel);
@@ -1180,6 +1204,7 @@ mod tests {
             (Rejection::NotYetAccepted, 403),
             (Rejection::Busy, 423),
             (Rejection::Full, 503),
+            (Rejection::NoSpace, 507),
             (Rejection::Cancelled, 409),
             (Rejection::AlreadyInFamily, 409),
             (Rejection::NotMember, 403),
