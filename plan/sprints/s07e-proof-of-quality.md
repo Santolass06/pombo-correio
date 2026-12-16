@@ -195,6 +195,9 @@ no target, and `proc-macro-error2` comes through the test-only
 
 Closed on 2026-12-13 by the owner's decision. The app's start on Android and
 the validation between Linux and Android are in
-[S7d](s07d-post-quantum-signatures.md). Still owed: the validation on real
-Windows and macOS devices, and one mutation run over the whole of `core` and
+[S7d](s07d-post-quantum-signatures.md). On 2026-12-14
+`windows.sh` passed whole between this PC and a real Windows 11 over the home
+Wi-Fi (CI build of `5393d93`: both ways, 25 and 26 MB/s, refused names, cuts
+on both sides, a damaged partial, the resume); the window itself was not
+driven there. Still owed: macOS, the window on Windows, and one mutation run over the whole of `core` and
 `net` on the final code (so far each change was covered by its own run).

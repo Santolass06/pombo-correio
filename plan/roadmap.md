@@ -15,6 +15,8 @@ those of the `s7-relay` branch, do **not** match these.
 | S7d | Post-quantum signatures (ML-DSA) in the identity and the family; then fixed vectors and the single reinstall | new | S7c |
 | S7e | Quality with proof: the product against its physical limits, every wait, warning and class of bug removed or proved unavoidable, every decision with its evidence | new | S7d |
 | S8 | Relay: work without Tailscale; forward secrecy for transfers lands first (see [ideas.md](ideas.md), decided on 2026-12-10) | S7 | S7e |
+| S8b | Several families on one device, and families inside families | new | S8 |
+| S8c | Lending a relay to the public, and using the ones others lend | new | S8, S8b |
 | S9 | Browser: guests by link/QR, and the iPhone | S7-R5 and S8 | S8 |
 | S9b | Near me: find and pair over Bluetooth (see [ideas.md](ideas.md)) | new | S7, S9 |
 | S10 | Everyday | S11 | S7 |
@@ -23,7 +25,8 @@ those of the `s7-relay` branch, do **not** match these.
 | S13 | Remote help | S14 (K1, K2, K6) | S7, S8 |
 | S14 | Shared screen and voice | S13 | S7, S8 |
 | S15 | Optional extras | S14 (K3, K4, K5) | S8 |
-| S16 | Final look: visuals and animations; the app in English and Portuguese | new | every earlier one that gets done |
+| S16 | Final look: visuals and animations | new | every earlier one that gets done |
+| A | A native iPhone app, whenever it can be done: no number, no place in the order | new | S9 and a Mac |
 
 Fixing the failures of the old S6.1 moved to Phase A.
 
@@ -43,6 +46,9 @@ It covers the window, the terminal and the Android notification.
   change: translating earlier would mean translating twice. Until then the
   catalogue (`ui/src/lib/texts.ts`, `net/src/texts.rs`) keeps the screens
   ready to translate. Decided on 2026-12-02.
+- **S8 (changed on 2026-12-14):** the translation comes forward to S8, with
+  the simple mode. The app follows the system's language, Portuguese if it is
+  Portuguese and English otherwise, and the person can change it.
 
 #### Post-quantum encryption (decided on 2026-12-03)
 
@@ -92,7 +98,8 @@ restriction.
 
 ### Decided on 2026-11-30 (second round)
 
-1. **No Apple account.** The minimum on Android is 8.
+1. **No Apple account.** The minimum on Android is 8. (Reopened on
+   2026-12-14 for [Sprint A](sprints/sa-iphone-app.md); until then, the web app.)
 2. **The relay runs on a self-owned server.** A single node: R4 (two nodes)
    stays open. It is accepted that guests see that server's IP.
 3. **Remote commands:** detailed in S13.
