@@ -10,6 +10,9 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 
 | Pitfall | Locked by |
 |---|---|
+| An answer cut by the network read as a forgery («did not prove its key») | `a_deposit_cut_anywhere_still_arrives_whole` in `relay/tests/collecting.rs` |
+| A lost «deposited» answer leaving an orphan deposit at the relay for 7 days | `a_deposit_cut_anywhere_still_arrives_whole` in `relay/tests/collecting.rs` |
+| An upload whose connection went silent holding the deposit, so the resume is refused as busy | `a_new_upload_takes_over_from_one_that_went_silent` in `relay/tests/relay.rs` |
 | checking the app means proving the interface loaded, not only that the process did not crash | `scripts/drive.py` (waits for the tabs) |
 | file bytes never cross the Tauri IPC (it serializes to JSON and collapses) | `scripts/guards.py`, `bytes_over_ipc` |
 | a refusal answered while the file is still arriving, and the connection closed with bytes unread: Windows throws the answer away and the sender sees a dropped connection instead of why (S7e) | `net/tests/failures.rs`, `a_refused_sender_can_still_read_why_while_its_file_is_on_the_way` |

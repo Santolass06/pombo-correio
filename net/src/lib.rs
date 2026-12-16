@@ -179,12 +179,27 @@ pub const DEFAULT_PORT: u16 = 53318;
 
 pub(crate) const ANSWER_LIMIT: usize = 64 << 10;
 
+#[derive(Debug, Clone, Copy)]
+pub struct Cut;
+
+impl std::fmt::Display for Cut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(texts::CONNECTION_ENDED)
+    }
+}
+
+impl std::error::Error for Cut {}
+
+pub(crate) fn unless_cut(e: anyhow::Error, what: &'static str) -> anyhow::Error {
+    if e.is::<Cut>() { e } else { e.context(what) }
+}
+
 pub(crate) async fn body_within(mut reply: reqwest::Response, limit: usize) -> anyhow::Result<Vec<u8>> {
     if reply.content_length().is_some_and(|n| n > limit as u64) {
         anyhow::bail!("the answer is larger than {limit} bytes");
     }
     let mut body = Vec::new();
-    while let Some(chunk) = reply.chunk().await? {
+    while let Some(chunk) = reply.chunk().await.map_err(|_| anyhow::Error::new(Cut))? {
         if body.len() + chunk.len() > limit {
             anyhow::bail!("the answer is larger than {limit} bytes");
         }
@@ -206,20 +221,19 @@ pub(crate) async fn read_identity(
     if reply.status() == reqwest::StatusCode::NOT_FOUND {
         anyhow::bail!("{}", texts::for_sender(protocol::Rejection::DifferentVersion));
     }
-    json_within(reply, ANSWER_LIMIT).await.context("that device did not answer like a Pombo-Correio")
+    json_within(reply, ANSWER_LIMIT).await.map_err(|e| unless_cut(e, "that device did not answer like a Pombo-Correio"))
 }
 
 pub(crate) async fn read_daily_key(
     request: reqwest::RequestBuilder,
     owner: &pombo_correio_core::identity::PublicIdentity,
 ) -> anyhow::Result<pombo_correio_core::xwing::XWingPublic> {
-    use anyhow::Context;
     let reply = request.send().await.map_err(|e| anyhow::anyhow!(send::friendly(&e)))?;
     if reply.status() == reqwest::StatusCode::NOT_FOUND {
         anyhow::bail!("{}", texts::for_sender(protocol::Rejection::DifferentVersion));
     }
     let signed: pombo_correio_core::keyring::SignedKey =
-        json_within(reply, ANSWER_LIMIT).await.context(texts::KEY_NOT_PROVEN)?;
+        json_within(reply, ANSWER_LIMIT).await.map_err(|e| unless_cut(e, texts::KEY_NOT_PROVEN))?;
     anyhow::ensure!(signed.verify(owner), "{}", texts::KEY_NOT_PROVEN);
     Ok(signed.key)
 }

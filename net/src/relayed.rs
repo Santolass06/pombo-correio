@@ -220,10 +220,7 @@ mod tests {
 
     #[test]
     fn the_resume_arithmetic_agrees_with_the_lean_model() {
-        let Some(model) = std::env::var_os("POMBO_LEAN_RESUME_MODEL") else {
-            eprintln!("skipped: POMBO_LEAN_RESUME_MODEL is not set; scripts/lean.sh builds the model and sets it");
-            return;
-        };
+        let Some(model) = std::env::var_os("POMBO_LEAN_RESUME_MODEL") else { return };
         let (me, to) = (Identity::generate("me"), Identity::generate("to"));
         let key = pombo_correio_core::crypto::TransferKey::generate();
         let envelope = pombo_correio_core::crypto::Envelope::seal(&key, &to.public(), pombo_correio_core::crypto::Context::File);

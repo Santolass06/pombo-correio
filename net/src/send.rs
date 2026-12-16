@@ -333,6 +333,40 @@ async fn relay_status(client: &reqwest::Client, relay: &str, signer: &PublicIden
     signed.open(signer, &nonce).ok_or_else(|| anyhow::anyhow!(texts::RELAY_NOT_PROVEN))
 }
 
+enum Attempt {
+    Again(anyhow::Error),
+    Stop(anyhow::Error),
+}
+
+async fn pause_before_trying_again(attempt: u32) {
+    let at = tokio::time::Instant::now() + Duration::from_millis(250 << attempt.min(4));
+    tokio::time::sleep_until(at).await;
+}
+
+async fn leave_at_the_relay(
+    client: &reqwest::Client,
+    relay: &str,
+    to: &[u8; 32],
+    deposit: &crate::relayed::Deposit,
+    signer: &PublicIdentity,
+) -> std::result::Result<crate::relayed::Deposited, Attempt> {
+    let nonce = crate::relayed::new_nonce();
+    let reply = client
+        .post(format!("{relay}{}?nonce={}", route_for(crate::relayed::ROUTE_DEPOSITS, &hex::encode(to)), hex::encode(nonce)))
+        .json(deposit)
+        .send()
+        .await
+        .map_err(|e| Attempt::Again(anyhow::anyhow!(friendly(&e))))?;
+    if !reply.status().is_success() {
+        let (_, text) = rejection_of(reply).await;
+        return Err(Attempt::Stop(anyhow::anyhow!("{text}")));
+    }
+    let deposited: crate::relayed::Signed<crate::relayed::Deposited> = crate::json_within(reply, crate::ANSWER_LIMIT)
+        .await
+        .map_err(|e| if e.is::<crate::Cut>() { Attempt::Again(e) } else { Attempt::Stop(e) })?;
+    deposited.open(signer, &nonce).ok_or_else(|| Attempt::Stop(anyhow::anyhow!(texts::RELAY_NOT_PROVEN)))
+}
+
 pub async fn relay_identity_at(address: std::net::SocketAddr) -> Result<PublicIdentity> {
     let client = reqwest::Client::builder().connect_timeout(Deadlines::default().link).build()?;
     crate::read_identity(
@@ -362,7 +396,7 @@ async fn daily_key_at_the_relay(
     if !reply.status().is_success() {
         bail!(texts::NOT_AT_THE_RELAY);
     }
-    let published: crate::relayed::PublishedKey = crate::json_within(reply, crate::ANSWER_LIMIT).await.context(texts::KEY_NOT_PROVEN)?;
+    let published: crate::relayed::PublishedKey = crate::json_within(reply, crate::ANSWER_LIMIT).await.map_err(|e| crate::unless_cut(e, texts::KEY_NOT_PROVEN))?;
     let who = published.identity.clone();
     if &who.fingerprint() != to || !published.key.verify(&who) {
         bail!(texts::KEY_NOT_PROVEN);
@@ -403,19 +437,17 @@ pub async fn deposit(
         sealed_len: manifest.size + u64::from(total) * overhead,
         chunk_len: u64::from(manifest.chunk_size) + overhead,
     };
-    let nonce = crate::relayed::new_nonce();
-    let reply = client
-        .post(format!("{relay}{}?nonce={}", route_for(crate::relayed::ROUTE_DEPOSITS, &hex::encode(to)), hex::encode(nonce)))
-        .json(&deposit)
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!(friendly(&e)))?;
-    if !reply.status().is_success() {
-        let (_, text) = rejection_of(reply).await;
-        bail!("{text}");
-    }
-    let deposited: crate::relayed::Signed<crate::relayed::Deposited> = crate::json_within(reply, crate::ANSWER_LIMIT).await?;
-    let deposited = deposited.open(&signer, &nonce).ok_or_else(|| anyhow::anyhow!(texts::RELAY_NOT_PROVEN))?;
+    let mut tries = 0;
+    let deposited = loop {
+        match leave_at_the_relay(&client, &relay, to, &deposit, &signer).await {
+            Ok(deposited) => break deposited,
+            Err(Attempt::Again(_)) if tries < RESUMES_AT_THE_RELAY => {
+                tries += 1;
+                pause_before_trying_again(tries).await;
+            }
+            Err(Attempt::Again(e) | Attempt::Stop(e)) => return Err(e),
+        }
+    };
     let id = hex::encode(manifest.root);
     listener(Event::Offer {
         id: id.clone(),
@@ -453,7 +485,10 @@ pub async fn deposit(
             return Ok(Outcome::Failed);
         }
         attempts += 1;
-        let Ok(from) = kept else { continue };
+        let Ok(from) = kept else {
+            pause_before_trying_again(attempts).await;
+            continue;
+        };
         let mut file = tokio::fs::File::from_std(source.open()?);
         file.seek(std::io::SeekFrom::Start(u64::from(from) * u64::from(manifest.chunk_size))).await?;
         let stream = sealed_chunks(

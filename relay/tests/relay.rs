@@ -329,3 +329,23 @@ async fn only_the_device_a_deposit_is_for_sees_it_or_reads_it() {
     assert_eq!(reused.status(), 403, "a proof for the waiting list opened the chunks");
     assert_eq!(common::chunks(&r.http, &r.base, &p.receiver, &r.me, &id, 0).await.bytes().await.unwrap().to_vec(), sealed(250));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_upload_takes_over_from_one_that_went_silent() {
+    let r = relay_in(folder("takeover"), quick()).await;
+    let p = people();
+    let id = r.deposited(&p, &deposit_for(&p, 250)).await;
+    let (feed, silent) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(1);
+    feed.send(Ok(sealed(250)[..100].to_vec())).await.unwrap();
+    let stream = futures_util::stream::unfold(silent, |mut rx| async move { rx.recv().await.map(|piece| (piece, rx)) });
+    let url = format!("{}{}?from=0&nonce={}", r.base, route_for(ROUTE_DEPOSIT_CHUNKS, &id), hex::encode(new_nonce()));
+    let stalled = tokio::spawn(r.http.put(url).body(reqwest::Body::wrap_stream(stream)).send());
+    r.until(&id, |s| s.kept == 1).await;
+    let from = r.status(&id).await.kept;
+    let again = tokio::time::timeout(PATIENCE, r.put(&id, from, sealed(250)[100..].to_vec())).await.expect("the new upload waited for the silent one");
+    assert!(again.status().is_success(), "a new upload was refused while an old one hung: {}", again.status());
+    assert_eq!(r.status(&id).await.kept, 3);
+    drop(feed);
+    let _ = stalled.await;
+    assert_eq!(r.collect(&p.receiver, &id, 0).await.bytes().await.unwrap().to_vec(), sealed(250));
+}

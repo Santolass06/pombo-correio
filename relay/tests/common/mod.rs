@@ -62,3 +62,68 @@ pub async fn chunks(
     let path = pombo_correio_net::protocol::route_for(pombo_correio_net::relayed::ROUTE_DEPOSIT_CHUNKS, id);
     proven(http.get(format!("{base}{path}?from={from}")), who, relay, &path).send().await.unwrap()
 }
+
+#[derive(Clone, Copy, Debug)]
+pub enum Toward {
+    Relay,
+    Device,
+}
+
+pub async fn cutting_once(upstream: std::net::SocketAddr, toward: Toward, after: u64) -> std::net::SocketAddr {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    async fn copy(
+        mut from: tokio::net::tcp::OwnedReadHalf,
+        mut to: tokio::net::tcp::OwnedWriteHalf,
+        left: Option<std::sync::Arc<AtomicU64>>,
+    ) {
+        let mut buf = vec![0u8; 16 << 10];
+        loop {
+            let n = from.read(&mut buf).await.unwrap_or(0);
+            if n == 0 {
+                let _ = to.shutdown().await;
+                return;
+            }
+            let mut pass = n;
+            if let Some(left) = &left {
+                let had = left.load(Ordering::SeqCst);
+                if had != u64::MAX {
+                    let now = had.saturating_sub(n as u64);
+                    left.store(if now == 0 { u64::MAX } else { now }, Ordering::SeqCst);
+                    if now == 0 {
+                        pass = usize::try_from(had).unwrap();
+                        let _ = to.write_all(&buf[..pass]).await;
+                        return;
+                    }
+                }
+            }
+            if to.write_all(&buf[..pass]).await.is_err() {
+                return;
+            }
+        }
+    }
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let left = std::sync::Arc::new(AtomicU64::new(after));
+    tokio::spawn(async move {
+        while let Ok((device, _)) = listener.accept().await {
+            let Ok(relay) = tokio::net::TcpStream::connect(upstream).await else { continue };
+            let left = left.clone();
+            tokio::spawn(async move {
+                let (device_in, device_out) = device.into_split();
+                let (relay_in, relay_out) = relay.into_split();
+                let (up, down) = match toward {
+                    Toward::Relay => (Some(left), None),
+                    Toward::Device => (None, Some(left)),
+                };
+                let mut up = tokio::spawn(copy(device_in, relay_out, up));
+                let mut down = tokio::spawn(copy(relay_in, device_out, down));
+                tokio::select! {
+                    _ = &mut up => down.abort(),
+                    _ = &mut down => up.abort(),
+                }
+            });
+        }
+    });
+    address
+}

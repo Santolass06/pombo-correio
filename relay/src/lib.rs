@@ -80,6 +80,7 @@ struct Entry {
     meta: Mutex<Meta>,
     synced: watch::Sender<u64>,
     writing: tokio::sync::Mutex<()>,
+    writers: watch::Sender<u64>,
     open: AtomicBool,
 }
 
@@ -158,7 +159,7 @@ impl Relay {
             let open = meta.state == DepositState::Open;
             entries.insert(
                 id,
-                Arc::new(Entry { meta: Mutex::new(meta), synced: watch::Sender::new(on_disk), writing: Default::default(), open: AtomicBool::new(open) }),
+                Arc::new(Entry { meta: Mutex::new(meta), synced: watch::Sender::new(on_disk), writing: Default::default(), writers: watch::Sender::new(0), open: AtomicBool::new(open) }),
             );
         }
         Self { me, dir, limits, entries: Mutex::new(entries), keys: Mutex::new(keys), arrivals: watch::Sender::new(0) }
@@ -182,6 +183,19 @@ impl Relay {
             self.forget(&id);
         }
     }
+}
+
+fn same_deposit(entries: &HashMap<String, Arc<Entry>>, collector: &str, deposit: &Deposit) -> Option<String> {
+    entries.iter().find_map(|(id, e)| {
+        let meta = e.meta.lock().unwrap();
+        let same = meta.state == DepositState::Open
+            && meta.collector == collector
+            && meta.deposit.offer.nonce == deposit.offer.nonce
+            && meta.deposit.withdraw == deposit.withdraw
+            && meta.deposit.sealed_len == deposit.sealed_len
+            && meta.deposit.chunk_len == deposit.chunk_len;
+        same.then(|| id.clone())
+    })
 }
 
 fn new_id() -> String {
@@ -236,6 +250,10 @@ async fn deposit(
     if deposit.total().is_none() || hex::decode(&collector).map_or(true, |b| b.len() != 32) {
         return Err(rejection(Rejection::InvalidManifest));
     }
+    let first = same_deposit(&relay.entries.lock().unwrap(), &collector, &deposit);
+    if let Some(id) = first {
+        return Ok(Json(Signed::sign(&relay.me, &nonce, Deposited { id })));
+    }
     let limits = &relay.limits;
     let fits_free = pombo_correio_net::free_space(&relay.dir).is_none_or(|free| free >= deposit.sealed_len.saturating_add(limits.keep_free));
     if deposit.sealed_len > limits.largest_deposit
@@ -246,7 +264,7 @@ async fn deposit(
     }
     let id = new_id();
     let at = now();
-    let meta = Meta { collector, deposit, created: at, state: DepositState::Open, changed: at };
+    let meta = Meta { collector: collector.clone(), deposit: deposit.clone(), created: at, state: DepositState::Open, changed: at };
     let dir = relay.deposit_dir(&id);
     let saving = (relay.clone(), id.clone(), meta.clone());
     tokio::task::spawn_blocking(move || {
@@ -258,10 +276,26 @@ async fn deposit(
     .await
     .map_err(|_| rejection(Rejection::Internal))?
     .map_err(|_| rejection(Rejection::NotSaved))?;
-    relay.entries.lock().unwrap().insert(
-        id.clone(),
-        Arc::new(Entry { meta: Mutex::new(meta), synced: watch::Sender::new(0), writing: Default::default(), open: AtomicBool::new(true) }),
-    );
+    let first = {
+        let mut entries = relay.entries.lock().unwrap();
+        let first = same_deposit(&entries, &collector, &deposit);
+        if first.is_none() {
+            let entry = Entry {
+                meta: Mutex::new(meta),
+                synced: watch::Sender::new(0),
+                writing: Default::default(),
+                writers: watch::Sender::new(0),
+                open: AtomicBool::new(true),
+            };
+            entries.insert(id.clone(), Arc::new(entry));
+        }
+        first
+    };
+    if let Some(first) = first {
+        let (gone, id) = (relay.clone(), id);
+        let _ = tokio::task::spawn_blocking(move || gone.forget(&id)).await;
+        return Ok(Json(Signed::sign(&relay.me, &nonce, Deposited { id: first })));
+    }
     relay.arrivals.send_modify(|n| *n = n.wrapping_add(1));
     Ok(Json(Signed::sign(&relay.me, &nonce, Deposited { id })))
 }
@@ -306,9 +340,13 @@ async fn put_chunks(
 ) -> Result<Json<Signed<Status>>, Rejected> {
     let nonce = nonce_of(&Asked { nonce })?;
     let entry = relay.entry(&id).ok_or_else(|| rejection(Rejection::Unknown))?;
-    let Ok(_turn) = entry.writing.try_lock() else {
+    entry.writers.send_modify(|n| *n = n.wrapping_add(1));
+    let mine = *entry.writers.borrow();
+    let mut newer = entry.writers.subscribe();
+    let _turn = entry.writing.lock().await;
+    if *entry.writers.borrow() != mine {
         return Err(rejection(Rejection::Busy));
-    };
+    }
     let deposit = {
         let meta = entry.meta.lock().unwrap();
         if meta.state != DepositState::Open {
@@ -331,7 +369,16 @@ async fn put_chunks(
     let mut since_sync = 0u64;
     let mut body = body.into_data_stream();
     let mut ended = None;
-    while let Some(piece) = body.next().await {
+    newer.borrow_and_update();
+    loop {
+        let piece = tokio::select! {
+            piece = body.next() => piece,
+            _ = newer.changed() => {
+                ended = Some(Rejection::Dropped);
+                break;
+            }
+        };
+        let Some(piece) = piece else { break };
         let Ok(piece) = piece else {
             ended = Some(Rejection::Dropped);
             break;

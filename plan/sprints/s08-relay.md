@@ -281,7 +281,11 @@ and deadline (done before the code: [Relay.tla](../tla/README.md), it holds and
 fails when the relay answers before its sync); a Lean proof of the chunk and part arithmetic, with its
 differential test (the resume arithmetic is done, 2026-12-16:
 [Resume.lean](../../proofs/README.md); the parts' arithmetic comes with
-the parts); a run that cuts the network and the power at each step.
+the parts); a run that cuts the network and the power at each step (the
+network is done, 2026-12-16: a proxy cuts the deposit at 21 points, 6 toward the relay and 15 back,
+the file always arrives whole and no orphan is left; it found three faults,
+now in [pitfalls](../pitfalls.md). The power is not: a process kill does not
+drop the disk's cache, so it would prove less than it claims).
 
 **It is done when** a file sent from a phone on mobile data reaches a computer
 that was off, through the relay at home, byte for byte, and the relay's disk
