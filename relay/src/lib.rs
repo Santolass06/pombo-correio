@@ -358,19 +358,35 @@ async fn put_chunks(
     }
 }
 
+fn proven(relay: &Relay, headers: &axum::http::HeaderMap, uri: &axum::http::Uri, collector: &str) -> Result<(), Rejected> {
+    let owner = relay.keys.lock().unwrap().get(collector).map(|k| k.identity.clone());
+    let header = headers.get(pombo_correio_net::relayed::PROOF_HEADER).and_then(|h| h.to_str().ok());
+    match (owner, header) {
+        (Some(owner), Some(header))
+            if pombo_correio_net::relayed::Proof::checks(header, &owner, &relay.me.public().fingerprint(), uri.path(), now()) =>
+        {
+            Ok(())
+        }
+        _ => Err(rejection(Rejection::InvalidSignature)),
+    }
+}
+
 async fn get_chunks(
     State(relay): State<Arc<Relay>>,
     Path(id): Path<String>,
     Query(From { from }): Query<From>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
 ) -> Result<Body, Rejected> {
     let entry = relay.entry(&id).ok_or_else(|| rejection(Rejection::Unknown))?;
-    let deposit = {
+    let (deposit, collector) = {
         let meta = entry.meta.lock().unwrap();
         if meta.state != DepositState::Open {
             return Err(rejection(Rejection::Unknown));
         }
-        meta.deposit.clone()
+        (meta.deposit.clone(), meta.collector.clone())
     };
+    proven(&relay, &headers, &uri, &collector)?;
     if deposit.total().is_none_or(|total| from > total) {
         return Err(rejection(Rejection::OutOfOrder));
     }
@@ -433,7 +449,13 @@ async fn delivered(State(relay): State<Arc<Relay>>, Path(id): Path<String>, Json
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn waiting(State(relay): State<Arc<Relay>>, Path(collector): Path<String>) -> Json<Vec<Waiting>> {
+async fn waiting(
+    State(relay): State<Arc<Relay>>,
+    Path(collector): Path<String>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+) -> Result<Json<Vec<Waiting>>, Rejected> {
+    proven(&relay, &headers, &uri, &collector)?;
     let mut arrivals = relay.arrivals.subscribe();
     let list = || -> Vec<Waiting> {
         relay
@@ -452,10 +474,10 @@ async fn waiting(State(relay): State<Arc<Relay>>, Path(collector): Path<String>)
         arrivals.borrow_and_update();
         let found = list();
         if !found.is_empty() {
-            return Json(found);
+            return Ok(Json(found));
         }
         if !matches!(tokio::time::timeout(relay.limits.hold, arrivals.changed()).await, Ok(Ok(()))) {
-            return Json(Vec::new());
+            return Ok(Json(Vec::new()));
         }
     }
 }

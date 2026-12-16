@@ -132,6 +132,35 @@ impl Asked {
     }
 }
 
+pub const PROOF_HEADER: &str = "pombo-proof";
+pub const PROOF_WITHIN: u64 = 5 * 60;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Proof {
+    pub at: u64,
+    pub signature: HybridSignature,
+}
+
+fn proof_message(relay: &[u8; 32], at: u64, path: &str) -> Vec<u8> {
+    let mut m = relay.to_vec();
+    m.extend_from_slice(&at.to_be_bytes());
+    m.extend_from_slice(path.as_bytes());
+    m
+}
+
+impl Proof {
+    pub fn header(me: &Identity, relay: &[u8; 32], path: &str, at: u64) -> String {
+        let proof = Self { at, signature: me.sign(Domain::CollectorProof, &proof_message(relay, at, path)) };
+        serde_json::to_string(&proof).expect("a proof always serializes")
+    }
+
+    pub fn checks(header: &str, owner: &PublicIdentity, relay: &[u8; 32], path: &str, now: u64) -> bool {
+        let Ok(proof) = serde_json::from_str::<Self>(header) else { return false };
+        proof.at.abs_diff(now) <= PROOF_WITHIN
+            && owner.verify(Domain::CollectorProof, &proof_message(relay, proof.at, path), &proof.signature).is_ok()
+    }
+}
+
 pub fn new_nonce() -> [u8; 16] {
     let mut n = [0u8; 16];
     getrandom::fill(&mut n).expect("the system CSPRNG failed");
@@ -181,6 +210,23 @@ mod tests {
         assert!(changed.open(&relay.public(), &nonce).is_none());
         let as_deposit = Signed { body: Deposited { id: "x".into() }, signature: signed.signature };
         assert!(as_deposit.open(&relay.public(), &nonce).is_none(), "a signed status counted as a deposit");
+    }
+
+    #[test]
+    fn a_proof_counts_only_from_the_collector_for_this_relay_this_route_and_about_now() {
+        let (me, other) = (Identity::generate("collector"), Identity::generate("other"));
+        let (relay, elsewhere) = ([1u8; 32], [2u8; 32]);
+        let now = 1_000_000;
+        let header = Proof::header(&me, &relay, "/r1/waiting/ab", now);
+        assert!(Proof::checks(&header, &me.public(), &relay, "/r1/waiting/ab", now));
+        assert!(Proof::checks(&header, &me.public(), &relay, "/r1/waiting/ab", now + PROOF_WITHIN));
+        assert!(Proof::checks(&header, &me.public(), &relay, "/r1/waiting/ab", now - PROOF_WITHIN));
+        assert!(!Proof::checks(&header, &me.public(), &relay, "/r1/waiting/ab", now + PROOF_WITHIN + 1), "an old proof counted");
+        assert!(!Proof::checks(&header, &me.public(), &relay, "/r1/waiting/ab", now - PROOF_WITHIN - 1), "a proof from the future counted");
+        assert!(!Proof::checks(&header, &other.public(), &relay, "/r1/waiting/ab", now));
+        assert!(!Proof::checks(&header, &me.public(), &elsewhere, "/r1/waiting/ab", now), "a proof for another relay counted");
+        assert!(!Proof::checks(&header, &me.public(), &relay, "/r1/deposit/x/chunks", now), "a proof for another route counted");
+        assert!(!Proof::checks("not json", &me.public(), &relay, "/r1/waiting/ab", now));
     }
 
     #[test]

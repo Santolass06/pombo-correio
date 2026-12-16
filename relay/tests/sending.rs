@@ -9,10 +9,12 @@ use pombo_correio_core::{chunk::Manifest, identity::Identity, keyring::Keyring};
 use pombo_correio_net::{
     Event, PathSource, no_cancellation,
     protocol::route_for,
-    relayed::{DepositState, PublishedKey, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS, ROUTE_KEY, ROUTE_WAITING, Status, Waiting},
+    relayed::{DepositState, PublishedKey, ROUTE_DEPOSIT, ROUTE_KEY, Status, Waiting},
     send::{self, Outcome},
     texts,
 };
+
+mod common;
 
 struct Relay {
     address: std::net::SocketAddr,
@@ -80,14 +82,9 @@ async fn a_file_sent_to_a_device_that_is_away_is_kept_whole_at_the_relay() {
     assert!(seen.lock().unwrap().iter().any(|e| matches!(e, Event::Kept { id: kept } if *kept == id)));
 
     let http = reqwest::Client::new();
-    let waiting: Vec<Waiting> = http
-        .get(format!("http://{}{}", r.address, route_for(ROUTE_WAITING, &hex::encode(receiver.public().fingerprint()))))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let base = format!("http://{}", r.address);
+    let relay_me = pombo_correio_net::send::relay_identity_at(r.address).await.unwrap();
+    let waiting: Vec<Waiting> = common::waiting(&http, &base, &receiver, &relay_me).await;
     assert_eq!(waiting.len(), 1);
     let deposit = &waiting[0].deposit;
     let overhead = pombo_correio_core::crypto::SEAL_OVERHEAD as u64;
@@ -96,11 +93,8 @@ async fn a_file_sent_to_a_device_that_is_away_is_kept_whole_at_the_relay() {
     let url = format!("http://{}{}?nonce={}", r.address, route_for(ROUTE_DEPOSIT, &waiting[0].id), hex::encode(nonce));
     let status: Status = http.get(url).send().await.unwrap().json::<pombo_correio_net::relayed::Signed<Status>>().await.unwrap().body;
     assert_eq!((status.state, status.kept, status.total), (DepositState::Open, manifest.expected_chunks(), manifest.expected_chunks()));
-    let bytes = http
-        .get(format!("http://{}{}?from=0", r.address, route_for(ROUTE_DEPOSIT_CHUNKS, &waiting[0].id)))
-        .send()
+    let bytes = common::chunks(&http, &base, &receiver, &relay_me, &waiting[0].id, 0)
         .await
-        .unwrap()
         .bytes()
         .await
         .unwrap();
@@ -129,8 +123,8 @@ async fn nothing_is_deposited_without_a_fresh_key_signed_by_the_destination() {
     assert_eq!(send().await.unwrap(), Outcome::Kept);
     let refused = send::deposit(&sender, &source, &r.at, &to, pombo_correio_net::silence(), no_cancellation(), &|_| anyhow::bail!("revoked"));
     assert_eq!(format!("{:#}", refused.await.unwrap_err()), "revoked");
-    let waiting: Vec<Waiting> =
-        reqwest::get(format!("http://{}{}", r.address, route_for(ROUTE_WAITING, &hex::encode(to)))).await.unwrap().json().await.unwrap();
+    let relay_me = pombo_correio_net::send::relay_identity_at(r.address).await.unwrap();
+    let waiting = common::waiting(&reqwest::Client::new(), &format!("http://{}", r.address), &receiver, &relay_me).await;
     assert_eq!(waiting.len(), 1, "a deposit went out to a device the gate refused");
 }
 
@@ -200,12 +194,8 @@ async fn a_relay_other_than_the_one_confirmed_gets_nothing() {
         .await
         .unwrap_err();
     assert_eq!(format!("{error:#}"), texts::RELAY_NOT_PROVEN);
-    let waiting: Vec<Waiting> = reqwest::get(format!("http://{}{}", r.address, route_for(ROUTE_WAITING, &hex::encode(receiver.public().fingerprint()))))
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let relay_me = pombo_correio_net::send::relay_identity_at(r.address).await.unwrap();
+    let waiting = common::waiting(&reqwest::Client::new(), &format!("http://{}", r.address), &receiver, &relay_me).await;
     assert!(waiting.is_empty(), "a deposit went to a relay that was not the one confirmed");
 }
 

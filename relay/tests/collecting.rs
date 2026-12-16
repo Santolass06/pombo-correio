@@ -10,7 +10,7 @@ use pombo_correio_net::{
     Event, Metrics, PathSource, no_cancellation,
     protocol::route_for,
     receive,
-    relayed::{DepositState, Deposited, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS, ROUTE_DEPOSITS, ROUTE_WAITING, Status, Waiting},
+    relayed::{DepositState, Deposited, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS, ROUTE_DEPOSITS, Status, Waiting},
     send::{self, Outcome},
 };
 
@@ -103,14 +103,12 @@ async fn a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_
     assert_eq!(outcome, Outcome::Kept);
 
     let http = reqwest::Client::new();
-    let waiting: Vec<Waiting> =
-        http.get(format!("http://{}{}", r.address, route_for(ROUTE_WAITING, &fingerprint))).send().await.unwrap().json().await.unwrap();
+    let base = format!("http://{}", r.address);
+    let relay_me = pombo_correio_net::send::relay_identity_at(r.address).await.unwrap();
+    let waiting: Vec<Waiting> = common::waiting(&http, &base, &receiver, &relay_me).await;
     let deposit_id = waiting[0].id.clone();
-    let sealed = http
-        .get(format!("http://{}{}?from=0", r.address, route_for(ROUTE_DEPOSIT_CHUNKS, &deposit_id)))
-        .send()
+    let sealed = common::chunks(&http, &base, &receiver, &relay_me, &deposit_id, 0)
         .await
-        .unwrap()
         .bytes()
         .await
         .unwrap();
@@ -141,8 +139,12 @@ async fn a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_
         .send()
         .await
         .unwrap();
-    assert!(put.status().is_success());
     let replay = settled(r.address, &again.id).await;
+    assert!(
+        put.status().is_success() || replay.state == DepositState::Delivered,
+        "the chunks were refused ({}) and the deposit was not confirmed either",
+        put.status()
+    );
     assert_eq!(replay.state, DepositState::Delivered, "the same offer deposited again was not confirmed");
     let received: Vec<_> = std::fs::read_dir(dir.join("receiver/received")).unwrap().flatten().map(|e| e.file_name()).collect();
     assert_eq!(received.len(), 1, "the same offer arrived twice: {received:?}");

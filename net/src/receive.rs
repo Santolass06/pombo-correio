@@ -1118,7 +1118,17 @@ fn refused((_, Json(body)): Rejected) -> anyhow::Error {
 pub const RETRY_A_DEPOSIT_AFTER: Duration = Duration::from_secs(60);
 const RELAY_UNREACHABLE_AT_MOST: Duration = Duration::from_secs(60);
 
-async fn collect_one(state: &Arc<ServerState>, http: &reqwest::Client, relay: &str, waiting: &crate::relayed::Waiting) -> Result<()> {
+fn proof(state: &ServerState, pinned: &crate::relayed::RelayAt, path: &str) -> String {
+    crate::relayed::Proof::header(&state.me, &pinned.fingerprint, path, crate::keys::now())
+}
+
+async fn collect_one(
+    state: &Arc<ServerState>,
+    http: &reqwest::Client,
+    pinned: &crate::relayed::RelayAt,
+    waiting: &crate::relayed::Waiting,
+) -> Result<()> {
+    let relay = &format!("http://{}", pinned.address);
     use crate::relayed::{Delivered, ROUTE_DELIVERED, ROUTE_DEPOSIT_CHUNKS};
     let offer = waiting.deposit.offer.clone();
     let (manifest, key, previous_name) = open_offer(state, &offer).map_err(refused)?;
@@ -1132,8 +1142,10 @@ async fn collect_one(state: &Arc<ServerState>, http: &reqwest::Client, relay: &s
         let standby = Standby::for_offer(state, &id).map_err(refused)?;
         let accepted = prepare(standby, offer.clone(), relay_ip, manifest, key, previous_name).await.map_err(refused)?;
         if accepted.have < total {
+            let path = route_for(ROUTE_DEPOSIT_CHUNKS, &waiting.id);
             let reply = http
-                .get(format!("{relay}{}?from={}", route_for(ROUTE_DEPOSIT_CHUNKS, &waiting.id), accepted.have))
+                .get(format!("{relay}{path}?from={}", accepted.have))
+                .header(crate::relayed::PROOF_HEADER, proof(state, pinned, &path))
                 .send()
                 .await
                 .context(Rejection::Dropped)?;
@@ -1188,9 +1200,10 @@ async fn collect_from(weak: std::sync::Weak<ServerState>, pinned: crate::relayed
         }
         publish_key(&state, &http, &relay, &mut published).await;
         let fingerprint = hex::encode(state.me.public().fingerprint());
-        let url = format!("{relay}{}", route_for(crate::relayed::ROUTE_WAITING, &fingerprint));
+        let path = route_for(crate::relayed::ROUTE_WAITING, &fingerprint);
+        let asking = http.get(format!("{relay}{path}")).header(crate::relayed::PROOF_HEADER, proof(&state, &pinned, &path));
         drop(state);
-        let waiting: Vec<crate::relayed::Waiting> = match http.get(&url).send().await {
+        let waiting: Vec<crate::relayed::Waiting> = match asking.send().await {
             Ok(reply) if reply.status().is_success() => crate::json_within(reply, crate::protocol::OFFER_LIMIT * 4).await.unwrap_or_default(),
             _ => {
                 let try_again_at = tokio::time::Instant::now() + unreachable;
@@ -1211,7 +1224,7 @@ async fn collect_from(weak: std::sync::Weak<ServerState>, pinned: crate::relayed
         }
         for w in due {
             let Some(state) = weak.upgrade() else { return };
-            if let Err(e) = collect_one(&state, &http, &relay, w).await {
+            if let Err(e) = collect_one(&state, &http, &pinned, w).await {
                 state.metrics.register_it("collection_failed", serde_json::json!({ "deposit": w.id, "error": format!("{e:#}") }));
                 retry_at.insert(w.id.clone(), Instant::now() + RETRY_A_DEPOSIT_AFTER);
             }

@@ -105,12 +105,14 @@ impl Relay {
         signed.open(&self.me, &nonce).expect("the relay did not sign the status")
     }
 
-    async fn collect(&self, id: &str, from: u32) -> reqwest::Response {
-        self.http.get(format!("{}{}?from={from}", self.base, route_for(ROUTE_DEPOSIT_CHUNKS, id))).send().await.unwrap()
+    async fn collect(&self, who: &Identity, id: &str, from: u32) -> reqwest::Response {
+        common::publish_own_key(&self.http, &self.base, who).await;
+        common::chunks(&self.http, &self.base, who, &self.me, id, from).await
     }
 
     async fn waiting(&self, who: &Identity) -> Vec<Waiting> {
-        self.http.get(format!("{}{}", self.base, route_for(ROUTE_WAITING, &fingerprint(who)))).send().await.unwrap().json().await.unwrap()
+        common::publish_own_key(&self.http, &self.base, who).await;
+        common::waiting(&self.http, &self.base, who, &self.me).await
     }
 
     async fn delivered(&self, id: &str, by: &Identity, offer: &Offer, have: u32) -> reqwest::Response {
@@ -148,8 +150,8 @@ async fn a_deposit_is_kept_collected_whole_and_deleted_once_confirmed() {
     assert_eq!(waiting[0].id, id);
     assert!(r.waiting(&p.sender).await.is_empty(), "another device saw the deposit");
 
-    assert_eq!(r.collect(&id, 0).await.bytes().await.unwrap().to_vec(), sealed(250));
-    assert_eq!(r.collect(&id, 2).await.bytes().await.unwrap().to_vec(), sealed(250)[200..].to_vec());
+    assert_eq!(r.collect(&p.receiver, &id, 0).await.bytes().await.unwrap().to_vec(), sealed(250));
+    assert_eq!(r.collect(&p.receiver, &id, 2).await.bytes().await.unwrap().to_vec(), sealed(250)[200..].to_vec());
 
     assert_eq!(r.delivered(&id, &p.sender, &d.offer, 3).await.status(), 403, "someone else confirmed it");
     assert_eq!(r.delivered(&id, &p.receiver, &d.offer, 2).await.status(), 403, "confirmed without every chunk");
@@ -175,7 +177,7 @@ async fn a_deposit_resumes_only_where_the_relay_says_it_stopped() {
     assert_eq!(r.put(&id, 2, all[200..].to_vec()).await.status(), 400, "it skipped a chunk");
     assert!(r.put(&id, 1, all[100..].to_vec()).await.status().is_success());
     assert_eq!(r.status(&id).await.kept, 3);
-    assert_eq!(r.collect(&id, 0).await.bytes().await.unwrap().to_vec(), all);
+    assert_eq!(r.collect(&p.receiver, &id, 0).await.bytes().await.unwrap().to_vec(), all);
     let more = r.put(&id, 3, vec![1]).await;
     assert_eq!(more.status(), 400, "it took more than was declared");
 }
@@ -185,7 +187,7 @@ async fn the_receiver_collects_while_the_sender_is_still_depositing() {
     let r = relay_in(folder("through"), quick()).await;
     let p = people();
     let id = r.deposited(&p, &deposit_for(&p, 250)).await;
-    let reading = r.collect(&id, 0);
+    let reading = r.collect(&p.receiver, &id, 0);
     let all = sealed(250);
     let (sender_side, rest) = (all[..100].to_vec(), all[100..].to_vec());
     let (got, ()) = tokio::join!(async { reading.await.bytes().await.unwrap().to_vec() }, async {
@@ -202,7 +204,7 @@ async fn only_the_sender_cancels_and_a_cancel_ends_the_collection() {
     let d = deposit_for(&p, 250);
     let id = r.deposited(&p, &d).await;
     assert!(r.put(&id, 0, sealed(100)).await.status().is_success());
-    let collecting = r.collect(&id, 0).await;
+    let collecting = r.collect(&p.receiver, &id, 0).await;
     let url = format!("{}{}", r.base, route_for(ROUTE_DEPOSIT, &id));
     let forged = sign_cancellation(&p.receiver, Side::Sending, &id, &d.offer.session());
     assert_eq!(r.http.delete(&url).json(&forged).send().await.unwrap().status(), 403);
@@ -257,7 +259,7 @@ async fn what_was_kept_survives_a_restart() {
     assert_eq!(r.me.fingerprint(), before, "the relay changed identity on a restart, so every device would refuse it");
     assert_eq!(r.status(&id).await.kept, 1);
     assert!(r.put(&id, 1, sealed(250)[100..].to_vec()).await.status().is_success());
-    assert_eq!(r.collect(&id, 0).await.bytes().await.unwrap().to_vec(), sealed(250));
+    assert_eq!(r.collect(&p.receiver, &id, 0).await.bytes().await.unwrap().to_vec(), sealed(250));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -295,4 +297,30 @@ async fn a_receiver_waiting_hears_of_a_deposit_at_once() {
     let id = r.deposited(&p, &deposit_for(&p, 10)).await;
     let heard = tokio::time::timeout(PATIENCE, listening).await.expect("the waiting receiver never heard").unwrap();
     assert_eq!(heard.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), [id.as_str()]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_device_a_deposit_is_for_sees_it_or_reads_it() {
+    let r = relay_in(folder("collector-proof"), quick()).await;
+    let p = people();
+    let id = r.deposited(&p, &deposit_for(&p, 250)).await;
+    assert!(r.put(&id, 0, sealed(250)).await.status().is_success());
+    common::publish_own_key(&r.http, &r.base, &p.receiver).await;
+    common::publish_own_key(&r.http, &r.base, &p.sender).await;
+    let waiting_path = route_for(ROUTE_WAITING, &fingerprint(&p.receiver));
+    let chunks_path = route_for(ROUTE_DEPOSIT_CHUNKS, &id);
+    let bare = r.http.get(format!("{}{waiting_path}", r.base)).send().await.unwrap();
+    assert_eq!(bare.status(), 403, "the waiting list was given without a proof");
+    let as_another = common::proven(r.http.get(format!("{}{waiting_path}", r.base)), &p.sender, &r.me, &waiting_path).send().await.unwrap();
+    assert_eq!(as_another.status(), 403, "another device read the receiver's waiting list");
+    let other_relay = Identity::generate("other relay").public();
+    let for_elsewhere = common::proven(r.http.get(format!("{}{waiting_path}", r.base)), &p.receiver, &other_relay, &waiting_path).send().await.unwrap();
+    assert_eq!(for_elsewhere.status(), 403, "a proof made for another relay counted here");
+    let bare = r.http.get(format!("{}{chunks_path}?from=0", r.base)).send().await.unwrap();
+    assert_eq!(bare.status(), 403, "the chunks were given without a proof");
+    let as_another = common::chunks(&r.http, &r.base, &p.sender, &r.me, &id, 0).await;
+    assert_eq!(as_another.status(), 403, "another device read the chunks");
+    let reused = common::proven(r.http.get(format!("{}{chunks_path}?from=0", r.base)), &p.receiver, &r.me, &waiting_path).send().await.unwrap();
+    assert_eq!(reused.status(), 403, "a proof for the waiting list opened the chunks");
+    assert_eq!(common::chunks(&r.http, &r.base, &p.receiver, &r.me, &id, 0).await.bytes().await.unwrap().to_vec(), sealed(250));
 }

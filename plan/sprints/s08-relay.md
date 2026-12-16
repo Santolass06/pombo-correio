@@ -119,7 +119,12 @@ steps, each with its own commit:
    the relay cannot make the sender believe a file is kept. What the
    collector reads needs no signature: the chunks are checked end to end, and
    a posing relay can only withhold.
-2. **The collector's proof.** Each request for a device's waiting list,
+2. **The collector's proof** (done 2026-12-16: `Proof` in
+   `net/src/relayed.rs`, proven by
+   `only_the_device_a_deposit_is_for_sees_it_or_reads_it`, and by hand: a
+   stranger asking for the list gets 403). Within the five minutes, someone
+   who watched a request on the network can repeat it and get sealed bytes,
+   which they cannot open; encrypting the link closes this. Each request for a device's waiting list,
    chunks or confirmation carries that device's signature over the relay's
    fingerprint, the route and the time (within five minutes either way),
    under its own domain. The relay checks it against the identity the device
