@@ -97,9 +97,11 @@ How deposit and collect work (decided 2026-12-16, written before the code):
   reception as a local send: the same verification, resume and publication.
   Then it signs `POST /r1/deposits/{id}/delivered` and the relay deletes the
   chunks, keeping a small record 7 days for the sender.
-- **A repeated offer** is refused today once it was taken. From now on it is
-  refused only once its file is whole here: a collection cut midway shows the
-  same offer again and resumes. Replaying it can only finish the same file.
+- **A repeated offer** stays refused on the local network. At the relay, an
+  offer already seen is collected again only while its file is half here (a
+  collection cut midway resumes); otherwise it is confirmed without being
+  received, so a lost confirmation or a replayed deposit never brings a file
+  back.
 - **Until "who may use it" lands**, the relay listens on loopback only and
   every test runs there; it is not exposed to a network.
 
@@ -191,8 +193,13 @@ Then, in order:
       after a restart. Sending through it is done too (`send::deposit`,
       `relay/tests/sending.rs`): the key is taken from the relay only signed
       by the destination and less than a week old, the deposit resumes from
-      what the relay kept, and the person sees «Kept». Still to do: collecting
-      into the same reception, trying direct first and the relay on failure, the memory rule (everything goes
+      what the relay kept, and the person sees «Kept». Collecting is done
+      (`relay/tests/collecting.rs`): a device given a relay publishes its key
+      there, holds the waiting request open, takes each deposit through the
+      same checks and reception as a local send, confirms it signed, and a
+      deposit that failed waits a minute before it is tried again. Still to
+      do: trying direct first and the relay on failure, the relay's address in
+      the app and the terminal (S8.2), the memory rule (everything goes
       to disk for now), and the limits per address and family, which wait
       for "who may use it".
 - [ ] **Who may use it:** the family's secret, the collector's proof, the

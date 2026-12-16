@@ -8,7 +8,7 @@ use std::{
 use anyhow::{Context, Result, bail};
 use axum::{
     Json, Router,
-    body::{Body, BodyDataStream},
+    body::Body,
     extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State},
     http::StatusCode,
     routing::{get, post, put},
@@ -27,7 +27,7 @@ use crate::{
     metrics::{Every, Pace, Phases, time_it},
     protocol::{Cancellation, Side, sign_cancellation},
     registry::Warned,
-    protocol::{Acceptance, OFFER_LIMIT, Offer, Rejection, RejectionBody, VERSION},
+    protocol::{Acceptance, OFFER_LIMIT, Offer, Rejection, RejectionBody, VERSION, route_for},
     protocol::{ROUTE_CANCEL, ROUTE_CHUNKS, ROUTE_EXCHANGE, ROUTE_IDENTITY, ROUTE_INVITATION, ROUTE_KEY, ROUTE_TRANSFER},
     texts,
 };
@@ -109,17 +109,22 @@ pub struct Destination {
     folder: std::path::PathBuf,
     find_moved: Option<FindMoved>,
     free_space: fn(&std::path::Path) -> Option<u64>,
+    relay: Option<std::net::SocketAddr>,
 }
 
 impl From<std::path::PathBuf> for Destination {
     fn from(folder: std::path::PathBuf) -> Self {
-        Self { folder, find_moved: None, free_space: crate::disk::free_space }
+        Self { folder, find_moved: None, free_space: crate::disk::free_space, relay: None }
     }
 }
 
 impl Destination {
     pub fn whose_files_move_on(folder: std::path::PathBuf, find_moved: FindMoved) -> Self {
         Self { find_moved: Some(find_moved), ..Self::from(folder) }
+    }
+
+    pub fn collecting_from(self, relay: std::net::SocketAddr) -> Self {
+        Self { relay: Some(relay), ..self }
     }
 
     pub fn measuring_free_space_with(self, free_space: fn(&std::path::Path) -> Option<u64>) -> Self {
@@ -898,7 +903,7 @@ async fn chunks(
     if to_announce {
         announce_cancellation(&state, &id, &session).await;
     }
-    let body = body.into_data_stream();
+    let body = pieces(body.into_data_stream());
     let (standby, proposal) = match Standby::for_chunks(&state, &id, &session) {
         Ok(accepted) => accepted,
         Err(refused) => {
@@ -911,7 +916,17 @@ async fn chunks(
         .map_err(|_| rejection(Rejection::Internal))?
 }
 
-fn keep_reading_so_the_reply_arrives(mut body: BodyDataStream) {
+type Pieces = std::pin::Pin<Box<dyn futures_util::Stream<Item = Result<bytes::Bytes, Box<dyn std::error::Error + Send + Sync>>> + Send>>;
+
+fn pieces<S, E>(stream: S) -> Pieces
+where
+    S: futures_util::Stream<Item = Result<bytes::Bytes, E>> + Send + 'static,
+    E: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    Box::pin(stream.map(|r| r.map_err(Into::into)))
+}
+
+fn keep_reading_so_the_reply_arrives(mut body: Pieces) {
     tokio::spawn(tokio::time::timeout(crate::NOTICE_DEADLINE, async move {
         while let Some(Ok(_)) = body.next().await {}
     }));
@@ -927,7 +942,7 @@ async fn receive(
     proposal: Box<Proposal>,
     from: u32,
     sender_ip: std::net::IpAddr,
-    mut body: BodyDataStream,
+    mut body: Pieces,
 ) -> Result<&'static str, Rejected> {
     let state = standby.state.clone();
     let id = standby.id.clone();
@@ -967,7 +982,7 @@ async fn receive_chunks(
     id: &str,
     proposal: &Proposal,
     from: u32,
-    stream: &mut BodyDataStream,
+    stream: &mut Pieces,
 ) -> Result<End> {
     let Proposal { have: already, stamp, manifest, key, cancel, .. } = proposal;
 
@@ -1096,6 +1111,102 @@ pub(crate) fn mb_per_s(bytes: u64, seconds: f64) -> f64 {
     bytes as f64 / 1e6 / seconds.max(1e-9)
 }
 
+fn refused((_, Json(body)): Rejected) -> anyhow::Error {
+    anyhow::Error::new(body.code)
+}
+
+pub const RETRY_A_DEPOSIT_AFTER: Duration = Duration::from_secs(60);
+const RELAY_UNREACHABLE_AT_MOST: Duration = Duration::from_secs(60);
+
+async fn collect_one(state: &Arc<ServerState>, http: &reqwest::Client, relay: &str, waiting: &crate::relayed::Waiting) -> Result<()> {
+    use crate::relayed::{Delivered, ROUTE_DELIVERED, ROUTE_DEPOSIT_CHUNKS};
+    let offer = waiting.deposit.offer.clone();
+    let (manifest, key, previous_name) = open_offer(state, &offer).map_err(refused)?;
+    let id = hex::encode(manifest.root);
+    let total = manifest.expected_chunks();
+    let (remembering, nonce) = (state.clone(), offer.nonce);
+    let first_time = tokio::task::spawn_blocking(move || remembering.seen_offers.lock().unwrap().first_time(nonce)).await?;
+    let half_here = std::fs::symlink_metadata(partial(state, &id)).is_ok();
+    if first_time || half_here {
+        let relay_ip = relay.trim_start_matches("http://").parse::<std::net::SocketAddr>().map_or(std::net::IpAddr::from([127, 0, 0, 1]), |a| a.ip());
+        let standby = Standby::for_offer(state, &id).map_err(refused)?;
+        let accepted = prepare(standby, offer.clone(), relay_ip, manifest, key, previous_name).await.map_err(refused)?;
+        if accepted.have < total {
+            let reply = http
+                .get(format!("{relay}{}?from={}", route_for(ROUTE_DEPOSIT_CHUNKS, &waiting.id), accepted.have))
+                .send()
+                .await
+                .context(Rejection::Dropped)?;
+            if !reply.status().is_success() {
+                bail!(Rejection::Dropped);
+            }
+            let (standby, proposal) = Standby::for_chunks(state, &id, &accepted.session).map_err(refused)?;
+            receive(standby, proposal, accepted.have, relay_ip, pieces(reply.bytes_stream())).await.map_err(refused)?;
+        }
+    }
+    let acceptance = Acceptance::signed(&state.me, &offer, id, total, String::new());
+    let reply = http
+        .post(format!("{relay}{}", route_for(ROUTE_DELIVERED, &waiting.id)))
+        .json(&Delivered { identity: state.me.public(), acceptance })
+        .send()
+        .await?;
+    anyhow::ensure!(reply.status().is_success(), "the relay did not take the confirmation: {}", reply.status());
+    Ok(())
+}
+
+async fn publish_key(state: &ServerState, http: &reqwest::Client, relay: &str, published: &mut Option<u64>) {
+    let key = state.keys.newest(&state.me, crate::keys::now());
+    if *published == Some(key.number) {
+        return;
+    }
+    let body = crate::relayed::PublishedKey { identity: state.me.public(), key };
+    let number = body.key.number;
+    if http.put(format!("{relay}{}", crate::relayed::ROUTE_KEY)).json(&body).send().await.is_ok_and(|r| r.status().is_success()) {
+        *published = Some(number);
+    }
+}
+
+async fn collect_from(weak: std::sync::Weak<ServerState>, relay: std::net::SocketAddr) {
+    let relay = format!("http://{relay}");
+    let Ok(http) = reqwest::Client::builder().connect_timeout(Deadlines::default().link).build() else { return };
+    let mut published = None;
+    let mut retry_at: HashMap<String, Instant> = HashMap::new();
+    let mut unreachable = Duration::from_secs(1);
+    loop {
+        let Some(state) = weak.upgrade() else { return };
+        publish_key(&state, &http, &relay, &mut published).await;
+        let fingerprint = hex::encode(state.me.public().fingerprint());
+        let url = format!("{relay}{}", route_for(crate::relayed::ROUTE_WAITING, &fingerprint));
+        drop(state);
+        let waiting: Vec<crate::relayed::Waiting> = match http.get(&url).send().await {
+            Ok(reply) if reply.status().is_success() => crate::json_within(reply, crate::protocol::OFFER_LIMIT * 4).await.unwrap_or_default(),
+            _ => {
+                let try_again_at = tokio::time::Instant::now() + unreachable;
+                tokio::time::sleep_until(try_again_at).await;
+                unreachable = (unreachable * 2).min(RELAY_UNREACHABLE_AT_MOST);
+                continue;
+            }
+        };
+        unreachable = Duration::from_secs(1);
+        let now = Instant::now();
+        retry_at.retain(|id, at| *at > now && waiting.iter().any(|w| &w.id == id));
+        let due: Vec<_> = waiting.iter().filter(|w| !retry_at.contains_key(&w.id)).collect();
+        if due.is_empty() {
+            if let Some(next) = retry_at.values().min() {
+                tokio::time::sleep_until(tokio::time::Instant::from_std(*next)).await;
+            }
+            continue;
+        }
+        for w in due {
+            let Some(state) = weak.upgrade() else { return };
+            if let Err(e) = collect_one(&state, &http, &relay, w).await {
+                state.metrics.register_it("collection_failed", serde_json::json!({ "deposit": w.id, "error": format!("{e:#}") }));
+                retry_at.insert(w.id.clone(), Instant::now() + RETRY_A_DEPOSIT_AFTER);
+            }
+        }
+    }
+}
+
 pub async fn serve(
     me: Identity,
     destination: impl Into<Destination>,
@@ -1160,6 +1271,9 @@ pub async fn serve_with_deadlines(
         keys,
     });
 
+    if let Some(relay) = destination.relay {
+        tokio::spawn(collect_from(Arc::downgrade(&state), relay));
+    }
     let limited = || axum::middleware::from_fn_with_state(state.clone(), per_address);
     let app = Router::new()
         .route(ROUTE_IDENTITY, get(identity))
