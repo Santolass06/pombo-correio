@@ -8,7 +8,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use crate::{
     Error, Result,
     identity::{Identity, PublicIdentity},
-    xwing::{KEM_ID, XWingCiphertext, XWingPublic},
+    xwing::{KEM_ID, XWingCiphertext, XWingPublic, XWingSecret},
 };
 
 fn random_bytes<const N: usize>() -> [u8; N] {
@@ -80,8 +80,12 @@ fn wrap_key(shared: &[u8; 32], binding: &[u8]) -> Zeroizing<[u8; 32]> {
 
 impl Envelope {
     pub fn seal(key: &TransferKey, recipient: &PublicIdentity, context: Context) -> Self {
-        let (ciphertext, shared) = recipient.encrypting.encapsulate();
-        let binding = binding(&recipient.encrypting, context);
+        Self::seal_to(key, &recipient.encrypting, context)
+    }
+
+    pub fn seal_to(key: &TransferKey, recipient: &XWingPublic, context: Context) -> Self {
+        let (ciphertext, shared) = recipient.encapsulate();
+        let binding = binding(recipient, context);
         let wrapping = wrap_key(shared.bytes(), &binding);
         let nonce: [u8; 24] = random_bytes();
         let sealed = XChaCha20Poly1305::new((&*wrapping).into())
@@ -100,8 +104,12 @@ impl Envelope {
     }
 
     pub fn open(&self, me: &Identity, context: Context) -> Result<TransferKey> {
-        let shared = me.xwing().decapsulate(&self.ciphertext)?;
-        let binding = binding(me.xwing().public(), context);
+        self.open_with(me.xwing(), context)
+    }
+
+    pub(crate) fn open_with(&self, secret: &XWingSecret, context: Context) -> Result<TransferKey> {
+        let shared = secret.decapsulate(&self.ciphertext)?;
+        let binding = binding(secret.public(), context);
         let wrapping = wrap_key(shared.bytes(), &binding);
         let plain = Zeroizing::new(
             XChaCha20Poly1305::new((&*wrapping).into())

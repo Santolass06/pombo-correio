@@ -53,6 +53,27 @@ key it was sealed to still exists. Each part of a large file wraps
 the transfer key again to the receiver's newest key, so no key has to live
 longer because of it.
 
+How the daily keys work (decided 2026-12-16, written before the code):
+
+- Each device keeps its keys in `keys`, beside `identity` (owner-only). A key
+  is an X-Wing seed with its number and the time it was published.
+- At start and whenever it is asked, the device publishes a new key if the
+  newest is a day old, or claims a time more than a day ahead (a clock that
+  jumped back). It deletes a key 8 days after the next one was published.
+  Proved by a property test: a key that was the newest at a moment stays held
+  for at least 8 days after it.
+- `/v6/key` answers with the newest key, its number and time, signed by the
+  identity (`Domain::RotatingKey`). The sender checks the signature against
+  the identity it already confirmed and seals the transfer key to that key.
+- The receiver tries the keys it holds, newest first, and refuses an envelope
+  sealed to the identity's own key: a file is only ever sealed to a key that
+  will be deleted. The family list and invitations stay on the identity's key.
+- What each side sees: the sender cannot get a valid key, so nothing is sent
+  ("the destination did not prove its key"); an offer that waited past the
+  deletion is refused as not for this device, and sending again fetches the
+  new key. If this connection dies between the key and the offer, nothing was
+  sent and the next attempt fetches the key again.
+
 **The family's secret** changes by itself at each revocation. A device that was
 off is refused with the old one, proves its identity, and receives the new list
 and secret sealed to it. A revoked device gets neither.

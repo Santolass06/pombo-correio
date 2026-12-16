@@ -8,6 +8,7 @@ pub mod error;
 pub mod family;
 pub mod hybrid;
 pub mod identity;
+pub mod keyring;
 pub mod regular;
 pub mod root;
 pub mod rs32;

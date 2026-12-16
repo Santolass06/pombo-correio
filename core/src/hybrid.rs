@@ -30,10 +30,11 @@ pub enum Domain {
     Exchange,
     FamilyEntry,
     Acceptance,
+    RotatingKey,
 }
 
 impl Domain {
-    pub const ALL: [Domain; 10] = [
+    pub const ALL: [Domain; 11] = [
         Domain::Offer,
         Domain::Cancellation,
         Domain::ExchangeRefusal,
@@ -44,6 +45,7 @@ impl Domain {
         Domain::Exchange,
         Domain::FamilyEntry,
         Domain::Acceptance,
+        Domain::RotatingKey,
     ];
 
     fn context(self) -> &'static [u8] {
@@ -58,6 +60,7 @@ impl Domain {
             Domain::Exchange => b"pombo-exchange-v2",
             Domain::FamilyEntry => b"pombo-entry-v2",
             Domain::Acceptance => b"pombo-acceptance-v1",
+            Domain::RotatingKey => b"pombo-rotating-key-v1",
         }
     }
 }

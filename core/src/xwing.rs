@@ -159,6 +159,10 @@ impl XWingSecret {
         &self.public
     }
 
+    pub(crate) fn seed(&self) -> &[u8; 32] {
+        &self.seed
+    }
+
     pub(crate) fn decapsulate(&self, ciphertext: &XWingCiphertext) -> Result<Secret> {
         let ct = Ciphertext::try_from(&ciphertext.0[..]).map_err(|_| Error::Decrypt)?;
         self.key.try_decapsulate(&ct).map(Secret::from).map_err(|_| Error::Decrypt)
