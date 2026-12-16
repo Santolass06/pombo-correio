@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 pub const VERSION: u32 = 6;
 
 pub const ROUTE_IDENTITY: &str = "/v6/identity";
+pub const ROUTE_KEY: &str = "/v6/key";
 pub const ROUTE_TRANSFER: &str = "/transfer";
 pub const ROUTE_CHUNKS: &str = "/transfer/{id}/chunks";
 pub const ROUTE_CANCEL: &str = "/cancel/{id}";

@@ -99,6 +99,10 @@ impl Keyring {
         self.oldest_first.iter().rev().find_map(|h| envelope.open_with(&h.secret, context).ok()).ok_or(Error::Decrypt)
     }
 
+    pub fn public_for(&self, hash: &[u8; 32]) -> Option<XWingPublic> {
+        self.oldest_first.iter().map(|h| h.secret.public()).find(|p| p.hash() == hash).cloned()
+    }
+
     pub fn held(&self) -> Vec<(u64, u64)> {
         self.oldest_first.iter().map(|h| (h.number, h.published)).collect()
     }

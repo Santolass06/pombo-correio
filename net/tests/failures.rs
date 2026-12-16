@@ -1,6 +1,7 @@
 #![allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves")]
 
 mod common;
+use pombo_correio_core::xwing::XWingPublic;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -39,6 +40,7 @@ struct Receiver {
     root: PathBuf,
     port: u16,
     public: PublicIdentity,
+    daily: XWingPublic,
     events: Arc<common::Events>,
 }
 
@@ -87,7 +89,8 @@ impl Receiver {
         ));
 
         let port = events.port().await;
-        Self { root, port, public, events }
+        let daily = common::daily_key(port, &public).await;
+        Self { root, port, public, daily, events }
     }
 
     async fn wait(&self, wants: impl Fn(&Event) -> bool) -> bool {
@@ -193,7 +196,7 @@ impl Receiver {
         let manifest = Manifest::from_bytes(name, data);
         let key = TransferKey::generate();
         let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
-        let reply = self.make_offer(&offer(me, &key, &self.public, sealed)).await;
+        let reply = self.make_offer(&offer(me, &key, &self.daily, sealed)).await;
         let accepted: Acceptance = reply.json().await.unwrap();
         let chunks = data
             .chunks(CHUNK)
@@ -219,8 +222,8 @@ impl Receiver {
     }
 }
 
-fn offer(me: &Identity, key: &TransferKey, to: &PublicIdentity, sealed: Vec<u8>) -> Offer {
-    Offer::signed(me, &to.encrypting, Envelope::seal(key, to, Context::File), sealed, 0)
+fn offer(me: &Identity, key: &TransferKey, to: &XWingPublic, sealed: Vec<u8>) -> Offer {
+    Offer::signed(me, to, Envelope::seal_to(key, to, Context::File), sealed, 0)
 }
 
 fn age(path: &Path) {
@@ -297,7 +300,7 @@ async fn offer_of_a_20_gib_file_is_accepted() {
     };
     let key = TransferKey::generate();
     let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
-    let reply = r.make_offer(&offer(&me, &key, &r.public, sealed)).await;
+    let reply = r.make_offer(&offer(&me, &key, &r.daily, sealed)).await;
     assert_eq!(reply.status(), 200, "{}", reply.text().await.unwrap());
 }
 
@@ -309,7 +312,7 @@ async fn an_offer_without_room_spends_its_token() {
         let key = TransferKey::generate();
         let manifest = Manifest::from_bytes(format!("f{i}"), &i.to_le_bytes());
         let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
-        offer(&me, &key, &r.public, sealed)
+        offer(&me, &key, &r.daily, sealed)
     };
     for i in 0..32 {
         assert_eq!(r.make_offer(&make(i)).await.status(), 200);
@@ -334,7 +337,7 @@ async fn offer_from_another_version_is_rejected_without_a_card() {
     let manifest = Manifest::from_bytes("f.bin", b"ola");
     let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
     for version in [0, VERSION + 1] {
-        let mut o = offer(&me, &key, &r.public, sealed.clone());
+        let mut o = offer(&me, &key, &r.daily, sealed.clone());
         o.version = version;
         let reply = r.make_offer(&o).await;
         assert_eq!(reply.status(), 426);
@@ -611,8 +614,8 @@ async fn offer_answered_at(
 ) -> Acceptance {
     let manifest = Manifest::from_bytes("f.bin", data);
     let sealed = seal_manifest(key, &serde_json::to_vec(&manifest).unwrap());
-    let envelope = Envelope::seal(key, &r.public, Context::File);
-    let offer = Offer::signed(me, &r.public.encrypting, envelope, sealed, reply_port);
+    let envelope = Envelope::seal_to(key, &r.daily, Context::File);
+    let offer = Offer::signed(me, &r.daily, envelope, sealed, reply_port);
     r.make_offer(&offer).await.json().await.unwrap()
 }
 
@@ -679,7 +682,7 @@ async fn a_second_offer_during_reception_does_not_spoil_it() {
     let me = Identity::generate("other");
     let key = TransferKey::generate();
     let manifest = serde_json::to_vec(&Manifest::from_bytes("f.bin", &d)).unwrap();
-    let o = offer(&me, &key, &r.public, seal_manifest(&key, &manifest));
+    let o = offer(&me, &key, &r.daily, seal_manifest(&key, &manifest));
     assert_eq!(r.make_offer(&o).await.status(), 423);
 
     put.write_all(&chunks[1]).await.unwrap();
@@ -843,6 +846,7 @@ async fn destination_with_chunks(size: usize, chunks: axum::routing::MethodRoute
     let id = hex::encode(Manifest::from_bytes("f", &vec![1u8; size]).root);
     let app = Router::new()
         .route(pombo_correio_net::protocol::ROUTE_IDENTITY, get(move || async move { Json(public) }))
+        .route(pombo_correio_net::protocol::ROUTE_KEY, common::a_daily_key_of(&me))
         .route(
             "/transfer",
             post(move |Json(offer): Json<pombo_correio_net::protocol::Offer>| async move {
@@ -1011,7 +1015,7 @@ async fn offers_without_chunks_have_a_limit() {
         let manifest = Manifest::from_bytes("f.bin", &data(64, 1001 + 2 * n));
         let key = TransferKey::generate();
         let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
-        r.make_offer(&offer(&me, &key, &r.public, sealed)).await.status().as_u16()
+        r.make_offer(&offer(&me, &key, &r.daily, sealed)).await.status().as_u16()
     };
     for n in 0..32 {
         assert_eq!(make_offer(n).await, 200, "offer {n}");
@@ -1045,4 +1049,46 @@ async fn a_file_already_here_does_not_cross_again_and_an_iteration_of_it_does() 
 
     let (resume, total) = resumed_from(&r.send("report.pdf", &iteration).await).unwrap();
     assert_eq!(resume, total, "the iteration, already here as report (1).pdf, crossed again");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_offer_sealed_to_the_identity_and_not_to_a_daily_key_is_refused() {
+    let r = Receiver::new("identity-key").await;
+    let (me, key) = (Identity::generate("sender"), TransferKey::generate());
+    let sealed = seal_manifest(&key, &serde_json::to_vec(&Manifest::from_bytes("f.bin", &data(100, 3))).unwrap());
+    let to_identity = Offer::signed(&me, &r.public.encrypting, Envelope::seal(&key, &r.public, Context::File), sealed.clone(), 0);
+    assert_eq!(r.make_offer(&to_identity).await.status().as_u16(), 403);
+    let other_key = pombo_correio_core::xwing::XWingSecret::generate().public().clone();
+    let to_a_key_not_held = offer(&me, &key, &other_key, sealed.clone());
+    assert_eq!(r.make_offer(&to_a_key_not_held).await.status().as_u16(), 403);
+    assert!(r.make_offer(&offer(&me, &key, &r.daily, sealed)).await.status().is_success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_daily_key_not_signed_by_the_destination_sends_nothing() {
+    let (shown, signer) = (Identity::generate("shown"), Identity::generate("someone else"));
+    let public = shown.public();
+    let offers = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = offers.clone();
+    let app = Router::new()
+        .route(pombo_correio_net::protocol::ROUTE_IDENTITY, get(move || async move { Json(public) }))
+        .route(pombo_correio_net::protocol::ROUTE_KEY, common::a_daily_key_of(&signer))
+        .route(
+            "/transfer",
+            post(move || async move {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                axum::http::StatusCode::IM_A_TEAPOT
+            }),
+        );
+    let tcp_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let addr = tcp_listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(tcp_listener, app).await });
+    let source_path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("failures-unproven-key-{}.bin", std::process::id()));
+    std::fs::write(&source_path, data(100, 5)).unwrap();
+    let error = send::send(&Identity::generate("sender"), &source_path, addr, pombo_correio_net::silence(), no_cancellation(), &Metrics::off(), 0, &|_| Ok(()))
+        .await
+        .unwrap_err();
+    let _ = std::fs::remove_file(&source_path);
+    assert_eq!(format!("{error:#}"), pombo_correio_net::texts::KEY_NOT_PROVEN);
+    assert_eq!(offers.load(std::sync::atomic::Ordering::SeqCst), 0, "an offer went out under an unproven key");
 }

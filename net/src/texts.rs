@@ -30,7 +30,7 @@ pub fn for_sender(r: Rejection) -> &'static str {
     match r {
         Rejection::DifferentVersion => "the destination has a different version of the app: update the older one",
         Rejection::InvalidSignature => "the destination did not recognise this device's signature",
-        Rejection::NotForMe => "the destination says the offer was not for it: check the address",
+        Rejection::NotForMe => "the destination no longer holds the key this was sealed to: send again",
         Rejection::InvalidManifest => "the destination could not read the file description",
         Rejection::NotYetAccepted => "the destination has not accepted this device yet",
         Rejection::Busy => "the destination is already receiving this file on another connection: try again shortly",
@@ -64,6 +64,8 @@ pub fn not_enough_space(file: &str, missing: u64) -> String {
     let mb = missing.div_ceil(1_000_000);
     format!("not enough space for «{file}»: free {mb} MB more and ask for it again")
 }
+
+pub const KEY_NOT_PROVEN: &str = "the destination did not prove its encryption key: nothing was sent";
 
 pub const NO_CONNECTION: &str = "could not connect to the destination: is it open and on the same network?";
 pub const TOOK: &str = "the destination took too long to respond";

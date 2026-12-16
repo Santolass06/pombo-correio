@@ -12,7 +12,7 @@
   {
     "code": "not_for_me",
     "receiver": "the offer was not for this device",
-    "sender": "the destination says the offer was not for it: check the address"
+    "sender": "the destination no longer holds the key this was sealed to: send again"
   },
   {
     "code": "invalid_manifest",

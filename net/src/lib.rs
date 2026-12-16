@@ -12,6 +12,7 @@ pub mod panel;
 pub mod exchange;
 pub mod metrics;
 pub mod data_dir;
+pub mod keys;
 pub mod device_name;
 pub mod protocol;
 pub mod receive;
@@ -202,6 +203,21 @@ pub(crate) async fn read_identity(
         anyhow::bail!("{}", texts::for_sender(protocol::Rejection::DifferentVersion));
     }
     json_within(reply, ANSWER_LIMIT).await.context("that device did not answer like a Pombo-Correio")
+}
+
+pub(crate) async fn read_daily_key(
+    request: reqwest::RequestBuilder,
+    owner: &pombo_correio_core::identity::PublicIdentity,
+) -> anyhow::Result<pombo_correio_core::xwing::XWingPublic> {
+    use anyhow::Context;
+    let reply = request.send().await.map_err(|e| anyhow::anyhow!(send::friendly(&e)))?;
+    if reply.status() == reqwest::StatusCode::NOT_FOUND {
+        anyhow::bail!("{}", texts::for_sender(protocol::Rejection::DifferentVersion));
+    }
+    let signed: pombo_correio_core::keyring::SignedKey =
+        json_within(reply, ANSWER_LIMIT).await.context(texts::KEY_NOT_PROVEN)?;
+    anyhow::ensure!(signed.verify(owner), "{}", texts::KEY_NOT_PROVEN);
+    Ok(signed.key)
 }
 
 pub(crate) const NOTICE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);

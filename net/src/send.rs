@@ -13,11 +13,11 @@ use std::{
 
 use crate::{
     Cancel, Event, Listener, Deadlines,
-    protocol::{Acceptance, Offer, ROUTE_CHUNKS, ROUTE_IDENTITY, ROUTE_TRANSFER, Rejection, RejectionBody, VERSION, route_for},
+    protocol::{Acceptance, Offer, ROUTE_CHUNKS, ROUTE_IDENTITY, ROUTE_KEY, ROUTE_TRANSFER, Rejection, RejectionBody, VERSION, route_for},
     texts,
 };
 
-fn friendly(e: &reqwest::Error) -> String {
+pub(crate) fn friendly(e: &reqwest::Error) -> String {
     if e.is_connect() {
         texts::NO_CONNECTION.into()
     } else if e.is_timeout() {
@@ -310,6 +310,7 @@ pub async fn send_source_with_deadlines(
     .await?;
 
     gatekeeper(&theirs)?;
+    let daily = crate::read_daily_key(client.get(format!("{base}{ROUTE_KEY}")).timeout(deadlines.reply), &theirs).await?;
     listener(Event::Destination { who: theirs.clone() });
 
     let name = source.name();
@@ -331,8 +332,8 @@ pub async fn send_source_with_deadlines(
     let key = TransferKey::generate();
     let sealed_manifest = seal_manifest(&key, &serde_json::to_vec(&manifest)?);
 
-    let envelope = Envelope::seal(&key, &theirs, pombo_correio_core::crypto::Context::File);
-    let offer = Offer::signed(me, &theirs.encrypting, envelope, sealed_manifest, reply_port);
+    let envelope = Envelope::seal_to(&key, &daily, pombo_correio_core::crypto::Context::File);
+    let offer = Offer::signed(me, &daily, envelope, sealed_manifest, reply_port);
 
     let reply = client
         .post(format!("{base}{ROUTE_TRANSFER}"))

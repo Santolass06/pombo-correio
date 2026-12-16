@@ -1,4 +1,5 @@
 mod common;
+use pombo_correio_core::xwing::XWingPublic;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -14,7 +15,7 @@ use axum::{
 use pombo_correio_core::{
     chunk::Manifest,
     crypto::{Context, Envelope, TransferKey, seal_chunk, seal_manifest},
-    identity::{Identity, PublicIdentity},
+    identity::Identity,
 };
 use pombo_correio_net::{
     Cancellables, Cancel, Event, Metrics, send, receive,
@@ -31,7 +32,7 @@ const DATA_DIR: &[u8] = &[5u8; 4096];
 struct App {
     root: PathBuf,
     port: u16,
-    public: PublicIdentity,
+    daily: XWingPublic,
     log: Cancellables,
     events: Arc<common::Events>,
 }
@@ -70,7 +71,8 @@ impl App {
             Metrics::off(),
         ));
         let port = events.port().await;
-        Self { root, port, public, log, events }
+        let daily = common::daily_key(port, &public).await;
+        Self { root, port, daily, log, events }
     }
 
     fn send_to(&self, port: u16) -> Sending {
@@ -128,6 +130,7 @@ async fn stuck_destination(session: &'static str) -> (u16, Arc<Notify>, Identity
     let id = hex::encode(Manifest::from_bytes("source.bin", DATA_DIR).root);
     let routes = Router::new()
         .route(pombo_correio_net::protocol::ROUTE_IDENTITY, get(move || async move { Json(public) }))
+        .route(pombo_correio_net::protocol::ROUTE_KEY, common::a_daily_key_of(&me))
         .route(
             "/transfer",
             post(move |Json(offer): Json<pombo_correio_net::protocol::Offer>| async move {
@@ -206,8 +209,8 @@ fn signed_offer(app: &App, me: &Identity) -> (Offer, TransferKey) {
     let manifest = Manifest::from_bytes("source.bin", DATA_DIR);
     let key = TransferKey::generate();
     let sealed_manifest = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
-    let envelope = Envelope::seal(&key, &app.public, Context::File);
-    (Offer::signed(me, &app.public.encrypting, envelope, sealed_manifest, 0), key)
+    let envelope = Envelope::seal_to(&key, &app.daily, Context::File);
+    (Offer::signed(me, &app.daily, envelope, sealed_manifest, 0), key)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -312,8 +315,8 @@ async fn make_offer(app: &App) -> (Acceptance, Vec<u8>, Identity) {
     let manifest = Manifest::from_bytes("source.bin", DATA_DIR);
     let key = TransferKey::generate();
     let sealed_manifest = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
-    let envelope = Envelope::seal(&key, &app.public, Context::File);
-    let offer = Offer::signed(&me, &app.public.encrypting, envelope, sealed_manifest, 0);
+    let envelope = Envelope::seal_to(&key, &app.daily, Context::File);
+    let offer = Offer::signed(&me, &app.daily, envelope, sealed_manifest, 0);
     #[expect(clippy::disallowed_methods, reason = "the answer of this test's own local server")]
     let accepted = reqwest::Client::new()
         .post(format!("http://127.0.0.1:{}/transfer", app.port))

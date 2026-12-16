@@ -28,7 +28,7 @@ use crate::{
     protocol::{Cancellation, Side, sign_cancellation},
     registry::Warned,
     protocol::{Acceptance, OFFER_LIMIT, Offer, Rejection, RejectionBody, VERSION},
-    protocol::{ROUTE_CANCEL, ROUTE_CHUNKS, ROUTE_EXCHANGE, ROUTE_IDENTITY, ROUTE_INVITATION, ROUTE_TRANSFER},
+    protocol::{ROUTE_CANCEL, ROUTE_CHUNKS, ROUTE_EXCHANGE, ROUTE_IDENTITY, ROUTE_INVITATION, ROUTE_KEY, ROUTE_TRANSFER},
     texts,
 };
 
@@ -158,6 +158,7 @@ struct ServerState {
     family: Arc<crate::family::Family>,
     limit: crate::limit::Limit,
     seen_offers: Mutex<SeenOffers>,
+    keys: crate::keys::Keys,
 }
 
 const OFFERS_REMEMBERED: usize = 4096;
@@ -617,23 +618,24 @@ async fn identity(State(e): State<Arc<ServerState>>) -> Json<pombo_correio_core:
     Json(e.me.public())
 }
 
+async fn newest_key(State(e): State<Arc<ServerState>>) -> Json<pombo_correio_core::keyring::SignedKey> {
+    Json(e.keys.newest(&e.me, crate::keys::now()))
+}
+
 fn open_offer(state: &ServerState, offer: &Offer) -> Result<(Manifest, TransferKey, Option<String>), Rejected> {
     if offer.version != VERSION {
         return Err(rejection(Rejection::DifferentVersion));
     }
 
-    let mine = state.me.encrypting();
-    if !offer.is_for(mine) {
+    let at = crate::keys::now();
+    let Some(mine) = state.keys.holds(&offer.to, at) else {
         return Err(rejection(Rejection::NotForMe));
-    }
-    if !offer.verify(mine) {
+    };
+    if !offer.verify(&mine) {
         return Err(rejection(Rejection::InvalidSignature));
     }
 
-    let key = offer
-        .envelope
-        .open(&state.me, pombo_correio_core::crypto::Context::File)
-        .map_err(|_| rejection(Rejection::NotForMe))?;
+    let key = state.keys.open(&offer.envelope, at).map_err(|_| rejection(Rejection::NotForMe))?;
 
     let raw = open_manifest(&key, &offer.sealed_manifest)
         .map_err(|_| rejection(Rejection::InvalidManifest))?;
@@ -1136,6 +1138,10 @@ pub async fn serve_with_deadlines(
     let destination = destination.into();
     tokio::fs::create_dir_all(&destination.folder).await?;
     let seen_offers_path = destination.folder.parent().map(|p| p.join(SEEN_OFFERS_FILE));
+    let keys = match destination.folder.parent() {
+        Some(data) => crate::keys::Keys::load(data.join(crate::keys::KEYS_FILE)),
+        None => crate::keys::Keys::in_memory(),
+    };
 
     let state = Arc::new(ServerState {
         me,
@@ -1151,11 +1157,13 @@ pub async fn serve_with_deadlines(
         family,
         limit: Default::default(),
         seen_offers: Mutex::new(SeenOffers::load(seen_offers_path)),
+        keys,
     });
 
     let limited = || axum::middleware::from_fn_with_state(state.clone(), per_address);
     let app = Router::new()
         .route(ROUTE_IDENTITY, get(identity))
+        .route(ROUTE_KEY, get(newest_key))
         .route(ROUTE_TRANSFER, post(propose).layer(DefaultBodyLimit::max(OFFER_LIMIT)).layer(limited()))
         .route(ROUTE_CHUNKS, put(chunks))
         .route(ROUTE_CANCEL, post(cancel_endpoint))

@@ -149,7 +149,10 @@ Then, in order:
       free. When the space cannot be read, nothing is blocked. Proven on
       loopback; the Windows call (`GetDiskFreeSpaceExW`, the one `unsafe` in
       `net`) is checked only by the CI at the end of the sprint.
-- [ ] **Daily keys**, with a test that an old key no longer opens anything.
+- [x] **Daily keys**, with a test that an old key no longer opens anything
+      (`core/src/keyring.rs`, `net/src/keys.rs`, route `/v6/key`). Proven on
+      loopback and by a property test; the fixed v6 vectors still seal to an
+      identity key, which is a format vector and not what a v6 receiver takes.
 - [ ] **Deposit and collect** (`relay/`), resumable both ways, with the
       deadline, the memory and disk rule and the limits per address and family.
 - [ ] **Who may use it:** the family's secret, the collector's proof, the

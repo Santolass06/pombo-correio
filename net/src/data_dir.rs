@@ -45,6 +45,10 @@ impl DataDir {
         self.root.join("destinations.json")
     }
 
+    pub fn keys(&self) -> PathBuf {
+        self.root.join(crate::keys::KEYS_FILE)
+    }
+
     pub fn received(&self) -> PathBuf {
         self.root.join("received")
     }

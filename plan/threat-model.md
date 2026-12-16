@@ -40,6 +40,8 @@ check, and an attack without one is listed, not hidden.
 | Reorder or move chunks | the chunk index is in the nonce and in the hash: `right_chunk_at_wrong_index_is_rejected`, `wrong_index_does_not_open` |
 | Cut a transfer short and have it shown | the file is only published when every chunk checked: `truncated_file_is_rejected`, `truncated_sealed_does_not_crash` |
 | Lie about the size to wrap a counter | `validate_rejects_a_size_that_wraps_the_counter`, `a_manifest_with_chunks_of_no_bytes_is_refused_without_dividing_by_zero` |
+| Steal a device's seed later and open what was recorded before | files are sealed only to a daily key, deleted eight days after the next one; the identity's own key opens no file: `an_envelope_opens_while_its_key_is_held_and_never_after`, `a_key_that_was_the_newest_is_held_for_eight_days_after`, `an_offer_sealed_to_the_identity_and_not_to_a_daily_key_is_refused`. The family list and invitations still use the identity's key |
+| Hand the sender a key to read the file | the daily key counts only signed by the identity already confirmed: `a_signed_key_counts_only_for_its_owner_and_as_it_was_signed`, `a_daily_key_not_signed_by_the_destination_sends_nothing` |
 | Weak or malformed public keys | `a_public_key_with_a_weak_or_odd_x25519_half_is_refused`, `a_ciphertext_with_a_low_order_x25519_half_is_refused`, `an_all_zero_ml_kem_half_is_refused` |
 
 ### On who may deliver
@@ -98,7 +100,7 @@ check, and an attack without one is listed, not hidden.
 | Attack | Why not, and what would |
 |---|---|
 | A stolen device before it is revoked | it holds valid keys; revoking is the defence, and only a family has it. Local acceptance has no remote revoke |
-| Seed theft plus a recording made before it | no forward secrecy yet: the first piece of [S8](sprints/s08-relay.md), before the relay makes recording cheap |
+| Seed theft plus a recording of the last eight days | the daily keys still held open those transfers; a shorter window means offers that wait fail more often. The family list and invitations are not covered |
 | Traffic analysis on the LAN | sizes and timing are visible, and the mDNS name and fingerprint are announced. Padding costs bandwidth for little; not planned |
 | Jamming the Wi-Fi or the LAN | no software defends a medium an attacker can drown |
 | Malware inside a file | the content is delivered byte for byte, by design; the person's antivirus is the check |

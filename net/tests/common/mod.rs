@@ -5,6 +5,27 @@ use std::time::Duration;
 
 use pombo_correio_net::{Deadlines, Event, Listener};
 
+pub async fn daily_key(
+    port: u16,
+    owner: &pombo_correio_core::identity::PublicIdentity,
+) -> pombo_correio_core::xwing::XWingPublic {
+    let url = format!("http://127.0.0.1:{port}{}", pombo_correio_net::protocol::ROUTE_KEY);
+    #[expect(clippy::disallowed_methods, reason = "the answer of this test's own local server")]
+    let signed: pombo_correio_core::keyring::SignedKey = reqwest::get(url).await.unwrap().json().await.unwrap();
+    assert!(signed.verify(owner), "the test receiver's key is not signed by it");
+    signed.key
+}
+
+pub fn a_daily_key_of(me: &pombo_correio_core::identity::Identity) -> axum::routing::MethodRouter {
+    let mut ring = pombo_correio_core::keyring::Keyring::empty();
+    ring.refresh(pombo_correio_net::keys::now());
+    let signed = ring.newest(me).unwrap();
+    axum::routing::get(move || {
+        let signed = signed.clone();
+        async move { axum::Json(signed) }
+    })
+}
+
 pub const PATIENCE: Duration = Duration::from_secs(120);
 
 pub fn patient_deadlines() -> Deadlines {

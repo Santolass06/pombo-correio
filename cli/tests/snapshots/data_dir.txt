@@ -8,6 +8,7 @@ received
 receiver:
 identity
 identity.lock
+keys
 metrics
 metrics/events.jsonl
 received

@@ -37,7 +37,7 @@ not wrong, it only lacks the evidence named.
 | Hedged signing, so nothing keys on signature bytes | FIPS 204's recommendation; the `signature_as_identifier` guard and `one_message_has_many_valid_signatures_so_nothing_may_key_on_signature_bytes` | source; test |
 | Separate signing and encrypting keys per device | key separation is standard practice; costs microseconds | argued |
 | A random key per transfer, wrapped for the recipient | the envelope tests in `core/src/crypto.rs` | test |
-| No forward secrecy yet; first piece of S8, before the relay | the threat needs both a recording and a later seed theft; the relay is what makes recording cheap ([ideas.md](ideas.md)) | argued; **not proven** |
+| Forward secrecy by daily keys kept eight days after the next, files only; first piece of S8, before the relay | the threat needs both a recording and a later seed theft; the relay is what makes recording cheap ([ideas.md](ideas.md)); eight days covers an offer that waits over a holiday | proven on loopback: `an_envelope_opens_while_its_key_is_held_and_never_after`, `a_key_that_was_the_newest_is_held_for_eight_days_after` |
 | No migration of identities across S7c and S7d: one reinstall | the formats were frozen with nobody using the app; the set-aside tests in `net/src/data_dir.rs` | test; owner |
 | The paper root with Reed-Solomon over GF(32), 18 parity letters | `a_smudged_group_is_put_back_and_more_is_refused_not_guessed` and the property tests in `core/src/rs32.rs`: up to two wrong letters per word corrected, three or four refused | test |
 
