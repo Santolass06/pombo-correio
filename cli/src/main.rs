@@ -117,7 +117,11 @@ fn terminal_listener() -> Listener {
         }
 
         Event::Destination { who } => {
-            println!("Destination: {} — {}", displayable(&who.label), who.safety_number());
+            if who.label.is_empty() {
+                println!("Destination: {}", who.safety_number());
+            } else {
+                println!("Destination: {} — {}", displayable(&who.label), who.safety_number());
+            }
         }
 
         Event::Offer {

@@ -1172,7 +1172,8 @@ async fn publish_key(state: &ServerState, http: &reqwest::Client, relay: &str, p
     if *published == Some(key.number) {
         return;
     }
-    let body = crate::relayed::PublishedKey { identity: state.me.public(), key };
+    let nameless = PublicIdentity { label: String::new(), ..state.me.public() };
+    let body = crate::relayed::PublishedKey { identity: nameless, key };
     let number = body.key.number;
     if http.put(format!("{relay}{}", crate::relayed::ROUTE_KEY)).json(&body).send().await.is_ok_and(|r| r.status().is_success()) {
         *published = Some(number);

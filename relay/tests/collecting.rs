@@ -88,10 +88,12 @@ async fn a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_
 
     let (_, first_run) = start_receiver(&dir, receiver.clone(), r.at);
     let fingerprint = hex::encode(receiver_public.fingerprint());
-    eventually("the receiver to publish its key", || {
+    let keys = eventually("the receiver to publish its key", || {
         std::fs::read_to_string(dir.join("relay/keys.json")).ok().filter(|k| k.contains(&fingerprint))
     })
     .await;
+    let held: serde_json::Value = serde_json::from_str(&keys).unwrap();
+    assert_eq!(held[&fingerprint]["identity"]["label"], "", "the relay was told the device's name");
     first_run.abort();
     let _ = first_run.await;
 

@@ -117,6 +117,6 @@ check, and an attack without one is listed, not hidden.
 | A hole in the unaudited X-Wing and ML-KEM crates | no audited alternative exists in Rust; the X25519 half still holds against a classical attacker ([decisions](decisions.md)) |
 | Timing side channels in the libraries | relied on the libraries' constant-time claims; not measured here |
 | Anyone using a relay they can reach, until the family's secret lands | the relay listens on loopback only; step 3 of «who may use the relay» closes it ([S8](sprints/s08-relay.md)) |
-| The relay learns each collecting device's name and fingerprint, sizes and timing | the name comes with the published key; leaving it out of what is published is cheap and planned. Sizes and timing would need padding |
+| The relay learns each collecting device's fingerprint, sizes and timing | the fingerprint is how a sender finds the key; the name is left out (`a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_it`). Sizes and timing would need padding |
 | A request seen on the network repeated within five minutes | it returns only sealed bytes; encrypting the link to the relay closes it |
 | Losing the paper and every admin | the family cannot be recovered, by design: nobody else holds the root |
