@@ -279,7 +279,9 @@ Then, in order:
 Checks that go with them: a TLA+ model of deposit, confirmation, cancellation
 and deadline (done before the code: [Relay.tla](../tla/README.md), it holds and
 fails when the relay answers before its sync); a Lean proof of the chunk and part arithmetic, with its
-differential test; a run that cuts the network and the power at each step.
+differential test (the resume arithmetic is done, 2026-12-16:
+[Resume.lean](../../proofs/README.md); the parts' arithmetic comes with
+the parts); a run that cuts the network and the power at each step.
 
 **It is done when** a file sent from a phone on mobile data reaches a computer
 that was off, through the relay at home, byte for byte, and the relay's disk

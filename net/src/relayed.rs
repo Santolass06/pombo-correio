@@ -219,6 +219,55 @@ mod tests {
     }
 
     #[test]
+    fn the_resume_arithmetic_agrees_with_the_lean_model() {
+        let Some(model) = std::env::var_os("POMBO_LEAN_RESUME_MODEL") else {
+            eprintln!("skipped: POMBO_LEAN_RESUME_MODEL is not set; scripts/lean.sh builds the model and sets it");
+            return;
+        };
+        let (me, to) = (Identity::generate("me"), Identity::generate("to"));
+        let key = pombo_correio_core::crypto::TransferKey::generate();
+        let envelope = pombo_correio_core::crypto::Envelope::seal(&key, &to.public(), pombo_correio_core::crypto::Context::File);
+        let offer = Offer::signed(&me, &key, to.encrypting(), envelope, b"{}", 0);
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let mut cases = Vec::new();
+        let (mut input, mut expected) = (String::new(), String::new());
+        for _ in 0..2000 {
+            let chunk_len = [1, 2, 3, 40, 1 << 10, (1 << 20) + 40, (4 << 20) + 40][usize::try_from(next(7)).unwrap()] + next(3);
+            let sealed_len = match next(4) {
+                0 => next(4) * chunk_len,
+                1 => next(5) * chunk_len + next(chunk_len),
+                2 => next(1 << 34),
+                _ => next(1000),
+            };
+            let d = Deposit { offer: offer.clone(), withdraw: [0; 32], sealed_len, chunk_len };
+            let Some(total) = d.total() else { continue };
+            let chunk = u32::try_from(next(u64::from(total) + 3)).unwrap();
+            let bytes = next(sealed_len + 2 * chunk_len + 1);
+            input += &format!("{sealed_len} {chunk_len} {chunk} {bytes}\n");
+            expected += &format!("{total} {} {}\n", d.offset_of(chunk), d.whole_chunks_in(bytes));
+            cases.push((sealed_len, chunk_len, chunk, bytes));
+        }
+        let mut child = std::process::Command::new(model)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("the Lean model did not start");
+        std::io::Write::write_all(child.stdin.as_mut().unwrap(), input.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        let answered = String::from_utf8(out.stdout).unwrap();
+        for ((case, rust), lean) in cases.iter().zip(expected.lines()).zip(answered.lines()) {
+            assert_eq!(rust, lean, "sealed_len, chunk_len, chunk, bytes = {case:?}");
+        }
+        assert_eq!(expected.lines().count(), answered.lines().count(), "the model answered a different number of cases");
+    }
+
+    #[test]
     fn chunks_and_offsets_follow_the_sealed_length() {
         let (me, to) = (Identity::generate("me"), Identity::generate("to"));
         let key = pombo_correio_core::crypto::TransferKey::generate();

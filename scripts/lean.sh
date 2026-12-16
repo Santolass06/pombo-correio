@@ -4,7 +4,9 @@ if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
 Checks the Lean proofs in proofs/ and ties them to the code: `lake build`
 checks every theorem, no theorem may rest on `sorry`, and the compiled model
 must agree with the Rust family merge on random lists
-(`the_merge_agrees_with_the_lean_model` in core/src/family.rs).
+(`the_merge_agrees_with_the_lean_model` in core/src/family.rs) and with the
+relay's resume arithmetic on random deposits
+(`the_resume_arithmetic_agrees_with_the_lean_model` in net/src/relayed.rs).
 
   scripts/lean.sh       # needs lake (elan); LAKE=path to use another one
 HELP
@@ -28,4 +30,11 @@ if grep -q "test result: ok. 1 passed" <<<"$out" && ! grep -q skipped <<<"$out";
   echo "  ok: the Rust merge agrees with the Lean model"
 else
   echo "$out"; echo "  FAILED: the Rust merge and the Lean model disagree"; exit 1
+fi
+out=$(POMBO_LEAN_RESUME_MODEL="$ROOT/proofs/.lake/build/bin/resume-model" \
+  cargo test -q -p pombo-correio-net --lib the_resume_arithmetic_agrees_with_the_lean_model -- --nocapture 2>&1)
+if grep -q "test result: ok. 1 passed" <<<"$out" && ! grep -q skipped <<<"$out"; then
+  echo "  ok: the relay's resume arithmetic agrees with the Lean model"
+else
+  echo "$out"; echo "  FAILED: the relay's resume arithmetic and the Lean model disagree"; exit 1
 fi

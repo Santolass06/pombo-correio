@@ -27,6 +27,28 @@ compacts and merges them on its own, and must give what the Rust merge
 gives. Changing `keep_one` or the choice of the newest presence makes it
 fail.
 
+## The relay's resume arithmetic (`Resume.lean`)
+
+A deposit of `len` sealed bytes in chunks of `c` (the last one may be short)
+has `total = ⌈len / c⌉` chunks; chunk `k` starts at `offset k = min (k·c) len`,
+and `whole b` counts the chunks wholly inside the first `b` bytes. The relay
+answers «kept» with `whole` of what it synced, a resuming sender starts at
+`offset` of that, and a collector is served up to `offset (whole synced)`.
+Proved for every length and chunk size:
+
+| Theorem | What it guarantees |
+|---|---|
+| `resume_round_trip` | a sender that resumes where the relay said is counted exactly as far as it was told: nothing skipped, nothing sent twice |
+| `kept_iff` | chunk `k` counts as kept exactly when its bytes are all on disk |
+| `served_is_on_disk` | a collector is never served past what was synced |
+| `no_whole_chunk_is_missed` | a chunk that is on disk is always counted |
+| `whole_mono`, `whole_le_total`, `offset_total` | the count only grows, never passes the total, and the last chunk ends at the sealed length |
+
+Tied to `Deposit` by `the_resume_arithmetic_agrees_with_the_lean_model` in
+`net/src/relayed.rs` on 2000 random deposits, including short last chunks,
+the three chunk sizes and offsets past the end. Rounding the total down,
+comparing with `>` instead of `>=`, or not capping the offset makes it fail.
+
 ## Not in Lean, and why
 
 - The Reed-Solomon paper code (`core/src/rs32.rs`): proving the decoder
