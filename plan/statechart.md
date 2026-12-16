@@ -11,7 +11,9 @@ a change to the drawing, and the other way round.
 A new send of the same file replaces the card that finished. A finished card
 does not go back with a late event (the network can send two endings in a
 race between cancelling and finishing): what arrived stays arrived, and
-cancelled or failed only give way to «arrived», because the file is there. The
+cancelled or failed only give way to «arrived», because the file is there.
+«Kept» means the relay holds every chunk and the sender may switch off; only
+«sent» (it was delivered) or a new send moves it on. The
 race that explains it is in the TLA+ model ([tla/README.md](tla/README.md)).
 
 ```mermaid
@@ -20,6 +22,10 @@ stateDiagram-v2
   running --> running: progress
   running --> done: received
   running --> done: sent
+  running --> kept: kept
+  kept --> done: sent
+  kept --> done: received
+  kept --> running: offer
   running --> cancelled: cancelled
   running --> failed: failed
   done --> running: offer

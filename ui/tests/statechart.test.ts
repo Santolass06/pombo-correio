@@ -20,6 +20,7 @@ const transferEvents: Record<string, TransferEvent> = {
   progress: { kind: "progress", key: "k", done: 2, total: 4, bytes: 5, bytes_per_sec: 1 },
   received: { kind: "received", key: "k", path: "/x", can_open: false },
   sent: { kind: "sent", key: "k" },
+  kept: { kind: "kept", key: "k" },
   cancelled: { kind: "cancelled", key: "k" },
   failed: { kind: "failed", key: "k", error: "dropped" },
 };

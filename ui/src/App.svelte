@@ -401,7 +401,9 @@
                     ? "Failed"
                     : t.status === "cancelled"
                       ? "Cancelled"
-                      : "Running"}
+                      : t.status === "kept"
+                        ? "Kept"
+                        : "Running"}
               </span>
             </div>
 

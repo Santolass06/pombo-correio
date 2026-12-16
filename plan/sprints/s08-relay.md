@@ -188,8 +188,11 @@ Then, in order:
       only): kept after the sync, resumed only from what it kept, collected
       while still being deposited, cancelled and confirmed only by signature,
       deleted at the deadline, refused when it does not fit, and the same
-      after a restart. Still to do: the device's side (sending through it,
-      collecting into the same reception), the memory rule (everything goes
+      after a restart. Sending through it is done too (`send::deposit`,
+      `relay/tests/sending.rs`): the key is taken from the relay only signed
+      by the destination and less than a week old, the deposit resumes from
+      what the relay kept, and the person sees «Kept». Still to do: collecting
+      into the same reception, trying direct first and the relay on failure, the memory rule (everything goes
       to disk for now), and the limits per address and family, which wait
       for "who may use it".
 - [ ] **Who may use it:** the family's secret, the collector's proof, the

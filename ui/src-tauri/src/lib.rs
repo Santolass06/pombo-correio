@@ -621,6 +621,7 @@ enum ToInterface {
     Received { key: String, path: String, can_open: bool },
 
     Sent { key: String },
+    Kept { key: String },
 
     Cancelled { key: String },
 
@@ -686,6 +687,7 @@ fn to_interface(e: Event, outgoing: Option<&str>) -> ToInterface {
             can_open: false,
         },
         Event::Sent { id } => ToInterface::Sent { key: key(&id) },
+        Event::Kept { id } => ToInterface::Kept { key: key(&id) },
         Event::Cancelled { id } => ToInterface::Cancelled { key: key(&id) },
         Event::Failed { id, error } => ToInterface::Failed { key: key(&id), error },
         Event::Invitation(c) => ToInterface::Invitation { name: displayable(&c.from.label) },
@@ -893,6 +895,7 @@ mod ipc_contract {
             ToInterface::Progress { key: s("k"), done: 1, total: 2, bytes: 3, bytes_per_sec: 4.5 },
             ToInterface::Received { key: s("k"), path: s("c"), can_open: false },
             ToInterface::Sent { key: s("k") },
+            ToInterface::Kept { key: s("k") },
             ToInterface::Cancelled { key: s("k") },
             ToInterface::Failed { key: s("k"), error: s("e") },
             ToInterface::Invitation { name: s("n") },

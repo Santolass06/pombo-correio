@@ -67,6 +67,10 @@ pub fn not_enough_space(file: &str, missing: u64) -> String {
 
 pub const KEY_NOT_PROVEN: &str = "the destination did not prove its encryption key: nothing was sent";
 
+pub const NOT_AT_THE_RELAY: &str = "the relay has never seen that device: open it once where it can reach the relay";
+pub const AWAY_TOO_LONG: &str = "that device has been away for over a week: nothing was sent, it would not be able to open it";
+pub const KEPT_AT_THE_RELAY: &str = "kept at the relay: this device may be switched off";
+
 pub const NO_CONNECTION: &str = "could not connect to the destination: is it open and on the same network?";
 pub const TOOK: &str = "the destination took too long to respond";
 pub const CONNECTION_ENDED: &str = "the connection to the destination ended: you can try sending again";

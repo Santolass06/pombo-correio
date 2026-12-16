@@ -58,6 +58,7 @@ export type Event =
     }
   | { kind: "received"; key: string; path: string; can_open: boolean }
   | { kind: "sent"; key: string }
+  | { kind: "kept"; key: string }
   | { kind: "cancelled"; key: string }
   | { kind: "failed"; key: string; error: string }
   | { kind: "alert"; text: string }

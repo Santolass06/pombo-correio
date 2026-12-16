@@ -100,6 +100,10 @@ export const events: Event[] = [
   },
   {
     "key": "k",
+    "kind": "kept"
+  },
+  {
+    "key": "k",
     "kind": "cancelled"
   },
   {

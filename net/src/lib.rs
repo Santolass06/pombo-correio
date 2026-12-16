@@ -84,6 +84,8 @@ pub enum Event {
 
     Sent { id: String },
 
+    Kept { id: String },
+
     Cancelled { id: String },
 
     Failed { id: String, error: String },

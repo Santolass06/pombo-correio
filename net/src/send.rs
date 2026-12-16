@@ -173,6 +173,7 @@ mod rejection_tests {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Sent,
+    Kept,
     Cancelled,
     Failed,
 }
@@ -240,8 +241,198 @@ async fn no_progress(
     }
 }
 
-fn type_it<S: futures_util::Stream<Item = std::io::Result<bytes::Bytes>>>(s: S) -> S {
-    s
+async fn describe(source: &dyn crate::Source, cancel: &Cancel) -> Result<Option<Manifest>> {
+    let name = source.name();
+    let opened = source.open().context("could not open the file to send")?;
+    let metadata = opened.metadata().context("could not read the file's size")?;
+    let (size, modified) = (metadata.len(), metadata.modified().ok());
+    if !Manifest::fits(size) {
+        bail!("the file is over 128 GiB: it is not sent");
+    }
+    let reader = CancellableReader { inside: opened, cancel: cancel.clone() };
+    let summary = tokio::task::spawn_blocking(move || Manifest::from_reader(&name, size, reader)).await?;
+    if cancel.is_cancelled() {
+        return Ok(None);
+    }
+    Ok(Some(summary?.with_modified(modified)))
+}
+
+struct Sealing {
+    file: tokio::fs::File,
+    manifest: Manifest,
+    key: Arc<TransferKey>,
+    from: u32,
+}
+
+fn sealed_chunks(
+    sealing: Sealing,
+    cancel: Cancel,
+    listener: Listener,
+    id: String,
+    pulse: Option<Arc<Mutex<Pulse>>>,
+) -> std::pin::Pin<Box<dyn futures_util::Stream<Item = std::io::Result<bytes::Bytes>> + Send>> {
+    let Sealing { mut file, manifest: m, key, from } = sealing;
+    Box::pin(async_stream::try_stream! {
+        let total = m.expected_chunks();
+        let mut buf = vec![0u8; m.chunk_size as usize];
+        let mut moved: u64 = 0;
+        let mut pace = crate::metrics::Pace::new(Instant::now());
+
+        for index in from..total {
+            if let Some(pulse) = &pulse {
+                pulse.lock().unwrap().last = Instant::now();
+            }
+            if cancel.is_cancelled() {
+                break;
+            }
+
+            let expected = m.plain_len(index).expect("index within the total");
+            let parsed = read_chunk(&mut file, &mut buf[..expected]).await?;
+            if parsed != expected {
+                Err(std::io::Error::other(format!(
+                    "the file changed size midway: expected {expected} bytes in chunk {index}, read {parsed}"
+                )))?;
+            }
+            yield bytes::Bytes::from(seal_chunk(&key, index, &buf[..expected]));
+
+            moved += expected as u64;
+            let done = index + 1;
+            if let Some(bytes_per_sec) = pace.bytes_per_sec(Instant::now(), moved, done >= total) {
+                listener(Event::Progress { id: id.clone(), done, total, bytes: moved, bytes_per_sec });
+            }
+        }
+        if let Some(pulse) = &pulse {
+            *pulse.lock().unwrap() = Pulse { last: Instant::now(), all_left: true };
+        }
+    }) as std::pin::Pin<Box<dyn futures_util::Stream<Item = std::io::Result<bytes::Bytes>> + Send>>
+}
+
+pub const RESUMES_AT_THE_RELAY: u32 = 3;
+
+async fn relay_status(client: &reqwest::Client, relay: &str, id: &str) -> Result<crate::relayed::Status> {
+    let reply = client
+        .get(format!("{relay}{}", route_for(crate::relayed::ROUTE_DEPOSIT, id)))
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!(friendly(&e)))?;
+    crate::json_within(reply, crate::ANSWER_LIMIT).await
+}
+
+async fn daily_key_at_the_relay(client: &reqwest::Client, relay: &str, to: &PublicIdentity) -> Result<pombo_correio_core::xwing::XWingPublic> {
+    let url = format!("{relay}{}", route_for(crate::relayed::ROUTE_KEY_OF, &hex::encode(to.fingerprint())));
+    let reply = client.get(url).send().await.map_err(|e| anyhow::anyhow!(friendly(&e)))?;
+    if !reply.status().is_success() {
+        bail!(texts::NOT_AT_THE_RELAY);
+    }
+    let published: crate::relayed::PublishedKey = crate::json_within(reply, crate::ANSWER_LIMIT).await.context(texts::KEY_NOT_PROVEN)?;
+    if published.identity.fingerprint() != to.fingerprint() || !published.key.verify(to) {
+        bail!(texts::KEY_NOT_PROVEN);
+    }
+    crate::relayed::key_for(&published, to, crate::keys::now()).ok_or_else(|| anyhow::anyhow!(texts::AWAY_TOO_LONG))
+}
+
+pub async fn deposit(
+    me: &Identity,
+    source: &dyn crate::Source,
+    relay: std::net::SocketAddr,
+    to: &PublicIdentity,
+    listener: Listener,
+    cancel: Cancel,
+) -> Result<Outcome> {
+    let relay = format!("http://{relay}");
+    let client = reqwest::Client::builder().connect_timeout(Deadlines::default().link).build()?;
+    let daily = daily_key_at_the_relay(&client, &relay, to).await?;
+    listener(Event::Destination { who: to.clone() });
+
+    let Some(manifest) = describe(source, &cancel).await? else {
+        listener(Event::Cancelled { id: String::new() });
+        return Ok(Outcome::Cancelled);
+    };
+    let total = manifest.expected_chunks();
+    let overhead = pombo_correio_core::crypto::SEAL_OVERHEAD as u64;
+    let key = Arc::new(TransferKey::generate());
+    let sealed_manifest = seal_manifest(&key, &serde_json::to_vec(&manifest)?);
+    let envelope = Envelope::seal_to(&key, &daily, pombo_correio_core::crypto::Context::File);
+    let offer = Offer::signed(me, &daily, envelope, sealed_manifest, 0);
+    let deposit = crate::relayed::Deposit {
+        offer: offer.clone(),
+        sealed_len: manifest.size + u64::from(total) * overhead,
+        chunk_len: u64::from(manifest.chunk_size) + overhead,
+    };
+    let reply = client
+        .post(format!("{relay}{}", route_for(crate::relayed::ROUTE_DEPOSITS, &hex::encode(to.fingerprint()))))
+        .json(&deposit)
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!(friendly(&e)))?;
+    if !reply.status().is_success() {
+        let (_, text) = rejection_of(reply).await;
+        bail!("{text}");
+    }
+    let deposited: crate::relayed::Deposited = crate::json_within(reply, crate::ANSWER_LIMIT).await?;
+    let id = hex::encode(manifest.root);
+    listener(Event::Offer {
+        id: id.clone(),
+        session: offer.session(),
+        from: me.public(),
+        file: source.name(),
+        size: manifest.size,
+        previous_name: None,
+        resume: 0,
+        total,
+    });
+
+    let mut attempts = 0;
+    loop {
+        if cancel.is_cancelled() {
+            let notice = crate::protocol::sign_cancellation(me, crate::protocol::Side::Sending, &deposited.id, &offer.session());
+            let _ = client
+                .delete(format!("{relay}{}", route_for(crate::relayed::ROUTE_DEPOSIT, &deposited.id)))
+                .json(&notice)
+                .timeout(crate::NOTICE_DEADLINE)
+                .send()
+                .await;
+            listener(Event::Cancelled { id });
+            return Ok(Outcome::Cancelled);
+        }
+        let kept = relay_status(&client, &relay, &deposited.id).await.map(|s| s.kept);
+        if let Ok(kept) = kept
+            && kept >= total
+        {
+            listener(Event::Kept { id });
+            return Ok(Outcome::Kept);
+        }
+        if attempts > RESUMES_AT_THE_RELAY {
+            let error = kept.err().map_or_else(|| texts::CONNECTION_ENDED.to_string(), |e| format!("{e:#}"));
+            listener(Event::Failed { id, error });
+            return Ok(Outcome::Failed);
+        }
+        attempts += 1;
+        let Ok(from) = kept else { continue };
+        let mut file = tokio::fs::File::from_std(source.open()?);
+        file.seek(std::io::SeekFrom::Start(u64::from(from) * u64::from(manifest.chunk_size))).await?;
+        let stream = sealed_chunks(
+            Sealing { file, manifest: manifest.clone(), key: key.clone(), from },
+            cancel.clone(),
+            listener.clone(),
+            id.clone(),
+            None,
+        );
+        let put = client
+            .put(format!("{relay}{}?from={from}", route_for(crate::relayed::ROUTE_DEPOSIT_CHUNKS, &deposited.id)))
+            .body(reqwest::Body::wrap_stream(stream))
+            .send()
+            .await;
+        if let Ok(reply) = put
+            && !reply.status().is_success()
+        {
+            let (code, text) = rejection_of(reply).await;
+            if !matches!(code, Some(Rejection::Dropped | Rejection::OutOfOrder | Rejection::Busy)) && !cancel.is_cancelled() {
+                listener(Event::Failed { id, error: text });
+                return Ok(Outcome::Failed);
+            }
+        }
+    }
 }
 
 async fn read_chunk<R: AsyncReadExt + Unpin>(r: &mut R, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -314,20 +505,10 @@ pub async fn send_source_with_deadlines(
     listener(Event::Destination { who: theirs.clone() });
 
     let name = source.name();
-    let opened = source.open().context("could not open the file to send")?;
-    let metadata = opened.metadata().context("could not read the file's size")?;
-    let (size, modified) = (metadata.len(), metadata.modified().ok());
-    if !Manifest::fits(size) {
-        bail!("the file is over 128 GiB: it is not sent");
-    }
-    let reader = CancellableReader { inside: opened, cancel: cancel.clone() };
-    let n = name.clone();
-    let summary = tokio::task::spawn_blocking(move || Manifest::from_reader(&n, size, reader)).await?;
-    if cancel.is_cancelled() {
+    let Some(manifest) = describe(source, &cancel).await? else {
         listener(Event::Cancelled { id: String::new() });
         return Ok(Outcome::Cancelled);
-    }
-    let manifest = summary?.with_modified(modified);
+    };
 
     let key = TransferKey::generate();
     let sealed_manifest = seal_manifest(&key, &serde_json::to_vec(&manifest)?);
@@ -404,38 +585,13 @@ pub async fn send_source_with_deadlines(
     let pulse = Arc::new(Mutex::new(Pulse { last: Instant::now(), all_left: false }));
     let pulse_stream = pulse.clone();
 
-    let m = manifest.clone();
-    let stream_listener = listener.clone();
-    let stream_id = accepted.id.clone();
-    let cancel_stream = cancel.clone();
-    let stream = type_it(async_stream::try_stream! {
-        let mut buf = vec![0u8; m.chunk_size as usize];
-        let mut moved: u64 = 0;
-        let mut pace = crate::metrics::Pace::new(Instant::now());
-
-        for index in accepted.have..total {
-            pulse_stream.lock().unwrap().last = Instant::now();
-            if cancel_stream.is_cancelled() {
-                break;
-            }
-
-            let expected = m.plain_len(index).expect("index within the total");
-            let parsed = read_chunk(&mut source_path, &mut buf[..expected]).await?;
-            if parsed != expected {
-                Err(std::io::Error::other(format!(
-                    "the file changed size midway: expected {expected} bytes in chunk {index}, read {parsed}"
-                )))?;
-            }
-            yield bytes::Bytes::from(seal_chunk(&key, index, &buf[..expected]));
-
-            moved += expected as u64;
-            let done = index + 1;
-            if let Some(bytes_per_sec) = pace.bytes_per_sec(Instant::now(), moved, done >= total) {
-                stream_listener(Event::Progress { id: stream_id.clone(), done, total, bytes: moved, bytes_per_sec });
-            }
-        }
-        *pulse_stream.lock().unwrap() = Pulse { last: Instant::now(), all_left: true };
-    });
+    let stream = sealed_chunks(
+        Sealing { file: source_path, manifest: manifest.clone(), key: Arc::new(key), from: accepted.have },
+        cancel.clone(),
+        listener.clone(),
+        accepted.id.clone(),
+        Some(pulse_stream),
+    );
 
     let request = client
         .put(format!(

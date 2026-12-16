@@ -8,7 +8,7 @@ export type Transfer = {
   size: number;
   done: number;
   total: number;
-  status: "running" | "done" | "cancelled" | "failed";
+  status: "running" | "kept" | "done" | "cancelled" | "failed";
   detail?: string;
   canOpen?: boolean;
   speed: number;
@@ -63,6 +63,10 @@ export function apply(
         return { ...t, status: "done", done: t.total, detail: e.path, canOpen: e.can_open };
       case "sent":
         return { ...t, status: "done", done: t.total };
+      case "kept":
+        return t.status === "running"
+          ? { ...t, status: "kept", done: t.total, detail: "Kept at the relay: this device may be switched off" }
+          : t;
       case "cancelled":
         return { ...t, status: "cancelled", detail: "Cancelled: what already arrived is kept" };
       case "failed":

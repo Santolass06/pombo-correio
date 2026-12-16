@@ -106,7 +106,7 @@ impl Cancellables {
                         log.enroll(Side::Sending, id, session, par, &signal_value);
                     }
                 }
-                Event::Sent { .. } | Event::Cancelled { .. } | Event::Failed { .. } => {
+                Event::Sent { .. } | Event::Kept { .. } | Event::Cancelled { .. } | Event::Failed { .. } => {
                     log.remove(&signal_value);
                 }
                 _ => {}

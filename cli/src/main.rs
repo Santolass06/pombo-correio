@@ -152,6 +152,11 @@ fn terminal_listener() -> Listener {
             println!("Sent.");
         }
 
+        Event::Kept { id } => {
+            bars.finish(&id);
+            println!("{}.", pombo_correio_net::texts::KEPT_AT_THE_RELAY);
+        }
+
         Event::Cancelled { id } => {
             bars.release(&id);
             println!("  Cancelled. What already arrived is kept: resuming still works.");
@@ -319,6 +324,7 @@ async fn main() -> Result<()> {
                     }
                     Ok(())
                 }
+                Outcome::Kept => Ok(()),
                 Outcome::Failed => std::process::exit(1),
                 Outcome::Cancelled => std::process::exit(2),
             }

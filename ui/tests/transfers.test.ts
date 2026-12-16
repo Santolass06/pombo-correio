@@ -17,6 +17,7 @@ const finals: ((id: string) => TransferEvent)[] = [
   (key) => ({ kind: "sent", key: key }),
   (key) => ({ kind: "cancelled", key: key }),
   (key) => ({ kind: "failed", key: key, error: "dropped" }),
+  (key) => ({ kind: "kept", key: key }),
 ];
 
 const run = (events: TransferEvent[]) => {

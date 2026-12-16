@@ -35,6 +35,7 @@ fn kind(e: &Event) -> &'static str {
         Event::Progress { .. } => "progress",
         Event::Received { .. } => "received",
         Event::Sent { .. } => "sent",
+        Event::Kept { .. } => "kept",
         Event::Cancelled { .. } => "cancelled",
         Event::Failed { .. } => "failed",
         Event::Invitation(_) => "invitation",
