@@ -19,5 +19,8 @@ pombo-correio-net = { workspace = true }
 zeroize = "1.9.2"
 hex = "0.4.3"
 
+[dev-dependencies]
+pombo-relay = { path = "../relay" }
+
 [lints]
 workspace = true

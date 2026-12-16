@@ -82,6 +82,24 @@ impl Destinations {
         }
         crate::disk::append(self.path.as_deref(), &mut map, key, who.label.clone())
     }
+
+    pub fn named(&self, name: &str) -> Vec<[u8; 32]> {
+        let mut map = self.map.lock().unwrap();
+        if let Some(path) = &self.path {
+            crate::disk::refresh(path, &mut map);
+        }
+        let mut found: Vec<[u8; 32]> = map
+            .iter()
+            .filter_map(|(key, label)| Some((<[u8; 32]>::try_from(hex::decode(key).ok()?).ok()?, label)))
+            .filter(|(fp, label)| {
+                label.as_str() == name
+                    || (!digits(name).is_empty() && digits(name) == digits(&pombo_correio_core::identity::safety_number_of(fp)))
+            })
+            .map(|(fp, _)| fp)
+            .collect();
+        found.sort_unstable();
+        found
+    }
 }
 
 #[cfg(test)]
@@ -91,6 +109,21 @@ mod tests {
 
     fn to_confirm(r: Result<()>) -> ToConfirm {
         r.unwrap_err().downcast::<ToConfirm>().expect("should ask for confirmation")
+    }
+
+    #[test]
+    fn a_confirmed_device_is_found_by_its_name_and_only_a_confirmed_one() {
+        let d = Destinations::in_memory();
+        let (tablet, other) = (Identity::generate("Tablet").public(), Identity::generate("Tablet").public());
+        assert!(d.named("Tablet").is_empty());
+        d.verify(&tablet, Some(&tablet.safety_number())).unwrap();
+        assert_eq!(d.named("Tablet"), [tablet.fingerprint()]);
+        assert!(d.named("tablet").is_empty());
+        d.verify(&other, Some(&other.safety_number())).unwrap();
+        assert_eq!(d.named("Tablet").len(), 2, "two devices with one name must both show, so nobody guesses");
+        assert_eq!(d.named(&tablet.safety_number()), [tablet.fingerprint()]);
+        assert_eq!(d.named(&digits(&other.safety_number())), [other.fingerprint()]);
+        assert!(d.named(&Identity::generate("x").public().safety_number()).is_empty());
     }
 
     #[test]

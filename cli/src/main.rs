@@ -42,15 +42,19 @@ enum Command {
         accept: Vec<String>,
         #[arg(long = "join", value_name = "NUMBER", help = "Accepts the invitation to the family of the admin with this safety number, after comparing it with the one it shows")]
         join: Option<String>,
+        #[arg(long = "relay", value_name = "ADDRESS", help = "Also collects what waits for this device at the family's relay, like `192.168.1.5:53912`")]
+        relay: Option<std::net::SocketAddr>,
     },
     #[command(name = "send", about = "Sends a file to another device")]
     Send {
         #[arg(value_name = "FILE")]
         file: std::path::PathBuf,
-        #[arg(value_name = "DESTINATION", help = "Name of the device on the local network, or an address like `192.168.1.50:53318` outside it")]
+        #[arg(value_name = "DESTINATION", help = "Name of the device on the local network, or an address like `192.168.1.50:53318` outside it; with --relay, also its safety number")]
         destination: String,
         #[arg(long = "confirm", value_name = "NUMBER", help = "The destination's safety number, after comparing it with the one the other device shows. Only needed the first time")]
         confirm: Option<String>,
+        #[arg(long = "relay", value_name = "ADDRESS", help = "When the destination does not answer, leaves the file at the family's relay, like `192.168.1.5:53912`. Only for a device already confirmed here")]
+        relay: Option<std::net::SocketAddr>,
     },
     #[command(name = "devices", about = "Lists the devices waiting on the local network")]
     Devices,
@@ -230,6 +234,24 @@ fn resolve_reporting(destination: &str, me: &str) -> Result<(std::net::SocketAdd
     Ok((address, fingerprint))
 }
 
+async fn through_relay(
+    me: &pombo_correio_core::identity::Identity,
+    file: &std::path::Path,
+    name: &str,
+    relay: std::net::SocketAddr,
+    destinations: &Destinations,
+    listener: pombo_correio_net::Listener,
+    gatekeeper: send::Gatekeeper<'_>,
+) -> Result<Outcome> {
+    let to = match destinations.named(name).as_slice() {
+        [one] => *one,
+        [] => anyhow::bail!("«{}» is not a device confirmed here: send to it once on the local network first", displayable(name)),
+        _ => anyhow::bail!("more than one confirmed device is called «{}»: send to it on the local network", displayable(name)),
+    };
+    println!("Leaving it at the relay {relay}...");
+    send::deposit(me, &pombo_correio_net::PathSource(file.to_path_buf()), relay, &to, listener, no_cancellation(), gatekeeper).await
+}
+
 fn load_family(data_dir: &std::path::Path) -> Family {
     let family = Family::load(DataDir::new(data_dir).family());
     if let Some(problem) = family.problem() {
@@ -250,7 +272,7 @@ async fn main() -> Result<()> {
     let listener = terminal_listener();
 
     match cli.command {
-        Command::Receive { port, accept, join } => {
+        Command::Receive { port, accept, join, relay } => {
             println!("Pombo-Correio: waiting");
             println!("  This device: {}", me.label);
             println!("  Safety number: {}", me.public().safety_number());
@@ -268,9 +290,14 @@ async fn main() -> Result<()> {
                 family.clone(),
                 dirs.admin_key(),
             ));
+            let mut destination = receive::Destination::from(dirs.received());
+            if let Some(relay) = relay {
+                println!("  Also collecting at the relay {relay}");
+                destination = destination.collecting_from(relay);
+            }
             receive::serve_in_family(
                 me,
-                dirs.received(),
+                destination,
                 Arc::new(move |who| trusted.item(who)),
                 port,
                 listener,
@@ -281,9 +308,16 @@ async fn main() -> Result<()> {
             .await
         }
 
-        Command::Send { file, destination, confirm } => {
+        Command::Send { file, destination, confirm, relay } => {
             let fp = discovery::short_fingerprint(&me.public());
-            let (address, _) = resolve_reporting(&destination, &fp)?;
+            let address = match resolve_reporting(&destination, &fp) {
+                Ok((address, _)) => Some(address),
+                Err(e) if relay.is_some() => {
+                    println!("{}", readable(&format!("{e:#}")));
+                    None
+                }
+                Err(e) => return Err(e),
+            };
             println!("Preparing {}...", file.display());
             let metrics = Metrics::in_dir(&data_dir);
             let family = Arc::new(load_family(&data_dir));
@@ -293,9 +327,19 @@ async fn main() -> Result<()> {
                 *seen.lock().unwrap() = Some(who.clone());
                 destinations.verify(who, confirm.as_deref())
             };
-            let outgoing =
-                send::send(&me, &file, address, listener, no_cancellation(), &metrics, 0, &gatekeeper)
-                    .await;
+            let direct = match address {
+                Some(address) => Some(send::send(&me, &file, address, listener.clone(), no_cancellation(), &metrics, 0, &gatekeeper).await),
+                None => None,
+            };
+            let outgoing = match (direct, relay) {
+                (Some(Err(e)), Some(relay)) if e.downcast_ref::<send::Unreachable>().is_some() => {
+                    println!("{}", readable(&format!("{e:#}")));
+                    through_relay(&me, &file, &destination, relay, &destinations, listener, &gatekeeper).await
+                }
+                (None, Some(relay)) => through_relay(&me, &file, &destination, relay, &destinations, listener, &gatekeeper).await,
+                (Some(outgoing), _) => outgoing,
+                (None, None) => unreachable!("without a relay a failed search already returned"),
+            };
             if let Err(e) = &outgoing
                 && let Some(p) = e.downcast_ref::<ToConfirm>()
             {
@@ -315,7 +359,7 @@ async fn main() -> Result<()> {
             match outcome {
                 Outcome::Sent => {
                     let who = seen.lock().unwrap().clone();
-                    if let Some(who) = who {
+                    if let (Some(who), Some(address)) = (who, address) {
                         match exchange::exchange(&me, &family, &dirs.admin_key(), address, &who).await {
                             Ok(0) => {}
                             Ok(n) => println!("Family list: {n} new acts."),

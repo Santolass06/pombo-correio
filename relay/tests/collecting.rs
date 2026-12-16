@@ -3,7 +3,6 @@
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
 use pombo_correio_core::identity::Identity;
@@ -15,7 +14,7 @@ use pombo_correio_net::{
     send::{self, Outcome},
 };
 
-const PATIENCE: Duration = Duration::from_secs(120);
+mod common;
 
 struct Relay {
     address: std::net::SocketAddr,
@@ -60,16 +59,15 @@ fn start_receiver(dir: &Path, me: Identity, relay: std::net::SocketAddr) -> (See
 }
 
 async fn eventually<T>(what: &str, f: impl Fn() -> Option<T>) -> T {
-    tokio::time::timeout(PATIENCE, async {
-        loop {
-            if let Some(found) = f() {
-                return found;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+    common::until(what, || std::future::ready(f())).await
+}
+
+async fn settled(relay: std::net::SocketAddr, id: &str) -> Status {
+    common::until("the relay to settle the deposit", || async {
+        let s = status(relay, id).await;
+        (s.state != DepositState::Open).then_some(s)
     })
     .await
-    .unwrap_or_else(|_| panic!("never: {what}"))
 }
 
 async fn status(relay: std::net::SocketAddr, id: &str) -> Status {
@@ -94,7 +92,7 @@ async fn a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_
 
     let data: Vec<u8> = (0..900_000u32).map(|i| u8::try_from(i % 241).unwrap()).collect();
     std::fs::write(dir.join("report.pdf"), &data).unwrap();
-    let outcome = send::deposit(&sender, &PathSource(dir.join("report.pdf")), r.address, &receiver_public, pombo_correio_net::silence(), no_cancellation())
+    let outcome = send::deposit(&sender, &PathSource(dir.join("report.pdf")), r.address, &receiver_public.fingerprint(), pombo_correio_net::silence(), no_cancellation(), &|_| Ok(()))
         .await
         .unwrap();
     assert_eq!(outcome, Outcome::Kept);
@@ -119,17 +117,7 @@ async fn a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_
     .await;
     assert_eq!(std::fs::read(&path).unwrap(), data);
     assert_eq!(path.file_name().unwrap(), "report.pdf");
-    let delivered = tokio::time::timeout(PATIENCE, async {
-        loop {
-            let s = status(r.address, &deposit_id).await;
-            if s.state != DepositState::Open {
-                return s;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
+    let delivered = settled(r.address, &deposit_id).await;
     assert_eq!(delivered.state, DepositState::Delivered);
 
     let again: Deposited = http
@@ -148,17 +136,7 @@ async fn a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_
         .await
         .unwrap();
     assert!(put.status().is_success());
-    let replay = tokio::time::timeout(PATIENCE, async {
-        loop {
-            let s = status(r.address, &again.id).await;
-            if s.state != DepositState::Open {
-                return s;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
+    let replay = settled(r.address, &again.id).await;
     assert_eq!(replay.state, DepositState::Delivered, "the same offer deposited again was not confirmed");
     let received: Vec<_> = std::fs::read_dir(dir.join("receiver/received")).unwrap().flatten().map(|e| e.file_name()).collect();
     assert_eq!(received.len(), 1, "the same offer arrived twice: {received:?}");

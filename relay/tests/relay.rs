@@ -16,7 +16,9 @@ use pombo_correio_net::{
 };
 use pombo_relay::Limits;
 
-const PATIENCE: Duration = Duration::from_secs(120);
+mod common;
+
+use common::PATIENCE;
 const CHUNK: u64 = 100;
 
 struct Relay {
@@ -108,21 +110,15 @@ impl Relay {
     }
 
     async fn until(&self, id: &str, what: impl Fn(&Status) -> bool) -> Status {
-        tokio::time::timeout(PATIENCE, async {
-            loop {
-                let s = self.status(id).await;
-                if what(&s) {
-                    return s;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
+        common::until("the relay to reach the state", || async {
+            let s = self.status(id).await;
+            what(&s).then_some(s)
         })
         .await
-        .expect("the relay never reached the state")
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_deposit_is_kept_collected_whole_and_deleted_once_confirmed() {
     let r = relay_in(folder("whole"), quick()).await;
     let p = people();
@@ -153,7 +149,7 @@ async fn a_deposit_is_kept_collected_whole_and_deleted_once_confirmed() {
     assert!(r.waiting(&p.receiver).await.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_deposit_resumes_only_where_the_relay_says_it_stopped() {
     let r = relay_in(folder("resume"), quick()).await;
     let p = people();
@@ -170,7 +166,7 @@ async fn a_deposit_resumes_only_where_the_relay_says_it_stopped() {
     assert_eq!(more.status(), 400, "it took more than was declared");
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn the_receiver_collects_while_the_sender_is_still_depositing() {
     let r = relay_in(folder("through"), quick()).await;
     let p = people();
@@ -185,7 +181,7 @@ async fn the_receiver_collects_while_the_sender_is_still_depositing() {
     assert_eq!(got, all);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn only_the_sender_cancels_and_a_cancel_ends_the_collection() {
     let r = relay_in(folder("cancel"), quick()).await;
     let p = people();
@@ -207,7 +203,7 @@ async fn only_the_sender_cancels_and_a_cancel_ends_the_collection() {
     assert!(r.waiting(&p.receiver).await.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn the_relay_keeps_only_a_key_signed_by_its_owner_and_never_an_older_one() {
     let r = relay_in(folder("keys"), quick()).await;
     let (owner, other) = (Identity::generate("owner"), Identity::generate("other"));
@@ -235,7 +231,7 @@ fn folder_kept(name: &str) -> PathBuf {
     std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("relay-{name}-{}", std::process::id()))
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn what_was_kept_survives_a_restart() {
     let r = relay_in(folder("restart"), quick()).await;
     let p = people();
@@ -248,7 +244,7 @@ async fn what_was_kept_survives_a_restart() {
     assert_eq!(r.collect(&id, 0).await.bytes().await.unwrap().to_vec(), sealed(250));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn an_uncollected_deposit_is_deleted_at_the_deadline() {
     let limits = Limits { deadline: Duration::from_secs(1), sweep: Duration::from_millis(50), ..quick() };
     let r = relay_in(folder("deadline"), limits).await;
@@ -259,7 +255,7 @@ async fn an_uncollected_deposit_is_deleted_at_the_deadline() {
     assert!(!r.dir.join("deposits").join(&id).exists());
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_deposit_that_does_not_fit_is_refused_before_any_byte() {
     let limits = Limits { largest_deposit: 300, all_deposits: 400, ..quick() };
     let r = relay_in(folder("space"), limits).await;
@@ -271,7 +267,7 @@ async fn a_deposit_that_does_not_fit_is_refused_before_any_byte() {
     assert_eq!(unbounded.deposit(&p, &deposit_for(&p, 10)).await.status(), 507, "the disk's free space was not checked");
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_receiver_waiting_hears_of_a_deposit_at_once() {
     let r = Arc::new(relay_in(folder("hold"), Limits { hold: PATIENCE, ..quick() }).await);
     let p = Arc::new(people());

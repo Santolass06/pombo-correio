@@ -3125,6 +3125,7 @@ dependencies = [
  "hex",
  "pombo-correio-core",
  "pombo-correio-net",
+ "pombo-relay",
  "tokio",
  "zeroize",
 ]

@@ -65,20 +65,23 @@ impl PublicIdentity {
     }
 
     pub fn safety_number(&self) -> String {
-        let fp = self.fingerprint();
-        fp.chunks(4)
-            .take(6)
-            .map(|w| {
-                let n = u32::from_be_bytes([w[0], w[1], w[2], w[3]]);
-                format!("{:05}", n % 100_000)
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
+        safety_number_of(&self.fingerprint())
     }
 
     pub fn verify(&self, domain: Domain, msg: &[u8], sig: &HybridSignature) -> Result<()> {
         if self.verifying.verify(domain, msg, sig) { Ok(()) } else { Err(Error::BadSignature) }
     }
+}
+
+pub fn safety_number_of(fp: &[u8; 32]) -> String {
+    fp.chunks(4)
+        .take(6)
+        .map(|w| {
+            let n = u32::from_be_bytes([w[0], w[1], w[2], w[3]]);
+            format!("{:05}", n % 100_000)
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn beside(path: &std::path::Path, suffix: &str) -> std::path::PathBuf {

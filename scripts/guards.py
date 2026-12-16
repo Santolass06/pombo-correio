@@ -15,7 +15,8 @@ import sys
 import subprocess
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RUST = ["core", "net", "cli", "ui/src-tauri/src"]
+RUST = ["core", "net", "relay", "cli", "ui/src-tauri/src"]
+TESTS = ["core/tests", "net/tests", "relay/tests", "cli/tests"]
 SKIP = {"target", "node_modules", "generated", "build", "fuzz", ".git"}
 
 
@@ -190,7 +191,8 @@ def timers_outside_their_zone(path, text):
 
 LAYERS = {
     "core": ["pombo-correio-net", "pombo_correio_net", "pombo-correio-app", "pombo_app_lib", "tauri", "pombo-correio = ", "reqwest", "axum", "tokio"],
-    "net": ["pombo-correio-app", "pombo_app_lib", "tauri"],
+    "net": ["pombo-correio-app", "pombo_app_lib", "tauri", "pombo-relay", "pombo_relay"],
+    "relay": ["pombo-correio-app", "pombo_app_lib", "tauri"],
     "cli": ["pombo-correio-app", "pombo_app_lib", "tauri"],
     "ui/src": ["src-tauri"],
 }
@@ -299,7 +301,7 @@ def decisions_cite_real_tests(table):
     renamed test must not leave a decision proven only on paper."""
     code = "".join(
         open(p, encoding="utf-8").read()
-        for p in files(["core", "net", "cli", "ui/src-tauri/src", "scripts"], (".rs", ".py"))
+        for p in files(RUST + ["scripts"], (".rs", ".py"))
         if os.path.abspath(p) != os.path.abspath(__file__)
     )
     with open(__file__, encoding="utf-8") as f:
@@ -324,7 +326,7 @@ def commit_messages():
 
 KOTLIN = "ui/src-tauri/gen/android/app/src/main/java"
 ANDROID = "ui/src-tauri/gen/android/app"
-EVERYWHERE = ["core", "net", "cli", "ui/src", "ui/tests", "ui/src-tauri", "scripts", "plan", "design", ".github"]
+EVERYWHERE = ["core", "net", "relay", "cli", "ui/src", "ui/tests", "ui/src-tauri", "scripts", "plan", "design", ".github"]
 EVERY_TEXT = (".lean", ".rs", ".ts", ".svelte", ".py", ".sh", ".ps1", ".md", ".kt", ".kts", ".toml", ".json", ".yml", ".html", ".tla", ".cfg", ".xml", ".css")
 
 GUARDS = [
@@ -332,14 +334,14 @@ GUARDS = [
     (bytes_over_ipc, ["ui/src"], (".ts", ".svelte")),
     (tokio_flavor, RUST, (".rs",)),
     (tmp_in_memory, RUST + ["scripts"], (".rs", ".sh", ".py")),
-    (signature_as_identifier, RUST + ["core/tests", "net/tests", "cli/tests"], (".rs",)),
-    (fixed_sleeps_in_tests, ["net/tests", "cli/tests", "core/tests"], (".rs",)),
-    (comments, RUST + ["core/tests", "net/tests", "cli/tests"], (".rs",)),
-    (unchecked_key_removal, RUST + ["core/tests", "net/tests", "cli/tests"], (".rs",)),
-    (freed_ports_in_tests, ["net/tests", "cli/tests", "core/tests"], (".rs",)),
+    (signature_as_identifier, RUST, (".rs",)),
+    (fixed_sleeps_in_tests, TESTS, (".rs",)),
+    (comments, RUST, (".rs",)),
+    (unchecked_key_removal, RUST, (".rs",)),
+    (freed_ports_in_tests, TESTS, (".rs",)),
     (comments, ["ui/src", "ui/tests"], (".ts", ".svelte")),
     (timers_outside_their_zone, ["ui/src"], (".ts", ".svelte")),
-    (crossed_layers, ["core", "net", "cli"], (".rs", "Cargo.toml")),
+    (crossed_layers, ["core", "net", "relay", "cli"], (".rs", "Cargo.toml")),
     (crossed_layers, ["ui/src"], (".ts", ".svelte")),
     (portuguese, EVERYWHERE, EVERY_TEXT),
     (script_comments, ["scripts"], (".py", ".sh")),
@@ -351,7 +353,25 @@ GUARDS = [
 ]
 
 
+def uncovered_members(cargo_toml):
+    """Every crate of the workspace is in RUST and TESTS: a crate added later
+    is otherwise checked by no guard (S8: relay/ was left out of every list)."""
+    members = re.search(r"^members\s*=\s*\[(.*?)\]", cargo_toml, re.M | re.S)
+    names = re.findall(r'"([^"]+)"', members.group(1)) if members else []
+    return [
+        f" the crate {m} is not in RUST in scripts/guards.py"
+        for m in names
+        if not any(r == m or r.startswith(m + "/") for r in RUST)
+    ] + [
+        f" the crate {m} has tests that are not in TESTS in scripts/guards.py"
+        for m in names
+        if os.path.isdir(os.path.join(ROOT, m, "tests")) and m + "/tests" not in TESTS
+    ]
+
+
 def self_test():
+    assert uncovered_members('members = ["core", "newcrate"]')
+    assert not uncovered_members('members = ["core", "ui/src-tauri"]')
     assert decisions_cite_real_tests("held by `a_test_that_was_never_written_anywhere`")
     assert portuguese_commit("S7c: envelope X-Wing, identidade v4 e oferta assinada")
     assert portuguese("x.rs", 'let p = dir.join("origem.bin");') and portuguese("x.rs", 'dir("falhas-x")')
@@ -452,6 +472,10 @@ def main():
     for problem in commit_messages():
         failures += 1
         print(f"{problem}  ({portuguese_commit.__doc__.split(':')[0].strip()})")
+    with open(os.path.join(ROOT, "Cargo.toml"), encoding="utf-8") as f:
+        for problem in uncovered_members(f.read()):
+            failures += 1
+            print(f"Cargo.toml:{problem}  ({uncovered_members.__doc__.split(':')[0].strip()})")
     for table in ("plan/pitfalls.md", "plan/features.md"):
         with open(os.path.join(ROOT, table), encoding="utf-8") as f:
             for problem in named_checks_exist(f.read()):

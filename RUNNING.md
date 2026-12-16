@@ -170,6 +170,23 @@ update the older app.
 Use `-p pombo-correio`: without it, `--release` also builds the Tauri dependency
 tree, which is huge and takes minutes.
 
+### The relay (S8, loopback only for now)
+
+A device that is off can still be sent to: the file waits sealed at the
+relay, and arrives when the device comes back. The relay listens on loopback
+until the family's secret lands, so for now all three run on one machine.
+
+```sh
+cargo build -p pombo-relay -p pombo-correio
+target/debug/pombo-relay --dir /var/tmp/relay --port 53913
+pombo receive --relay 127.0.0.1:53913                 # collects what waits for it
+pombo send big.bin "<its safety number>" --relay 127.0.0.1:53913
+```
+
+The send tries the device directly first; when it does not answer, it leaves
+the file at the relay and says «kept at the relay». It works only for a device
+already confirmed on this one, named by its name or its safety number.
+
 ## Firewall
 
 To receive, the device must let in port 53318 (TCP) and discovery (5353 UDP).

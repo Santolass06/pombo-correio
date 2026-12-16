@@ -197,9 +197,15 @@ Then, in order:
       (`relay/tests/collecting.rs`): a device given a relay publishes its key
       there, holds the waiting request open, takes each deposit through the
       same checks and reception as a local send, confirms it signed, and a
-      deposit that failed waits a minute before it is tried again. Still to
-      do: trying direct first and the relay on failure, the relay's address in
-      the app and the terminal (S8.2), the memory rule (everything goes
+      deposit that failed waits a minute before it is tried again. The
+      terminal tries direct first and the relay when the device does not
+      answer (`--relay`, the destination by name or safety number), proven
+      with real processes in `cli/tests/e2e.rs` and by hand with the
+      `pombo-relay` binary on loopback (2026-12-16: 5 MB left at the relay
+      while the receiver was off, identical on its return, the relay keeping
+      only the «delivered» record). Seen once under a full run and not again
+      in 9: `invite_accept_and_exchange_lists` failed at an exchange; still to
+      look into. Still to do: the relay's address in the app (S8.2), the memory rule (everything goes
       to disk for now), and the limits per address and family, which wait
       for "who may use it".
 - [ ] **Who may use it:** the family's secret, the collector's proof, the

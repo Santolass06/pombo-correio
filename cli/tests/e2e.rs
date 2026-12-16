@@ -2,7 +2,9 @@
 
 use std::io::{BufRead, BufReader, Write};
 
-const PATIENCE: std::time::Duration = std::time::Duration::from_secs(120);
+mod common;
+
+use common::PATIENCE;
 
 struct Temp(std::path::PathBuf);
 
@@ -37,11 +39,16 @@ fn start_receiver(data_dir: &std::path::Path, accept: &[&std::path::Path]) -> (P
     start(std::process::Command::new(env!("CARGO_BIN_EXE_pombo")), data_dir, accept)
 }
 
-fn start(mut command: std::process::Command, data_dir: &std::path::Path, accept: &[&std::path::Path]) -> (Process, u16) {
+fn start(command: std::process::Command, data_dir: &std::path::Path, accept: &[&std::path::Path]) -> (Process, u16) {
+    start_with(command, data_dir, accept, &[])
+}
+
+fn start_with(mut command: std::process::Command, data_dir: &std::path::Path, accept: &[&std::path::Path], extra: &[&str]) -> (Process, u16) {
     command.args(["--data", data_dir.to_str().unwrap(), "receive", "--port", "0"]);
     for who in accept {
         command.args(["--accept", &number_of(who)]);
     }
+    command.args(extra);
     let mut child = command
         .stdout(std::process::Stdio::piped())
         .spawn()
@@ -299,4 +306,47 @@ fn data_dir_snapshot() {
         text += &format!("{label}:\n{}\n", v.join("\n"));
     }
     check_snapshot("data_dir.txt", &text);
+}
+
+#[test]
+fn a_file_for_a_device_that_is_off_waits_at_the_relay_and_arrives_when_it_comes_back() {
+    let sender = Temp::new("relay-sender");
+    let receiver = Temp::new("relay-receiver");
+    let relay_dir = Temp::new("relay-relay");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let limits = pombo_relay::Limits { keep_free: 0, ..pombo_relay::Limits::default() };
+    let (relay, serving) = runtime.block_on(pombo_relay::bind(relay_dir.join("relay"), ([127, 0, 0, 1], 0).into(), limits)).unwrap();
+    runtime.spawn(serving);
+    let relay = relay.to_string();
+    let keys = relay_dir.join("relay/keys.json");
+
+    let first = sender.join("first.txt");
+    std::fs::write(&first, b"while it was on").unwrap();
+    let (on, port) = start_with(std::process::Command::new(env!("CARGO_BIN_EXE_pombo")), &receiver.0, &[&sender.0], &["--relay", &relay]);
+    assert!(send(&sender.0, &first, port, &receiver.0).status.success());
+    common::eventually("the receiver to publish its key at the relay", || std::fs::read_to_string(&keys).is_ok_and(|k| k.contains("signature")));
+    drop(on);
+
+    let second: Vec<u8> = (0..600_000u32).map(|i| u8::try_from(i % 239).unwrap()).collect();
+    let second_path = sender.join("holidays.mp4");
+    std::fs::write(&second_path, &second).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_pombo"))
+        .args(["--data", sender.0.to_str().unwrap(), "send", second_path.to_str().unwrap(), &number_of(&receiver.0), "--relay", &relay])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("kept at the relay"), "{text}");
+    assert!(!receiver.join("received/holidays.mp4").exists());
+
+    let _back = start_with(std::process::Command::new(env!("CARGO_BIN_EXE_pombo")), &receiver.0, &[], &["--relay", &relay]);
+    let arrived = receiver.join("received/holidays.mp4");
+    common::eventually("the file to arrive from the relay", || std::fs::read(&arrived).ok().as_deref() == Some(second.as_slice()));
+
+    let stranger = Temp::new("relay-stranger");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_pombo"))
+        .args(["--data", stranger.0.to_str().unwrap(), "send", second_path.to_str().unwrap(), &number_of(&receiver.0), "--relay", &relay])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "a device that never confirmed the receiver left a file at the relay");
 }

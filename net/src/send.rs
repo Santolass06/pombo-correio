@@ -192,6 +192,19 @@ impl<R: std::io::Read> std::io::Read for CancellableReader<R> {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct Unreachable {
+    said: String,
+}
+
+impl std::fmt::Display for Unreachable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.said)
+    }
+}
+
+impl std::error::Error for Unreachable {}
+
 pub type Gatekeeper<'a> = &'a (dyn Fn(&PublicIdentity) -> Result<()> + Sync);
 
 #[derive(Debug, Clone)]
@@ -318,31 +331,39 @@ async fn relay_status(client: &reqwest::Client, relay: &str, id: &str) -> Result
     crate::json_within(reply, crate::ANSWER_LIMIT).await
 }
 
-async fn daily_key_at_the_relay(client: &reqwest::Client, relay: &str, to: &PublicIdentity) -> Result<pombo_correio_core::xwing::XWingPublic> {
-    let url = format!("{relay}{}", route_for(crate::relayed::ROUTE_KEY_OF, &hex::encode(to.fingerprint())));
+async fn daily_key_at_the_relay(
+    client: &reqwest::Client,
+    relay: &str,
+    to: &[u8; 32],
+) -> Result<(PublicIdentity, pombo_correio_core::xwing::XWingPublic)> {
+    let url = format!("{relay}{}", route_for(crate::relayed::ROUTE_KEY_OF, &hex::encode(to)));
     let reply = client.get(url).send().await.map_err(|e| anyhow::anyhow!(friendly(&e)))?;
     if !reply.status().is_success() {
         bail!(texts::NOT_AT_THE_RELAY);
     }
     let published: crate::relayed::PublishedKey = crate::json_within(reply, crate::ANSWER_LIMIT).await.context(texts::KEY_NOT_PROVEN)?;
-    if published.identity.fingerprint() != to.fingerprint() || !published.key.verify(to) {
+    let who = published.identity.clone();
+    if &who.fingerprint() != to || !published.key.verify(&who) {
         bail!(texts::KEY_NOT_PROVEN);
     }
-    crate::relayed::key_for(&published, to, crate::keys::now()).ok_or_else(|| anyhow::anyhow!(texts::AWAY_TOO_LONG))
+    let key = crate::relayed::key_for(&published, &who, crate::keys::now()).ok_or_else(|| anyhow::anyhow!(texts::AWAY_TOO_LONG))?;
+    Ok((who, key))
 }
 
 pub async fn deposit(
     me: &Identity,
     source: &dyn crate::Source,
     relay: std::net::SocketAddr,
-    to: &PublicIdentity,
+    to: &[u8; 32],
     listener: Listener,
     cancel: Cancel,
+    gatekeeper: Gatekeeper<'_>,
 ) -> Result<Outcome> {
     let relay = format!("http://{relay}");
     let client = reqwest::Client::builder().connect_timeout(Deadlines::default().link).build()?;
-    let daily = daily_key_at_the_relay(&client, &relay, to).await?;
-    listener(Event::Destination { who: to.clone() });
+    let (who, daily) = daily_key_at_the_relay(&client, &relay, to).await?;
+    gatekeeper(&who)?;
+    listener(Event::Destination { who });
 
     let Some(manifest) = describe(source, &cancel).await? else {
         listener(Event::Cancelled { id: String::new() });
@@ -360,7 +381,7 @@ pub async fn deposit(
         chunk_len: u64::from(manifest.chunk_size) + overhead,
     };
     let reply = client
-        .post(format!("{relay}{}", route_for(crate::relayed::ROUTE_DEPOSITS, &hex::encode(to.fingerprint()))))
+        .post(format!("{relay}{}", route_for(crate::relayed::ROUTE_DEPOSITS, &hex::encode(to))))
         .json(&deposit)
         .send()
         .await
@@ -498,7 +519,11 @@ pub async fn send_source_with_deadlines(
         client.get(format!("{base}{ROUTE_IDENTITY}")).timeout(deadlines.reply),
         "could not reach the destination",
     )
-    .await?;
+    .await
+    .map_err(|e| {
+        let away = e.downcast_ref::<reqwest::Error>().is_some_and(|r| r.is_connect() || r.is_timeout());
+        if away { anyhow::Error::new(Unreachable { said: format!("{e:#}") }) } else { e }
+    })?;
 
     gatekeeper(&theirs)?;
     let daily = crate::read_daily_key(client.get(format!("{base}{ROUTE_KEY}")).timeout(deadlines.reply), &theirs).await?;
