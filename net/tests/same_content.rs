@@ -14,7 +14,7 @@ use axum::{
 };
 use pombo_correio_core::{
     chunk::Manifest,
-    crypto::{Context, Envelope, TransferKey, seal_chunk, seal_manifest},
+    crypto::{Context, Envelope, TransferKey, seal_chunk},
     identity::Identity,
 };
 use pombo_correio_net::{
@@ -208,9 +208,8 @@ async fn the_notice_reaches_the_right_send() {
 fn signed_offer(app: &App, me: &Identity) -> (Offer, TransferKey) {
     let manifest = Manifest::from_bytes("source.bin", DATA_DIR);
     let key = TransferKey::generate();
-    let sealed_manifest = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
     let envelope = Envelope::seal_to(&key, &app.daily, Context::File);
-    (Offer::signed(me, &app.daily, envelope, sealed_manifest, 0), key)
+    (Offer::signed(me, &key, &app.daily, envelope, &serde_json::to_vec(&manifest).unwrap(), 0), key)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -314,9 +313,8 @@ async fn make_offer(app: &App) -> (Acceptance, Vec<u8>, Identity) {
     let me = Identity::generate("third");
     let manifest = Manifest::from_bytes("source.bin", DATA_DIR);
     let key = TransferKey::generate();
-    let sealed_manifest = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
     let envelope = Envelope::seal_to(&key, &app.daily, Context::File);
-    let offer = Offer::signed(&me, &app.daily, envelope, sealed_manifest, 0);
+    let offer = Offer::signed(&me, &key, &app.daily, envelope, &serde_json::to_vec(&manifest).unwrap(), 0);
     #[expect(clippy::disallowed_methods, reason = "the answer of this test's own local server")]
     let accepted = reqwest::Client::new()
         .post(format!("http://127.0.0.1:{}/transfer", app.port))

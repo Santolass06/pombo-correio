@@ -57,6 +57,15 @@ check, and an attack without one is listed, not hidden.
 | Speak an older protocol to skip a check | `offer_from_another_version_is_rejected_without_a_card` |
 | Replay a signed offer after it was taken | the nonce is taken once and `seen-offers` survives a restart: `the_same_signed_offer_is_taken_once`, `the_offers_seen_survive_a_restart`; the residual is the 4096-nonce window |
 
+### At the relay
+
+| Attack | Check |
+|---|---|
+| A machine posing as the relay makes a file look kept | `kept_is_believed_only_signed_by_the_confirmed_relay`, `a_relay_other_than_the_one_confirmed_gets_nothing` |
+| Someone else reads what waits for a device | `only_the_device_a_deposit_is_for_sees_it_or_reads_it` |
+| The relay or a watcher learns who sends | `the_receiver_learns_the_sender_and_the_manifest_only_on_opening` |
+| Someone else withdraws a deposit | `only_the_holder_of_the_token_withdraws_and_that_ends_the_collection` |
+
 ### On the family
 
 | Attack | Defeated by |
@@ -107,4 +116,7 @@ check, and an attack without one is listed, not hidden.
 | Someone with the user's own account on the machine | the operating system's boundary; owner-only files do not stop the owner |
 | A hole in the unaudited X-Wing and ML-KEM crates | no audited alternative exists in Rust; the X25519 half still holds against a classical attacker ([decisions](decisions.md)) |
 | Timing side channels in the libraries | relied on the libraries' constant-time claims; not measured here |
+| Anyone using a relay they can reach, until the family's secret lands | the relay listens on loopback only; step 3 of «who may use the relay» closes it ([S8](sprints/s08-relay.md)) |
+| The relay learns each collecting device's name and fingerprint, sizes and timing | the name comes with the published key; leaving it out of what is published is cheap and planned. Sizes and timing would need padding |
+| A request seen on the network repeated within five minutes | it returns only sealed bytes; encrypting the link to the relay closes it |
 | Losing the paper and every admin | the family cannot be recovered, by design: nobody else holds the root |

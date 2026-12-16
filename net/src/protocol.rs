@@ -1,15 +1,15 @@
 use pombo_correio_core::{
-    crypto::{Context, Envelope},
-    hybrid::{Domain, HybridPublic, HybridSignature},
+    crypto::{Context, Envelope, TransferKey, open_manifest, seal_manifest},
+    hybrid::{Domain, HybridPublic, HybridSignature, SIGNATURE_LEN},
     identity::{Identity, PublicIdentity},
     xwing::XWingPublic,
 };
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
-pub const ROUTE_IDENTITY: &str = "/v6/identity";
-pub const ROUTE_KEY: &str = "/v6/key";
+pub const ROUTE_IDENTITY: &str = "/v7/identity";
+pub const ROUTE_KEY: &str = "/v7/key";
 pub const ROUTE_TRANSFER: &str = "/transfer";
 pub const ROUTE_CHUNKS: &str = "/transfer/{id}/chunks";
 pub const ROUTE_CANCEL: &str = "/cancel/{id}";
@@ -26,34 +26,48 @@ pub const OFFER_LIMIT: usize = 64 << 20;
 pub struct Offer {
     #[serde(default)]
     pub version: u32,
-    pub from: PublicIdentity,
     #[serde(with = "b64")]
     pub to: [u8; 32],
     #[serde(with = "b64")]
     pub nonce: [u8; 16],
     pub envelope: Envelope,
     #[serde(with = "pombo_correio_core::b64::vec")]
-    pub sealed_manifest: Vec<u8>,
-    pub signature: HybridSignature,
+    pub sealed: Vec<u8>,
     #[serde(default)]
     pub reply_port: u16,
 }
 
+#[derive(Debug, Clone)]
+pub struct Opened {
+    pub from: PublicIdentity,
+    pub manifest: Vec<u8>,
+}
+
+fn sender_and_manifest(from: &PublicIdentity, signature: &HybridSignature, manifest: &[u8]) -> Vec<u8> {
+    let who = serde_json::to_vec(from).expect("an identity always serializes");
+    let mut inner = u32::try_from(who.len()).expect("an identity is small").to_le_bytes().to_vec();
+    inner.extend_from_slice(&who);
+    inner.extend_from_slice(signature.bytes());
+    inner.extend_from_slice(manifest);
+    inner
+}
+
+fn split_sender(inner: &[u8]) -> Option<(PublicIdentity, HybridSignature, &[u8])> {
+    let (len, rest) = inner.split_first_chunk::<4>()?;
+    let len = usize::try_from(u32::from_le_bytes(*len)).ok()?;
+    let (who, rest) = rest.split_at_checked(len)?;
+    let (signature, manifest) = rest.split_at_checked(SIGNATURE_LEN)?;
+    Some((serde_json::from_slice(who).ok()?, HybridSignature::from_bytes(signature).ok()?, manifest))
+}
+
 impl Offer {
-    pub fn signed(me: &Identity, to: &XWingPublic, envelope: Envelope, sealed_manifest: Vec<u8>, reply_port: u16) -> Self {
+    pub fn signed(me: &Identity, key: &TransferKey, to: &XWingPublic, envelope: Envelope, manifest: &[u8], reply_port: u16) -> Self {
         let mut nonce = [0u8; 16];
         getrandom::fill(&mut nonce).expect("the system CSPRNG failed");
-        let mut offer = Self {
-            version: VERSION,
-            from: me.public(),
-            to: *to.hash(),
-            nonce,
-            envelope,
-            sealed_manifest,
-            signature: HybridSignature::from_bytes(&[0; pombo_correio_core::hybrid::SIGNATURE_LEN]).expect("the right length"),
-            reply_port,
-        };
-        offer.signature = me.sign(Domain::Offer, &offer.message(to));
+        let mut offer = Self { version: VERSION, to: *to.hash(), nonce, envelope, sealed: Vec::new(), reply_port };
+        let from = me.public();
+        let signature = me.sign(Domain::Offer, &offer.message(&from.fingerprint(), to, manifest));
+        offer.sealed = seal_manifest(key, &sender_and_manifest(&from, &signature, manifest));
         offer
     }
 
@@ -61,14 +75,14 @@ impl Offer {
         hex::encode(self.nonce)
     }
 
-    fn message(&self, to: &XWingPublic) -> Vec<u8> {
+    fn message(&self, from: &[u8; 32], to: &XWingPublic, manifest: &[u8]) -> Vec<u8> {
         let mut m = self.version.to_le_bytes().to_vec();
-        m.extend_from_slice(&self.from.fingerprint());
+        m.extend_from_slice(from);
         m.extend_from_slice(&self.nonce);
         m.extend_from_slice(&self.envelope.transcript(to, Context::File));
         m.extend_from_slice(&self.reply_port.to_le_bytes());
-        m.extend_from_slice(&(self.sealed_manifest.len() as u64).to_le_bytes());
-        m.extend_from_slice(&self.sealed_manifest);
+        m.extend_from_slice(&(manifest.len() as u64).to_le_bytes());
+        m.extend_from_slice(manifest);
         m
     }
 
@@ -76,8 +90,11 @@ impl Offer {
         &self.to == me.hash()
     }
 
-    pub fn verify(&self, me: &XWingPublic) -> bool {
-        self.from.verify(Domain::Offer, &self.message(me), &self.signature).is_ok()
+    pub fn open(&self, key: &TransferKey, me: &XWingPublic) -> Option<Opened> {
+        let inner = open_manifest(key, &self.sealed).ok()?;
+        let (from, signature, manifest) = split_sender(&inner)?;
+        from.verify(Domain::Offer, &self.message(&from.fingerprint(), me, manifest), &signature).ok()?;
+        Some(Opened { from, manifest: manifest.to_vec() })
     }
 }
 
@@ -535,7 +552,7 @@ mod limit_tests {
     use super::*;
     use pombo_correio_core::{
         chunk::{ChunkHash, MAX_CHUNKS, MAX_SIZE, Manifest, chunk_size_for},
-        crypto::{TransferKey, seal_manifest},
+        crypto::TransferKey,
         identity::Identity,
     };
 
@@ -557,64 +574,99 @@ mod limit_tests {
         assert_eq!(manifest.name.len(), 255);
         let me = Identity::generate("e");
         let key = TransferKey::generate();
-        let sealed_manifest = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
         let to = Identity::generate("d").public();
         let envelope = Envelope::seal(&key, &to, Context::File);
-        let offer = Offer::signed(&me, &to.encrypting, envelope, sealed_manifest, 53318);
+        let offer = Offer::signed(&me, &key, &to.encrypting, envelope, &serde_json::to_vec(&manifest).unwrap(), 53318);
         let size = serde_json::to_vec(&offer).unwrap().len();
         assert!(size < OFFER_LIMIT, "the offer has {size} bytes; the limit is {OFFER_LIMIT}");
     }
 }
 
 #[cfg(test)]
-mod offer_v2_tests {
+mod offer_v7_tests {
     use super::*;
-    use pombo_correio_core::crypto::TransferKey;
 
-    fn offer() -> (Identity, Identity, Offer) {
-        let (me, to) = (Identity::generate("e"), Identity::generate("d"));
-        let envelope = Envelope::seal(&TransferKey::generate(), &to.public(), Context::File);
-        let offer = Offer::signed(&me, &to.public().encrypting, envelope, b"sealed manifest".to_vec(), 53318);
-        (me, to, offer)
+    const MANIFEST: &[u8] = b"{\"name\":\"report.pdf\"}";
+
+    fn offer() -> (Identity, Identity, TransferKey, Offer) {
+        let (me, to) = (Identity::generate("Green tablet of the sender"), Identity::generate("d"));
+        let key = TransferKey::generate();
+        let envelope = Envelope::seal(&key, &to.public(), Context::File);
+        let offer = Offer::signed(&me, &key, &to.public().encrypting, envelope, MANIFEST, 53318);
+        (me, to, key, offer)
+    }
+
+    #[test]
+    fn the_receiver_learns_the_sender_and_the_manifest_only_on_opening() {
+        let (me, to, key, offer) = offer();
+        let opened = offer.open(&key, &to.public().encrypting).expect("the receiver could not open its offer");
+        assert_eq!(opened.from, me.public());
+        assert_eq!(opened.manifest, MANIFEST);
+        let wire = serde_json::to_string(&offer).unwrap();
+        for shown in [
+            hex::encode(me.public().fingerprint()),
+            pombo_correio_core::b64::encode(&me.public().fingerprint()),
+            pombo_correio_core::b64::encode(me.public().verifying.bytes()),
+            me.public().label,
+        ] {
+            assert!(!wire.contains(&shown), "the sender shows in the offer on the wire: {shown}");
+        }
+        assert!(offer.open(&TransferKey::generate(), &to.public().encrypting).is_none(), "another key opened the offer");
     }
 
     #[test]
     fn every_field_of_the_offer_is_signed() {
-        let (_, to, good) = offer();
+        let (me, to, key, good) = offer();
         let mine = to.public().encrypting;
-        assert!(good.is_for(&mine) && good.verify(&mine));
+        assert!(good.is_for(&mine) && good.open(&key, &mine).is_some());
         let mut changes: Vec<Offer> = Vec::new();
         let mut o = good.clone();
         o.version += 1;
         changes.push(o);
         let mut o = good.clone();
-        o.from = Identity::generate("x").public();
+        o.nonce[0] ^= 1;
         changes.push(o);
         let mut o = good.clone();
-        o.envelope = Envelope::seal(&TransferKey::generate(), &to.public(), Context::File);
+        o.envelope = Envelope::seal(&key, &to.public(), Context::File);
         changes.push(o);
         let mut o = good.clone();
-        o.envelope.nonce[0] ^= 1;
-        changes.push(o);
-        let mut o = good.clone();
-        o.envelope.sealed[0] ^= 1;
-        changes.push(o);
-        let mut o = good.clone();
-        o.sealed_manifest.push(0);
-        changes.push(o);
-        let mut o = good;
         o.reply_port += 1;
         changes.push(o);
+        let mut o = good.clone();
+        o.sealed.push(0);
+        changes.push(o);
+        let posing = Identity::generate("x");
+        let mut o = good.clone();
+        let inner = open_manifest(&key, &good.sealed).unwrap();
+        let (_, signature, manifest) = split_sender(&inner).unwrap();
+        o.sealed = seal_manifest(&key, &sender_and_manifest(&posing.public(), &signature, manifest));
+        changes.push(o);
+        let mut o = good;
+        o.sealed = seal_manifest(&key, &sender_and_manifest(&me.public(), &signature, b"{\"name\":\"other.pdf\"}"));
+        changes.push(o);
         for (i, bad) in changes.iter().enumerate() {
-            assert!(!bad.verify(&mine), "change {i} still verified");
+            assert!(bad.open(&key, &mine).is_none(), "change {i} still opened");
         }
     }
 
     #[test]
     fn an_offer_for_another_device_is_seen_before_any_opening() {
-        let (_, _, offer) = offer();
+        let (_, _, key, offer) = offer();
         let other = Identity::generate("o").public().encrypting;
         assert!(!offer.is_for(&other));
-        assert!(!offer.verify(&other), "the recipient key is in the signature too");
+        assert!(offer.open(&key, &other).is_none(), "the recipient key is in the signature too");
+    }
+
+    #[test]
+    fn a_damaged_inside_is_refused_not_read_past_its_end() {
+        let me = Identity::generate("e").public();
+        let signature = HybridSignature::from_bytes(&[7; SIGNATURE_LEN]).unwrap();
+        let whole = sender_and_manifest(&me, &signature, b"m");
+        for cut in 0..whole.len() - 1 {
+            assert!(split_sender(&whole[..cut]).is_none_or(|(_, _, m)| m.is_empty()), "a cut at {cut} read as whole");
+        }
+        let mut huge = whole;
+        huge[..4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(split_sender(&huge).is_none());
     }
 }

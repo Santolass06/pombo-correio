@@ -16,7 +16,7 @@ use axum::{
 use futures_util::StreamExt;
 use pombo_correio_core::{
     chunk::Manifest,
-    crypto::{SEAL_OVERHEAD, TransferKey, open_chunk, open_manifest},
+    crypto::{SEAL_OVERHEAD, TransferKey, open_chunk},
     identity::{Identity, PublicIdentity},
 };
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
@@ -627,7 +627,14 @@ async fn newest_key(State(e): State<Arc<ServerState>>) -> Json<pombo_correio_cor
     Json(e.keys.newest(&e.me, crate::keys::now()))
 }
 
-fn open_offer(state: &ServerState, offer: &Offer) -> Result<(Manifest, TransferKey, Option<String>), Rejected> {
+struct Unsealed {
+    manifest: Manifest,
+    key: TransferKey,
+    from: PublicIdentity,
+    previous_name: Option<String>,
+}
+
+fn open_offer(state: &ServerState, offer: &Offer) -> Result<Unsealed, Rejected> {
     if offer.version != VERSION {
         return Err(rejection(Rejection::DifferentVersion));
     }
@@ -636,26 +643,21 @@ fn open_offer(state: &ServerState, offer: &Offer) -> Result<(Manifest, TransferK
     let Some(mine) = state.keys.holds(&offer.to, at) else {
         return Err(rejection(Rejection::NotForMe));
     };
-    if !offer.verify(&mine) {
-        return Err(rejection(Rejection::InvalidSignature));
-    }
-
     let key = state.keys.open(&offer.envelope, at).map_err(|_| rejection(Rejection::NotForMe))?;
-
-    let raw = open_manifest(&key, &offer.sealed_manifest)
-        .map_err(|_| rejection(Rejection::InvalidManifest))?;
-    let manifest: Manifest = serde_json::from_slice(&raw)
+    let opened = offer.open(&key, &mine).ok_or_else(|| rejection(Rejection::InvalidSignature))?;
+    let from = opened.from;
+    let manifest: Manifest = serde_json::from_slice(&opened.manifest)
         .map_err(|_| rejection(Rejection::InvalidManifest))?;
 
     manifest
         .validate()
         .map_err(|_| rejection(Rejection::InvalidManifest))?;
 
-    let previous_name = match (state.gatekeeper)(&offer.from) {
+    let previous_name = match (state.gatekeeper)(&from) {
         Ok(Admission::Acceptance { previous_name }) => previous_name,
         Ok(Admission::NotYetAccepted) => {
             (state.listener)(Event::NotYetAccepted {
-                from: offer.from.clone(),
+                from: from.clone(),
                 file: manifest.name.clone(),
                 size: manifest.size,
             });
@@ -667,7 +669,7 @@ fn open_offer(state: &ServerState, offer: &Offer) -> Result<(Manifest, TransferK
             return Err(rejection(Rejection::Internal));
         }
     };
-    Ok((manifest, key, previous_name))
+    Ok(Unsealed { manifest, key, from, previous_name })
 }
 
 async fn per_address(
@@ -690,7 +692,7 @@ async fn propose(
     ConnectInfo(sender): ConnectInfo<std::net::SocketAddr>,
     Json(offer): Json<Offer>,
 ) -> Result<Json<Acceptance>, Rejected> {
-    let (manifest, key, previous_name) = open_offer(&state, &offer)?;
+    let unsealed = open_offer(&state, &offer)?;
     let (remembering, nonce) = (state.clone(), offer.nonce);
     let first_time = tokio::task::spawn_blocking(move || remembering.seen_offers.lock().unwrap().first_time(nonce))
         .await
@@ -698,11 +700,11 @@ async fn propose(
     if !first_time {
         return Err(rejection(Rejection::Unknown));
     }
-    let id = hex::encode(manifest.root);
+    let id = hex::encode(unsealed.manifest.root);
     let standby = Standby::for_offer(&state, &id)?;
     state.limit.refund(sender.ip(), AcceptedWork::offer(&standby));
 
-    tokio::spawn(prepare(standby, offer, sender.ip(), manifest, key, previous_name))
+    tokio::spawn(prepare(standby, offer, sender.ip(), unsealed))
         .await
         .map_err(|_| rejection(Rejection::Internal))?
         .map(Json)
@@ -712,10 +714,9 @@ async fn prepare(
     mut standby: Standby,
     offer: Offer,
     sender_ip: std::net::IpAddr,
-    manifest: Manifest,
-    key: TransferKey,
-    previous_name: Option<String>,
+    unsealed: Unsealed,
 ) -> Result<Acceptance, Rejected> {
+    let Unsealed { manifest, key, from, previous_name } = unsealed;
     let state = standby.state.clone();
     let id = standby.id.clone();
     let total = manifest.expected_chunks();
@@ -765,13 +766,13 @@ async fn prepare(
 
     let session = if already == total { String::new() } else { offer.session() };
     let cancel: crate::Cancel = Default::default();
-    state.cancellables.enroll(Side::Reception, &id, &session, &offer.from, &cancel);
+    state.cancellables.enroll(Side::Reception, &id, &session, &from, &cancel);
     standby.signal_value = Some(cancel.clone());
 
     (state.listener)(Event::Offer {
         id: id.clone(),
         session: session.clone(),
-        from: offer.from.clone(),
+        from,
         file: manifest.name.clone(),
         size: manifest.size,
         previous_name,
@@ -1131,16 +1132,16 @@ async fn collect_one(
     let relay = &format!("http://{}", pinned.address);
     use crate::relayed::{Delivered, ROUTE_DELIVERED, ROUTE_DEPOSIT_CHUNKS};
     let offer = waiting.deposit.offer.clone();
-    let (manifest, key, previous_name) = open_offer(state, &offer).map_err(refused)?;
-    let id = hex::encode(manifest.root);
-    let total = manifest.expected_chunks();
+    let unsealed = open_offer(state, &offer).map_err(refused)?;
+    let id = hex::encode(unsealed.manifest.root);
+    let total = unsealed.manifest.expected_chunks();
     let (remembering, nonce) = (state.clone(), offer.nonce);
     let first_time = tokio::task::spawn_blocking(move || remembering.seen_offers.lock().unwrap().first_time(nonce)).await?;
     let half_here = std::fs::symlink_metadata(partial(state, &id)).is_ok();
     if first_time || half_here {
         let relay_ip = relay.trim_start_matches("http://").parse::<std::net::SocketAddr>().map_or(std::net::IpAddr::from([127, 0, 0, 1]), |a| a.ip());
         let standby = Standby::for_offer(state, &id).map_err(refused)?;
-        let accepted = prepare(standby, offer.clone(), relay_ip, manifest, key, previous_name).await.map_err(refused)?;
+        let accepted = prepare(standby, offer.clone(), relay_ip, unsealed).await.map_err(refused)?;
         if accepted.have < total {
             let path = route_for(ROUTE_DEPOSIT_CHUNKS, &waiting.id);
             let reply = http

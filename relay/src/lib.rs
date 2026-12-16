@@ -22,7 +22,7 @@ use futures_util::StreamExt;
 use pombo_correio_core::regular::write_whole;
 use pombo_correio_net::{
     keys::now,
-    protocol::{Cancellation, OFFER_LIMIT, Rejection, Side},
+    protocol::{OFFER_LIMIT, Rejection},
     receive::{Rejected, rejection},
     relayed::{
         Asked, Delivered, Deposit, DepositState, Deposited, PublishedKey, ROUTE_DELIVERED, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
@@ -272,10 +272,14 @@ async fn status(State(relay): State<Arc<Relay>>, Path(id): Path<String>, Query(a
     Ok(Json(Signed::sign(&relay.me, &nonce, status)))
 }
 
-async fn cancel(State(relay): State<Arc<Relay>>, Path(id): Path<String>, Json(notice): Json<Cancellation>) -> Result<StatusCode, Rejected> {
+async fn cancel(
+    State(relay): State<Arc<Relay>>,
+    Path(id): Path<String>,
+    Json(withdrawal): Json<pombo_correio_net::relayed::Withdrawal>,
+) -> Result<StatusCode, Rejected> {
     let entry = relay.entry(&id).ok_or_else(|| rejection(Rejection::Unknown))?;
-    let offer = entry.meta.lock().unwrap().deposit.offer.clone();
-    if !notice.verify(&offer.from, Side::Sending, &id, &offer.session()) {
+    let opens = withdrawal.opens(&entry.meta.lock().unwrap().deposit);
+    if !opens {
         return Err(rejection(Rejection::InvalidSignature));
     }
     let gone = relay.clone();

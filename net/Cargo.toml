@@ -6,6 +6,7 @@ publish = false
 license.workspace = true
 
 [dependencies]
+blake3 = "1.8.5"
 anyhow = "1.0.104"
 axum = "0.8.9"
 futures-util = "0.3.33"

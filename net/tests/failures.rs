@@ -16,7 +16,7 @@ use axum::{
 };
 use pombo_correio_core::{
     chunk::{ChunkHash, Manifest, SMALL_FILE_CHUNK as CHUNK_SIZE, merkle_root},
-    crypto::{Context, Envelope, TransferKey, seal_chunk, seal_manifest},
+    crypto::{Context, Envelope, TransferKey, seal_chunk},
     identity::{Identity, PublicIdentity},
 };
 use pombo_correio_net::{
@@ -195,8 +195,8 @@ impl Receiver {
     async fn propose_from(&self, me: &Identity, name: &str, data: &[u8]) -> (String, Vec<Vec<u8>>) {
         let manifest = Manifest::from_bytes(name, data);
         let key = TransferKey::generate();
-        let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
-        let reply = self.make_offer(&offer(me, &key, &self.daily, sealed)).await;
+        let sealed = serde_json::to_vec(&manifest).unwrap();
+        let reply = self.make_offer(&offer(me, &key, &self.daily, &sealed)).await;
         let accepted: Acceptance = reply.json().await.unwrap();
         let chunks = data
             .chunks(CHUNK)
@@ -222,8 +222,8 @@ impl Receiver {
     }
 }
 
-fn offer(me: &Identity, key: &TransferKey, to: &XWingPublic, sealed: Vec<u8>) -> Offer {
-    Offer::signed(me, to, Envelope::seal_to(key, to, Context::File), sealed, 0)
+fn offer(me: &Identity, key: &TransferKey, to: &XWingPublic, manifest: &[u8]) -> Offer {
+    Offer::signed(me, key, to, Envelope::seal_to(key, to, Context::File), manifest, 0)
 }
 
 fn age(path: &Path) {
@@ -299,8 +299,8 @@ async fn offer_of_a_20_gib_file_is_accepted() {
         modified: None,
     };
     let key = TransferKey::generate();
-    let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
-    let reply = r.make_offer(&offer(&me, &key, &r.daily, sealed)).await;
+    let sealed = serde_json::to_vec(&manifest).unwrap();
+    let reply = r.make_offer(&offer(&me, &key, &r.daily, &sealed)).await;
     assert_eq!(reply.status(), 200, "{}", reply.text().await.unwrap());
 }
 
@@ -311,8 +311,8 @@ async fn an_offer_without_room_spends_its_token() {
     let make = |i: u32| {
         let key = TransferKey::generate();
         let manifest = Manifest::from_bytes(format!("f{i}"), &i.to_le_bytes());
-        let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
-        offer(&me, &key, &r.daily, sealed)
+        let sealed = serde_json::to_vec(&manifest).unwrap();
+        offer(&me, &key, &r.daily, &sealed)
     };
     for i in 0..32 {
         assert_eq!(r.make_offer(&make(i)).await.status(), 200);
@@ -335,9 +335,9 @@ async fn offer_from_another_version_is_rejected_without_a_card() {
     let me = Identity::generate("sender");
     let key = TransferKey::generate();
     let manifest = Manifest::from_bytes("f.bin", b"ola");
-    let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
+    let sealed = serde_json::to_vec(&manifest).unwrap();
     for version in [0, VERSION + 1] {
-        let mut o = offer(&me, &key, &r.daily, sealed.clone());
+        let mut o = offer(&me, &key, &r.daily, &sealed);
         o.version = version;
         let reply = r.make_offer(&o).await;
         assert_eq!(reply.status(), 426);
@@ -613,9 +613,9 @@ async fn offer_answered_at(
     reply_port: u16,
 ) -> Acceptance {
     let manifest = Manifest::from_bytes("f.bin", data);
-    let sealed = seal_manifest(key, &serde_json::to_vec(&manifest).unwrap());
+    let sealed = serde_json::to_vec(&manifest).unwrap();
     let envelope = Envelope::seal_to(key, &r.daily, Context::File);
-    let offer = Offer::signed(me, &r.daily, envelope, sealed, reply_port);
+    let offer = Offer::signed(me, key, &r.daily, envelope, &sealed, reply_port);
     r.make_offer(&offer).await.json().await.unwrap()
 }
 
@@ -682,7 +682,7 @@ async fn a_second_offer_during_reception_does_not_spoil_it() {
     let me = Identity::generate("other");
     let key = TransferKey::generate();
     let manifest = serde_json::to_vec(&Manifest::from_bytes("f.bin", &d)).unwrap();
-    let o = offer(&me, &key, &r.daily, seal_manifest(&key, &manifest));
+    let o = offer(&me, &key, &r.daily, &manifest);
     assert_eq!(r.make_offer(&o).await.status(), 423);
 
     put.write_all(&chunks[1]).await.unwrap();
@@ -1014,8 +1014,8 @@ async fn offers_without_chunks_have_a_limit() {
     let make_offer = async |n: u64| {
         let manifest = Manifest::from_bytes("f.bin", &data(64, 1001 + 2 * n));
         let key = TransferKey::generate();
-        let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
-        r.make_offer(&offer(&me, &key, &r.daily, sealed)).await.status().as_u16()
+        let sealed = serde_json::to_vec(&manifest).unwrap();
+        r.make_offer(&offer(&me, &key, &r.daily, &sealed)).await.status().as_u16()
     };
     for n in 0..32 {
         assert_eq!(make_offer(n).await, 200, "offer {n}");
@@ -1055,13 +1055,13 @@ async fn a_file_already_here_does_not_cross_again_and_an_iteration_of_it_does() 
 async fn an_offer_sealed_to_the_identity_and_not_to_a_daily_key_is_refused() {
     let r = Receiver::new("identity-key").await;
     let (me, key) = (Identity::generate("sender"), TransferKey::generate());
-    let sealed = seal_manifest(&key, &serde_json::to_vec(&Manifest::from_bytes("f.bin", &data(100, 3))).unwrap());
-    let to_identity = Offer::signed(&me, &r.public.encrypting, Envelope::seal(&key, &r.public, Context::File), sealed.clone(), 0);
+    let sealed = serde_json::to_vec(&Manifest::from_bytes("f.bin", &data(100, 3))).unwrap();
+    let to_identity = Offer::signed(&me, &key, &r.public.encrypting, Envelope::seal(&key, &r.public, Context::File), &sealed, 0);
     assert_eq!(r.make_offer(&to_identity).await.status().as_u16(), 403);
     let other_key = pombo_correio_core::xwing::XWingSecret::generate().public().clone();
-    let to_a_key_not_held = offer(&me, &key, &other_key, sealed.clone());
+    let to_a_key_not_held = offer(&me, &key, &other_key, &sealed);
     assert_eq!(r.make_offer(&to_a_key_not_held).await.status().as_u16(), 403);
-    assert!(r.make_offer(&offer(&me, &key, &r.daily, sealed)).await.status().is_success());
+    assert!(r.make_offer(&offer(&me, &key, &r.daily, &sealed)).await.status().is_success());
 }
 
 #[tokio::test(flavor = "multi_thread")]

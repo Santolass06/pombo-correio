@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use pombo_correio_core::{
     chunk::{Manifest, SMALL_FILE_CHUNK as CHUNK_SIZE},
-    crypto::{Context, Envelope, TransferKey, open_chunk, open_manifest, seal_chunk, seal_manifest},
+    crypto::{Context, Envelope, TransferKey, open_chunk, seal_chunk},
     family::{Action, FamilyKey, List, Rigor, Transport},
     identity::Identity,
     root,
@@ -84,9 +84,8 @@ fn generate() {
     }
     let sender = Identity::from_master(&[4; 32], "Laptop");
     let manifest = Manifest::from_bytes(NAME, CONTENT);
-    let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
     let envelope = Envelope::seal(&key, &receiver().public(), Context::File);
-    let offer = Offer::signed(&sender, &receiver().public().encrypting, envelope, sealed, 53318);
+    let offer = Offer::signed(&sender, &key, &receiver().public().encrypting, envelope, &serde_json::to_vec(&manifest).unwrap(), 53318);
     let accepted = Acceptance::signed(&receiver(), &offer, hex::encode(manifest.root), 0, offer.session());
     writes(dir.join("offer.json"), &serde_json::to_vec_pretty(&offer).unwrap());
     writes(dir.join("acceptance.json"), &serde_json::to_vec_pretty(&accepted).unwrap());
@@ -115,12 +114,13 @@ fn what_was_already_written_still_opens() {
 
     let offer: Offer = serde_json::from_slice(&read_file("offer.json")).unwrap();
     assert_eq!(offer.version, VERSION);
-    assert!(offer.is_for(me.encrypting()) && offer.verify(me.encrypting()));
+    assert!(offer.is_for(me.encrypting()));
     assert_eq!(serde_json::to_value(&offer).unwrap(), json(&read_file("offer.json")));
 
     let key = offer.envelope.open(&me, Context::File).unwrap();
-    let manifest: Manifest =
-        serde_json::from_slice(&open_manifest(&key, &offer.sealed_manifest).unwrap()).unwrap();
+    let opened = offer.open(&key, me.encrypting()).expect("the offer no longer opens");
+    assert_eq!(opened.from.label, "Laptop");
+    let manifest: Manifest = serde_json::from_slice(&opened.manifest).unwrap();
     manifest.validate().unwrap();
     assert_eq!(manifest.name, NAME);
     assert_eq!(manifest, Manifest::from_bytes(NAME, CONTENT), "the chunk hashes changed");

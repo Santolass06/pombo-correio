@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use pombo_correio_core::{
     chunk::Manifest,
-    crypto::{Envelope, TransferKey, seal_chunk, seal_manifest},
+    crypto::{Envelope, TransferKey, seal_chunk},
     identity::{Identity, PublicIdentity},
 };
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -133,14 +133,14 @@ mod rejection_tests {
 
     #[test]
     fn an_acceptance_that_does_not_match_the_offer_or_its_signer_is_rejected() {
-        use pombo_correio_core::crypto::{Context, Envelope, TransferKey, seal_manifest};
+        use pombo_correio_core::crypto::{Context, Envelope, TransferKey};
         let manifest = Manifest::from_reader("f", 3 << 20, std::io::Cursor::new(vec![1u8; 3 << 20])).unwrap();
         let (receiver, sender) = (Identity::from_master(&[2; 32], "Receiver"), Identity::from_master(&[4; 32], "Sender"));
         let key = TransferKey::generate();
-        let sealed = seal_manifest(&key, &serde_json::to_vec(&manifest).unwrap());
+        let plain = serde_json::to_vec(&manifest).unwrap();
         let envelope = Envelope::seal(&key, &receiver.public(), Context::File);
-        let offer = Offer::signed(&sender, &receiver.public().encrypting, envelope.clone(), sealed.clone(), 0);
-        let other_offer = Offer::signed(&sender, &receiver.public().encrypting, envelope, sealed, 0);
+        let offer = Offer::signed(&sender, &key, &receiver.public().encrypting, envelope.clone(), &plain, 0);
+        let other_offer = Offer::signed(&sender, &key, &receiver.public().encrypting, envelope, &plain, 0);
         let them = receiver.public();
         let sign = |have: u32, session: String| Acceptance::signed(&receiver, &offer, hex::encode(manifest.root), have, session);
         let good = sign(1, offer.session());
@@ -394,11 +394,12 @@ pub async fn deposit(
     let total = manifest.expected_chunks();
     let overhead = pombo_correio_core::crypto::SEAL_OVERHEAD as u64;
     let key = Arc::new(TransferKey::generate());
-    let sealed_manifest = seal_manifest(&key, &serde_json::to_vec(&manifest)?);
     let envelope = Envelope::seal_to(&key, &daily, pombo_correio_core::crypto::Context::File);
-    let offer = Offer::signed(me, &daily, envelope, sealed_manifest, 0);
+    let offer = Offer::signed(me, &key, &daily, envelope, &serde_json::to_vec(&manifest)?, 0);
+    let withdraw = crate::relayed::new_token();
     let deposit = crate::relayed::Deposit {
         offer: offer.clone(),
+        withdraw: crate::relayed::Withdrawal::hash(&withdraw),
         sealed_len: manifest.size + u64::from(total) * overhead,
         chunk_len: u64::from(manifest.chunk_size) + overhead,
     };
@@ -430,10 +431,9 @@ pub async fn deposit(
     let mut attempts = 0;
     loop {
         if cancel.is_cancelled() {
-            let notice = crate::protocol::sign_cancellation(me, crate::protocol::Side::Sending, &deposited.id, &offer.session());
             let _ = client
                 .delete(format!("{relay}{}", route_for(crate::relayed::ROUTE_DEPOSIT, &deposited.id)))
-                .json(&notice)
+                .json(&crate::relayed::Withdrawal { token: withdraw })
                 .timeout(crate::NOTICE_DEADLINE)
                 .send()
                 .await;
@@ -564,10 +564,8 @@ pub async fn send_source_with_deadlines(
     };
 
     let key = TransferKey::generate();
-    let sealed_manifest = seal_manifest(&key, &serde_json::to_vec(&manifest)?);
-
     let envelope = Envelope::seal_to(&key, &daily, pombo_correio_core::crypto::Context::File);
-    let offer = Offer::signed(me, &daily, envelope, sealed_manifest, reply_port);
+    let offer = Offer::signed(me, &key, &daily, envelope, &serde_json::to_vec(&manifest)?, reply_port);
 
     let reply = client
         .post(format!("{base}{ROUTE_TRANSFER}"))

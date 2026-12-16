@@ -36,6 +36,8 @@ impl PublishedKey {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Deposit {
     pub offer: Offer,
+    #[serde(with = "pombo_correio_core::b64::array")]
+    pub withdraw: [u8; 32],
     pub sealed_len: u64,
     pub chunk_len: u64,
 }
@@ -161,6 +163,28 @@ impl Proof {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Withdrawal {
+    #[serde(with = "pombo_correio_core::b64::array")]
+    pub token: [u8; 32],
+}
+
+impl Withdrawal {
+    pub fn hash(token: &[u8; 32]) -> [u8; 32] {
+        *blake3::hash(token).as_bytes()
+    }
+
+    pub fn opens(&self, deposit: &Deposit) -> bool {
+        blake3::Hash::from_bytes(Self::hash(&self.token)) == blake3::Hash::from_bytes(deposit.withdraw)
+    }
+}
+
+pub fn new_token() -> [u8; 32] {
+    let mut t = [0u8; 32];
+    getrandom::fill(&mut t).expect("the system CSPRNG failed");
+    t
+}
+
 pub fn new_nonce() -> [u8; 16] {
     let mut n = [0u8; 16];
     getrandom::fill(&mut n).expect("the system CSPRNG failed");
@@ -182,12 +206,25 @@ mod tests {
     use pombo_correio_core::{identity::Identity, keyring::Keyring};
 
     #[test]
+    fn a_deposit_is_withdrawn_only_with_the_token_its_hash_was_made_from() {
+        let (me, to) = (Identity::generate("me"), Identity::generate("to"));
+        let key = pombo_correio_core::crypto::TransferKey::generate();
+        let envelope = pombo_correio_core::crypto::Envelope::seal(&key, &to.public(), pombo_correio_core::crypto::Context::File);
+        let token = new_token();
+        let withdraw = Withdrawal::hash(&token);
+        let d = Deposit { offer: Offer::signed(&me, &key, to.encrypting(), envelope, b"{}", 0), withdraw, sealed_len: 0, chunk_len: 1 };
+        assert!(Withdrawal { token }.opens(&d));
+        assert!(!Withdrawal { token: new_token() }.opens(&d));
+        assert!(!Withdrawal { token: withdraw }.opens(&d), "the hash the relay keeps withdrew the deposit");
+    }
+
+    #[test]
     fn chunks_and_offsets_follow_the_sealed_length() {
         let (me, to) = (Identity::generate("me"), Identity::generate("to"));
         let key = pombo_correio_core::crypto::TransferKey::generate();
         let envelope = pombo_correio_core::crypto::Envelope::seal(&key, &to.public(), pombo_correio_core::crypto::Context::File);
-        let offer = Offer::signed(&me, to.encrypting(), envelope, Vec::new(), 0);
-        let d = Deposit { offer, sealed_len: 2 * 100 + 30, chunk_len: 100 };
+        let offer = Offer::signed(&me, &key, to.encrypting(), envelope, b"{}", 0);
+        let d = Deposit { offer, withdraw: [0; 32], sealed_len: 2 * 100 + 30, chunk_len: 100 };
         assert_eq!(d.total(), Some(3));
         assert_eq!(d.offset_of(2), 200);
         assert_eq!(d.offset_of(9), 230);

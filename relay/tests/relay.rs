@@ -10,7 +10,7 @@ use pombo_correio_core::{
 use pombo_correio_net::{
     protocol::{Acceptance, Offer, Side, route_for, sign_cancellation},
     relayed::{
-        Delivered, Deposit, DepositState, Deposited, PublishedKey, ROUTE_DELIVERED, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
+        Withdrawal, Delivered, Deposit, DepositState, Deposited, PublishedKey, ROUTE_DELIVERED, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
         ROUTE_DEPOSITS, ROUTE_IDENTITY, ROUTE_KEY, ROUTE_KEY_OF, ROUTE_WAITING, Signed, Status, Waiting, new_nonce,
     },
 };
@@ -62,10 +62,13 @@ fn people() -> People {
     People { sender: Identity::generate("sender"), receiver: Identity::generate("receiver") }
 }
 
+const WITHDRAW: [u8; 32] = [9; 32];
+
 fn deposit_for(p: &People, sealed_len: u64) -> Deposit {
     let key = TransferKey::generate();
     let envelope = Envelope::seal(&key, &p.receiver.public(), Context::File);
-    Deposit { offer: Offer::signed(&p.sender, p.receiver.encrypting(), envelope, vec![7; 40], 0), sealed_len, chunk_len: CHUNK }
+    let offer = Offer::signed(&p.sender, &key, p.receiver.encrypting(), envelope, b"{}", 0);
+    Deposit { offer, withdraw: Withdrawal::hash(&WITHDRAW), sealed_len, chunk_len: CHUNK }
 }
 
 fn sealed(len: u64) -> Vec<u8> {
@@ -198,7 +201,7 @@ async fn the_receiver_collects_while_the_sender_is_still_depositing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn only_the_sender_cancels_and_a_cancel_ends_the_collection() {
+async fn only_the_holder_of_the_token_withdraws_and_that_ends_the_collection() {
     let r = relay_in(folder("cancel"), quick()).await;
     let p = people();
     let d = deposit_for(&p, 250);
@@ -206,11 +209,13 @@ async fn only_the_sender_cancels_and_a_cancel_ends_the_collection() {
     assert!(r.put(&id, 0, sealed(100)).await.status().is_success());
     let collecting = r.collect(&p.receiver, &id, 0).await;
     let url = format!("{}{}", r.base, route_for(ROUTE_DEPOSIT, &id));
-    let forged = sign_cancellation(&p.receiver, Side::Sending, &id, &d.offer.session());
-    assert_eq!(r.http.delete(&url).json(&forged).send().await.unwrap().status(), 403);
-    let wrong_side = sign_cancellation(&p.sender, Side::Reception, &id, &d.offer.session());
-    assert_eq!(r.http.delete(&url).json(&wrong_side).send().await.unwrap().status(), 403);
-    let notice = sign_cancellation(&p.sender, Side::Sending, &id, &d.offer.session());
+    let guessed = Withdrawal { token: [8; 32] };
+    assert_eq!(r.http.delete(&url).json(&guessed).send().await.unwrap().status(), 403);
+    let the_hash_itself = Withdrawal { token: d.withdraw };
+    assert_eq!(r.http.delete(&url).json(&the_hash_itself).send().await.unwrap().status(), 403, "the hash the relay shows withdrew it");
+    let signed_by_the_sender = sign_cancellation(&p.sender, Side::Sending, &id, &d.offer.session());
+    assert_eq!(r.http.delete(&url).json(&signed_by_the_sender).send().await.unwrap().status(), 422, "a signed cancellation is no longer how a deposit is withdrawn");
+    let notice = Withdrawal { token: WITHDRAW };
     assert_eq!(r.http.delete(&url).json(&notice).send().await.unwrap().status(), 204);
     let got = tokio::time::timeout(PATIENCE, collecting.bytes()).await.expect("the collection did not end");
     assert!(got.is_err() || got.unwrap().len() <= 100);

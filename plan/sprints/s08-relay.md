@@ -149,7 +149,13 @@ steps, each with its own commit:
    only its public half, cannot forge a deposit, and one relay's key opens no
    other. Recommendation: (a), because the relay should know as little as
    possible about who is in the family.
-4. **The sender inside the envelope** (protocol 7). The offer's sender, today
+4. **The sender inside the envelope** (protocol 7; done 2026-12-16, proven
+   by `the_receiver_learns_the_sender_and_the_manifest_only_on_opening`,
+   `every_field_of_the_offer_is_signed` and
+   `only_the_holder_of_the_token_withdraws_and_that_ends_the_collection`, and
+   by hand: nothing the relay keeps for a deposit names the sender). The
+   sender, its signature and the manifest are sealed together: a signature in
+   the clear could be tried against the public keys the relay collects. The offer's sender, today
    in the clear, moves into the sealed part, on the local network too: the
    relay and anyone watching stop learning who sends. The receiver opens the
    envelope, then checks the signature. Cancelling at the relay then uses a
