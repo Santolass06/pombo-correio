@@ -369,7 +369,33 @@ def uncovered_members(cargo_toml):
     ]
 
 
+NOT_MUTATED = {
+    "cli": "a thin terminal over net, held by its end-to-end tests",
+    "ui/src-tauri": "the bridge to the interface, held by the interface tests and the driven app",
+}
+
+
+def unmutated_members(cargo_toml, test_sh, package_of):
+    """Every crate is in the mutation run of scripts/test.sh, or in NOT_MUTATED with why:
+    a crate added later is otherwise never mutated (S8: relay/ was left out)."""
+    members = re.search(r"^members\s*=\s*\[(.*?)\]", cargo_toml, re.M | re.S)
+    names = re.findall(r'"([^"]+)"', members.group(1)) if members else []
+    return [
+        f" the crate {m} is not in the mutation run (-p {package_of(m)} in scripts/test.sh) nor in NOT_MUTATED"
+        for m in names
+        if m not in NOT_MUTATED and f"-p {package_of(m)} " not in test_sh and f"-p {package_of(m)}\n" not in test_sh
+    ]
+
+
+def package_name(member):
+    with open(os.path.join(ROOT, member, "Cargo.toml"), encoding="utf-8") as f:
+        found = re.search(r'^name\s*=\s*"([^"]+)"', f.read(), re.M)
+    return found.group(1) if found else member
+
+
 def self_test():
+    assert unmutated_members('members = ["core", "x"]', "cargo mutants -p core-pkg ", lambda m: m + "-pkg")
+    assert not unmutated_members('members = ["core", "cli"]', "cargo mutants -p core-pkg ", lambda m: m + "-pkg")
     assert uncovered_members('members = ["core", "newcrate"]')
     assert not uncovered_members('members = ["core", "ui/src-tauri"]')
     assert decisions_cite_real_tests("held by `a_test_that_was_never_written_anywhere`")
@@ -472,6 +498,10 @@ def main():
     for problem in commit_messages():
         failures += 1
         print(f"{problem}  ({portuguese_commit.__doc__.split(':')[0].strip()})")
+    with open(os.path.join(ROOT, "Cargo.toml"), encoding="utf-8") as f, open(os.path.join(ROOT, "scripts/test.sh"), encoding="utf-8") as t:
+        for problem in unmutated_members(f.read(), t.read(), package_name):
+            failures += 1
+            print(f"Cargo.toml:{problem}  ({unmutated_members.__doc__.split(':')[0].strip()})")
     with open(os.path.join(ROOT, "Cargo.toml"), encoding="utf-8") as f:
         for problem in uncovered_members(f.read()):
             failures += 1

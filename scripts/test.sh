@@ -33,8 +33,8 @@ if [ "${1:-}" = --mutation ]; then
     diff=(--in-diff target/branch.diff)
   fi
   TMPDIR=${TMPDIR:-/var/tmp} exec cargo mutants "${diff[@]}" \
-    -p pombo-correio-core -p pombo-correio-net \
-    --test-package pombo-correio-core,pombo-correio-net,pombo-correio \
+    -p pombo-correio-core -p pombo-correio-net -p pombo-relay \
+    --test-package pombo-correio-core,pombo-correio-net,pombo-relay,pombo-correio \
     --jobs "${JOBS:-4}" --timeout 120 -o target/mutation
 fi
 if [ "${1:-}" = --fuzz ]; then
