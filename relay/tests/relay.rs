@@ -1,0 +1,286 @@
+#![allow(clippy::disallowed_methods, reason = "the answers of this test's own local relay, which is not a device on the LAN")]
+
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+use pombo_correio_core::{
+    crypto::{Context, Envelope, TransferKey},
+    identity::Identity,
+    keyring::Keyring,
+};
+use pombo_correio_net::{
+    protocol::{Acceptance, Offer, Side, route_for, sign_cancellation},
+    relayed::{
+        Delivered, Deposit, DepositState, Deposited, PublishedKey, ROUTE_DELIVERED, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
+        ROUTE_DEPOSITS, ROUTE_KEY, ROUTE_KEY_OF, ROUTE_WAITING, Status, Waiting,
+    },
+};
+use pombo_relay::Limits;
+
+const PATIENCE: Duration = Duration::from_secs(120);
+const CHUNK: u64 = 100;
+
+struct Relay {
+    base: String,
+    dir: PathBuf,
+    task: tokio::task::JoinHandle<std::io::Result<()>>,
+    http: reqwest::Client,
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn folder(name: &str) -> PathBuf {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("relay-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+async fn relay_in(dir: PathBuf, limits: Limits) -> Relay {
+    let (bound, serving) = pombo_relay::bind(dir.clone(), ([127, 0, 0, 1], 0).into(), limits).await.unwrap();
+    Relay { base: format!("http://{bound}"), dir, task: tokio::spawn(serving), http: reqwest::Client::new() }
+}
+
+fn quick() -> Limits {
+    Limits { keep_free: 0, hold: Duration::from_secs(2), sync_every: CHUNK, ..Limits::default() }
+}
+
+struct People {
+    sender: Identity,
+    receiver: Identity,
+}
+
+fn people() -> People {
+    People { sender: Identity::generate("sender"), receiver: Identity::generate("receiver") }
+}
+
+fn deposit_for(p: &People, sealed_len: u64) -> Deposit {
+    let key = TransferKey::generate();
+    let envelope = Envelope::seal(&key, &p.receiver.public(), Context::File);
+    Deposit { offer: Offer::signed(&p.sender, p.receiver.encrypting(), envelope, vec![7; 40], 0), sealed_len, chunk_len: CHUNK }
+}
+
+fn sealed(len: u64) -> Vec<u8> {
+    (0..len).map(|i| u8::try_from(i % 251).unwrap()).collect()
+}
+
+fn fingerprint(who: &Identity) -> String {
+    hex::encode(who.public().fingerprint())
+}
+
+impl Relay {
+    async fn deposit(&self, p: &People, d: &Deposit) -> reqwest::Response {
+        self.http.post(format!("{}{}", self.base, route_for(ROUTE_DEPOSITS, &fingerprint(&p.receiver)))).json(d).send().await.unwrap()
+    }
+
+    async fn deposited(&self, p: &People, d: &Deposit) -> String {
+        let reply = self.deposit(p, d).await;
+        assert!(reply.status().is_success(), "{}", reply.status());
+        reply.json::<Deposited>().await.unwrap().id
+    }
+
+    async fn put(&self, id: &str, from: u32, bytes: Vec<u8>) -> reqwest::Response {
+        self.http.put(format!("{}{}?from={from}", self.base, route_for(ROUTE_DEPOSIT_CHUNKS, id))).body(bytes).send().await.unwrap()
+    }
+
+    async fn status(&self, id: &str) -> Status {
+        self.http.get(format!("{}{}", self.base, route_for(ROUTE_DEPOSIT, id))).send().await.unwrap().json().await.unwrap()
+    }
+
+    async fn collect(&self, id: &str, from: u32) -> reqwest::Response {
+        self.http.get(format!("{}{}?from={from}", self.base, route_for(ROUTE_DEPOSIT_CHUNKS, id))).send().await.unwrap()
+    }
+
+    async fn waiting(&self, who: &Identity) -> Vec<Waiting> {
+        self.http.get(format!("{}{}", self.base, route_for(ROUTE_WAITING, &fingerprint(who)))).send().await.unwrap().json().await.unwrap()
+    }
+
+    async fn delivered(&self, id: &str, by: &Identity, offer: &Offer, have: u32) -> reqwest::Response {
+        let acceptance = Acceptance::signed(by, offer, "root".into(), have, String::new());
+        self.http
+            .post(format!("{}{}", self.base, route_for(ROUTE_DELIVERED, id)))
+            .json(&Delivered { identity: by.public(), acceptance })
+            .send()
+            .await
+            .unwrap()
+    }
+
+    async fn until(&self, id: &str, what: impl Fn(&Status) -> bool) -> Status {
+        tokio::time::timeout(PATIENCE, async {
+            loop {
+                let s = self.status(id).await;
+                if what(&s) {
+                    return s;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the relay never reached the state")
+    }
+}
+
+#[tokio::test]
+async fn a_deposit_is_kept_collected_whole_and_deleted_once_confirmed() {
+    let r = relay_in(folder("whole"), quick()).await;
+    let p = people();
+    let d = deposit_for(&p, 250);
+    let id = r.deposited(&p, &d).await;
+    let reply = r.put(&id, 0, sealed(250)).await;
+    assert!(reply.status().is_success());
+    let kept: Status = reply.json().await.unwrap();
+    assert_eq!((kept.state, kept.kept, kept.total), (DepositState::Open, 3, 3));
+
+    let waiting = r.waiting(&p.receiver).await;
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].id, id);
+    assert!(r.waiting(&p.sender).await.is_empty(), "another device saw the deposit");
+
+    assert_eq!(r.collect(&id, 0).await.bytes().await.unwrap().to_vec(), sealed(250));
+    assert_eq!(r.collect(&id, 2).await.bytes().await.unwrap().to_vec(), sealed(250)[200..].to_vec());
+
+    assert_eq!(r.delivered(&id, &p.sender, &d.offer, 3).await.status(), 403, "someone else confirmed it");
+    assert_eq!(r.delivered(&id, &p.receiver, &d.offer, 2).await.status(), 403, "confirmed without every chunk");
+    let forged = Delivered { identity: p.receiver.public(), acceptance: Acceptance::signed(&p.sender, &d.offer, "root".into(), 3, String::new()) };
+    let url = format!("{}{}", r.base, route_for(ROUTE_DELIVERED, &id));
+    assert_eq!(r.http.post(&url).json(&forged).send().await.unwrap().status(), 403, "an acceptance signed by another key confirmed it");
+    assert_eq!(r.delivered(&id, &p.receiver, &d.offer, 3).await.status(), 204);
+    assert_eq!(r.delivered(&id, &p.receiver, &d.offer, 3).await.status(), 204, "a repeated confirmation failed");
+    assert_eq!(r.status(&id).await.state, DepositState::Delivered);
+    assert!(!r.dir.join("deposits").join(&id).join("sealed").exists(), "the sealed bytes stayed after delivery");
+    assert!(r.waiting(&p.receiver).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_deposit_resumes_only_where_the_relay_says_it_stopped() {
+    let r = relay_in(folder("resume"), quick()).await;
+    let p = people();
+    let id = r.deposited(&p, &deposit_for(&p, 250)).await;
+    let all = sealed(250);
+    assert!(r.put(&id, 0, all[..150].to_vec()).await.status().is_success());
+    assert_eq!(r.status(&id).await.kept, 1, "half a chunk counted as kept");
+    assert_eq!(r.put(&id, 0, all.clone()).await.status(), 400, "it started again from a chunk already kept");
+    assert_eq!(r.put(&id, 2, all[200..].to_vec()).await.status(), 400, "it skipped a chunk");
+    assert!(r.put(&id, 1, all[100..].to_vec()).await.status().is_success());
+    assert_eq!(r.status(&id).await.kept, 3);
+    assert_eq!(r.collect(&id, 0).await.bytes().await.unwrap().to_vec(), all);
+    let more = r.put(&id, 3, vec![1]).await;
+    assert_eq!(more.status(), 400, "it took more than was declared");
+}
+
+#[tokio::test]
+async fn the_receiver_collects_while_the_sender_is_still_depositing() {
+    let r = relay_in(folder("through"), quick()).await;
+    let p = people();
+    let id = r.deposited(&p, &deposit_for(&p, 250)).await;
+    let reading = r.collect(&id, 0);
+    let all = sealed(250);
+    let (sender_side, rest) = (all[..100].to_vec(), all[100..].to_vec());
+    let (got, ()) = tokio::join!(async { reading.await.bytes().await.unwrap().to_vec() }, async {
+        assert!(r.put(&id, 0, sender_side).await.status().is_success());
+        assert!(r.put(&id, 1, rest).await.status().is_success());
+    });
+    assert_eq!(got, all);
+}
+
+#[tokio::test]
+async fn only_the_sender_cancels_and_a_cancel_ends_the_collection() {
+    let r = relay_in(folder("cancel"), quick()).await;
+    let p = people();
+    let d = deposit_for(&p, 250);
+    let id = r.deposited(&p, &d).await;
+    assert!(r.put(&id, 0, sealed(100)).await.status().is_success());
+    let collecting = r.collect(&id, 0).await;
+    let url = format!("{}{}", r.base, route_for(ROUTE_DEPOSIT, &id));
+    let forged = sign_cancellation(&p.receiver, Side::Sending, &id, &d.offer.session());
+    assert_eq!(r.http.delete(&url).json(&forged).send().await.unwrap().status(), 403);
+    let wrong_side = sign_cancellation(&p.sender, Side::Reception, &id, &d.offer.session());
+    assert_eq!(r.http.delete(&url).json(&wrong_side).send().await.unwrap().status(), 403);
+    let notice = sign_cancellation(&p.sender, Side::Sending, &id, &d.offer.session());
+    assert_eq!(r.http.delete(&url).json(&notice).send().await.unwrap().status(), 204);
+    let got = tokio::time::timeout(PATIENCE, collecting.bytes()).await.expect("the collection did not end");
+    assert!(got.is_err() || got.unwrap().len() <= 100);
+    assert_eq!(r.status(&id).await.state, DepositState::Gone);
+    assert!(!r.dir.join("deposits").join(&id).exists());
+    assert!(r.waiting(&p.receiver).await.is_empty());
+}
+
+#[tokio::test]
+async fn the_relay_keeps_only_a_key_signed_by_its_owner_and_never_an_older_one() {
+    let r = relay_in(folder("keys"), quick()).await;
+    let (owner, other) = (Identity::generate("owner"), Identity::generate("other"));
+    let mut ring = Keyring::empty();
+    ring.refresh(1_800_000_000);
+    let first = ring.newest(&owner).unwrap();
+    ring.refresh(1_800_000_000 + 24 * 60 * 60);
+    let second = ring.newest(&owner).unwrap();
+    let put = |p: PublishedKey| r.http.put(format!("{}{ROUTE_KEY}", r.base)).json(&p).send();
+    let url = format!("{}{}", r.base, route_for(ROUTE_KEY_OF, &fingerprint(&owner)));
+    assert_eq!(r.http.get(&url).send().await.unwrap().status(), 400, "a key nobody published was given");
+    assert_eq!(put(PublishedKey { identity: other.public(), key: second.clone() }).await.unwrap().status(), 403);
+    assert_eq!(put(PublishedKey { identity: owner.public(), key: second.clone() }).await.unwrap().status(), 204);
+    assert_eq!(put(PublishedKey { identity: owner.public(), key: first }).await.unwrap().status(), 204);
+    let held: PublishedKey = r.http.get(&url).send().await.unwrap().json().await.unwrap();
+    assert_eq!(held.key, second, "an older key replaced the newer");
+
+    drop(r);
+    let again = relay_in(folder_kept("keys"), quick()).await;
+    let held: PublishedKey = again.http.get(format!("{}{}", again.base, route_for(ROUTE_KEY_OF, &fingerprint(&owner)))).send().await.unwrap().json().await.unwrap();
+    assert_eq!(held.key, second, "the key did not survive a restart");
+}
+
+fn folder_kept(name: &str) -> PathBuf {
+    std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("relay-{name}-{}", std::process::id()))
+}
+
+#[tokio::test]
+async fn what_was_kept_survives_a_restart() {
+    let r = relay_in(folder("restart"), quick()).await;
+    let p = people();
+    let id = r.deposited(&p, &deposit_for(&p, 250)).await;
+    assert!(r.put(&id, 0, sealed(150)).await.status().is_success());
+    drop(r);
+    let r = relay_in(folder_kept("restart"), quick()).await;
+    assert_eq!(r.status(&id).await.kept, 1);
+    assert!(r.put(&id, 1, sealed(250)[100..].to_vec()).await.status().is_success());
+    assert_eq!(r.collect(&id, 0).await.bytes().await.unwrap().to_vec(), sealed(250));
+}
+
+#[tokio::test]
+async fn an_uncollected_deposit_is_deleted_at_the_deadline() {
+    let limits = Limits { deadline: Duration::from_secs(1), sweep: Duration::from_millis(50), ..quick() };
+    let r = relay_in(folder("deadline"), limits).await;
+    let p = people();
+    let id = r.deposited(&p, &deposit_for(&p, 250)).await;
+    assert!(r.put(&id, 0, sealed(250)).await.status().is_success());
+    r.until(&id, |s| s.state == DepositState::Gone).await;
+    assert!(!r.dir.join("deposits").join(&id).exists());
+}
+
+#[tokio::test]
+async fn a_deposit_that_does_not_fit_is_refused_before_any_byte() {
+    let limits = Limits { largest_deposit: 300, all_deposits: 400, ..quick() };
+    let r = relay_in(folder("space"), limits).await;
+    let p = people();
+    assert_eq!(r.deposit(&p, &deposit_for(&p, 301)).await.status(), 507);
+    r.deposited(&p, &deposit_for(&p, 300)).await;
+    assert_eq!(r.deposit(&p, &deposit_for(&p, 101)).await.status(), 507, "the relay took more than its total");
+    let unbounded = relay_in(folder("space-free"), Limits { keep_free: u64::MAX / 2, ..quick() }).await;
+    assert_eq!(unbounded.deposit(&p, &deposit_for(&p, 10)).await.status(), 507, "the disk's free space was not checked");
+}
+
+#[tokio::test]
+async fn a_receiver_waiting_hears_of_a_deposit_at_once() {
+    let r = Arc::new(relay_in(folder("hold"), Limits { hold: PATIENCE, ..quick() }).await);
+    let p = Arc::new(people());
+    let listening = {
+        let (r, p) = (r.clone(), p.clone());
+        tokio::spawn(async move { r.waiting(&p.receiver).await })
+    };
+    tokio::task::yield_now().await;
+    let id = r.deposited(&p, &deposit_for(&p, 10)).await;
+    let heard = tokio::time::timeout(PATIENCE, listening).await.expect("the waiting receiver never heard").unwrap();
+    assert_eq!(heard.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), [id.as_str()]);
+}

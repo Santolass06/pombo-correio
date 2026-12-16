@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "net", "cli", "ui/src-tauri"]
+members = ["core", "net", "relay", "cli", "ui/src-tauri"]
 
 [workspace.lints.rust]
 unsafe_code = "deny"

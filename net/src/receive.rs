@@ -34,9 +34,9 @@ use crate::{
 
 pub type Gatekeeper = Arc<dyn Fn(&PublicIdentity) -> Result<Admission> + Send + Sync>;
 
-type Rejected = (StatusCode, Json<RejectionBody>);
+pub type Rejected = (StatusCode, Json<RejectionBody>);
 
-fn rejection(code: Rejection) -> Rejected {
+pub fn rejection(code: Rejection) -> Rejected {
     let state = match code {
         Rejection::DifferentVersion => StatusCode::UPGRADE_REQUIRED,
         Rejection::InvalidSignature | Rejection::NotForMe | Rejection::Revoked | Rejection::NotMember => {

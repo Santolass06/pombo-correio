@@ -184,6 +184,14 @@ Then, in order:
       identity key, which is a format vector and not what a v6 receiver takes.
 - [ ] **Deposit and collect** (`relay/`), resumable both ways, with the
       deadline, the memory and disk rule and the limits per address and family.
+      The relay's side is done (2026-12-16, `relay/tests/relay.rs`, loopback
+      only): kept after the sync, resumed only from what it kept, collected
+      while still being deposited, cancelled and confirmed only by signature,
+      deleted at the deadline, refused when it does not fit, and the same
+      after a restart. Still to do: the device's side (sending through it,
+      collecting into the same reception), the memory rule (everything goes
+      to disk for now), and the limits per address and family, which wait
+      for "who may use it".
 - [ ] **Who may use it:** the family's secret, the collector's proof, the
       relay's pinned key, and the sender moved inside the envelope.
 - [ ] **The app goes direct, then to the relay:** waiting, retrying by itself,

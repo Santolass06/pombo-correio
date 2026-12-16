@@ -3198,6 +3198,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "pombo-relay"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-stream",
+ "axum",
+ "bytes",
+ "futures-util",
+ "getrandom 0.4.3",
+ "hex",
+ "pombo-correio-core",
+ "pombo-correio-net",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "potential_utf"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -11,6 +11,7 @@ personal goes into it.
 |---|---|
 | `core/` | pure Rust: protocol, identity, encryption, Merkle chunks |
 | `net/` | discovery, sending, receiving; it does not write to the terminal, it talks through `Event` |
+| `relay/` | `pombo-relay`: keeps sealed deposits for a device that is away; holds no key ([S8](plan/sprints/s08-relay.md)) |
 | `cli/` | the `pombo` binary: a listener that prints the events |
 | `ui/` | the app, Tauri v2 + Svelte 5; `src-tauri/` is the bridge to the network |
 | `scripts/` | real runs (`test.sh` runs everything this machine can prove) |
