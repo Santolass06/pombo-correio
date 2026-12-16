@@ -129,7 +129,16 @@ impl DataDir {
             return vec![format!("{} stayed where it was: {} already exists", old.display(), new.display())];
         }
         match std::fs::rename(&old, &new) {
-            Ok(()) => Vec::new(),
+            Ok(()) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if let Err(e) = std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o700)) {
+                        return vec![format!("could not make {} owner-only: {e}", new.display())];
+                    }
+                }
+                Vec::new()
+            }
             Err(e) => vec![format!("could not move {} to {}: {e}", old.display(), new.display())],
         }
     }
@@ -275,6 +284,11 @@ mod tests {
         assert!(notices[0].contains("new safety number"), "told it keeps an identity it lost: {notices:?}");
         assert!(d.join("identidade.pre-s7d").exists() && d.join("aceites.json.pre-s7d").exists());
         assert_eq!(std::fs::read(data.received().join("photo.jpg")).unwrap(), b"x");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(data.received()).unwrap().permissions().mode() & 0o777, 0o700);
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

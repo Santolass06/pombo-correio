@@ -22,13 +22,13 @@ home Wi-Fi, before any change:
 | A large file on one machine | 367 MB/s | the disk's synced write, 580 MB/s (`dd conv=fsync`) | at most 1.6 times: the receiver must sync the file before it shows it (AUD-P19), and the disk is the ceiling |
 | A large file between machines | 9.7 MB/s | raw TCP on the same link, 9.9–11.1 MB/s | at most 1.1 times: the link is the ceiling |
 | The CPU per byte | hashing 3.9 GB/s, sealing 1.1 GB/s, opening and verifying 1.2 GB/s, one core (`core/examples/pipeline.rs`) | | the pipeline runs 2 to 100 times faster than any disk or link above, so it is not what limits a transfer |
-| Sending by name | 3.03 s | a local mDNS answer, milliseconds | **yes**: a fixed 3 s window; ending it at the answer is 100 times faster |
-| Resending a file the destination already holds | 1.35 s on one machine, the whole file again over a network | one round trip | **yes**: the comparison happens after the transfer instead of before |
-| Cancelling a send to a destination that stopped answering | 10 s | the moment the person presses Cancel | **yes**: a deadline reused, not chosen |
-| The app on screen | 0.72 s | | to be measured on Android, where it matters |
+| Sending by name | 3.03 s | a local mDNS answer, milliseconds | **only with a known address and a small file**: 3.03→0.44 s (6.9×) on the first announcement; 3.03→0.018–0.026 s (116–168×) to a known address. The 250 ms grace makes 30 ms impossible |
+| Resending a file the destination already holds | 1.35 s on one machine, the whole file again over a network | one round trip | **3.3–5×, not 100×**: 1.35→0.27–0.41 s for 400 MiB; the receiver reads and verifies the file, and the hash alone is 143 ms |
+| Cancelling a send to a destination that stopped answering | 10 s | the moment the person presses Cancel | **5× guaranteed**: 10→2 s; 156 ms measured when the destination answers (64×). 0.1 s is not a guarantee |
+| The app on screen | 0.72 s | | 0.72 s laptop; 208 ms cold start on the Android 16 tablet (S7d), so not "to be measured" |
 | The receiver ready | 0.00 s | | already at the floor |
 | A full family list (3000 acts) | 213 ms laptop, 893 ms A10 | 3000 signature checks at 0.06 ms (laptop) | close to the floor: the checks themselves are 180 ms |
-| The test suite | 25 s (from 67 s) | | measured per test; the slowest that remain wait on product timers they exist to test |
+| The test suite | 25 s (from 67 s), the `cargo test` step | | 15 s on 12 cores and 16 s on 6 cores now (4.2–4.5×); the full `test.sh` is about 3 minutes, and the slowest tests wait on product timers they exist to test |
 
 **No bugs, no errors.** A program's freedom from every bug cannot be proved
 in general (Rice's theorem: no procedure decides a non-trivial property of
@@ -42,7 +42,9 @@ evidence in the table of pieces; what stays unproven is listed by name.
 **No warnings.** Already true for the lints the project chose (clippy at
 zero). With `pedantic` and `nursery` on, clippy gives 784 findings: each lint
 is either turned on and fixed, or left off with the measured reason, so the
-choice itself is the proof.
+choice itself is the proof. Scoped: this is clippy. `cargo audit` still lists
+two unmaintained crates (neither with a known vulnerability), the Android
+Gradle/Kotlin build was not run here, and `cargo fmt --check` is not a gate.
 
 **100 times safer** has no unit. The measurable form: every attack the
 threat model names has a test or a proof that it fails, and the list of what
@@ -148,18 +150,20 @@ marked as not proven, with what would prove it.
   `family_list`, `paper`, `acceptance`, `root_file`; the last four new) ran
   45 minutes each on the Raspberry Pi (2026-12-10), 3.5 to 90 million runs
   each, no crash. The first run of `family_list` found the forged
-  appointment above. The corpus stays on the machine that grew it, out of
-  git; `scripts/test.sh` seeds every target from the test fixtures.
-- [x] [The threat model](../threat-model.md): 37 attacks, each with the
-  test that defeats it, and ten not defended with why. A guard fails if a
-  cited test disappears.
+  appointment above. The final code (`8c64de2`) had a 60 s smoke per target on
+  2026-12-13, no crash; the 45 min campaign was before that commit. The corpus
+  stays on the machine that grew it, out of git; `scripts/test.sh` seeds every
+  target from the test fixtures.
+- [x] [The threat model](../threat-model.md): 38 attacks, each with the
+  check that defeats it (a test, a guard or the fuzz targets), and nine not
+  defended with why. A guard fails if a cited test disappears.
 - [x] [decisions.md](../decisions.md): every decision of every sprint with its
   evidence, or what would prove it; a guard keeps every cited test real.
 
 ## How it ended
 
-The code is done and proven on `s7e`; the sprint stays open for what needs
-other devices (below).
+The code is done and proven on `s7e`; the sprint is closed with the
+exceptions below.
 
 On this Linux laptop (2026-12-12), `scripts/test.sh` whole, with nothing
 skipped: tests, clippy at zero, audit and deny, guards, links, TLA+, the Lean
@@ -170,7 +174,8 @@ machines, `scripts/processes.sh --remote` to the A10 over the home Wi-Fi:
 the send by name, every file identical. On Linux arm64 (a Raspberry Pi 5),
 every check that needs no window, and a file each way with this laptop. The
 CI is green on Linux x64 and arm64, Windows, macOS and Android (`5393d93`, with
-the S7d review in).
+the S7d review in); the final HEAD `8c64de2` was not through the CI; a real
+Windows ran `windows.sh` (below), macOS remains owed.
 The mutation testing and the fuzzing are in the pieces above.
 
 The first CI run (2026-12-12) found what no Linux machine could: in a test
@@ -193,11 +198,15 @@ vulnerability nor in what ships: `chrono` is only in the lock file, built for
 no target, and `proc-macro-error2` comes through the test-only
 `libcrux-ml-dsa`.
 
-Closed on 2026-12-13 by the owner's decision. The app's start on Android and
+Closed on 2026-12-13 by the owner's decision, with the exceptions below. The app's start on Android and
 the validation between Linux and Android are in
 [S7d](s07d-post-quantum-signatures.md). On 2026-12-14
 `windows.sh` passed whole between this PC and a real Windows 11 over the home
 Wi-Fi (CI build of `5393d93`: both ways, 25 and 26 MB/s, refused names, cuts
 on both sides, a damaged partial, the resume); the window itself was not
-driven there. Still owed: macOS, the window on Windows, and one mutation run over the whole of `core` and
-`net` on the final code (so far each change was covered by its own run).
+driven there. Still owed: macOS, the window on Windows, one CI run over
+the final HEAD, and one literal mutation run over the whole of `core` and
+`net` on the final code. The external audit (2026-12-13) ran the diff
+`b18860b..8c64de2` in half the cores: 57 caught, 20 unviable, 0 missed; the
+earlier full runs covered the rest. It also found that the folder moved from
+`recebidos` kept its old mode (P12), now tightened to 0700 and tested.

@@ -1,11 +1,13 @@
 # The plan: where to start
 
-**Now:** S7 is whole on `main` since 2026-12-13: membership and administration,
-the code in English, the post-quantum envelope and signatures (S7c, S7d) and
-quality with proof (S7e). Still owed from it: the validation on real Windows
-and macOS devices, and one mutation run over the whole of `core` and `net`
-([s07e-proof-of-quality.md](sprints/s07e-proof-of-quality.md)). Next is S8, the
-relay, with forward secrecy first ([roadmap.md](roadmap.md)).
+**Now:** S7's code is merged on `main` since 2026-12-13: membership and
+administration, the code in English, the post-quantum envelope and signatures
+(S7c, S7d) and quality with proof (S7e), validated on Linux and Android, and in the terminal on a real
+Windows. Still owed: macOS, the window on Windows, one CI run on the final
+HEAD, and one literal mutation run over the whole of
+`core` and `net` ([s07e-proof-of-quality.md](sprints/s07e-proof-of-quality.md);
+the audit ran the incremental diff, 57 caught and 0 missed). S8 is under way: its plan is
+[s08-relay.md](sprints/s08-relay.md).
 
 | For | Open |
 |---|---|

@@ -1,10 +1,10 @@
 # Threat model
 
 What is protected, from whom, the check that defeats each attack, and what is
-**not** defended. Written in S7e (2026-12-10). Each check is a test or a
-guard; a guard (`decisions_cite_real_tests`) fails if one of them is renamed
-away. "Safer" is measured here as attacks covered by a check, and an attack
-without one is listed, not hidden.
+**not** defended. Written in S7e (2026-12-10). Each check is a test, a guard, a
+fuzz target or a proof; a guard (`decisions_cite_real_tests`) fails if a
+cited test is renamed away. "Safer" is measured here as attacks covered by a
+check, and an attack without one is listed, not hidden.
 
 ## What is protected
 
@@ -53,6 +53,7 @@ without one is listed, not hidden.
 | Forge a signature or reuse one elsewhere | composite ML-DSA-65 + Ed25519 in separate domains: `a_damaged_signature_or_another_message_context_or_key_fails`, `a_signature_counts_only_in_its_domain`, `the_list_and_the_manifest_have_separate_domains` |
 | Cancel someone else's transfer | `only_the_sender_cancels_the_offer_and_by_signing` |
 | Speak an older protocol to skip a check | `offer_from_another_version_is_rejected_without_a_card` |
+| Replay a signed offer after it was taken | the nonce is taken once and `seen-offers` survives a restart: `the_same_signed_offer_is_taken_once`, `the_offers_seen_survive_a_restart`; the residual is the 4096-nonce window |
 
 ### On the family
 
@@ -72,7 +73,7 @@ without one is listed, not hidden.
 
 | Attack | Defeated by |
 |---|---|
-| Another user on the machine reads them | owner-only files: `saves_owner_only_and_reads_back`, `existing_file_with_loose_mode_is_tightened_to_0600` |
+| Another user on the machine reads them | owner-only files: `saves_owner_only_and_reads_back`, `existing_file_with_loose_mode_is_tightened_to_0600`; the received folder is 0700 when the app creates it: `the_data_and_received_folders_are_owner_only`; the S7c migration is tightened to 0700: `the_pre_s7b_name_is_set_aside_too`; a folder the person chose keeps its mode and `received` may be a link: `a_folder_the_person_chose_keeps_its_mode_and_received_may_be_a_link` |
 | A link planted where a key is written | `save_rejects_symlink`, `load_or_create_rejects_symlink` |
 | A failed write loses the identity | `write_failure_does_not_erase_the_old_identity` |
 | A dependency with a known hole | `cargo audit` and `cargo deny` in `scripts/test.sh` and in the CI |
@@ -104,5 +105,4 @@ without one is listed, not hidden.
 | Someone with the user's own account on the machine | the operating system's boundary; owner-only files do not stop the owner |
 | A hole in the unaudited X-Wing and ML-KEM crates | no audited alternative exists in Rust; the X25519 half still holds against a classical attacker ([decisions](decisions.md)) |
 | Timing side channels in the libraries | relied on the libraries' constant-time claims; not measured here |
-| A replayed offer | it can only redeliver content its sender signed for this receiver, and the receiver recognises it as already here; **not tested** as an attack |
 | Losing the paper and every admin | the family cannot be recovered, by design: nobody else holds the root |

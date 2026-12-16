@@ -193,8 +193,8 @@ async fn the_notice_reaches_the_right_send() {
     let pressed = std::time::Instant::now();
     assert_eq!(to_b.ends().await, send::Outcome::Cancelled);
     assert!(
-        pressed.elapsed() < pombo_correio_net::Deadlines::default().reply,
-        "a cancelled send to a stuck destination waited {:?}, the whole reply deadline",
+        pressed.elapsed() < Duration::from_secs(3),
+        "a cancelled send waited {:?}, more than the 2 s notice deadline",
         pressed.elapsed()
     );
     assert!(!to_c.signal_value.is_cancelled());

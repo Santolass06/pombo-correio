@@ -19,10 +19,10 @@ not wrong, it only lacks the evidence named.
 | Encryption and hashing are never the bottleneck | hashing 3.9 GB/s, sealing 1.1 GB/s, opening and verifying 1.2 GB/s on one laptop core (`core/examples/pipeline.rs`), against a synced disk of 580 MB/s and a link of ~10 MB/s | measured |
 | XChaCha20-Poly1305, not AES-GCM | both far above the disk and the link (above); the tie-breaker, WASM with no AES instructions on the iPhone, is **not proven**: S9 measures both in Safari | argued; measured in part |
 | The receiver syncs the file before it shows it (AUD-P19) | a kill or a power cut cannot leave a shown file half written (the durability tests in `core/src/regular.rs`); its cost is the disk's synced write, measured with `dd` | test; cost measured |
-| "I already have it" decided before the transfer, by content | `a_file_already_here_does_not_cross_again_and_an_iteration_of_it_does` | test |
+| "I already have it" decided before the transfer, by content | `a_file_already_here_does_not_cross_again_and_an_iteration_of_it_does`; 400 MiB: 0.27–0.41 s, 3.3–5× against 1.35 s, because the receiver reads and verifies the chunks | test; measured |
 | Sending by name stops when the destination answers with its identity, at least 250 ms after its name | RFC 6762 §6 bounds a responder's delay at 120 ms; 3.03 s to 0.44 s to the A10 over Wi-Fi | source; measured between machines |
 | The destination's address is the one whose `/identity` answers with the wanted fingerprint | `of_every_announced_address_the_one_with_the_wanted_identity_is_chosen`, `an_address_counts_only_if_it_answers_with_the_wanted_identity` | test |
-| A cancelled send waits only for the notice to go out | `the_notice_reaches_the_right_send` | test |
+| A cancelled send waits only for the notice to go out | 2 s guaranteed by `NOTICE_DEADLINE`; 156 ms measured when the destination answers; `the_notice_reaches_the_right_send` asserts <3 s | test; measured |
 | Bytes never cross the Tauri IPC | the `bytes_over_ipc` guard in `scripts/guards.py` | test |
 | No fixed waits in tests; one shared patience | the `fixed_sleeps_in_tests` and `freed_ports_in_tests` guards | test |
 
@@ -67,6 +67,6 @@ not wrong, it only lacks the evidence named.
 
 | Decision | Evidence | Kind |
 |---|---|---|
-| Our heavy crates at `opt-level = 1` in tests | every test 66 s to 25 s, 6 s more per rebuild (2026-12-10) | measured |
+| Our heavy crates at `opt-level = 1` in tests | the `cargo test` step went from 66 s to 25 s, 6 s more per rebuild (2026-12-10); it is 15 s on 12 cores and 16 s on 6 cores now, and the full `test.sh` is ~3 min | measured |
 | A Lean proof where the claim is algebraic and the code is pure | the merge proof above; the decoder of the paper code left to property tests because its proof would cost far more than the tests | argued |
-| Mutation testing on what a branch changes | `scripts/test.sh --mutation` | test |
+| Mutation testing on what a branch changes | `scripts/test.sh --mutation`; the final diff `b18860b..8c64de2` gave 57 caught, 20 unviable and 0 missed (3 timeouts all failed on a rerun) | test; measured |

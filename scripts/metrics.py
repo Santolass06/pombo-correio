@@ -2,7 +2,9 @@
 """What a person feels, in numbers, measured with the real binary on this
 machine: how long the receiver takes to be ready, a small file sent by name
 (discovery included) and by address, the throughput of a large file, and the
-resend of a file that already arrived. With --app, also how long the window
+resend of a file that already arrived. The name is timed after the mDNS quiet
+window: a search started right after another answer waits for the responder's
+rate limit (RFC 6762 §6), not for Pombo. With --app, also how long the window
 takes to show its tabs.
 
     python3 -I scripts/metrics.py [--mib 400] [--app]
@@ -35,6 +37,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BINARY = os.path.join(ROOT, "target/release/pombo")
 HISTORY = "/var/tmp/pombo-metrics.jsonl"
 HIGHER_IS_BETTER = {"large_file_mb_per_s"}
+MDNS_QUIET_WINDOW_S = 1.2
 
 
 def pombo(data, *args, **kw):
@@ -100,12 +103,14 @@ def measure(mib, app):
 
         out["small_file_by_address_s"], _ = timed(lambda: send(small, f"127.0.0.1:{port}"))
         os.remove(os.path.join(receiver, "received", "small.bin"))
+        time.sleep(MDNS_QUIET_WINDOW_S)
         out["small_file_by_name_s"], _ = timed(lambda: send(small, name, confirm=False))
         seconds, _ = timed(lambda: send(large, f"127.0.0.1:{port}", confirm=False))
         out["large_file_mb_per_s"] = mib * 1048576 / 1e6 / seconds
+        out["large_file_mib"] = mib
         if sha(large) != sha(os.path.join(receiver, "received", "large.bin")):
             raise SystemExit("the large file arrived different")
-        out["resend_of_a_file_already_there_carried_in_full_s"], _ = timed(lambda: send(large, f"127.0.0.1:{port}", confirm=False))
+        out["resend_of_a_file_already_there_s"], _ = timed(lambda: send(large, f"127.0.0.1:{port}", confirm=False))
     finally:
         if process:
             process.terminate()
