@@ -74,6 +74,35 @@ How the daily keys work (decided 2026-12-16, written before the code):
   new key. If this connection dies between the key and the offer, nothing was
   sent and the next attempt fetches the key again.
 
+How deposit and collect work (decided 2026-12-16, written before the code):
+
+- The relay is its own program, `relay/`, with its own protocol version
+  (`/r1/...`) so it can change without a new device protocol.
+- **The key of a device that is off.** Each device puts its newest signed key
+  at the relay whenever it changes (`PUT /r1/key`). The relay keeps, per
+  fingerprint, the one with the highest number whose signature checks; it
+  cannot make one. The sender checks the signature against the identity it
+  confirmed, exactly as with `/v6/key`. A key published more than 7 days ago
+  is refused by the sender ("the destination has been away for over a week"),
+  since the file would outlive the key.
+- **Deposit.** `POST /r1/deposits/{fingerprint}` takes the same signed offer
+  as the local network and answers a random identifier; `PUT
+  /r1/deposits/{id}/chunks?from=n` appends sealed chunks and answers how many
+  are on disk after `sync`. "Kept" is that number reaching the total.
+  `GET /r1/deposits/{id}` tells the sender kept, delivered or gone.
+- **Collect.** The receiver holds `GET /r1/waiting/{fingerprint}` open (it
+  answers at once if something waits, else after a minute with nothing). For
+  each deposit it runs the offer through the same checks as a local offer,
+  then reads `GET /r1/deposits/{id}/chunks?from=have` into the same chunk
+  reception as a local send: the same verification, resume and publication.
+  Then it signs `POST /r1/deposits/{id}/delivered` and the relay deletes the
+  chunks, keeping a small record 7 days for the sender.
+- **A repeated offer** is refused today once it was taken. From now on it is
+  refused only once its file is whole here: a collection cut midway shows the
+  same offer again and resumes. Replaying it can only finish the same file.
+- **Until "who may use it" lands**, the relay listens on loopback only and
+  every test runs there; it is not exposed to a network.
+
 **The family's secret** changes by itself at each revocation. A device that was
 off is refused with the old one, proves its identity, and receives the new list
 and secret sealed to it. A revoked device gets neither.
