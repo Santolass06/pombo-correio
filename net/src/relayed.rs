@@ -1,10 +1,16 @@
-use pombo_correio_core::{identity::PublicIdentity, keyring::SignedKey, xwing::XWingPublic};
+use pombo_correio_core::{
+    hybrid::{Domain, HybridSignature},
+    identity::{Identity, PublicIdentity},
+    keyring::SignedKey,
+    xwing::XWingPublic,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::{Acceptance, Offer};
 
 pub const RELAY_VERSION: u32 = 1;
 pub const DEFAULT_PORT: u16 = 53912;
+pub const ROUTE_IDENTITY: &str = "/r1/identity";
 pub const ROUTE_KEY: &str = "/r1/key";
 pub const ROUTE_KEY_OF: &str = "/r1/key/{id}";
 pub const ROUTE_DEPOSITS: &str = "/r1/deposits/{id}";
@@ -86,6 +92,52 @@ pub struct Delivered {
     pub acceptance: Acceptance,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RelayAt {
+    pub address: std::net::SocketAddr,
+    pub fingerprint: [u8; 32],
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Signed<T> {
+    pub body: T,
+    pub signature: HybridSignature,
+}
+
+fn answer_message<T: Serialize>(nonce: &[u8; 16], body: &T) -> Vec<u8> {
+    let mut m = nonce.to_vec();
+    m.extend_from_slice(&serde_json::to_vec(body).expect("an answer always serializes"));
+    m
+}
+
+impl<T: Serialize> Signed<T> {
+    pub fn sign(relay: &Identity, nonce: &[u8; 16], body: T) -> Self {
+        let signature = relay.sign(Domain::RelayAnswer, &answer_message(nonce, &body));
+        Self { body, signature }
+    }
+
+    pub fn open(self, relay: &PublicIdentity, nonce: &[u8; 16]) -> Option<T> {
+        relay.verify(Domain::RelayAnswer, &answer_message(nonce, &self.body), &self.signature).is_ok().then_some(self.body)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Asked {
+    pub nonce: String,
+}
+
+impl Asked {
+    pub fn bytes(&self) -> Option<[u8; 16]> {
+        hex::decode(&self.nonce).ok()?.try_into().ok()
+    }
+}
+
+pub fn new_nonce() -> [u8; 16] {
+    let mut n = [0u8; 16];
+    getrandom::fill(&mut n).expect("the system CSPRNG failed");
+    n
+}
+
 pub fn fresh_enough(key: &SignedKey, now: u64) -> bool {
     key.published.saturating_add(OLDEST_KEY_TO_SEAL_TO) > now
 }
@@ -113,6 +165,22 @@ mod tests {
         assert_eq!(d.whole_chunks_in(199), 1);
         assert_eq!(d.whole_chunks_in(230), 3);
         assert_eq!(Deposit { chunk_len: 0, ..d }.total(), None);
+    }
+
+    #[test]
+    fn an_answer_counts_only_signed_by_the_relay_for_this_request_and_this_kind() {
+        let (relay, other) = (Identity::generate("relay"), Identity::generate("other"));
+        let nonce = new_nonce();
+        let status = Status { state: DepositState::Open, kept: 3, total: 3 };
+        let signed = Signed::sign(&relay, &nonce, status);
+        assert!(signed.clone().open(&relay.public(), &nonce).is_some());
+        assert!(signed.clone().open(&other.public(), &nonce).is_none());
+        assert!(signed.clone().open(&relay.public(), &new_nonce()).is_none(), "an answer to another request counted");
+        let mut changed = signed.clone();
+        changed.body.kept = 4;
+        assert!(changed.open(&relay.public(), &nonce).is_none());
+        let as_deposit = Signed { body: Deposited { id: "x".into() }, signature: signed.signature };
+        assert!(as_deposit.open(&relay.public(), &nonce).is_none(), "a signed status counted as a deposit");
     }
 
     #[test]

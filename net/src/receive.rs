@@ -109,7 +109,7 @@ pub struct Destination {
     folder: std::path::PathBuf,
     find_moved: Option<FindMoved>,
     free_space: fn(&std::path::Path) -> Option<u64>,
-    relay: Option<std::net::SocketAddr>,
+    relay: Option<crate::relayed::RelayAt>,
 }
 
 impl From<std::path::PathBuf> for Destination {
@@ -123,7 +123,7 @@ impl Destination {
         Self { find_moved: Some(find_moved), ..Self::from(folder) }
     }
 
-    pub fn collecting_from(self, relay: std::net::SocketAddr) -> Self {
+    pub fn collecting_from(self, relay: crate::relayed::RelayAt) -> Self {
         Self { relay: Some(relay), ..self }
     }
 
@@ -1166,14 +1166,26 @@ async fn publish_key(state: &ServerState, http: &reqwest::Client, relay: &str, p
     }
 }
 
-async fn collect_from(weak: std::sync::Weak<ServerState>, relay: std::net::SocketAddr) {
-    let relay = format!("http://{relay}");
+async fn collect_from(weak: std::sync::Weak<ServerState>, pinned: crate::relayed::RelayAt) {
+    let relay = format!("http://{}", pinned.address);
     let Ok(http) = reqwest::Client::builder().connect_timeout(Deadlines::default().link).build() else { return };
+    let mut proven = false;
     let mut published = None;
     let mut retry_at: HashMap<String, Instant> = HashMap::new();
     let mut unreachable = Duration::from_secs(1);
     loop {
         let Some(state) = weak.upgrade() else { return };
+        if !proven {
+            proven = crate::send::relay_identity(&http, &pinned).await.is_ok();
+            if !proven {
+                state.metrics.register_it("relay_not_proven", serde_json::json!({ "relay": relay }));
+                drop(state);
+                let try_again_at = tokio::time::Instant::now() + unreachable;
+                tokio::time::sleep_until(try_again_at).await;
+                unreachable = (unreachable * 2).min(RELAY_UNREACHABLE_AT_MOST);
+                continue;
+            }
+        }
         publish_key(&state, &http, &relay, &mut published).await;
         let fingerprint = hex::encode(state.me.public().fingerprint());
         let url = format!("{relay}{}", route_for(crate::relayed::ROUTE_WAITING, &fingerprint));

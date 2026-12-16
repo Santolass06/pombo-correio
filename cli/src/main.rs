@@ -44,6 +44,8 @@ enum Command {
         join: Option<String>,
         #[arg(long = "relay", value_name = "ADDRESS", help = "Also collects what waits for this device at the family's relay, like `192.168.1.5:53912`")]
         relay: Option<std::net::SocketAddr>,
+        #[arg(long = "relay-confirm", value_name = "NUMBER", help = "The relay's safety number, after comparing it with the one `pombo-relay` shows. Only needed the first time")]
+        relay_confirm: Option<String>,
     },
     #[command(name = "send", about = "Sends a file to another device")]
     Send {
@@ -55,6 +57,8 @@ enum Command {
         confirm: Option<String>,
         #[arg(long = "relay", value_name = "ADDRESS", help = "When the destination does not answer, leaves the file at the family's relay, like `192.168.1.5:53912`. Only for a device already confirmed here")]
         relay: Option<std::net::SocketAddr>,
+        #[arg(long = "relay-confirm", value_name = "NUMBER", help = "The relay's safety number, after comparing it with the one `pombo-relay` shows. Only needed the first time")]
+        relay_confirm: Option<String>,
     },
     #[command(name = "devices", about = "Lists the devices waiting on the local network")]
     Devices,
@@ -234,11 +238,30 @@ fn resolve_reporting(destination: &str, me: &str) -> Result<(std::net::SocketAdd
     Ok((address, fingerprint))
 }
 
+async fn pinned_relay(
+    dirs: &DataDir,
+    address: std::net::SocketAddr,
+    confirm: Option<&str>,
+) -> Result<pombo_correio_net::relayed::RelayAt> {
+    let who = send::relay_identity_at(address).await?;
+    match Destinations::load(dirs.relays()).verify(&who, confirm) {
+        Ok(()) => Ok(pombo_correio_net::relayed::RelayAt { address, fingerprint: who.fingerprint() }),
+        Err(e) if e.downcast_ref::<ToConfirm>().is_some() => {
+            let number = who.safety_number();
+            println!("The relay at {address} is not confirmed on this device yet, or it changed key.");
+            println!("  Its safety number is {number}: compare it with the one `pombo-relay` showed,");
+            println!("  then repeat with --relay-confirm \"{number}\"");
+            std::process::exit(3);
+        }
+        Err(e) => Err(e),
+    }
+}
+
 async fn through_relay(
     me: &pombo_correio_core::identity::Identity,
     file: &std::path::Path,
     name: &str,
-    relay: std::net::SocketAddr,
+    relay: pombo_correio_net::relayed::RelayAt,
     destinations: &Destinations,
     listener: pombo_correio_net::Listener,
     gatekeeper: send::Gatekeeper<'_>,
@@ -248,8 +271,8 @@ async fn through_relay(
         [] => anyhow::bail!("«{}» is not a device confirmed here: send to it once on the local network first", displayable(name)),
         _ => anyhow::bail!("more than one confirmed device is called «{}»: send to it on the local network", displayable(name)),
     };
-    println!("Leaving it at the relay {relay}...");
-    send::deposit(me, &pombo_correio_net::PathSource(file.to_path_buf()), relay, &to, listener, no_cancellation(), gatekeeper).await
+    println!("Leaving it at the relay {}...", relay.address);
+    send::deposit(me, &pombo_correio_net::PathSource(file.to_path_buf()), &relay, &to, listener, no_cancellation(), gatekeeper).await
 }
 
 fn load_family(data_dir: &std::path::Path) -> Family {
@@ -272,7 +295,7 @@ async fn main() -> Result<()> {
     let listener = terminal_listener();
 
     match cli.command {
-        Command::Receive { port, accept, join, relay } => {
+        Command::Receive { port, accept, join, relay, relay_confirm } => {
             println!("Pombo-Correio: waiting");
             println!("  This device: {}", me.label);
             println!("  Safety number: {}", me.public().safety_number());
@@ -292,8 +315,9 @@ async fn main() -> Result<()> {
             ));
             let mut destination = receive::Destination::from(dirs.received());
             if let Some(relay) = relay {
+                let pinned = pinned_relay(&dirs, relay, relay_confirm.as_deref()).await?;
                 println!("  Also collecting at the relay {relay}");
-                destination = destination.collecting_from(relay);
+                destination = destination.collecting_from(pinned);
             }
             receive::serve_in_family(
                 me,
@@ -308,7 +332,11 @@ async fn main() -> Result<()> {
             .await
         }
 
-        Command::Send { file, destination, confirm, relay } => {
+        Command::Send { file, destination, confirm, relay, relay_confirm } => {
+            let relay = match relay {
+                Some(relay) => Some(pinned_relay(&dirs, relay, relay_confirm.as_deref()).await?),
+                None => None,
+            };
             let fp = discovery::short_fingerprint(&me.public());
             let address = match resolve_reporting(&destination, &fp) {
                 Ok((address, _)) => Some(address),

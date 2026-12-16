@@ -318,11 +318,13 @@ fn a_file_for_a_device_that_is_off_waits_at_the_relay_and_arrives_when_it_comes_
     let (relay, serving) = runtime.block_on(pombo_relay::bind(relay_dir.join("relay"), ([127, 0, 0, 1], 0).into(), limits)).unwrap();
     runtime.spawn(serving);
     let relay = relay.to_string();
+    let (relay_me, _) = pombo_correio_core::identity::Identity::load_or_create_reporting(&relay_dir.join("relay/identity"), "relay").unwrap();
+    let relay_number = relay_me.public().safety_number();
     let keys = relay_dir.join("relay/keys.json");
 
     let first = sender.join("first.txt");
     std::fs::write(&first, b"while it was on").unwrap();
-    let (on, port) = start_with(std::process::Command::new(env!("CARGO_BIN_EXE_pombo")), &receiver.0, &[&sender.0], &["--relay", &relay]);
+    let (on, port) = start_with(std::process::Command::new(env!("CARGO_BIN_EXE_pombo")), &receiver.0, &[&sender.0], &["--relay", &relay, "--relay-confirm", &relay_number]);
     assert!(send(&sender.0, &first, port, &receiver.0).status.success());
     common::eventually("the receiver to publish its key at the relay", || std::fs::read_to_string(&keys).is_ok_and(|k| k.contains("signature")));
     drop(on);
@@ -331,7 +333,7 @@ fn a_file_for_a_device_that_is_off_waits_at_the_relay_and_arrives_when_it_comes_
     let second_path = sender.join("holidays.mp4");
     std::fs::write(&second_path, &second).unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_pombo"))
-        .args(["--data", sender.0.to_str().unwrap(), "send", second_path.to_str().unwrap(), &number_of(&receiver.0), "--relay", &relay])
+        .args(["--data", sender.0.to_str().unwrap(), "send", second_path.to_str().unwrap(), &number_of(&receiver.0), "--relay", &relay, "--relay-confirm", &relay_number])
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&output.stdout);
@@ -345,7 +347,7 @@ fn a_file_for_a_device_that_is_off_waits_at_the_relay_and_arrives_when_it_comes_
 
     let stranger = Temp::new("relay-stranger");
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_pombo"))
-        .args(["--data", stranger.0.to_str().unwrap(), "send", second_path.to_str().unwrap(), &number_of(&receiver.0), "--relay", &relay])
+        .args(["--data", stranger.0.to_str().unwrap(), "send", second_path.to_str().unwrap(), &number_of(&receiver.0), "--relay", &relay, "--relay-confirm", &relay_number])
         .output()
         .unwrap();
     assert!(!output.status.success(), "a device that never confirmed the receiver left a file at the relay");

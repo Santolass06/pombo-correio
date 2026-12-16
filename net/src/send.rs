@@ -322,13 +322,34 @@ fn sealed_chunks(
 
 pub const RESUMES_AT_THE_RELAY: u32 = 3;
 
-async fn relay_status(client: &reqwest::Client, relay: &str, id: &str) -> Result<crate::relayed::Status> {
+async fn relay_status(client: &reqwest::Client, relay: &str, signer: &PublicIdentity, id: &str) -> Result<crate::relayed::Status> {
+    let nonce = crate::relayed::new_nonce();
     let reply = client
-        .get(format!("{relay}{}", route_for(crate::relayed::ROUTE_DEPOSIT, id)))
+        .get(format!("{relay}{}?nonce={}", route_for(crate::relayed::ROUTE_DEPOSIT, id), hex::encode(nonce)))
         .send()
         .await
         .map_err(|e| anyhow::anyhow!(friendly(&e)))?;
-    crate::json_within(reply, crate::ANSWER_LIMIT).await
+    let signed: crate::relayed::Signed<crate::relayed::Status> = crate::json_within(reply, crate::ANSWER_LIMIT).await?;
+    signed.open(signer, &nonce).ok_or_else(|| anyhow::anyhow!(texts::RELAY_NOT_PROVEN))
+}
+
+pub async fn relay_identity_at(address: std::net::SocketAddr) -> Result<PublicIdentity> {
+    let client = reqwest::Client::builder().connect_timeout(Deadlines::default().link).build()?;
+    crate::read_identity(
+        client.get(format!("http://{address}{}", crate::relayed::ROUTE_IDENTITY)).timeout(Deadlines::default().reply),
+        "could not reach the relay",
+    )
+    .await
+}
+
+pub async fn relay_identity(client: &reqwest::Client, relay: &crate::relayed::RelayAt) -> Result<PublicIdentity> {
+    let who = crate::read_identity(
+        client.get(format!("http://{}{}", relay.address, crate::relayed::ROUTE_IDENTITY)).timeout(Deadlines::default().reply),
+        "could not reach the relay",
+    )
+    .await?;
+    anyhow::ensure!(who.fingerprint() == relay.fingerprint, "{}", texts::RELAY_NOT_PROVEN);
+    Ok(who)
 }
 
 async fn daily_key_at_the_relay(
@@ -353,14 +374,15 @@ async fn daily_key_at_the_relay(
 pub async fn deposit(
     me: &Identity,
     source: &dyn crate::Source,
-    relay: std::net::SocketAddr,
+    pinned: &crate::relayed::RelayAt,
     to: &[u8; 32],
     listener: Listener,
     cancel: Cancel,
     gatekeeper: Gatekeeper<'_>,
 ) -> Result<Outcome> {
-    let relay = format!("http://{relay}");
+    let relay = format!("http://{}", pinned.address);
     let client = reqwest::Client::builder().connect_timeout(Deadlines::default().link).build()?;
+    let signer = relay_identity(&client, pinned).await?;
     let (who, daily) = daily_key_at_the_relay(&client, &relay, to).await?;
     gatekeeper(&who)?;
     listener(Event::Destination { who });
@@ -380,8 +402,9 @@ pub async fn deposit(
         sealed_len: manifest.size + u64::from(total) * overhead,
         chunk_len: u64::from(manifest.chunk_size) + overhead,
     };
+    let nonce = crate::relayed::new_nonce();
     let reply = client
-        .post(format!("{relay}{}", route_for(crate::relayed::ROUTE_DEPOSITS, &hex::encode(to))))
+        .post(format!("{relay}{}?nonce={}", route_for(crate::relayed::ROUTE_DEPOSITS, &hex::encode(to)), hex::encode(nonce)))
         .json(&deposit)
         .send()
         .await
@@ -390,7 +413,8 @@ pub async fn deposit(
         let (_, text) = rejection_of(reply).await;
         bail!("{text}");
     }
-    let deposited: crate::relayed::Deposited = crate::json_within(reply, crate::ANSWER_LIMIT).await?;
+    let deposited: crate::relayed::Signed<crate::relayed::Deposited> = crate::json_within(reply, crate::ANSWER_LIMIT).await?;
+    let deposited = deposited.open(&signer, &nonce).ok_or_else(|| anyhow::anyhow!(texts::RELAY_NOT_PROVEN))?;
     let id = hex::encode(manifest.root);
     listener(Event::Offer {
         id: id.clone(),
@@ -416,7 +440,7 @@ pub async fn deposit(
             listener(Event::Cancelled { id });
             return Ok(Outcome::Cancelled);
         }
-        let kept = relay_status(&client, &relay, &deposited.id).await.map(|s| s.kept);
+        let kept = relay_status(&client, &relay, &signer, &deposited.id).await.map(|s| s.kept);
         if let Ok(kept) = kept
             && kept >= total
         {
@@ -440,7 +464,11 @@ pub async fn deposit(
             None,
         );
         let put = client
-            .put(format!("{relay}{}?from={from}", route_for(crate::relayed::ROUTE_DEPOSIT_CHUNKS, &deposited.id)))
+            .put(format!(
+                "{relay}{}?from={from}&nonce={}",
+                route_for(crate::relayed::ROUTE_DEPOSIT_CHUNKS, &deposited.id),
+                hex::encode(crate::relayed::new_nonce())
+            ))
             .body(reqwest::Body::wrap_stream(stream))
             .send()
             .await;

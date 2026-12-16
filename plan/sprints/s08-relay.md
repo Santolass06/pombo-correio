@@ -108,7 +108,10 @@ How deposit and collect work (decided 2026-12-16, written before the code):
 Who may use the relay (decided 2026-12-16, written before the code), in four
 steps, each with its own commit:
 
-1. **The relay's own key.** `pombo-relay` makes an identity in its folder on
+1. **The relay's own key** (done 2026-12-16: `Signed` in `net/src/relayed.rs`,
+   proven by `kept_is_believed_only_signed_by_the_confirmed_relay` and
+   `a_relay_other_than_the_one_confirmed_gets_nothing`, and by hand with the
+   binaries). `pombo-relay` makes an identity in its folder on
    the first start and shows its safety number. A device confirms it once,
    like another device, and keeps it pinned (`relays.json`); later the family
    list carries it. The relay signs «deposited» and every «kept» answer over

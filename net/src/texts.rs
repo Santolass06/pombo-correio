@@ -69,6 +69,7 @@ pub const KEY_NOT_PROVEN: &str = "the destination did not prove its encryption k
 
 pub const NOT_AT_THE_RELAY: &str = "the relay has never seen that device: open it once where it can reach the relay";
 pub const AWAY_TOO_LONG: &str = "that device has been away for over a week: nothing was sent, it would not be able to open it";
+pub const RELAY_NOT_PROVEN: &str = "that is not the relay confirmed on this device: nothing was left there";
 pub const KEPT_AT_THE_RELAY: &str = "kept at the relay: this device may be switched off";
 
 pub const NO_CONNECTION: &str = "could not connect to the destination: is it open and on the same network?";

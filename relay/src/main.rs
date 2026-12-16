@@ -19,8 +19,11 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     let dir = dir.ok_or_else(|| anyhow::anyhow!("--dir is needed: see --help"))?;
-    let (bound, serving) = pombo_relay::bind(dir, ([127, 0, 0, 1], port).into(), pombo_relay::Limits::default()).await?;
+    let (bound, serving) = pombo_relay::bind(dir.clone(), ([127, 0, 0, 1], port).into(), pombo_relay::Limits::default()).await?;
     println!("relay listening on {bound}");
+    if let Ok((me, _)) = pombo_correio_core::identity::Identity::load_or_create_reporting(&dir.join("identity"), "relay") {
+        println!("  Safety number: {}", me.public().safety_number());
+    }
     serving.await?;
     Ok(())
 }

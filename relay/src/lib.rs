@@ -25,8 +25,8 @@ use pombo_correio_net::{
     protocol::{Cancellation, OFFER_LIMIT, Rejection, Side},
     receive::{Rejected, rejection},
     relayed::{
-        Delivered, Deposit, DepositState, Deposited, PublishedKey, ROUTE_DELIVERED, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
-        ROUTE_DEPOSITS, ROUTE_KEY, ROUTE_KEY_OF, ROUTE_WAITING, Status, Waiting,
+        Asked, Delivered, Deposit, DepositState, Deposited, PublishedKey, ROUTE_DELIVERED, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
+        ROUTE_DEPOSITS, ROUTE_IDENTITY, ROUTE_KEY, ROUTE_KEY_OF, ROUTE_WAITING, Signed, Status, Waiting,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -97,6 +97,7 @@ impl Entry {
 }
 
 struct Relay {
+    me: pombo_correio_core::identity::Identity,
     dir: PathBuf,
     limits: Limits,
     entries: Mutex<HashMap<String, Arc<Entry>>>,
@@ -138,7 +139,7 @@ impl Relay {
             .sum()
     }
 
-    fn load(dir: PathBuf, limits: Limits) -> Self {
+    fn load(me: pombo_correio_core::identity::Identity, dir: PathBuf, limits: Limits) -> Self {
         let keys = pombo_correio_core::regular::open(&dir.join(KEYS))
             .ok()
             .and_then(|f| serde_json::from_reader::<_, HashMap<String, PublishedKey>>(std::io::BufReader::new(f)).ok())
@@ -160,7 +161,7 @@ impl Relay {
                 Arc::new(Entry { meta: Mutex::new(meta), synced: watch::Sender::new(on_disk), writing: Default::default(), open: AtomicBool::new(open) }),
             );
         }
-        Self { dir, limits, entries: Mutex::new(entries), keys: Mutex::new(keys), arrivals: watch::Sender::new(0) }
+        Self { me, dir, limits, entries: Mutex::new(entries), keys: Mutex::new(keys), arrivals: watch::Sender::new(0) }
     }
 
     fn sweep(&self, at: u64) {
@@ -217,11 +218,21 @@ async fn key_of(State(relay): State<Arc<Relay>>, Path(fingerprint): Path<String>
     relay.keys.lock().unwrap().get(&fingerprint).cloned().map(Json).ok_or_else(|| rejection(Rejection::Unknown))
 }
 
+fn nonce_of(asked: &Asked) -> Result<[u8; 16], Rejected> {
+    asked.bytes().ok_or_else(|| rejection(Rejection::InvalidManifest))
+}
+
+async fn identity(State(relay): State<Arc<Relay>>) -> Json<pombo_correio_core::identity::PublicIdentity> {
+    Json(relay.me.public())
+}
+
 async fn deposit(
     State(relay): State<Arc<Relay>>,
     Path(collector): Path<String>,
+    Query(asked): Query<Asked>,
     Json(deposit): Json<Deposit>,
-) -> Result<Json<Deposited>, Rejected> {
+) -> Result<Json<Signed<Deposited>>, Rejected> {
+    let nonce = nonce_of(&asked)?;
     if deposit.total().is_none() || hex::decode(&collector).map_or(true, |b| b.len() != 32) {
         return Err(rejection(Rejection::InvalidManifest));
     }
@@ -252,11 +263,13 @@ async fn deposit(
         Arc::new(Entry { meta: Mutex::new(meta), synced: watch::Sender::new(0), writing: Default::default(), open: AtomicBool::new(true) }),
     );
     relay.arrivals.send_modify(|n| *n = n.wrapping_add(1));
-    Ok(Json(Deposited { id }))
+    Ok(Json(Signed::sign(&relay.me, &nonce, Deposited { id })))
 }
 
-async fn status(State(relay): State<Arc<Relay>>, Path(id): Path<String>) -> Json<Status> {
-    Json(relay.entry(&id).map_or(Status { state: DepositState::Gone, kept: 0, total: 0 }, |e| e.status()))
+async fn status(State(relay): State<Arc<Relay>>, Path(id): Path<String>, Query(asked): Query<Asked>) -> Result<Json<Signed<Status>>, Rejected> {
+    let nonce = nonce_of(&asked)?;
+    let status = relay.entry(&id).map_or(Status { state: DepositState::Gone, kept: 0, total: 0 }, |e| e.status());
+    Ok(Json(Signed::sign(&relay.me, &nonce, status)))
 }
 
 async fn cancel(State(relay): State<Arc<Relay>>, Path(id): Path<String>, Json(notice): Json<Cancellation>) -> Result<StatusCode, Rejected> {
@@ -275,12 +288,19 @@ struct From {
     from: u32,
 }
 
+#[derive(Deserialize)]
+struct FromAsked {
+    from: u32,
+    nonce: String,
+}
+
 async fn put_chunks(
     State(relay): State<Arc<Relay>>,
     Path(id): Path<String>,
-    Query(From { from }): Query<From>,
+    Query(FromAsked { from, nonce }): Query<FromAsked>,
     body: Body,
-) -> Result<Json<Status>, Rejected> {
+) -> Result<Json<Signed<Status>>, Rejected> {
+    let nonce = nonce_of(&Asked { nonce })?;
     let entry = relay.entry(&id).ok_or_else(|| rejection(Rejection::Unknown))?;
     let Ok(_turn) = entry.writing.try_lock() else {
         return Err(rejection(Rejection::Busy));
@@ -334,7 +354,7 @@ async fn put_chunks(
     entry.synced.send_replace(at);
     match ended {
         Some(code) => Err(rejection(code)),
-        None => Ok(Json(entry.status())),
+        None => Ok(Json(Signed::sign(&relay.me, &nonce, entry.status()))),
     }
 }
 
@@ -447,7 +467,13 @@ pub async fn bind(
 ) -> anyhow::Result<(SocketAddr, impl std::future::Future<Output = std::io::Result<()>>)> {
     tokio::fs::create_dir_all(dir.join("deposits")).await?;
     let sweep = limits.sweep;
-    let relay = Arc::new(tokio::task::spawn_blocking(move || Relay::load(dir, limits)).await?);
+    let relay = Arc::new(
+        tokio::task::spawn_blocking(move || -> anyhow::Result<Relay> {
+            let (me, _) = pombo_correio_core::identity::Identity::load_or_create_reporting(&dir.join("identity"), "relay")?;
+            Ok(Relay::load(me, dir, limits))
+        })
+        .await??,
+    );
     relay.sweep(now());
     let sweeping = Arc::downgrade(&relay);
     tokio::spawn(async move {
@@ -459,6 +485,7 @@ pub async fn bind(
         }
     });
     let app = Router::new()
+        .route(ROUTE_IDENTITY, get(identity))
         .route(ROUTE_KEY, put(publish_key))
         .route(ROUTE_KEY_OF, get(key_of))
         .route(ROUTE_DEPOSITS, post(deposit).layer(DefaultBodyLimit::max(OFFER_LIMIT)))

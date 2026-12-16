@@ -178,10 +178,14 @@ until the family's secret lands, so for now all three run on one machine.
 
 ```sh
 cargo build -p pombo-relay -p pombo-correio
-target/debug/pombo-relay --dir /var/tmp/relay --port 53913
-pombo receive --relay 127.0.0.1:53913                 # collects what waits for it
-pombo send big.bin "<its safety number>" --relay 127.0.0.1:53913
+target/debug/pombo-relay --dir /var/tmp/relay --port 53913   # shows its safety number
+pombo receive --relay 127.0.0.1:53913 --relay-confirm "<the relay's number>"
+pombo send big.bin "<the device's number>" --relay 127.0.0.1:53913 --relay-confirm "<the relay's number>"
 ```
+
+The relay's number is confirmed once per device, like another device's; after
+that `--relay` alone is enough, and a relay that answers with another key is
+refused.
 
 The send tries the device directly first; when it does not answer, it leaves
 the file at the relay and says «kept at the relay». It works only for a device

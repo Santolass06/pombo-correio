@@ -11,7 +11,7 @@ use pombo_correio_net::{
     protocol::{Acceptance, Offer, Side, route_for, sign_cancellation},
     relayed::{
         Delivered, Deposit, DepositState, Deposited, PublishedKey, ROUTE_DELIVERED, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
-        ROUTE_DEPOSITS, ROUTE_KEY, ROUTE_KEY_OF, ROUTE_WAITING, Status, Waiting,
+        ROUTE_DEPOSITS, ROUTE_IDENTITY, ROUTE_KEY, ROUTE_KEY_OF, ROUTE_WAITING, Signed, Status, Waiting, new_nonce,
     },
 };
 use pombo_relay::Limits;
@@ -23,6 +23,7 @@ const CHUNK: u64 = 100;
 
 struct Relay {
     base: String,
+    me: pombo_correio_core::identity::PublicIdentity,
     dir: PathBuf,
     task: tokio::task::JoinHandle<std::io::Result<()>>,
     http: reqwest::Client,
@@ -42,7 +43,10 @@ fn folder(name: &str) -> PathBuf {
 
 async fn relay_in(dir: PathBuf, limits: Limits) -> Relay {
     let (bound, serving) = pombo_relay::bind(dir.clone(), ([127, 0, 0, 1], 0).into(), limits).await.unwrap();
-    Relay { base: format!("http://{bound}"), dir, task: tokio::spawn(serving), http: reqwest::Client::new() }
+    let task = tokio::spawn(serving);
+    let base = format!("http://{bound}");
+    let me = reqwest::get(format!("{base}{ROUTE_IDENTITY}")).await.unwrap().json().await.unwrap();
+    Relay { base, me, dir, task, http: reqwest::Client::new() }
 }
 
 fn quick() -> Limits {
@@ -73,22 +77,32 @@ fn fingerprint(who: &Identity) -> String {
 }
 
 impl Relay {
+    async fn deposit_asking(&self, p: &People, d: &Deposit, nonce: [u8; 16]) -> reqwest::Response {
+        let url = format!("{}{}?nonce={}", self.base, route_for(ROUTE_DEPOSITS, &fingerprint(&p.receiver)), hex::encode(nonce));
+        self.http.post(url).json(d).send().await.unwrap()
+    }
+
     async fn deposit(&self, p: &People, d: &Deposit) -> reqwest::Response {
-        self.http.post(format!("{}{}", self.base, route_for(ROUTE_DEPOSITS, &fingerprint(&p.receiver)))).json(d).send().await.unwrap()
+        self.deposit_asking(p, d, new_nonce()).await
     }
 
     async fn deposited(&self, p: &People, d: &Deposit) -> String {
-        let reply = self.deposit(p, d).await;
+        let nonce = new_nonce();
+        let reply = self.deposit_asking(p, d, nonce).await;
         assert!(reply.status().is_success(), "{}", reply.status());
-        reply.json::<Deposited>().await.unwrap().id
+        reply.json::<Signed<Deposited>>().await.unwrap().open(&self.me, &nonce).expect("the relay did not sign the deposit").id
     }
 
     async fn put(&self, id: &str, from: u32, bytes: Vec<u8>) -> reqwest::Response {
-        self.http.put(format!("{}{}?from={from}", self.base, route_for(ROUTE_DEPOSIT_CHUNKS, id))).body(bytes).send().await.unwrap()
+        let url = format!("{}{}?from={from}&nonce={}", self.base, route_for(ROUTE_DEPOSIT_CHUNKS, id), hex::encode(new_nonce()));
+        self.http.put(url).body(bytes).send().await.unwrap()
     }
 
     async fn status(&self, id: &str) -> Status {
-        self.http.get(format!("{}{}", self.base, route_for(ROUTE_DEPOSIT, id))).send().await.unwrap().json().await.unwrap()
+        let nonce = new_nonce();
+        let url = format!("{}{}?nonce={}", self.base, route_for(ROUTE_DEPOSIT, id), hex::encode(nonce));
+        let signed: Signed<Status> = self.http.get(url).send().await.unwrap().json().await.unwrap();
+        signed.open(&self.me, &nonce).expect("the relay did not sign the status")
     }
 
     async fn collect(&self, id: &str, from: u32) -> reqwest::Response {
@@ -126,7 +140,7 @@ async fn a_deposit_is_kept_collected_whole_and_deleted_once_confirmed() {
     let id = r.deposited(&p, &d).await;
     let reply = r.put(&id, 0, sealed(250)).await;
     assert!(reply.status().is_success());
-    let kept: Status = reply.json().await.unwrap();
+    let kept: Status = reply.json::<Signed<Status>>().await.unwrap().body;
     assert_eq!((kept.state, kept.kept, kept.total), (DepositState::Open, 3, 3));
 
     let waiting = r.waiting(&p.receiver).await;
@@ -237,8 +251,10 @@ async fn what_was_kept_survives_a_restart() {
     let p = people();
     let id = r.deposited(&p, &deposit_for(&p, 250)).await;
     assert!(r.put(&id, 0, sealed(150)).await.status().is_success());
+    let before = r.me.fingerprint();
     drop(r);
     let r = relay_in(folder_kept("restart"), quick()).await;
+    assert_eq!(r.me.fingerprint(), before, "the relay changed identity on a restart, so every device would refuse it");
     assert_eq!(r.status(&id).await.kept, 1);
     assert!(r.put(&id, 1, sealed(250)[100..].to_vec()).await.status().is_success());
     assert_eq!(r.collect(&id, 0).await.bytes().await.unwrap().to_vec(), sealed(250));

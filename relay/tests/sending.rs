@@ -16,6 +16,7 @@ use pombo_correio_net::{
 
 struct Relay {
     address: std::net::SocketAddr,
+    at: pombo_correio_net::relayed::RelayAt,
     task: tokio::task::JoinHandle<std::io::Result<()>>,
 }
 
@@ -33,9 +34,11 @@ fn folder(name: &str) -> PathBuf {
 }
 
 async fn relay(dir: PathBuf) -> Relay {
-    let limits = pombo_relay::Limits { keep_free: 0, ..pombo_relay::Limits::default() };
+    let limits = pombo_relay::Limits { keep_free: 0, hold: std::time::Duration::from_secs(2), ..pombo_relay::Limits::default() };
     let (address, serving) = pombo_relay::bind(dir.join("relay"), ([127, 0, 0, 1], 0).into(), limits).await.unwrap();
-    Relay { address, task: tokio::spawn(serving) }
+    let task = tokio::spawn(serving);
+    let me = pombo_correio_net::send::relay_identity_at(address).await.unwrap();
+    Relay { address, at: pombo_correio_net::relayed::RelayAt { address, fingerprint: me.fingerprint() }, task }
 }
 
 async fn publish(r: &Relay, owner: &Identity, signer: &Identity, times: &[u64]) -> reqwest::StatusCode {
@@ -70,7 +73,7 @@ async fn a_file_sent_to_a_device_that_is_away_is_kept_whole_at_the_relay() {
     std::fs::write(&path, &data).unwrap();
 
     let (listener, seen) = recorder();
-    let outcome = send::deposit(&sender, &PathSource(path), r.address, &receiver.public().fingerprint(), listener, no_cancellation(), &|_| Ok(())).await.unwrap();
+    let outcome = send::deposit(&sender, &PathSource(path), &r.at, &receiver.public().fingerprint(), listener, no_cancellation(), &|_| Ok(())).await.unwrap();
     assert_eq!(outcome, Outcome::Kept);
     let manifest = Manifest::from_bytes("photo.jpg", &data);
     let id = hex::encode(manifest.root);
@@ -89,8 +92,9 @@ async fn a_file_sent_to_a_device_that_is_away_is_kept_whole_at_the_relay() {
     let deposit = &waiting[0].deposit;
     let overhead = pombo_correio_core::crypto::SEAL_OVERHEAD as u64;
     assert_eq!(deposit.sealed_len, data.len() as u64 + u64::from(manifest.expected_chunks()) * overhead);
-    let status: Status =
-        http.get(format!("http://{}{}", r.address, route_for(ROUTE_DEPOSIT, &waiting[0].id))).send().await.unwrap().json().await.unwrap();
+    let nonce = pombo_correio_net::relayed::new_nonce();
+    let url = format!("http://{}{}?nonce={}", r.address, route_for(ROUTE_DEPOSIT, &waiting[0].id), hex::encode(nonce));
+    let status: Status = http.get(url).send().await.unwrap().json::<pombo_correio_net::relayed::Signed<Status>>().await.unwrap().body;
     assert_eq!((status.state, status.kept, status.total), (DepositState::Open, manifest.expected_chunks(), manifest.expected_chunks()));
     let bytes = http
         .get(format!("http://{}{}?from=0", r.address, route_for(ROUTE_DEPOSIT_CHUNKS, &waiting[0].id)))
@@ -112,7 +116,7 @@ async fn nothing_is_deposited_without_a_fresh_key_signed_by_the_destination() {
     let path = dir.join("a.txt");
     std::fs::write(&path, b"hello").unwrap();
     let (source, to) = (PathSource(path.clone()), receiver.public().fingerprint());
-    let send = || send::deposit(&sender, &source, r.address, &to, pombo_correio_net::silence(), no_cancellation(), &|_| Ok(()));
+    let send = || send::deposit(&sender, &source, &r.at, &to, pombo_correio_net::silence(), no_cancellation(), &|_| Ok(()));
 
     assert_eq!(format!("{:#}", send().await.unwrap_err()), texts::NOT_AT_THE_RELAY);
 
@@ -123,17 +127,26 @@ async fn nothing_is_deposited_without_a_fresh_key_signed_by_the_destination() {
     assert_eq!(format!("{:#}", send().await.unwrap_err()), texts::AWAY_TOO_LONG);
     assert_eq!(publish(&r, &receiver, &receiver, &[then, now]).await, 204);
     assert_eq!(send().await.unwrap(), Outcome::Kept);
-    let refused = send::deposit(&sender, &source, r.address, &to, pombo_correio_net::silence(), no_cancellation(), &|_| anyhow::bail!("revoked"));
+    let refused = send::deposit(&sender, &source, &r.at, &to, pombo_correio_net::silence(), no_cancellation(), &|_| anyhow::bail!("revoked"));
     assert_eq!(format!("{:#}", refused.await.unwrap_err()), "revoked");
     let waiting: Vec<Waiting> =
         reqwest::get(format!("http://{}{}", r.address, route_for(ROUTE_WAITING, &hex::encode(to)))).await.unwrap().json().await.unwrap();
     assert_eq!(waiting.len(), 1, "a deposit went out to a device the gate refused");
 }
 
-async fn posing_relay(handed: PublishedKey) -> (std::net::SocketAddr, Arc<std::sync::atomic::AtomicUsize>) {
+async fn posing_relay(handed: PublishedKey) -> (pombo_correio_net::relayed::RelayAt, Arc<std::sync::atomic::AtomicUsize>) {
     let deposits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = deposits.clone();
+    let me = Identity::generate("posing relay").public();
+    let fingerprint = me.fingerprint();
     let app = axum::Router::new()
+        .route(
+            pombo_correio_net::relayed::ROUTE_IDENTITY,
+            axum::routing::get(move || {
+                let me = me.clone();
+                async move { axum::Json(me) }
+            }),
+        )
         .route(
             pombo_correio_net::relayed::ROUTE_KEY_OF,
             axum::routing::get(move || {
@@ -151,7 +164,7 @@ async fn posing_relay(handed: PublishedKey) -> (std::net::SocketAddr, Arc<std::s
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await });
-    (address, deposits)
+    (pombo_correio_net::relayed::RelayAt { address, fingerprint }, deposits)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -165,11 +178,93 @@ async fn a_relay_that_hands_out_a_key_not_signed_by_the_destination_gets_nothing
     let signed_by_another = PublishedKey { identity: receiver.public(), key: ring.newest(&stranger).unwrap() };
     let another_device = PublishedKey { identity: stranger.public(), key: ring.newest(&stranger).unwrap() };
     for handed in [signed_by_another, another_device] {
-        let (address, deposits) = posing_relay(handed).await;
-        let error = send::deposit(&sender, &PathSource(path.clone()), address, &receiver.public().fingerprint(), pombo_correio_net::silence(), no_cancellation(), &|_| Ok(()))
+        let (at, deposits) = posing_relay(handed).await;
+        let error = send::deposit(&sender, &PathSource(path.clone()), &at, &receiver.public().fingerprint(), pombo_correio_net::silence(), no_cancellation(), &|_| Ok(()))
             .await
             .unwrap_err();
         assert_eq!(format!("{error:#}"), texts::KEY_NOT_PROVEN);
         assert_eq!(deposits.load(std::sync::atomic::Ordering::SeqCst), 0, "a deposit went out under a key the destination did not prove");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_other_than_the_one_confirmed_gets_nothing() {
+    let dir = folder("not-pinned");
+    let r = relay(dir.clone()).await;
+    let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
+    assert_eq!(publish(&r, &receiver, &receiver, &[pombo_correio_net::keys::now()]).await, 204);
+    let path = dir.join("a.txt");
+    std::fs::write(&path, b"hello").unwrap();
+    let elsewhere = pombo_correio_net::relayed::RelayAt { address: r.address, fingerprint: Identity::generate("the confirmed relay").public().fingerprint() };
+    let error = send::deposit(&sender, &PathSource(path), &elsewhere, &receiver.public().fingerprint(), pombo_correio_net::silence(), no_cancellation(), &|_| Ok(()))
+        .await
+        .unwrap_err();
+    assert_eq!(format!("{error:#}"), texts::RELAY_NOT_PROVEN);
+    let waiting: Vec<Waiting> = reqwest::get(format!("http://{}{}", r.address, route_for(ROUTE_WAITING, &hex::encode(receiver.public().fingerprint()))))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(waiting.is_empty(), "a deposit went to a relay that was not the one confirmed");
+}
+
+async fn relay_signing_with(shown: &Identity, deposits_by: Identity, kept_by: Identity, receiver: &Identity) -> pombo_correio_net::relayed::RelayAt {
+    use pombo_correio_net::relayed::{Asked, Deposited, Signed};
+    let me = shown.public();
+    let fingerprint = me.fingerprint();
+    let mut ring = Keyring::empty();
+    ring.refresh(pombo_correio_net::keys::now());
+    let key = PublishedKey { identity: receiver.public(), key: ring.newest(receiver).unwrap() };
+    let (deposits_by, kept_by) = (Arc::new(deposits_by), Arc::new(kept_by));
+    let kept_too = kept_by.clone();
+    let app = axum::Router::new()
+        .route(pombo_correio_net::relayed::ROUTE_IDENTITY, axum::routing::get(move || { let me = me.clone(); async move { axum::Json(me) } }))
+        .route(pombo_correio_net::relayed::ROUTE_KEY_OF, axum::routing::get(move || { let key = key.clone(); async move { axum::Json(key) } }))
+        .route(
+            pombo_correio_net::relayed::ROUTE_DEPOSITS,
+            axum::routing::post(move |axum::extract::Query(asked): axum::extract::Query<Asked>| {
+                let by = deposits_by.clone();
+                async move { axum::Json(Signed::sign(&by, &asked.bytes().unwrap(), Deposited { id: "d".into() })) }
+            }),
+        )
+        .route(
+            pombo_correio_net::relayed::ROUTE_DEPOSIT,
+            axum::routing::get(move |axum::extract::Query(asked): axum::extract::Query<Asked>| {
+                let by = kept_by.clone();
+                async move { axum::Json(Signed::sign(&by, &asked.bytes().unwrap(), Status { state: DepositState::Open, kept: 1, total: 1 })) }
+            }),
+        )
+        .route(
+            pombo_correio_net::relayed::ROUTE_DEPOSIT_CHUNKS,
+            axum::routing::put(move |axum::extract::Query(asked): axum::extract::Query<Asked>, _: axum::body::Bytes| {
+                let by = kept_too.clone();
+                async move { axum::Json(Signed::sign(&by, &asked.bytes().unwrap(), Status { state: DepositState::Open, kept: 1, total: 1 })) }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    pombo_correio_net::relayed::RelayAt { address, fingerprint }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn kept_is_believed_only_signed_by_the_confirmed_relay() {
+    let dir = folder("forged-answers");
+    let path = dir.join("a.txt");
+    std::fs::write(&path, b"hello").unwrap();
+    let (sender, receiver, relay_key, other) = (Identity::generate("sender"), Identity::generate("receiver"), Identity::generate("relay"), Identity::generate("other"));
+    let to = receiver.public().fingerprint();
+
+    let forged_deposit = relay_signing_with(&relay_key, other.clone(), relay_key.clone(), &receiver).await;
+    let (listener, seen) = recorder();
+    let error = send::deposit(&sender, &PathSource(path.clone()), &forged_deposit, &to, listener, no_cancellation(), &|_| Ok(())).await.unwrap_err();
+    assert_eq!(format!("{error:#}"), texts::RELAY_NOT_PROVEN);
+    assert!(!seen.lock().unwrap().iter().any(|e| matches!(e, Event::Kept { .. })));
+
+    let forged_kept = relay_signing_with(&relay_key, relay_key.clone(), other, &receiver).await;
+    let (listener, seen) = recorder();
+    let outcome = send::deposit(&sender, &PathSource(path), &forged_kept, &to, listener, no_cancellation(), &|_| Ok(())).await;
+    assert!(!matches!(outcome, Ok(Outcome::Kept)), "a kept signed by another key was believed: {outcome:?}");
+    assert!(!seen.lock().unwrap().iter().any(|e| matches!(e, Event::Kept { .. })));
 }

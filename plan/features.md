@@ -27,6 +27,8 @@ Every named proof exists in the file given; `scripts/guards.py` checks it.
 |---|---|---|
 | resume where it stopped | send the same file again | `resume_from_aligned_partial_arrives_identical` in `net/tests/failures.rs` |
 | a file for a device that is away is kept at the relay | not reachable from the app yet (S8.2 gives the relay's address) | `a_file_sent_to_a_device_that_is_away_is_kept_whole_at_the_relay` in `relay/tests/sending.rs` |
+| a file for a device that is off waits at the relay and arrives when it is back | `pombo send FILE "<number>" --relay ADDRESS`, and `pombo receive --relay ADDRESS` on the other | `a_file_for_a_device_that_is_off_waits_at_the_relay_and_arrives_when_it_comes_back` in `cli/tests/e2e.rs` |
+| only the relay confirmed on this device is believed | `--relay-confirm "<the relay's number>"` the first time | `kept_is_believed_only_signed_by_the_confirmed_relay` in `relay/tests/sending.rs` |
 | a file that does not fit is refused before it starts | send to a device without space | `a_file_that_does_not_fit_is_refused_before_any_chunk_and_says_how_much_is_missing` in `net/tests/same_content.rs` |
 | the same file is not duplicated | send twice | `resending_the_same_file_does_not_duplicate_it` in `cli/tests/e2e.rs` |
 | cancel, from either side | Transfers tab → Cancel | `cancel_reaches_both_sides_through_the_channel` in `net/tests/cancel.rs` |

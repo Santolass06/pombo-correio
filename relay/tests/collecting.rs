@@ -18,6 +18,7 @@ mod common;
 
 struct Relay {
     address: std::net::SocketAddr,
+    at: pombo_correio_net::relayed::RelayAt,
     task: tokio::task::JoinHandle<std::io::Result<()>>,
 }
 
@@ -35,14 +36,16 @@ fn folder(name: &str) -> PathBuf {
 }
 
 async fn relay(dir: &Path) -> Relay {
-    let limits = pombo_relay::Limits { keep_free: 0, ..pombo_relay::Limits::default() };
+    let limits = pombo_relay::Limits { keep_free: 0, hold: std::time::Duration::from_secs(2), ..pombo_relay::Limits::default() };
     let (address, serving) = pombo_relay::bind(dir.join("relay"), ([127, 0, 0, 1], 0).into(), limits).await.unwrap();
-    Relay { address, task: tokio::spawn(serving) }
+    let task = tokio::spawn(serving);
+    let me = pombo_correio_net::send::relay_identity_at(address).await.unwrap();
+    Relay { address, at: pombo_correio_net::relayed::RelayAt { address, fingerprint: me.fingerprint() }, task }
 }
 
 type Seen = Arc<Mutex<Vec<Event>>>;
 
-fn start_receiver(dir: &Path, me: Identity, relay: std::net::SocketAddr) -> (Seen, tokio::task::JoinHandle<anyhow::Result<()>>) {
+fn start_receiver(dir: &Path, me: Identity, relay: pombo_correio_net::relayed::RelayAt) -> (Seen, tokio::task::JoinHandle<anyhow::Result<()>>) {
     let seen: Seen = Arc::default();
     let record = seen.clone();
     let destination = receive::Destination::from(dir.join("receiver/received")).collecting_from(relay);
@@ -71,7 +74,9 @@ async fn settled(relay: std::net::SocketAddr, id: &str) -> Status {
 }
 
 async fn status(relay: std::net::SocketAddr, id: &str) -> Status {
-    reqwest::get(format!("http://{relay}{}", route_for(ROUTE_DEPOSIT, id))).await.unwrap().json().await.unwrap()
+    let nonce = pombo_correio_net::relayed::new_nonce();
+    let url = format!("http://{relay}{}?nonce={}", route_for(ROUTE_DEPOSIT, id), hex::encode(nonce));
+    reqwest::get(url).await.unwrap().json::<pombo_correio_net::relayed::Signed<Status>>().await.unwrap().body
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -81,7 +86,7 @@ async fn a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_
     let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
     let receiver_public = receiver.public();
 
-    let (_, first_run) = start_receiver(&dir, receiver.clone(), r.address);
+    let (_, first_run) = start_receiver(&dir, receiver.clone(), r.at);
     let fingerprint = hex::encode(receiver_public.fingerprint());
     eventually("the receiver to publish its key", || {
         std::fs::read_to_string(dir.join("relay/keys.json")).ok().filter(|k| k.contains(&fingerprint))
@@ -92,7 +97,7 @@ async fn a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_
 
     let data: Vec<u8> = (0..900_000u32).map(|i| u8::try_from(i % 241).unwrap()).collect();
     std::fs::write(dir.join("report.pdf"), &data).unwrap();
-    let outcome = send::deposit(&sender, &PathSource(dir.join("report.pdf")), r.address, &receiver_public.fingerprint(), pombo_correio_net::silence(), no_cancellation(), &|_| Ok(()))
+    let outcome = send::deposit(&sender, &PathSource(dir.join("report.pdf")), &r.at, &receiver_public.fingerprint(), pombo_correio_net::silence(), no_cancellation(), &|_| Ok(()))
         .await
         .unwrap();
     assert_eq!(outcome, Outcome::Kept);
@@ -110,7 +115,7 @@ async fn a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_
         .await
         .unwrap();
 
-    let (seen, _second_run) = start_receiver(&dir, receiver.clone(), r.address);
+    let (seen, _second_run) = start_receiver(&dir, receiver.clone(), r.at);
     let path = eventually("the file to arrive", || {
         seen.lock().unwrap().iter().find_map(|e| if let Event::Received { path, .. } = e { Some(path.clone()) } else { None })
     })
@@ -121,16 +126,17 @@ async fn a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_
     assert_eq!(delivered.state, DepositState::Delivered);
 
     let again: Deposited = http
-        .post(format!("http://{}{}", r.address, route_for(ROUTE_DEPOSITS, &fingerprint)))
+        .post(format!("http://{}{}?nonce={}", r.address, route_for(ROUTE_DEPOSITS, &fingerprint), hex::encode(pombo_correio_net::relayed::new_nonce())))
         .json(&waiting[0].deposit)
         .send()
         .await
         .unwrap()
-        .json()
+        .json::<pombo_correio_net::relayed::Signed<Deposited>>()
         .await
-        .unwrap();
+        .unwrap()
+        .body;
     let put = http
-        .put(format!("http://{}{}?from=0", r.address, route_for(ROUTE_DEPOSIT_CHUNKS, &again.id)))
+        .put(format!("http://{}{}?from=0&nonce={}", r.address, route_for(ROUTE_DEPOSIT_CHUNKS, &again.id), hex::encode(pombo_correio_net::relayed::new_nonce())))
         .body(sealed.to_vec())
         .send()
         .await

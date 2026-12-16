@@ -21,12 +21,13 @@ Waits for files
 Usage: pombo receive [OPTIONS]
 
 Options:
-      --data <DATA>      Folder with the identity and the received files
-      --port <PORT>      [default: 53318]
-      --accept <NUMBER>  Accepts the device with this safety number, after comparing it with the one it shows. Can be repeated
-      --join <NUMBER>    Accepts the invitation to the family of the admin with this safety number, after comparing it with the one it shows
-      --relay <ADDRESS>  Also collects what waits for this device at the family's relay, like `192.168.1.5:53912`
-  -h, --help             Print help
+      --data <DATA>             Folder with the identity and the received files
+      --port <PORT>             [default: 53318]
+      --accept <NUMBER>         Accepts the device with this safety number, after comparing it with the one it shows. Can be repeated
+      --join <NUMBER>           Accepts the invitation to the family of the admin with this safety number, after comparing it with the one it shows
+      --relay <ADDRESS>         Also collects what waits for this device at the family's relay, like `192.168.1.5:53912`
+      --relay-confirm <NUMBER>  The relay's safety number, after comparing it with the one `pombo-relay` shows. Only needed the first time
+  -h, --help                    Print help
 
 ==== pombo send
 Sends a file to another device
@@ -38,10 +39,11 @@ Arguments:
   <DESTINATION>  Name of the device on the local network, or an address like `192.168.1.50:53318` outside it; with --relay, also its safety number
 
 Options:
-      --confirm <NUMBER>  The destination's safety number, after comparing it with the one the other device shows. Only needed the first time
-      --data <DATA>       Folder with the identity and the received files
-      --relay <ADDRESS>   When the destination does not answer, leaves the file at the family's relay, like `192.168.1.5:53912`. Only for a device already confirmed here
-  -h, --help              Print help
+      --confirm <NUMBER>        The destination's safety number, after comparing it with the one the other device shows. Only needed the first time
+      --data <DATA>             Folder with the identity and the received files
+      --relay <ADDRESS>         When the destination does not answer, leaves the file at the family's relay, like `192.168.1.5:53912`. Only for a device already confirmed here
+      --relay-confirm <NUMBER>  The relay's safety number, after comparing it with the one `pombo-relay` shows. Only needed the first time
+  -h, --help                    Print help
 
 ==== pombo devices
 Lists the devices waiting on the local network
