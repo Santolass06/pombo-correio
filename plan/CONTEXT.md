@@ -11,8 +11,9 @@ the audit ran the incremental diff, 57 caught and 0 missed). S8 is under way: it
 folded into the plan: S8 now has four blocks (updates on every platform
 before the family without its admin), S10 comes right after S8, and S8c, S14
 and S15 left the order, each with its condition to reopen
-([roadmap.md](roadmap.md)). Waiting for the owner: the family's secret at the
-relay, the encrypted link, and where a relay runs by default.
+([roadmap.md](roadmap.md)). Decided the same day: the relay checks a list of
+fingerprints with no names, the link is encrypted with the relay's own pinned
+certificate, and a relay runs at home by default.
 
 | For | Open |
 |---|---|

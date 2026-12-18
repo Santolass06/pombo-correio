@@ -152,7 +152,8 @@ steps, each with its own commit:
    sign a list of the members' fingerprints only, with no names, which the
    relay checks from the family's public root; nothing to keep up to date by
    hand and no names at the relay, though it still learns how many members
-   there are and their fingerprints. Recommendation: (c) now, (a) before it.
+   there are and their fingerprints. **Decided by the owner on 2026-12-18:
+   (c).**
 4. **The sender inside the envelope** (protocol 7; done 2026-12-16, proven
    by `the_receiver_learns_the_sender_and_the_manifest_only_on_opening`,
    `every_field_of_the_offer_is_signed` and
@@ -328,18 +329,20 @@ Then, in order:
 - [ ] **Who may use it:** the family's secret, the collector's proof, the
       relay's pinned key, and the sender moved inside the envelope. The
       collector's proof, the pinned key and the sealed sender are done; the
-      family's secret waits for the owner's choice between (a), (b) and (c).
+      family's secret follows (c), the admins' list of fingerprints with no
+      names (owner, 2026-12-18).
 - [ ] **The link to the relay encrypted** before the relay leaves loopback
       (moved here on 2026-12-18 from an outside review: the roadmap promised
       TLS with a hybrid key exchange and this sprint had lost it). It hides
       the fingerprints, sizes and timing from the network and closes the
-      five-minute replay. **Open, for the owner:** a certificate made by the
-      relay itself and checked by the fingerprint each device already pins
-      (no domain nor certificate authority; recommended), or a domain with a
-      public certificate. A test: a relay showing another key gets nothing.
-- [ ] **Where the relay runs, by default:** a computer at home (free, but
-      carrier-grade NAT and a slow upload are common) or a rented server.
-      **Open, for the owner**; the setup screen explains both either way.
+      five-minute replay. **Decided by the owner on 2026-12-18:** a
+      certificate made by the relay itself and checked by the fingerprint each
+      device already pins, with no domain nor certificate authority; hybrid
+      post-quantum if rustls offers it. A test: a relay showing another key
+      gets nothing.
+- [ ] **Where the relay runs, by default:** a computer at home (owner,
+      2026-12-18). The setup screen also explains a rented server, for a
+      home behind carrier-grade NAT or with a slow upload.
 - [x] **Parts** for a file larger than the relay takes (2026-12-18, above).
 - [x] **The file's root off the network and out of the metrics** (2026-12-18,
       from an outside review): the transfer is named by the offer's random
