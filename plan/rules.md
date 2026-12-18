@@ -65,7 +65,9 @@ The rules for every session, with the reasoning. The operational summary is in [
 
 11. **No platform left behind.** The closing criterion of each feature has one
     line per platform: validated, or impossible and why. «Builds in continuous
-    integration» is not «validated».
+    integration» is not «validated». A validation that cannot happen yet is a
+    debt, not a silence: a row in the sprint's closing table (platform, debt,
+    the sprint that pays it), carried to the next sprint until it is paid.
 
 12. **One thing at a time**, complete (core, interface, CLI, test,
     documentation, validation) before the next.

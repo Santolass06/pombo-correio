@@ -9,9 +9,10 @@ Rewritten on 2026-12-14 from the detail session
 ([record](../grill-s8-relay.md), which keeps the reason for each decision).
 **Approved by the owner on 2026-12-14.**
 
-Three blocks, each ending in something that runs:
-**S8.1** the relay and sending, **S8.2** settings, **S8.3** the family without
-its admin. A family with no relay keeps working as today, on its local
+Four blocks, each ending in something that runs:
+**S8.1** the relay and sending, **S8.2** settings, **S8.3** updates on every
+platform, **S8.4** the family without its admin (S8.3 split out on
+2026-12-18). A family with no relay keeps working as today, on its local
 network.
 
 ## S8.1: the relay and sending
@@ -147,8 +148,11 @@ steps, each with its own commit:
    every member's name and fingerprint. The access key is a signing key
    derived from the secret and the relay's fingerprint, so the relay holds
    only its public half, cannot forge a deposit, and one relay's key opens no
-   other. Recommendation: (a), because the relay should know as little as
-   possible about who is in the family.
+   other. Or (c), proposed by an outside review on 2026-12-18: the admins
+   sign a list of the members' fingerprints only, with no names, which the
+   relay checks from the family's public root; nothing to keep up to date by
+   hand and no names at the relay, though it still learns how many members
+   there are and their fingerprints. Recommendation: (c) now, (a) before it.
 4. **The sender inside the envelope** (protocol 7; done 2026-12-16, proven
    by `the_receiver_learns_the_sender_and_the_manifest_only_on_opening`,
    `every_field_of_the_offer_is_signed` and
@@ -322,7 +326,24 @@ Then, in order:
       to disk for now), and the limits per address and family, which wait
       for "who may use it".
 - [ ] **Who may use it:** the family's secret, the collector's proof, the
-      relay's pinned key, and the sender moved inside the envelope.
+      relay's pinned key, and the sender moved inside the envelope. The
+      collector's proof, the pinned key and the sealed sender are done; the
+      family's secret waits for the owner's choice between (a), (b) and (c).
+- [ ] **The link to the relay encrypted** before the relay leaves loopback
+      (moved here on 2026-12-18 from an outside review: the roadmap promised
+      TLS with a hybrid key exchange and this sprint had lost it). It hides
+      the fingerprints, sizes and timing from the network and closes the
+      five-minute replay. **Open, for the owner:** a certificate made by the
+      relay itself and checked by the fingerprint each device already pins
+      (no domain nor certificate authority; recommended), or a domain with a
+      public certificate. A test: a relay showing another key gets nothing.
+- [ ] **Where the relay runs, by default:** a computer at home (free, but
+      carrier-grade NAT and a slow upload are common) or a rented server.
+      **Open, for the owner**; the setup screen explains both either way.
+- [x] **Parts** for a file larger than the relay takes (2026-12-18, above).
+- [x] **The file's root off the network and out of the metrics** (2026-12-18,
+      from an outside review): the transfer is named by the offer's random
+      session, and the metrics keep no file names.
 - [ ] **The app goes direct, then to the relay:** waiting, retrying by itself,
       cancelling, parts, and the messages of the table above.
 - [ ] **Setting a relay up:** done by the family's admin; lending it to a
@@ -348,31 +369,45 @@ shows nothing readable.
 
 ## S8.2: settings
 
+Narrowed on 2026-12-18 after an outside review: what presumes several families
+went to S8b, the app's lock to S10, and updates to S8.3 of their own.
+
 - [ ] **Family and Network** as two separate places. The person's name with
       the device beside it; the family is told when a name changes.
-- [ ] **Portuguese**, following the system's language, changeable.
-- [ ] **General settings and settings per family**, with the choice of where a
-      change applies, and undo. Families of the type "company or association"
-      are controlled by their admin.
-- [ ] **Rules from the admin:** a stricter one applies by itself, a looser one
-      asks, except in the simple mode and in a company.
-- [ ] **Quick setup:** one summary screen, "use these" or "customise", and an
-      offer to set a PIN. Nothing sensitive is turned on there.
-- [ ] **The app's lock:** its own PIN, fingerprint or face, opt-in, with few
-      attempts. Sensitive settings ask for it.
+- [ ] **Portuguese**, following the system's language, changeable. The guard
+      that keeps the repository in English gets one narrow exception, the
+      translation catalogue, with a self-test that Portuguese anywhere else
+      still fails.
+- [ ] **Quick setup:** one summary screen, "use these" or "customise".
+      Nothing sensitive is turned on there.
 - [ ] **Asking before receiving**, also from the family, and the **simple
       mode**: from devices chosen on the spot, turned on at the device only.
+      Accessibility comes with it, not in S16: large text, contrast, every
+      control reachable by keyboard and by the screen reader, checked by an
+      automated audit of each screen.
 - [ ] **Mobile data:** asks from 100 MB, unless told not to.
 - [ ] **A folder per family**, the downloads folder by default; notices on by
       default; receiving with the app swiped away as an opt-in.
 - [ ] **The space the app takes**, shown in the app, with a way to clear it.
 - [ ] **Blocking a device** by its key, and hiding from strangers on the
       network.
+## S8.3: updates on every platform
+
+S8.4 adds signed acts that older apps ignore, so every device must be able to
+update first; Android's updates were in S12, after it (moved here on
+2026-12-18 from an outside review).
+
 - [ ] **Updates** on Windows, macOS and Linux: checks by itself, installs by
       itself only if asked, and only what carries our signature. The identity
-      survives. Android stays in S12.
+      survives.
+- [ ] **Android:** through the store with the free Google account first, the
+      verified one later (owner, 2026-12-14).
+- [ ] **Two versions at once:** from the first real install, a device speaks
+      its protocol and the one before it, and says plainly when the other
+      side is older or newer. Until then a change of protocol means
+      reinstalling every device once, as in S7d.
 
-## S8.3: the family without its admin
+## S8.4: the family without its admin
 
 | Who | May |
 |---|---|
@@ -395,6 +430,11 @@ shows nothing readable.
       suspended device cannot.
 - [ ] **A warning before the family expires** for going 90 days without an
       admin.
+- [ ] **A loss drill with people who are not technical**, from beginning to
+      end: a phone replaced, an admin with the root but no device, another
+      admin present, and the admin gone with the paper. Each case says which
+      path recovers it, and the substitute is kept only for what the paper
+      does not cover (the admin gone with it).
 
 These are new signed acts and older apps ignore them, so every device is
 updated first. Checks: the family's TLA+ model and Lean proof extended to them.
@@ -406,11 +446,19 @@ and somebody can still be talked into saying yes.
 
 - [ ] Validated between real machines on Android, Windows, macOS and Linux, one
       line each (rules 10 and 11). The iPhone comes in S9.
+- [ ] The validation debts, carried until paid (rule 11):
+
+| Platform | Debt | Paid by |
+|---|---|---|
+| macOS | S7 never validated between machines | the end of S8 |
+| Windows | S7's window never validated; protocol 7 never built there | the end of S8 |
+| Android | the relay and the battery night with the app on the tablet | the end of S8.1 |
 - [ ] What S7 still owes: the whole mutation run and real Windows and macOS.
 - [ ] Every proof and model passes, then the CI and the tag.
 
 ## Left out
 
-Several families on a device (S8b), public relays (S8c), the browser and
-iPhone (S9), the console and support (S13), direct connections between homes
-(S14).
+Several families on a device, with the settings general and per family and
+the admin's rules (S8b), public relays (S8c, later), the browser and iPhone
+(S9), the app's lock (S10), the console and support (S13), direct connections
+between homes (S14, later).

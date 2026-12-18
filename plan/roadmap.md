@@ -14,19 +14,22 @@ those of the `s7-relay` branch, do **not** match these.
 | S7c | Post-quantum hybrid encryption in the envelope and an offer signed in full (see «Post-quantum encryption»); the S7/S7b review fixes; everything in the repository in English | new | S7b |
 | S7d | Post-quantum signatures (ML-DSA) in the identity and the family; then fixed vectors and the single reinstall | new | S7c |
 | S7e | Quality with proof: the product against its physical limits, every wait, warning and class of bug removed or proved unavoidable, every decision with its evidence | new | S7d |
-| S8 | Relay: work without Tailscale; forward secrecy for transfers lands first (see [ideas.md](ideas.md), decided on 2026-12-10) | S7 | S7e |
-| S8b | Several families on one device, and families inside families | new | S8 |
-| S8c | Lending a relay to the public, and using the ones others lend | new | S8, S8b |
-| S9 | Browser: guests by link/QR, and the iPhone | S7-R5 and S8 | S8 |
+| S8 | Relay: work without Tailscale; forward secrecy for transfers lands first (see [ideas.md](ideas.md), decided on 2026-12-10); then settings, updates on every platform, and the family without its admin | S7 | S7e |
+| S10 | Everyday, and the app's lock | S11 | S7 |
+| S9 | Browser: guests by link/QR, and the iPhone, tried on a real one first | S7-R5 and S8 | S8 |
 | S9b | Near me: find and pair over Bluetooth (see [ideas.md](ideas.md)) | new | S7, S9 |
-| S10 | Everyday | S11 | S7 |
-| S11 | Clipboard | S10 | S7; relay in S8 |
-| S12 | Family: simplicity and updates | S12 | S9 |
-| S13 | Remote help | S14 (K1, K2, K6) | S7, S8 |
-| S14 | Shared screen and voice | S13 | S7, S8 |
-| S15 | Optional extras | S14 (K3, K4, K5) | S8 |
+| S11 | Clipboard, on an explicit action first | S10 | S7; relay in S8 |
+| S12 | Family: simplicity, diagnostics, the safety number tried with people | S12 | S9 |
+| S13 | Remote help: find the phone, the device's state, then commands | S14 (K1, K2, K6) | S7, S8 |
+| S8b | Several families on one device, flat first; settings per family and the admin's rules | new | S8; a real case for nesting |
 | S16 | Final look: visuals and animations | new | every earlier one that gets done |
 | A | A native iPhone app, whenever it can be done: no number, no place in the order | new | S9 and a Mac |
+
+**Reordered on 2026-12-18** after an outside review: S10 comes right after S8,
+since it depends only on S7 and is worth it at once; S8b waits for a real case
+of several families. Out of the order, each with the condition that reopens
+it in its own file: S8c (public relays), S14 (shared screen and voice) and
+S15 (extras).
 
 Fixing the failures of the old S6.1 moved to Phase A.
 

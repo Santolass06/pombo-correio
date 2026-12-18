@@ -8,6 +8,13 @@ status: planned
 Scope decided on 2026-12-13 and 2026-12-14 ([record](../grill-s8-relay.md));
 the design waits for its own detail session.
 
+Narrowed on 2026-12-18 after an outside review: several flat families come
+first; families inside families and the company type wait for a real case
+that asks for them. Taken from S8.2 because they presume several families:
+settings general and per family, with the choice of where a change applies
+and undo, and the admin's rules (a stricter one applies by itself, a looser
+one asks, except in the simple mode and in a company).
+
 - One device in several families, each with its own list, settings and folder.
   The family's name is always in sight, so nothing goes to the wrong one.
 - Families inside families: a company and its departments. The admin of the

@@ -1,9 +1,12 @@
 ---
 description: lending a relay to the public and using the ones others lend
-status: planned
+status: later
 ---
 
 # S8c: lent relays
+
+**Later, not in the current order** (2026-12-18, after an outside review):
+a decentralised credit, files split over strangers' relays, abuse and the legal duties of hosting for the public make it a product of its own; lending to a family one knows (S8.1) covers the need near at hand. Reopens when families ask to lend to strangers, or when lending to known families runs short.
 
 Scope decided on 2026-12-13 and 2026-12-14 ([record](../grill-s8-relay.md));
 the design waits for its own detail session.

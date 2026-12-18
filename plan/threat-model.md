@@ -121,4 +121,4 @@ check, and an attack without one is listed, not hidden.
 | The relay learns each collecting device's fingerprint, sizes and timing | the fingerprint is how a sender finds the key; the name is left out (`a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_it`). Sizes and timing would need padding |
 | A request seen on the network repeated within five minutes | it returns only sealed bytes; encrypting the link to the relay closes it |
 | A dishonest relay making a file in parts arrive twice | it can deposit a later part again after the file arrived; the receiver, holding no partial file, declines it and forgets the offer, so part 0 replayed is taken again. The cost is a second copy of a file the person already accepted from that sender |
-| Losing the paper and every admin | the family cannot be recovered, by design: nobody else holds the root |
+| Losing the paper and every admin | the family cannot be recovered, by design, unless the admin named a substitute beforehand (S8.4); with none, nobody else holds the root |

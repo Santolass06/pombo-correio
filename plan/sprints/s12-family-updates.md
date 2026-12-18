@@ -11,5 +11,7 @@ someone who never used it sends a photo without spoken instructions.
 
 Moved to S8 on 2026-12-14 ([record](../grill-s8-relay.md)): the simple mode,
 automatic retry, and checking for and installing updates on the computers.
-Still here: updates on Android, where apps have to be registered with Google
-worldwide from 2027 (a free account covers 20 devices).
+Updates on Android moved to S8.3 on 2026-12-18, since the family without its
+admin needs every device updated first. Still here: comparing the safety
+number tried with people who never used the app, since it is necessary but is
+where they stumble and where they can be talked into saying yes.

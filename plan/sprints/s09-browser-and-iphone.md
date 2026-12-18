@@ -4,6 +4,11 @@ status: planned
 
 # S9: browser: guests by link or QR, and the iPhone
 
+First, before deciding anything about Sprint A (added 2026-12-18 from an
+outside review): the web app on a real iPhone, sending and receiving through
+the relay, with what it cannot do written down as the promise (no local
+network server, no discovery, nothing in the background, no share sheet).
+
 - [ ] `core` for wasm32.
 - [ ] **Send to a guest:** `https://domain/d/<id>#<key>`.
 - [ ] **Receive from a guest:** a link of yours with your public key; the
