@@ -1026,7 +1026,7 @@ async fn receive_chunks(
     let mut sampling = Every::new(Duration::from_secs(1), Instant::now());
     state.metrics.register_it(
         "reception_start",
-        serde_json::json!({ "id": id, "file": manifest.name, "size": manifest.size, "from_chunk": from, "total_chunks": total }),
+        serde_json::json!({ "id": id, "size": manifest.size, "from_chunk": from, "total_chunks": total }),
     );
 
     let until = until.min(total);

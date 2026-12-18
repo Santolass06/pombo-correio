@@ -743,7 +743,7 @@ pub async fn send_source_with_deadlines(
 
     metrics.register_it(
         "send_start",
-        serde_json::json!({ "id": accepted.id, "file": name, "size": manifest.size, "from_chunk": accepted.have, "total_chunks": total, "destination": destination.to_string() }),
+        serde_json::json!({ "id": accepted.id, "size": manifest.size, "from_chunk": accepted.have, "total_chunks": total, "destination": destination.to_string() }),
     );
     let beginning = std::time::Instant::now();
 

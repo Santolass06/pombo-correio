@@ -153,7 +153,7 @@ impl Receiver {
             ([127, 0, 0, 1], self.port).into(),
             Arc::new(move |e| guard.lock().unwrap().push(e)),
             no_cancellation(),
-            &Metrics::off(),
+            &Metrics::in_dir(&self.root.join("sender")),
             0,
             &|_| Ok(()),
             common::patient_deadlines(),
@@ -265,6 +265,19 @@ async fn partial_with_another_files_content_does_not_contaminate() {
     std::fs::write(r.partial("f.bin", &d), data(4 * CHUNK, 21)).unwrap();
     r.send("f.bin", &d).await;
     equal(&r.dir().join("f.bin"), &d);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_metrics_on_either_side_never_hold_the_file_name() {
+    let r = Receiver::new("metrics-names").await;
+    let d = data(2 * CHUNK + 7, 30);
+    r.send("tax-return-2026.pdf", &d).await;
+    equal(&r.dir().join("tax-return-2026.pdf"), &d);
+    for side in [r.root.join("metrics/events.jsonl"), r.root.join("sender/metrics/events.jsonl")] {
+        let written = std::fs::read_to_string(&side).unwrap();
+        assert!(written.contains("_start"), "{} recorded no transfer", side.display());
+        assert!(!written.contains("tax-return"), "{} holds the file name", side.display());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

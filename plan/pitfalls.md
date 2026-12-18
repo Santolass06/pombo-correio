@@ -69,6 +69,7 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 | a permission computed from acts before their signatures were checked: a forged appointment let its admin's acts into the list (S7e, found by fuzzing) | `core/src/family.rs`, `an_appointment_with_a_forged_signature_lets_nothing_its_admin_signed_through` |
 | a decision or a threat said to be proven by a test that no longer exists (S7e) | `scripts/guards.py`, `decisions_cite_real_tests` |
 | a test that removes a JSON field by a name that was later renamed removes nothing and proves nothing (S7e, found by mutation) | `scripts/guards.py`, `unchecked_key_removal` |
+| the metrics, always on, kept every file's name in clear on disk (S8, found by an outside review) | `net/tests/failures.rs`, `the_metrics_on_either_side_never_hold_the_file_name` |
 | starting a file over with the same signed offer meets the replay rule: the receiver confirms part 0 unread and refuses part 1 forever (S8, found writing parts) | `relay/tests/collecting.rs`, `a_receiver_that_lost_its_partial_file_between_parts_gets_the_file_from_the_start` |
 
 ## Still in prose (they need judgment)
