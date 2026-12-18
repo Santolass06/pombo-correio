@@ -74,6 +74,8 @@ struct Meta {
     created: u64,
     state: DepositState,
     changed: u64,
+    #[serde(default)]
+    has: u32,
 }
 
 struct Entry {
@@ -88,7 +90,7 @@ impl Entry {
     fn status(&self) -> Status {
         let meta = self.meta.lock().unwrap().clone();
         let kept = meta.deposit.whole_chunks_in(*self.synced.borrow());
-        Status { state: meta.state, kept, total: meta.deposit.total().unwrap_or(0) }
+        Status { state: meta.state, kept, total: meta.deposit.total().unwrap_or(0), has: meta.has }
     }
 
     fn close(&self) {
@@ -193,7 +195,8 @@ fn same_deposit(entries: &HashMap<String, Arc<Entry>>, collector: &str, deposit:
             && meta.deposit.offer.nonce == deposit.offer.nonce
             && meta.deposit.withdraw == deposit.withdraw
             && meta.deposit.sealed_len == deposit.sealed_len
-            && meta.deposit.chunk_len == deposit.chunk_len;
+            && meta.deposit.chunk_len == deposit.chunk_len
+            && meta.deposit.first == deposit.first;
         same.then(|| id.clone())
     })
 }
@@ -236,6 +239,10 @@ fn nonce_of(asked: &Asked) -> Result<[u8; 16], Rejected> {
     asked.bytes().ok_or_else(|| rejection(Rejection::InvalidManifest))
 }
 
+async fn limits_of(State(relay): State<Arc<Relay>>) -> Json<pombo_correio_net::relayed::RelayLimits> {
+    Json(pombo_correio_net::relayed::RelayLimits { largest_deposit: relay.limits.largest_deposit })
+}
+
 async fn identity(State(relay): State<Arc<Relay>>) -> Json<pombo_correio_core::identity::PublicIdentity> {
     Json(relay.me.public())
 }
@@ -264,7 +271,7 @@ async fn deposit(
     }
     let id = new_id();
     let at = now();
-    let meta = Meta { collector: collector.clone(), deposit: deposit.clone(), created: at, state: DepositState::Open, changed: at };
+    let meta = Meta { collector: collector.clone(), deposit: deposit.clone(), created: at, state: DepositState::Open, changed: at, has: 0 };
     let dir = relay.deposit_dir(&id);
     let saving = (relay.clone(), id.clone(), meta.clone());
     tokio::task::spawn_blocking(move || {
@@ -302,7 +309,7 @@ async fn deposit(
 
 async fn status(State(relay): State<Arc<Relay>>, Path(id): Path<String>, Query(asked): Query<Asked>) -> Result<Json<Signed<Status>>, Rejected> {
     let nonce = nonce_of(&asked)?;
-    let status = relay.entry(&id).map_or(Status { state: DepositState::Gone, kept: 0, total: 0 }, |e| e.status());
+    let status = relay.entry(&id).map_or(Status { state: DepositState::Gone, kept: 0, total: 0, has: 0 }, |e| e.status());
     Ok(Json(Signed::sign(&relay.me, &nonce, status)))
 }
 
@@ -474,17 +481,19 @@ async fn delivered(State(relay): State<Arc<Relay>>, Path(id): Path<String>, Json
     let entry = relay.entry(&id).ok_or_else(|| rejection(Rejection::Unknown))?;
     let meta = {
         let mut meta = entry.meta.lock().unwrap();
-        if meta.state == DepositState::Delivered {
+        if matches!(meta.state, DepositState::Delivered | DepositState::Declined) {
             return Ok(StatusCode::NO_CONTENT);
         }
-        let total = meta.deposit.total().unwrap_or(0);
+        let (first, end) = (meta.deposit.first, meta.deposit.first + meta.deposit.total().unwrap_or(0));
+        let have = done.acceptance.have;
         let signed = hex::encode(done.identity.fingerprint()) == meta.collector
-            && done.acceptance.have == total
+            && (have == end || have < first)
             && done.acceptance.verify(&done.identity, &meta.deposit.offer);
         if !signed {
             return Err(rejection(Rejection::InvalidSignature));
         }
-        meta.state = DepositState::Delivered;
+        meta.state = if have == end { DepositState::Delivered } else { DepositState::Declined };
+        meta.has = have;
         meta.changed = now();
         meta.clone()
     };
@@ -559,6 +568,7 @@ pub async fn bind(
     });
     let app = Router::new()
         .route(ROUTE_IDENTITY, get(identity))
+        .route(pombo_correio_net::relayed::ROUTE_LIMITS, get(limits_of))
         .route(ROUTE_KEY, put(publish_key))
         .route(ROUTE_KEY_OF, get(key_of))
         .route(ROUTE_DEPOSITS, post(deposit).layer(DefaultBodyLimit::max(OFFER_LIMIT)))

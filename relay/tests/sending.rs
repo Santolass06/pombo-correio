@@ -211,6 +211,7 @@ async fn relay_signing_with(shown: &Identity, deposits_by: Identity, kept_by: Id
     let app = axum::Router::new()
         .route(pombo_correio_net::relayed::ROUTE_IDENTITY, axum::routing::get(move || { let me = me.clone(); async move { axum::Json(me) } }))
         .route(pombo_correio_net::relayed::ROUTE_KEY_OF, axum::routing::get(move || { let key = key.clone(); async move { axum::Json(key) } }))
+        .route(pombo_correio_net::relayed::ROUTE_LIMITS, axum::routing::get(|| async { axum::Json(pombo_correio_net::relayed::RelayLimits { largest_deposit: 1 << 30 }) }))
         .route(
             pombo_correio_net::relayed::ROUTE_DEPOSITS,
             axum::routing::post(move |axum::extract::Query(asked): axum::extract::Query<Asked>| {
@@ -222,14 +223,14 @@ async fn relay_signing_with(shown: &Identity, deposits_by: Identity, kept_by: Id
             pombo_correio_net::relayed::ROUTE_DEPOSIT,
             axum::routing::get(move |axum::extract::Query(asked): axum::extract::Query<Asked>| {
                 let by = kept_by.clone();
-                async move { axum::Json(Signed::sign(&by, &asked.bytes().unwrap(), Status { state: DepositState::Open, kept: 1, total: 1 })) }
+                async move { axum::Json(Signed::sign(&by, &asked.bytes().unwrap(), Status { state: DepositState::Open, kept: 1, total: 1, has: 0 })) }
             }),
         )
         .route(
             pombo_correio_net::relayed::ROUTE_DEPOSIT_CHUNKS,
             axum::routing::put(move |axum::extract::Query(asked): axum::extract::Query<Asked>, _: axum::body::Bytes| {
                 let by = kept_too.clone();
-                async move { axum::Json(Signed::sign(&by, &asked.bytes().unwrap(), Status { state: DepositState::Open, kept: 1, total: 1 })) }
+                async move { axum::Json(Signed::sign(&by, &asked.bytes().unwrap(), Status { state: DepositState::Open, kept: 1, total: 1, has: 0 })) }
             }),
         );
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();

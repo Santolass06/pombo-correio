@@ -119,4 +119,5 @@ check, and an attack without one is listed, not hidden.
 | Anyone using a relay they can reach, until the family's secret lands | the relay listens on loopback only; step 3 of «who may use the relay» closes it ([S8](sprints/s08-relay.md)) |
 | The relay learns each collecting device's fingerprint, sizes and timing | the fingerprint is how a sender finds the key; the name is left out (`a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_it`). Sizes and timing would need padding |
 | A request seen on the network repeated within five minutes | it returns only sealed bytes; encrypting the link to the relay closes it |
+| A dishonest relay making a file in parts arrive twice | it can deposit a later part again after the file arrived; the receiver, holding no partial file, declines it and forgets the offer, so part 0 replayed is taken again. The cost is a second copy of a file the person already accepted from that sender |
 | Losing the paper and every admin | the family cannot be recovered, by design: nobody else holds the root |

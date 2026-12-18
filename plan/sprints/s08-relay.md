@@ -178,6 +178,43 @@ receiver is not there.
 **Chunks.** 256 KiB up to 256 MiB, 1 MiB up to 16 GiB, 4 MiB above. Both ends
 work it out from the file's size and refuse any other.
 
+**Parts** (designed 2026-12-16, before the code). A file larger than the
+relay's largest deposit (half the family's space, 10 GiB by default) is left
+in parts of whole chunks. Every part carries the same signed offer, so the
+same file, key and session; a part adds only where it starts (`first`, a
+chunk number) and its own sealed length. Part `k` holds chunks
+`[k·P, min((k+1)·P, total))`, with `P` the most whole chunks under the
+largest deposit.
+
+- *Sender:* deposits part 0 and waits for it to be confirmed, then part 1,
+  and so on; only after the last part is kept may the device be switched
+  off, and the card says so («part 2 of 3 at the relay: keep this device on»).
+  A part that fails resumes like a deposit today.
+- *Receiver:* the first part opens the offer and starts the partial file as
+  a local send does; each later part is the same offer seen again with its
+  partial file here, which the replay rule already collects. It takes a part
+  only when `first` is where its partial file ends, and confirms it with
+  `have = first + the part's chunks`; the last confirmation is the whole
+  file's, after its root checks.
+- *Relay:* a part is a deposit with `first`; it deletes a part on its
+  confirmation, as today. The total it checks a confirmation against is
+  `first + the part's chunks`.
+
+Pre-mortem: if the connection dies between parts, the receiver keeps what it
+checked and the sender deposits the next part only after it saw the last one
+confirmed, so a part is never sent twice nor skipped; if the receiver lost its
+partial file meanwhile, it refuses a part that does not start where it ends
+and the sender starts over from part 0, told so. Found while writing the code:
+the receiver has seen the offer's nonce already, so part 0 again would be
+taken as a replay and confirmed unread, and part 1 refused again, forever. A
+receiver that declines a part forgets the offer's nonce, and the sender starts
+over at most three times. Done 2026-12-18, on loopback:
+`a_file_larger_than_the_relay_takes_goes_in_parts_and_arrives_whole` and
+`a_receiver_that_lost_its_partial_file_between_parts_gets_the_file_from_the_start`
+in `relay/tests/collecting.rs`. Lean proves that the parts
+cover every chunk exactly once and that the confirmations add up to the total,
+tied to the code by a differential test.
+
 ### What each side sees when it fails
 
 | What happens | Sender | Receiver | Relay |
@@ -280,8 +317,8 @@ Checks that go with them: a TLA+ model of deposit, confirmation, cancellation
 and deadline (done before the code: [Relay.tla](../tla/README.md), it holds and
 fails when the relay answers before its sync); a Lean proof of the chunk and part arithmetic, with its
 differential test (the resume arithmetic is done, 2026-12-16:
-[Resume.lean](../../proofs/README.md); the parts' arithmetic comes with
-the parts); a run that cuts the network and the power at each step (the
+[Resume.lean](../../proofs/README.md); the parts' arithmetic is done,
+2026-12-18: [Parts.lean](../../proofs/README.md)); a run that cuts the network and the power at each step (the
 network is done, 2026-12-16: a proxy cuts the deposit at 21 points, 6 toward the relay and 15 back,
 the file always arrives whole and no orphan is left; collecting is cut at 7
 points and resumes within seconds, its pause growing from 1 s to a minute;

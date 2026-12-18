@@ -6,7 +6,8 @@ checks every theorem, no theorem may rest on `sorry`, and the compiled model
 must agree with the Rust family merge on random lists
 (`the_merge_agrees_with_the_lean_model` in core/src/family.rs) and with the
 relay's resume arithmetic on random deposits
-(`the_resume_arithmetic_agrees_with_the_lean_model` in net/src/relayed.rs).
+(`the_resume_arithmetic_agrees_with_the_lean_model` in net/src/relayed.rs) and
+with the parts of a large deposit (`the_parts_agree_with_the_lean_model`).
 
   scripts/lean.sh       # needs lake (elan); LAKE=path to use another one
 HELP
@@ -37,4 +38,11 @@ if grep -q "test result: ok. 1 passed" <<<"$out" && ! grep -q skipped <<<"$out";
   echo "  ok: the relay's resume arithmetic agrees with the Lean model"
 else
   echo "$out"; echo "  FAILED: the relay's resume arithmetic and the Lean model disagree"; exit 1
+fi
+out=$(POMBO_LEAN_PARTS_MODEL="$ROOT/proofs/.lake/build/bin/parts-model" \
+  cargo test -q -p pombo-correio-net --lib the_parts_agree_with_the_lean_model -- --nocapture 2>&1)
+if grep -q "test result: ok. 1 passed" <<<"$out" && ! grep -q skipped <<<"$out"; then
+  echo "  ok: the parts of a large deposit agree with the Lean model"
+else
+  echo "$out"; echo "  FAILED: the parts of a large deposit and the Lean model disagree"; exit 1
 fi

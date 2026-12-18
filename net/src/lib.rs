@@ -85,6 +85,7 @@ pub enum Event {
     Sent { id: String },
 
     Kept { id: String },
+    PartKept { id: String, part: u32, parts: u32, done: u32, total: u32 },
 
     Cancelled { id: String },
 

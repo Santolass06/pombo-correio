@@ -49,6 +49,27 @@ Tied to `Deposit` by `the_resume_arithmetic_agrees_with_the_lean_model` in
 the three chunk sizes and offsets past the end. Rounding the total down,
 comparing with `>` instead of `>=`, or not capping the offset makes it fail.
 
+## The parts of a large deposit (`Parts.lean`)
+
+A file larger than the relay's largest deposit goes in parts of `p` whole
+chunks: part `k` holds chunks `[min (k·p) t, min (k·p + p) t)` of the `t`
+chunks, and `count = max 1 ⌈t / p⌉`. A receiver that declines a part says how
+far it has, and the sender starts again at `partOf` of that. Proved for every
+total and part size:
+
+| Theorem | What it guarantees |
+|---|---|
+| `every_chunk_is_in_its_part` | every chunk lies inside the part `partOf` names: starting over from what the receiver has skips nothing |
+| `only_one_part_holds_a_chunk` | no other part holds it: no chunk is sent twice |
+| `parts_meet`, `parts_start_at_zero`, `the_last_part_ends_at_the_total` | the parts follow one another with no gap, from chunk 0 to the last |
+| `the_confirmations_add_up_to_the_total` | the parts' confirmations add up to the whole file |
+
+Tied to `Parts` by `the_parts_agree_with_the_lean_model` in
+`net/src/relayed.rs` on 3000 random cases, including empty files, a largest
+deposit under one chunk, part sizes past `u32` and chunks past the end.
+Counting the parts with a rounded-down division, a wrong cap on the part size
+or no cap on `partOf` makes it fail.
+
 ## Not in Lean, and why
 
 - The Reed-Solomon paper code (`core/src/rs32.rs`): proving the decoder

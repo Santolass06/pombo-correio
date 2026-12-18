@@ -36,7 +36,11 @@ fn folder(name: &str) -> PathBuf {
 }
 
 async fn relay(dir: &Path) -> Relay {
-    let limits = pombo_relay::Limits { keep_free: 0, hold: std::time::Duration::from_secs(2), ..pombo_relay::Limits::default() };
+    relay_taking(dir, pombo_relay::Limits::default().largest_deposit).await
+}
+
+async fn relay_taking(dir: &Path, largest_deposit: u64) -> Relay {
+    let limits = pombo_relay::Limits { keep_free: 0, hold: std::time::Duration::from_secs(2), largest_deposit, ..pombo_relay::Limits::default() };
     let (address, serving) = pombo_relay::bind(dir.join("relay"), ([127, 0, 0, 1], 0).into(), limits).await.unwrap();
     let task = tokio::spawn(serving);
     let me = pombo_correio_net::send::relay_identity_at(address).await.unwrap();
@@ -255,4 +259,101 @@ async fn a_collection_cut_anywhere_resumes_and_arrives_whole() {
         let received: Vec<_> = std::fs::read_dir(dir.join("receiver/received")).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(received, ["report.pdf"], "cut toward {toward:?} after {after} bytes");
     }
+}
+
+const SMALL_CHUNK: u64 = pombo_correio_core::chunk::SMALL_FILE_CHUNK as u64;
+const TWO_SEALED_CHUNKS: u64 = 2 * (SMALL_CHUNK + pombo_correio_core::crypto::SEAL_OVERHEAD as u64);
+
+async fn published(dir: &Path, r: &Relay, receiver: &Identity) {
+    let (_, run) = start_receiver(dir, receiver.clone(), r.at);
+    let fingerprint = hex::encode(receiver.public().fingerprint());
+    eventually("the receiver to publish its key", || {
+        std::fs::read_to_string(dir.join("relay/keys.json")).ok().filter(|k| k.contains(&fingerprint))
+    })
+    .await;
+    run.abort();
+    let _ = run.await;
+}
+
+fn sending(dir: &Path, sender: Identity, r: &Relay, to: [u8; 32]) -> (Seen, tokio::task::JoinHandle<anyhow::Result<Outcome>>) {
+    let seen: Seen = Arc::default();
+    let record = seen.clone();
+    let (path, at) = (dir.join("film.mkv"), r.at);
+    let task = tokio::spawn(async move {
+        send::deposit(&sender, &PathSource(path), &at, &to, Arc::new(move |e| record.lock().unwrap().push(e)), no_cancellation(), &|_| Ok(())).await
+    });
+    (seen, task)
+}
+
+fn parts_kept(seen: &Seen) -> Vec<(u32, u32)> {
+    seen.lock().unwrap().iter().filter_map(|e| if let Event::PartKept { part, parts, .. } = e { Some((*part, *parts)) } else { None }).collect()
+}
+
+fn arrived(seen: &Seen) -> Option<PathBuf> {
+    seen.lock().unwrap().iter().find_map(|e| if let Event::Received { path, .. } = e { Some(path.clone()) } else { None })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_larger_than_the_relay_takes_goes_in_parts_and_arrives_whole() {
+    let dir = folder("parts");
+    let r = relay_taking(&dir, TWO_SEALED_CHUNKS).await;
+    let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
+    let data: Vec<u8> = (0..(4 * SMALL_CHUNK + 1000)).map(|i| u8::try_from(i % 239).unwrap()).collect();
+    std::fs::write(dir.join("film.mkv"), &data).unwrap();
+    published(&dir, &r, &receiver).await;
+
+    let (sent, task) = sending(&dir, sender, &r, receiver.public().fingerprint());
+    eventually("the first part to be kept", || parts_kept(&sent).first().copied()).await;
+    let held: u64 = walk(&dir.join("relay")).iter().filter(|p| p.ends_with("sealed")).map(|p| std::fs::metadata(p).unwrap().len()).sum();
+    assert!(held <= TWO_SEALED_CHUNKS, "the relay holds {held} bytes, more than its largest deposit");
+
+    let (seen, _collecting) = start_receiver(&dir, receiver, r.at);
+    let path = eventually("the file to arrive", || arrived(&seen)).await;
+    assert_eq!(std::fs::read(&path).unwrap(), data);
+    assert!(matches!(task.await.unwrap(), Ok(Outcome::Kept)));
+    assert_eq!(parts_kept(&sent), [(1, 3), (2, 3)]);
+    let failures: Vec<String> = seen.lock().unwrap().iter().filter_map(|e| if let Event::Failed { error, .. } = e { Some(error.clone()) } else { None }).collect();
+    assert!(failures.is_empty(), "the receiver showed failures between parts: {failures:?}");
+    let received: Vec<_> = std::fs::read_dir(dir.join("receiver/received")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(received, ["film.mkv"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_receiver_that_lost_its_partial_file_between_parts_gets_the_file_from_the_start() {
+    let dir = folder("parts-lost");
+    let r = relay_taking(&dir, TWO_SEALED_CHUNKS).await;
+    let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
+    let data: Vec<u8> = (0..(6 * SMALL_CHUNK)).map(|i| u8::try_from(i % 233).unwrap()).collect();
+    std::fs::write(dir.join("film.mkv"), &data).unwrap();
+    published(&dir, &r, &receiver).await;
+
+    let (sent, task) = sending(&dir, sender, &r, receiver.public().fingerprint());
+    eventually("the first part to be kept", || parts_kept(&sent).first().copied()).await;
+    let relay_me = pombo_correio_net::send::relay_identity_at(r.address).await.unwrap();
+    let first = common::waiting(&reqwest::Client::new(), &format!("http://{}", r.address), &receiver, &relay_me).await[0].id.clone();
+
+    let (seen, _collecting) = start_receiver(&dir, receiver, r.at);
+    assert_eq!(settled(r.address, &first).await.state, DepositState::Delivered);
+    let partials: Vec<PathBuf> = walk(&dir.join("receiver/received")).into_iter().filter(|p| p.to_string_lossy().ends_with(".partial")).collect();
+    assert_eq!(partials.len(), 1, "{partials:?}");
+    std::fs::remove_file(&partials[0]).unwrap();
+
+    let path = eventually("the file to arrive", || arrived(&seen)).await;
+    assert_eq!(std::fs::read(&path).unwrap(), data);
+    assert!(matches!(task.await.unwrap(), Ok(Outcome::Kept)));
+    let firsts = parts_kept(&sent).iter().filter(|(part, _)| *part == 1).count();
+    assert_eq!(firsts, 2, "the sender did not start over: {:?}", parts_kept(&sent));
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(walk(&path));
+        } else {
+            found.push(path);
+        }
+    }
+    found
 }

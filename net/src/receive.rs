@@ -211,6 +211,13 @@ impl SeenOffers {
         true
     }
 
+    fn forget(&mut self, nonce: [u8; 16]) {
+        if self.set.remove(&nonce) {
+            self.order.retain(|n| *n != nonce);
+            self.save();
+        }
+    }
+
     fn save(&self) {
         let Some(path) = &self.path else { return };
         let encoded: Vec<String> = self.order.iter().map(hex::encode).collect();
@@ -912,7 +919,8 @@ async fn chunks(
             return Err(refused);
         }
     };
-    tokio::spawn(receive(standby, proposal, from, sender.ip(), body))
+    let until = proposal.manifest.expected_chunks();
+    tokio::spawn(receive(standby, proposal, from, until, sender.ip(), body))
         .await
         .map_err(|_| rejection(Rejection::Internal))?
 }
@@ -935,6 +943,7 @@ fn keep_reading_so_the_reply_arrives(mut body: Pieces) {
 
 enum End {
     Complete(std::path::PathBuf),
+    Part,
     Cancelled { chunks: u32 },
 }
 
@@ -942,12 +951,13 @@ async fn receive(
     standby: Standby,
     proposal: Box<Proposal>,
     from: u32,
+    until: u32,
     sender_ip: std::net::IpAddr,
     mut body: Pieces,
 ) -> Result<&'static str, Rejected> {
     let state = standby.state.clone();
     let id = standby.id.clone();
-    let end = receive_chunks(&state, &id, &proposal, from, &mut body).await;
+    let end = receive_chunks(&state, &id, &proposal, (from, until), &mut body).await;
     drop(standby);
 
     let reply = match end {
@@ -955,6 +965,7 @@ async fn receive(
             (state.listener)(Event::Received { id, path });
             Ok("ok")
         }
+        Ok(End::Part) => Ok("part"),
         Ok(End::Cancelled { chunks }) => {
             state.metrics.register_it("reception_cancelled", serde_json::json!({ "id": id, "chunks": chunks }));
             if proposal.reply_port != 0 {
@@ -982,7 +993,7 @@ async fn receive_chunks(
     state: &ServerState,
     id: &str,
     proposal: &Proposal,
-    from: u32,
+    (from, until): (u32, u32),
     stream: &mut Pieces,
 ) -> Result<End> {
     let Proposal { have: already, stamp, manifest, key, cancel, .. } = proposal;
@@ -1018,7 +1029,8 @@ async fn receive_chunks(
         serde_json::json!({ "id": id, "file": manifest.name, "size": manifest.size, "from_chunk": from, "total_chunks": total }),
     );
 
-    'chunks: while index < total {
+    let until = until.min(total);
+    'chunks: while index < until {
         if cancel.is_cancelled() {
             break 'chunks;
         }
@@ -1086,8 +1098,11 @@ async fn receive_chunks(
     let written = Stamp::from(&file.metadata().await.context(Rejection::NotSaved)?);
     drop(file);
 
-    if index < total {
+    if index < until {
         return Ok(End::Cancelled { chunks: index });
+    }
+    if until < total {
+        return Ok(End::Part);
     }
 
     let no_disk = Stamp::read(&path).context(Rejection::NotSaved)?;
@@ -1138,18 +1153,26 @@ async fn collect_one(
     let offer = waiting.deposit.offer.clone();
     let unsealed = open_offer(state, &offer).map_err(refused)?;
     let id = hex::encode(unsealed.manifest.root);
-    let total = unsealed.manifest.expected_chunks();
+    let first = waiting.deposit.first;
+    let end = first.saturating_add(waiting.deposit.total().unwrap_or(0)).min(unsealed.manifest.expected_chunks());
+    let mut confirmed = end;
     let (remembering, nonce) = (state.clone(), offer.nonce);
     let first_time = tokio::task::spawn_blocking(move || remembering.seen_offers.lock().unwrap().first_time(nonce)).await?;
     let half_here = std::fs::symlink_metadata(partial(state, &id)).is_ok();
-    if first_time || half_here {
+    if first > 0 && !half_here {
+        let forgetting = state.clone();
+        tokio::task::spawn_blocking(move || forgetting.seen_offers.lock().unwrap().forget(nonce)).await?;
+        confirmed = 0;
+    } else if first_time || half_here {
         let relay_ip = relay.trim_start_matches("http://").parse::<std::net::SocketAddr>().map_or(std::net::IpAddr::from([127, 0, 0, 1]), |a| a.ip());
         let standby = Standby::for_offer(state, &id).map_err(refused)?;
         let accepted = prepare(standby, offer.clone(), relay_ip, unsealed).await.map_err(refused)?;
-        if accepted.have < total {
+        if accepted.have < first {
+            confirmed = accepted.have;
+        } else if accepted.have < end {
             let path = route_for(ROUTE_DEPOSIT_CHUNKS, &waiting.id);
             let reply = http
-                .get(format!("{relay}{path}?from={}", accepted.have))
+                .get(format!("{relay}{path}?from={}", accepted.have - first))
                 .header(crate::relayed::PROOF_HEADER, proof(state, pinned, &path))
                 .send()
                 .await
@@ -1158,10 +1181,10 @@ async fn collect_one(
                 bail!(Rejection::Dropped);
             }
             let (standby, proposal) = Standby::for_chunks(state, &id, &accepted.session).map_err(refused)?;
-            receive(standby, proposal, accepted.have, relay_ip, pieces(reply.bytes_stream())).await.map_err(refused)?;
+            receive(standby, proposal, accepted.have, end, relay_ip, pieces(reply.bytes_stream())).await.map_err(refused)?;
         }
     }
-    let acceptance = Acceptance::signed(&state.me, &offer, id, total, String::new());
+    let acceptance = Acceptance::signed(&state.me, &offer, id, confirmed, String::new());
     let reply = http
         .post(format!("{relay}{}", route_for(ROUTE_DELIVERED, &waiting.id)))
         .json(&Delivered { identity: state.me.public(), acceptance })

@@ -1,5 +1,5 @@
 name = "proofs"
-defaultTargets = ["FamilyMerge", "family-model", "Resume", "resume-model"]
+defaultTargets = ["FamilyMerge", "family-model", "Resume", "resume-model", "Parts", "parts-model"]
 
 [[lean_lib]]
 name = "FamilyMerge"
@@ -14,3 +14,10 @@ name = "Resume"
 [[lean_exe]]
 name = "resume-model"
 root = "ResumeMain"
+
+[[lean_lib]]
+name = "Parts"
+
+[[lean_exe]]
+name = "parts-model"
+root = "PartsMain"

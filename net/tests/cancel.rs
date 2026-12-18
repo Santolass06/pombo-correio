@@ -36,6 +36,7 @@ fn kind(e: &Event) -> &'static str {
         Event::Received { .. } => "received",
         Event::Sent { .. } => "sent",
         Event::Kept { .. } => "kept",
+        Event::PartKept { .. } => "part_kept",
         Event::Cancelled { .. } => "cancelled",
         Event::Failed { .. } => "failed",
         Event::Invitation(_) => "invitation",

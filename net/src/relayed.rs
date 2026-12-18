@@ -18,6 +18,39 @@ pub const ROUTE_DEPOSIT: &str = "/r1/deposit/{id}";
 pub const ROUTE_DEPOSIT_CHUNKS: &str = "/r1/deposit/{id}/chunks";
 pub const ROUTE_DELIVERED: &str = "/r1/deposit/{id}/delivered";
 pub const ROUTE_WAITING: &str = "/r1/waiting/{id}";
+pub const ROUTE_LIMITS: &str = "/r1/limits";
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct RelayLimits {
+    pub largest_deposit: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Parts {
+    pub total: u32,
+    pub per_part: u32,
+}
+
+impl Parts {
+    pub fn new(total: u32, chunk_len: u64, largest_deposit: u64) -> Self {
+        let per_part = u32::try_from((largest_deposit / chunk_len.max(1)).max(1)).unwrap_or(u32::MAX);
+        Self { total, per_part }
+    }
+
+    pub fn count(&self) -> u32 {
+        self.total.div_ceil(self.per_part).max(1)
+    }
+
+    pub fn of(&self, chunk: u32) -> u32 {
+        (chunk / self.per_part).min(self.count() - 1)
+    }
+
+    pub fn range(&self, part: u32) -> (u32, u32) {
+        let first = u64::from(part) * u64::from(self.per_part);
+        let end = (first + u64::from(self.per_part)).min(u64::from(self.total));
+        (u32::try_from(first.min(u64::from(self.total))).unwrap_or(self.total), u32::try_from(end).unwrap_or(self.total))
+    }
+}
 
 pub const OLDEST_KEY_TO_SEAL_TO: u64 = 7 * pombo_correio_core::keyring::LIFETIME;
 
@@ -40,6 +73,8 @@ pub struct Deposit {
     pub withdraw: [u8; 32],
     pub sealed_len: u64,
     pub chunk_len: u64,
+    #[serde(default)]
+    pub first: u32,
 }
 
 impl Deposit {
@@ -72,6 +107,7 @@ pub struct Deposited {
 pub enum DepositState {
     Open,
     Delivered,
+    Declined,
     Gone,
 }
 
@@ -80,6 +116,8 @@ pub struct Status {
     pub state: DepositState,
     pub kept: u32,
     pub total: u32,
+    #[serde(default)]
+    pub has: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -212,7 +250,7 @@ mod tests {
         let envelope = pombo_correio_core::crypto::Envelope::seal(&key, &to.public(), pombo_correio_core::crypto::Context::File);
         let token = new_token();
         let withdraw = Withdrawal::hash(&token);
-        let d = Deposit { offer: Offer::signed(&me, &key, to.encrypting(), envelope, b"{}", 0), withdraw, sealed_len: 0, chunk_len: 1 };
+        let d = Deposit { offer: Offer::signed(&me, &key, to.encrypting(), envelope, b"{}", 0), withdraw, sealed_len: 0, chunk_len: 1, first: 0 };
         assert!(Withdrawal { token }.opens(&d));
         assert!(!Withdrawal { token: new_token() }.opens(&d));
         assert!(!Withdrawal { token: withdraw }.opens(&d), "the hash the relay keeps withdrew the deposit");
@@ -242,7 +280,7 @@ mod tests {
                 2 => next(1 << 34),
                 _ => next(1000),
             };
-            let d = Deposit { offer: offer.clone(), withdraw: [0; 32], sealed_len, chunk_len };
+            let d = Deposit { offer: offer.clone(), withdraw: [0; 32], sealed_len, chunk_len, first: 0 };
             let Some(total) = d.total() else { continue };
             let chunk = u32::try_from(next(u64::from(total) + 3)).unwrap();
             let bytes = next(sealed_len + 2 * chunk_len + 1);
@@ -250,16 +288,58 @@ mod tests {
             expected += &format!("{total} {} {}\n", d.offset_of(chunk), d.whole_chunks_in(bytes));
             cases.push((sealed_len, chunk_len, chunk, bytes));
         }
+        let answered = asked_the_model(&model, &input);
+        for ((case, rust), lean) in cases.iter().zip(expected.lines()).zip(answered.lines()) {
+            assert_eq!(rust, lean, "sealed_len, chunk_len, chunk, bytes = {case:?}");
+        }
+        assert_eq!(expected.lines().count(), answered.lines().count(), "the model answered a different number of cases");
+    }
+
+    fn asked_the_model(model: &std::ffi::OsStr, input: &str) -> String {
         let mut child = std::process::Command::new(model)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .spawn()
             .expect("the Lean model did not start");
         std::io::Write::write_all(child.stdin.as_mut().unwrap(), input.as_bytes()).unwrap();
-        let out = child.wait_with_output().unwrap();
-        let answered = String::from_utf8(out.stdout).unwrap();
+        String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+    }
+
+    #[test]
+    fn the_parts_agree_with_the_lean_model() {
+        let Some(model) = std::env::var_os("POMBO_LEAN_PARTS_MODEL") else { return };
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let (mut cases, mut input, mut expected) = (Vec::new(), String::new(), String::new());
+        for _ in 0..3000 {
+            let total = u32::try_from(match next(3) {
+                0 => next(8),
+                1 => next(1000),
+                _ => next(u64::from(pombo_correio_core::chunk::MAX_CHUNKS) + 1),
+            })
+            .unwrap();
+            let chunk_len = [1, 40, (1 << 18) + 40, (1 << 20) + 40, (4 << 20) + 40][usize::try_from(next(5)).unwrap()] + next(3);
+            let largest = match next(3) {
+                0 => next(4 * chunk_len),
+                1 => next(64) * chunk_len + next(chunk_len),
+                _ => next(1 << 44),
+            };
+            let parts = Parts::new(total, chunk_len, largest);
+            let chunk = u32::try_from(next(u64::from(total) + 3)).unwrap();
+            let part = u32::try_from(next(u64::from(parts.count()) + 2)).unwrap();
+            let (first, end) = parts.range(part);
+            input += &format!("{total} {chunk_len} {largest} {chunk} {part}\n");
+            expected += &format!("{} {} {} {first} {end}\n", parts.per_part, parts.count(), parts.of(chunk));
+            cases.push((total, chunk_len, largest, chunk, part));
+        }
+        let answered = asked_the_model(&model, &input);
         for ((case, rust), lean) in cases.iter().zip(expected.lines()).zip(answered.lines()) {
-            assert_eq!(rust, lean, "sealed_len, chunk_len, chunk, bytes = {case:?}");
+            assert_eq!(rust, lean, "total, chunk_len, largest, chunk, part = {case:?}");
         }
         assert_eq!(expected.lines().count(), answered.lines().count(), "the model answered a different number of cases");
     }
@@ -270,7 +350,7 @@ mod tests {
         let key = pombo_correio_core::crypto::TransferKey::generate();
         let envelope = pombo_correio_core::crypto::Envelope::seal(&key, &to.public(), pombo_correio_core::crypto::Context::File);
         let offer = Offer::signed(&me, &key, to.encrypting(), envelope, b"{}", 0);
-        let d = Deposit { offer, withdraw: [0; 32], sealed_len: 2 * 100 + 30, chunk_len: 100 };
+        let d = Deposit { offer, withdraw: [0; 32], sealed_len: 2 * 100 + 30, chunk_len: 100, first: 0 };
         assert_eq!(d.total(), Some(3));
         assert_eq!(d.offset_of(2), 200);
         assert_eq!(d.offset_of(9), 230);
@@ -283,7 +363,7 @@ mod tests {
     fn an_answer_counts_only_signed_by_the_relay_for_this_request_and_this_kind() {
         let (relay, other) = (Identity::generate("relay"), Identity::generate("other"));
         let nonce = new_nonce();
-        let status = Status { state: DepositState::Open, kept: 3, total: 3 };
+        let status = Status { state: DepositState::Open, kept: 3, total: 3, has: 0 };
         let signed = Signed::sign(&relay, &nonce, status);
         assert!(signed.clone().open(&relay.public(), &nonce).is_some());
         assert!(signed.clone().open(&other.public(), &nonce).is_none());

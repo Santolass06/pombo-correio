@@ -29,6 +29,7 @@ Every named proof exists in the file given; `scripts/guards.py` checks it.
 | a file for a device that is away is kept at the relay | not reachable from the app yet (S8.2 gives the relay's address) | `a_file_sent_to_a_device_that_is_away_is_kept_whole_at_the_relay` in `relay/tests/sending.rs` |
 | a file for a device that is off waits at the relay and arrives when it is back | `pombo send FILE "<number>" --relay ADDRESS`, and `pombo receive --relay ADDRESS` on the other | `a_file_for_a_device_that_is_off_waits_at_the_relay_and_arrives_when_it_comes_back` in `cli/tests/e2e.rs` |
 | only the device a file is for sees it waiting or reads it at the relay | nothing to do: the terminal proves itself on each request | `only_the_device_a_deposit_is_for_sees_it_or_reads_it` in `relay/tests/relay.rs` |
+| a file larger than the relay takes goes in parts and arrives whole | nothing to do: the terminal says «part N of M» and to keep the device on | `a_file_larger_than_the_relay_takes_goes_in_parts_and_arrives_whole` in `relay/tests/collecting.rs` |
 | only the relay confirmed on this device is believed | `--relay-confirm "<the relay's number>"` the first time | `kept_is_believed_only_signed_by_the_confirmed_relay` in `relay/tests/sending.rs` |
 | a file that does not fit is refused before it starts | send to a device without space | `a_file_that_does_not_fit_is_refused_before_any_chunk_and_says_how_much_is_missing` in `net/tests/same_content.rs` |
 | the same file is not duplicated | send twice | `resending_the_same_file_does_not_duplicate_it` in `cli/tests/e2e.rs` |

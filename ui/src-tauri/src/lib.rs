@@ -688,6 +688,7 @@ fn to_interface(e: Event, outgoing: Option<&str>) -> ToInterface {
         },
         Event::Sent { id } => ToInterface::Sent { key: key(&id) },
         Event::Kept { id } => ToInterface::Kept { key: key(&id) },
+        Event::PartKept { id, done, total, .. } => ToInterface::Progress { key: key(&id), done, total, bytes: 0, bytes_per_sec: 0.0 },
         Event::Cancelled { id } => ToInterface::Cancelled { key: key(&id) },
         Event::Failed { id, error } => ToInterface::Failed { key: key(&id), error },
         Event::Invitation(c) => ToInterface::Invitation { name: displayable(&c.from.label) },

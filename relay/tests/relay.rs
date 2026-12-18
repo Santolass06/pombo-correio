@@ -68,7 +68,7 @@ fn deposit_for(p: &People, sealed_len: u64) -> Deposit {
     let key = TransferKey::generate();
     let envelope = Envelope::seal(&key, &p.receiver.public(), Context::File);
     let offer = Offer::signed(&p.sender, &key, p.receiver.encrypting(), envelope, b"{}", 0);
-    Deposit { offer, withdraw: Withdrawal::hash(&WITHDRAW), sealed_len, chunk_len: CHUNK }
+    Deposit { offer, withdraw: Withdrawal::hash(&WITHDRAW), sealed_len, chunk_len: CHUNK, first: 0 }
 }
 
 fn sealed(len: u64) -> Vec<u8> {

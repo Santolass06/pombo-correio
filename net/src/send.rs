@@ -275,6 +275,7 @@ struct Sealing {
     manifest: Manifest,
     key: Arc<TransferKey>,
     from: u32,
+    until: u32,
 }
 
 fn sealed_chunks(
@@ -284,14 +285,14 @@ fn sealed_chunks(
     id: String,
     pulse: Option<Arc<Mutex<Pulse>>>,
 ) -> std::pin::Pin<Box<dyn futures_util::Stream<Item = std::io::Result<bytes::Bytes>> + Send>> {
-    let Sealing { mut file, manifest: m, key, from } = sealing;
+    let Sealing { mut file, manifest: m, key, from, until } = sealing;
     Box::pin(async_stream::try_stream! {
         let total = m.expected_chunks();
         let mut buf = vec![0u8; m.chunk_size as usize];
         let mut moved: u64 = 0;
         let mut pace = crate::metrics::Pace::new(Instant::now());
 
-        for index in from..total {
+        for index in from..until.min(total) {
             if let Some(pulse) = &pulse {
                 pulse.lock().unwrap().last = Instant::now();
             }
@@ -431,92 +432,188 @@ pub async fn deposit(
     let envelope = Envelope::seal_to(&key, &daily, pombo_correio_core::crypto::Context::File);
     let offer = Offer::signed(me, &key, &daily, envelope, &serde_json::to_vec(&manifest)?, 0);
     let withdraw = crate::relayed::new_token();
-    let deposit = crate::relayed::Deposit {
-        offer: offer.clone(),
-        withdraw: crate::relayed::Withdrawal::hash(&withdraw),
-        sealed_len: manifest.size + u64::from(total) * overhead,
-        chunk_len: u64::from(manifest.chunk_size) + overhead,
-    };
-    let mut tries = 0;
-    let deposited = loop {
-        match leave_at_the_relay(&client, &relay, to, &deposit, &signer).await {
-            Ok(deposited) => break deposited,
-            Err(Attempt::Again(_)) if tries < RESUMES_AT_THE_RELAY => {
-                tries += 1;
-                pause_before_trying_again(tries).await;
-            }
-            Err(Attempt::Again(e) | Attempt::Stop(e)) => return Err(e),
-        }
-    };
+    let chunk_len = u64::from(manifest.chunk_size) + overhead;
+    let limits = relay_limits(&client, &relay).await?;
+    let parts = crate::relayed::Parts::new(total, chunk_len, limits.largest_deposit);
     let id = hex::encode(manifest.root);
-    listener(Event::Offer {
-        id: id.clone(),
-        session: offer.session(),
-        from: me.public(),
-        file: source.name(),
-        size: manifest.size,
-        previous_name: None,
-        resume: 0,
-        total,
-    });
-
-    let mut attempts = 0;
-    loop {
-        if cancel.is_cancelled() {
-            let _ = client
-                .delete(format!("{relay}{}", route_for(crate::relayed::ROUTE_DEPOSIT, &deposited.id)))
-                .json(&crate::relayed::Withdrawal { token: withdraw })
-                .timeout(crate::NOTICE_DEADLINE)
-                .send()
-                .await;
-            listener(Event::Cancelled { id });
-            return Ok(Outcome::Cancelled);
+    let plain_at = |chunk: u32| (u64::from(chunk) * u64::from(manifest.chunk_size)).min(manifest.size);
+    let part_of = |part: u32| {
+        let (first, end) = parts.range(part);
+        crate::relayed::Deposit {
+            offer: offer.clone(),
+            withdraw: crate::relayed::Withdrawal::hash(&withdraw),
+            sealed_len: plain_at(end) - plain_at(first) + u64::from(end - first) * overhead,
+            chunk_len,
+            first,
         }
-        let kept = relay_status(&client, &relay, &signer, &deposited.id).await.map(|s| s.kept);
-        if let Ok(kept) = kept
-            && kept >= total
-        {
+    };
+    let leaving = Leaving { client: &client, relay: &relay, signer: &signer, withdraw: &withdraw, cancel: &cancel, listener: &listener, id: &id };
+    let mut part = 0;
+    let mut announced = false;
+    let mut started_over = 0;
+    loop {
+        let deposit = part_of(part);
+        let mut tries = 0;
+        let deposited = loop {
+            match leave_at_the_relay(&client, &relay, to, &deposit, &signer).await {
+                Ok(deposited) => break deposited,
+                Err(Attempt::Again(_)) if tries < RESUMES_AT_THE_RELAY => {
+                    tries += 1;
+                    pause_before_trying_again(tries).await;
+                }
+                Err(Attempt::Again(e) | Attempt::Stop(e)) => return Err(e),
+            }
+        };
+        if !announced {
+            listener(Event::Offer {
+                id: id.clone(),
+                session: offer.session(),
+                from: me.public(),
+                file: source.name(),
+                size: manifest.size,
+                previous_name: None,
+                resume: 0,
+                total,
+            });
+            announced = true;
+        }
+        if let Some(ended) = leaving.upload(&deposited.id, &deposit, source, &manifest, &key).await? {
+            return Ok(ended);
+        }
+        let (_, end) = parts.range(part);
+        if part + 1 >= parts.count() {
             listener(Event::Kept { id });
             return Ok(Outcome::Kept);
         }
-        if attempts > RESUMES_AT_THE_RELAY {
-            let error = kept.err().map_or_else(|| texts::CONNECTION_ENDED.to_string(), |e| format!("{e:#}"));
-            listener(Event::Failed { id, error });
-            return Ok(Outcome::Failed);
+        listener(Event::PartKept { id: id.clone(), part: part + 1, parts: parts.count(), done: end, total });
+        match leaving.collected(&deposited.id).await {
+            Collected::Delivered => part += 1,
+            Collected::Declined { has } if started_over < RESUMES_AT_THE_RELAY => {
+                started_over += 1;
+                part = parts.of(has);
+            }
+            Collected::Declined { .. } => {
+                listener(Event::Failed { id, error: texts::STARTED_OVER_TOO_OFTEN.into() });
+                return Ok(Outcome::Failed);
+            }
+            Collected::Ended(outcome) => return Ok(outcome),
         }
-        attempts += 1;
-        let Ok(from) = kept else {
-            pause_before_trying_again(attempts).await;
-            continue;
-        };
-        let mut file = tokio::fs::File::from_std(source.open()?);
-        file.seek(std::io::SeekFrom::Start(u64::from(from) * u64::from(manifest.chunk_size))).await?;
-        let stream = sealed_chunks(
-            Sealing { file, manifest: manifest.clone(), key: key.clone(), from },
-            cancel.clone(),
-            listener.clone(),
-            id.clone(),
-            None,
-        );
-        let put = client
-            .put(format!(
-                "{relay}{}?from={from}&nonce={}",
-                route_for(crate::relayed::ROUTE_DEPOSIT_CHUNKS, &deposited.id),
-                hex::encode(crate::relayed::new_nonce())
-            ))
-            .body(reqwest::Body::wrap_stream(stream))
+    }
+}
+
+struct Leaving<'a> {
+    client: &'a reqwest::Client,
+    relay: &'a str,
+    signer: &'a PublicIdentity,
+    withdraw: &'a [u8; 32],
+    cancel: &'a Cancel,
+    listener: &'a Listener,
+    id: &'a str,
+}
+
+enum Collected {
+    Delivered,
+    Declined { has: u32 },
+    Ended(Outcome),
+}
+
+impl Leaving<'_> {
+    async fn withdrawn(&self, deposit: &str) -> Outcome {
+        let _ = self
+            .client
+            .delete(format!("{}{}", self.relay, route_for(crate::relayed::ROUTE_DEPOSIT, deposit)))
+            .json(&crate::relayed::Withdrawal { token: *self.withdraw })
+            .timeout(crate::NOTICE_DEADLINE)
             .send()
             .await;
-        if let Ok(reply) = put
-            && !reply.status().is_success()
-        {
-            let (code, text) = rejection_of(reply).await;
-            if !matches!(code, Some(Rejection::Dropped | Rejection::OutOfOrder | Rejection::Busy)) && !cancel.is_cancelled() {
-                listener(Event::Failed { id, error: text });
-                return Ok(Outcome::Failed);
+        (self.listener)(Event::Cancelled { id: self.id.to_string() });
+        Outcome::Cancelled
+    }
+
+    async fn upload(
+        &self,
+        deposited: &str,
+        deposit: &crate::relayed::Deposit,
+        source: &dyn crate::Source,
+        manifest: &Manifest,
+        key: &Arc<TransferKey>,
+    ) -> Result<Option<Outcome>> {
+        let part_total = deposit.total().unwrap_or(0);
+        let mut attempts = 0;
+        loop {
+            if self.cancel.is_cancelled() {
+                return Ok(Some(self.withdrawn(deposited).await));
+            }
+            let kept = relay_status(self.client, self.relay, self.signer, deposited).await.map(|s| s.kept);
+            if let Ok(kept) = kept
+                && kept >= part_total
+            {
+                return Ok(None);
+            }
+            if attempts > RESUMES_AT_THE_RELAY {
+                let error = kept.err().map_or_else(|| texts::CONNECTION_ENDED.to_string(), |e| format!("{e:#}"));
+                (self.listener)(Event::Failed { id: self.id.to_string(), error });
+                return Ok(Some(Outcome::Failed));
+            }
+            attempts += 1;
+            let Ok(kept) = kept else {
+                pause_before_trying_again(attempts).await;
+                continue;
+            };
+            let from = deposit.first + kept;
+            let mut file = tokio::fs::File::from_std(source.open()?);
+            file.seek(std::io::SeekFrom::Start(u64::from(from) * u64::from(manifest.chunk_size))).await?;
+            let stream = sealed_chunks(
+                Sealing { file, manifest: manifest.clone(), key: key.clone(), from, until: deposit.first + part_total },
+                self.cancel.clone(),
+                self.listener.clone(),
+                self.id.to_string(),
+                None,
+            );
+            let put = self
+                .client
+                .put(format!(
+                    "{}{}?from={kept}&nonce={}",
+                    self.relay,
+                    route_for(crate::relayed::ROUTE_DEPOSIT_CHUNKS, deposited),
+                    hex::encode(crate::relayed::new_nonce())
+                ))
+                .body(reqwest::Body::wrap_stream(stream))
+                .send()
+                .await;
+            if let Ok(reply) = put
+                && !reply.status().is_success()
+            {
+                let (code, text) = rejection_of(reply).await;
+                if !matches!(code, Some(Rejection::Dropped | Rejection::OutOfOrder | Rejection::Busy)) && !self.cancel.is_cancelled() {
+                    (self.listener)(Event::Failed { id: self.id.to_string(), error: text });
+                    return Ok(Some(Outcome::Failed));
+                }
             }
         }
     }
+
+    async fn collected(&self, deposited: &str) -> Collected {
+        loop {
+            if self.cancel.is_cancelled() {
+                return Collected::Ended(self.withdrawn(deposited).await);
+            }
+            match relay_status(self.client, self.relay, self.signer, deposited).await {
+                Ok(s) if s.state == crate::relayed::DepositState::Delivered => return Collected::Delivered,
+                Ok(s) if s.state == crate::relayed::DepositState::Declined => return Collected::Declined { has: s.has },
+                Ok(s) if s.state == crate::relayed::DepositState::Gone => {
+                    (self.listener)(Event::Failed { id: self.id.to_string(), error: texts::NOT_COLLECTED.into() });
+                    return Collected::Ended(Outcome::Failed);
+                }
+                _ => pause_before_trying_again(RESUMES_AT_THE_RELAY + 1).await,
+            }
+        }
+    }
+}
+
+async fn relay_limits(client: &reqwest::Client, relay: &str) -> Result<crate::relayed::RelayLimits> {
+    let reply = client.get(format!("{relay}{}", crate::relayed::ROUTE_LIMITS)).send().await.map_err(|e| anyhow::anyhow!(friendly(&e)))?;
+    crate::json_within(reply, crate::ANSWER_LIMIT).await
 }
 
 async fn read_chunk<R: AsyncReadExt + Unpin>(r: &mut R, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -672,7 +769,7 @@ pub async fn send_source_with_deadlines(
     let pulse_stream = pulse.clone();
 
     let stream = sealed_chunks(
-        Sealing { file: source_path, manifest: manifest.clone(), key: Arc::new(key), from: accepted.have },
+        Sealing { file: source_path, manifest: manifest.clone(), key: Arc::new(key), from: accepted.have, until: manifest.expected_chunks() },
         cancel.clone(),
         listener.clone(),
         accepted.id.clone(),

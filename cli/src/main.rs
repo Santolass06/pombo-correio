@@ -169,6 +169,10 @@ fn terminal_listener() -> Listener {
             println!("{}.", pombo_correio_net::texts::KEPT_AT_THE_RELAY);
         }
 
+        Event::PartKept { part, parts, .. } => {
+            println!("Part {part} of {parts} {}.", pombo_correio_net::texts::PART_KEPT);
+        }
+
         Event::Cancelled { id } => {
             bars.release(&id);
             println!("  Cancelled. What already arrived is kept: resuming still works.");
