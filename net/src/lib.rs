@@ -241,9 +241,9 @@ pub(crate) async fn read_daily_key(
 
 pub(crate) const NOTICE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
 
-pub(crate) async fn notify_cancellation(base: &str, id: &str, session: &str, notice: &protocol::Cancellation) {
+pub(crate) async fn notify_cancellation(base: &str, session: &str, notice: &protocol::Cancellation) {
     let client = reqwest::Client::new();
-    let url = format!("{base}{}?session={session}", protocol::route_for(protocol::ROUTE_CANCEL, id));
+    let url = format!("{base}{}", protocol::route_for(protocol::ROUTE_CANCEL, session));
     for _ in 0..3 {
         if client
             .post(&url)

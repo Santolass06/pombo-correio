@@ -203,7 +203,7 @@ impl Receiver {
             .enumerate()
             .map(|(i, b)| seal_chunk(&key, u32::try_from(i).unwrap(), b))
             .collect();
-        let target = format!("{}/chunks?from={}&session={}", accepted.id, accepted.have, accepted.session);
+        let target = format!("{}/chunks?from={}", accepted.session, accepted.have);
         (target, chunks)
     }
 
@@ -561,8 +561,8 @@ async fn offer_without_chunks_expires() {
     assert_eq!(&reply, b"HTTP/1.1 400");
 }
 
-async fn notify(r: &Receiver, id: &str, session: &str, notice: Option<&Cancellation>) -> u16 {
-    let request = reqwest::Client::new().post(format!("http://127.0.0.1:{}/cancel/{id}?session={session}", r.port));
+async fn notify(r: &Receiver, session: &str, notice: Option<&Cancellation>) -> u16 {
+    let request = reqwest::Client::new().post(format!("http://127.0.0.1:{}/cancel/{session}", r.port));
     let request = match notice {
         Some(a) => request.json(a),
         None => request,
@@ -575,21 +575,20 @@ async fn only_the_sender_cancels_the_offer_and_by_signing() {
     let r = Receiver::new("pending").await;
     let sender = Identity::generate("sender");
     let (target, _) = r.propose_from(&sender, "f.bin", &data(100, 14)).await;
-    let id = target.split('/').next().unwrap();
-    let session = target.split("session=").nth(1).unwrap();
+    let session = target.split('/').next().unwrap();
 
-    assert_ne!(notify(&r, id, session, None).await, 200);
-    let intruder = sign_cancellation(&Identity::generate("intruder"), Side::Sending, id, session);
-    assert_eq!(notify(&r, id, session, Some(&intruder)).await, 403);
-    let reversed = sign_cancellation(&sender, Side::Reception, id, session);
-    assert_eq!(notify(&r, id, session, Some(&reversed)).await, 403);
-    let other = sign_cancellation(&sender, Side::Sending, id, "00");
-    assert_eq!(notify(&r, id, "00", Some(&other)).await, 200);
+    assert_ne!(notify(&r, session, None).await, 200);
+    let intruder = sign_cancellation(&Identity::generate("intruder"), Side::Sending, session);
+    assert_eq!(notify(&r, session, Some(&intruder)).await, 403);
+    let reversed = sign_cancellation(&sender, Side::Reception, session);
+    assert_eq!(notify(&r, session, Some(&reversed)).await, 403);
+    let other = sign_cancellation(&sender, Side::Sending, "00");
+    assert_eq!(notify(&r, "00", Some(&other)).await, 200);
     common::nothing_within(Duration::from_millis(100)).await;
     assert!(!r.events.any(cancelled), "a fake notice closed the offer");
 
-    let right = sign_cancellation(&sender, Side::Sending, id, session);
-    assert_eq!(notify(&r, id, session, Some(&right)).await, 200);
+    let right = sign_cancellation(&sender, Side::Sending, session);
+    assert_eq!(notify(&r, session, Some(&right)).await, 200);
     assert!(r.wait(cancelled).await);
 }
 
@@ -639,9 +638,9 @@ async fn cancelling_a_pending_offer_tells_the_sender_at_its_reply_port() {
     let me = Identity::generate("sender");
     let accepted = offer_answered_at(&r, &me, &TransferKey::generate(), &data(100, 17), reply_port).await;
 
-    let (id, notice) = timeout(common::PATIENCE, notices.recv()).await.expect("the sender was not told").unwrap();
-    assert_eq!(id, accepted.id);
-    assert!(notice.verify(&r.public, Side::Reception, &id, &accepted.session));
+    let (session, notice) = timeout(common::PATIENCE, notices.recv()).await.expect("the sender was not told").unwrap();
+    assert_eq!(session, accepted.session);
+    assert!(notice.verify(&r.public, Side::Reception, &session));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -649,18 +648,18 @@ async fn cancelling_midway_tells_the_sender_at_its_reply_port() {
     let (reply_port, mut notices) = sender_that_hears_cancellations().await;
     let r = Receiver::new("midway-notice").await;
     let (me, key, d) = (Identity::generate("sender"), TransferKey::generate(), data(2 * CHUNK, 18));
-    let Acceptance { id, session, .. } = offer_answered_at(&r, &me, &key, &d, reply_port).await;
+    let Acceptance { session, .. } = offer_answered_at(&r, &me, &key, &d, reply_port).await;
     let first = seal_chunk(&key, 0, &d[..CHUNK]);
-    let mut put = r.open_put(&format!("{id}/chunks?from=0&session={session}"), 2 * first.len()).await;
+    let mut put = r.open_put(&format!("{session}/chunks?from=0"), 2 * first.len()).await;
     put.write_all(&first).await.unwrap();
     let partial = r.partial("f.bin", &d);
     common::eventually("the first chunk on disk", || std::fs::metadata(&partial).map_or(0, |m| m.len()) >= CHUNK as u64)
         .await;
 
-    assert_eq!(notify(&r, &id, &session, Some(&sign_cancellation(&me, Side::Sending, &id, &session))).await, 200);
+    assert_eq!(notify(&r, &session, Some(&sign_cancellation(&me, Side::Sending, &session))).await, 200);
     let (told, notice) = timeout(common::PATIENCE, notices.recv()).await.expect("the sender was not told").unwrap();
-    assert_eq!(told, id);
-    assert!(notice.verify(&r.public, Side::Reception, &id, &session));
+    assert_eq!(told, session);
+    assert!(notice.verify(&r.public, Side::Reception, &session));
     assert!(r.wait(cancelled).await);
 }
 
@@ -733,15 +732,26 @@ async fn the_last_progress_covers_the_whole_file() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_files_root_never_names_the_transfer_on_the_network() {
+    let r = Receiver::new("root-off-the-wire").await;
+    let d = data(2 * CHUNK + 5, 32);
+    let (target, chunks) = r.propose("f.bin", &d).await;
+    let root = hex::encode(Manifest::from_bytes("f.bin", &d).root);
+    assert!(!target.contains(&root), "the chunks travel under the file's root: {target}");
+    assert_eq!(send_it(&r, &target, &chunks).await.as_deref(), Some("HTTP/1.1 200"));
+    equal(&r.dir().join("f.bin"), &d);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn wrong_session_does_not_touch_the_offer() {
     let r = Receiver::new("sessao").await;
     let d = data(100, 30);
     let (target, chunks) = r.propose("f.bin", &d).await;
-    let fake = target.replace("session=", "session=00");
+    let fake = format!("00{target}");
     let mut intruder = r.open_put(&fake, chunks[0].len()).await;
     let mut reply = [0u8; 12];
     intruder.read_exact(&mut reply).await.unwrap();
-    assert_eq!(&reply, b"HTTP/1.1 423");
+    assert_eq!(&reply, b"HTTP/1.1 400");
     let mut put = r.open_put(&target, chunks[0].len()).await;
     put.write_all(&chunks[0]).await.unwrap();
     assert!(r.wait(|e| matches!(e, Event::Received { .. })).await);
@@ -768,7 +778,7 @@ async fn closed_port_is_explained_in_english() {
 #[tokio::test(flavor = "multi_thread")]
 async fn cancel_with_a_stuck_destination_does_not_wait_for_the_deadline() {
     let stuck = Arc::new(Notify::new());
-    let addr = destination_that_stalls_saying(64 * CHUNK, stuck.clone()).await;
+    let addr = destination_that_stalls_saying(stuck.clone()).await;
     let source_path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("failures-stuck.bin");
     std::fs::write(&source_path, vec![1u8; 64 * CHUNK]).unwrap();
     let cancel = no_cancellation();
@@ -837,13 +847,12 @@ async fn silent_destination_does_not_hold_the_sender() {
     assert!(finished, "the sender got stuck");
 }
 
-async fn destination_that_stalls(size: usize) -> std::net::SocketAddr {
-    destination_that_stalls_saying(size, Arc::new(Notify::new())).await
+async fn destination_that_stalls() -> std::net::SocketAddr {
+    destination_that_stalls_saying(Arc::new(Notify::new())).await
 }
 
-async fn destination_that_stalls_saying(size: usize, stuck: Arc<Notify>) -> std::net::SocketAddr {
+async fn destination_that_stalls_saying(stuck: Arc<Notify>) -> std::net::SocketAddr {
     destination_with_chunks(
-        size,
         put(move |body: Body| async move {
             stuck.notify_one();
             std::future::pending::<()>().await;
@@ -853,17 +862,16 @@ async fn destination_that_stalls_saying(size: usize, stuck: Arc<Notify>) -> std:
     .await
 }
 
-async fn destination_with_chunks(size: usize, chunks: axum::routing::MethodRouter) -> std::net::SocketAddr {
+async fn destination_with_chunks(chunks: axum::routing::MethodRouter) -> std::net::SocketAddr {
     let me = Identity::generate("stalled");
     let public = me.public();
-    let id = hex::encode(Manifest::from_bytes("f", &vec![1u8; size]).root);
     let app = Router::new()
         .route(pombo_correio_net::protocol::ROUTE_IDENTITY, get(move || async move { Json(public) }))
         .route(pombo_correio_net::protocol::ROUTE_KEY, common::a_daily_key_of(&me))
         .route(
             "/transfer",
             post(move |Json(offer): Json<pombo_correio_net::protocol::Offer>| async move {
-                Json(Acceptance::signed(&me, &offer, id, 0, "ab".into()))
+                Json(Acceptance::signed(&me, &offer, 0, offer.session()))
             })
             .layer(DefaultBodyLimit::disable()),
         )
@@ -879,7 +887,7 @@ async fn a_file_the_destination_refuses_at_the_end_is_not_reported_as_sent() {
     let refuses = put(|_: axum::body::Bytes| async {
         (axum::http::StatusCode::INTERNAL_SERVER_ERROR, r#"{"code":"not_saved","detail":""}"#)
     });
-    let (finished, events) = short_send("refused", destination_with_chunks(100, refuses).await, 100).await;
+    let (finished, events) = short_send("refused", destination_with_chunks(refuses).await, 100).await;
     assert!(finished);
     assert!(events.iter().any(failed), "{events:?}");
     assert!(!events.iter().any(|e| matches!(e, Event::Sent { .. })), "{events:?}");
@@ -889,7 +897,7 @@ async fn a_file_the_destination_refuses_at_the_end_is_not_reported_as_sent() {
 async fn destination_that_stops_reading_or_answering_ends_in_failed() {
     for (name, size) in [("no-reply", 100), ("no-read", 64 * CHUNK)] {
         let start = std::time::Instant::now();
-        let (finished, seen_devices) = short_send(name, destination_that_stalls(size).await, size).await;
+        let (finished, seen_devices) = short_send(name, destination_that_stalls().await, size).await;
         assert!(finished, "{name}: the sender got stuck");
         assert!(start.elapsed() >= Duration::from_millis(950), "{name}: desistiu cedo demais");
         assert!(seen_devices.iter().any(failed), "{name}: no failure event");
@@ -911,7 +919,7 @@ async fn partial_touched_after_the_offer(name: &str, breaks: impl Fn(&Path)) {
     let partial = r.partial("f.bin", &d);
     std::fs::write(&partial, &d[..CHUNK]).unwrap();
     let (target, chunks) = r.propose("f.bin", &d).await;
-    assert!(target.contains("from=1&"), "the offer should count the chunk on disk");
+    assert!(target.ends_with("from=1"), "the offer should count the chunk on disk");
     age(&partial);
     breaks(&partial);
     if let Some(state) = send_it(&r, &target, &chunks[1..]).await {

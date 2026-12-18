@@ -46,8 +46,9 @@ fn verify_acceptance(accepted: &Acceptance, manifest: &Manifest, from: &PublicId
     if !accepted.verify(from, offer) {
         bail!(texts::INVALID_ACCEPTANCE);
     }
-    let good_session = accepted.session.len() <= 64 && accepted.session.chars().all(|c| c.is_ascii_hexdigit());
-    if accepted.id != hex::encode(manifest.root) || accepted.have > manifest.expected_chunks() || !good_session {
+    let total = manifest.expected_chunks();
+    let good_session = if accepted.have >= total { accepted.session.is_empty() } else { accepted.session == offer.session() };
+    if accepted.have > total || !good_session {
         bail!(texts::INVALID_ACCEPTANCE);
     }
     Ok(())
@@ -142,18 +143,20 @@ mod rejection_tests {
         let offer = Offer::signed(&sender, &key, &receiver.public().encrypting, envelope.clone(), &plain, 0);
         let other_offer = Offer::signed(&sender, &key, &receiver.public().encrypting, envelope, &plain, 0);
         let them = receiver.public();
-        let sign = |have: u32, session: String| Acceptance::signed(&receiver, &offer, hex::encode(manifest.root), have, session);
+        let sign = |have: u32, session: String| Acceptance::signed(&receiver, &offer, have, session);
         let good = sign(1, offer.session());
         verify_acceptance(&good, &manifest, &them, &offer).unwrap();
         let total = manifest.expected_chunks();
         verify_acceptance(&sign(total, String::new()), &manifest, &them, &offer).unwrap();
         for bad in [
             sign(total + 1, offer.session()),
-            Acceptance::signed(&receiver, &offer, "not-the-root".into(), 1, offer.session()),
+            sign(1, other_offer.session()),
+            sign(1, String::new()),
+            sign(total, offer.session()),
             sign(1, "../../x".into()),
             Acceptance { have: total, ..good.clone() },
             Acceptance { version: VERSION + 1, ..good.clone() },
-            Acceptance::signed(&sender, &offer, hex::encode(manifest.root), total, offer.session()),
+            Acceptance::signed(&sender, &offer, 1, offer.session()),
         ] {
             assert!(verify_acceptance(&bad, &manifest, &them, &offer).is_err(), "passed: {bad:?}");
         }
@@ -716,6 +719,7 @@ pub async fn send_source_with_deadlines(
     }
     let accepted: Acceptance = crate::json_within(reply, crate::ANSWER_LIMIT).await?;
     verify_acceptance(&accepted, &manifest, &theirs, &offer)?;
+    let id = hex::encode(manifest.root);
 
     let total = manifest.expected_chunks();
     let mut source_path = tokio::fs::File::from_std(source.open()?);
@@ -726,7 +730,7 @@ pub async fn send_source_with_deadlines(
         .await?;
 
     listener(Event::Offer {
-        id: accepted.id.clone(),
+        id: id.clone(),
         session: accepted.session.clone(),
         from: me.public(),
         file: name.clone(),
@@ -737,27 +741,26 @@ pub async fn send_source_with_deadlines(
     });
 
     if accepted.have >= total {
-        listener(Event::Sent { id: accepted.id.clone() });
+        listener(Event::Sent { id: id.clone() });
         return Ok(Outcome::Sent);
     }
 
     metrics.register_it(
         "send_start",
-        serde_json::json!({ "id": accepted.id, "size": manifest.size, "from_chunk": accepted.have, "total_chunks": total, "destination": destination.to_string() }),
+        serde_json::json!({ "id": id, "size": manifest.size, "from_chunk": accepted.have, "total_chunks": total, "destination": destination.to_string() }),
     );
     let beginning = std::time::Instant::now();
 
     let watch = {
         let cancel = cancel.clone();
         let base = base.clone();
-        let id = accepted.id.clone();
         let session = accepted.session.clone();
-        let notice = crate::protocol::sign_cancellation(me, crate::protocol::Side::Sending, &id, &session);
+        let notice = crate::protocol::sign_cancellation(me, crate::protocol::Side::Sending, &session);
         let (noticed, noticed_rx) = tokio::sync::oneshot::channel();
         (
             tokio::spawn(async move {
                 cancel.cancelled().await;
-                crate::notify_cancellation(&base, &id, &session, &notice).await;
+                crate::notify_cancellation(&base, &session, &notice).await;
                 let _ = noticed.send(());
             }),
             noticed_rx,
@@ -772,14 +775,14 @@ pub async fn send_source_with_deadlines(
         Sealing { file: source_path, manifest: manifest.clone(), key: Arc::new(key), from: accepted.have, until: manifest.expected_chunks() },
         cancel.clone(),
         listener.clone(),
-        accepted.id.clone(),
+        id.clone(),
         Some(pulse_stream),
     );
 
     let request = client
         .put(format!(
-            "{base}{}?from={}&session={}",
-            route_for(ROUTE_CHUNKS, &accepted.id), accepted.have, accepted.session
+            "{base}{}?from={}",
+            route_for(ROUTE_CHUNKS, &accepted.session), accepted.have
         ))
         .body(reqwest::Body::wrap_stream(stream))
         .send();
@@ -798,8 +801,8 @@ pub async fn send_source_with_deadlines(
     stop_watching_unless_cancelled(&watch, &cancel);
 
     if cancel.is_cancelled() {
-        metrics.register_it("send_cancelled", serde_json::json!({ "id": accepted.id }));
-        listener(Event::Cancelled { id: accepted.id });
+        metrics.register_it("send_cancelled", serde_json::json!({ "id": id }));
+        listener(Event::Cancelled { id });
         return Ok(Outcome::Cancelled);
     }
 
@@ -811,30 +814,30 @@ pub async fn send_source_with_deadlines(
         Ok(Outcome::Failed)
     };
     let Some(outgoing) = outgoing else {
-        metrics.register_it("send_failed", serde_json::json!({ "id": accepted.id, "error": "no progress" }));
-        return failed(accepted.id, texts::STOPPED.into());
+        metrics.register_it("send_failed", serde_json::json!({ "id": id, "error": "no progress" }));
+        return failed(id, texts::STOPPED.into());
     };
     match outgoing {
         Err(e) => {
-            metrics.register_it("send_failed", serde_json::json!({ "id": accepted.id, "error": e.to_string() }));
-            failed(accepted.id, friendly(&e))
+            metrics.register_it("send_failed", serde_json::json!({ "id": id, "error": e.to_string() }));
+            failed(id, friendly(&e))
         }
         Ok(r) if r.status() == reqwest::StatusCode::CONFLICT => {
-            metrics.register_it("send_cancelled_by_destination", serde_json::json!({ "id": accepted.id }));
-            listener(Event::Cancelled { id: accepted.id });
+            metrics.register_it("send_cancelled_by_destination", serde_json::json!({ "id": id }));
+            listener(Event::Cancelled { id });
             Ok(Outcome::Cancelled)
         }
         Ok(r) if !r.status().is_success() => {
             let (_, error) = rejection_of(r).await;
-            metrics.register_it("send_failed", serde_json::json!({ "id": accepted.id, "error": error }));
-            failed(accepted.id, error)
+            metrics.register_it("send_failed", serde_json::json!({ "id": id, "error": error }));
+            failed(id, error)
         }
         Ok(_) => {
             metrics.register_it(
                 "send_end",
-                serde_json::json!({ "id": accepted.id, "bytes": sent, "seconds": s, "mb_per_s": crate::receive::mb_per_s(sent, s) }),
+                serde_json::json!({ "id": id, "bytes": sent, "seconds": s, "mb_per_s": crate::receive::mb_per_s(sent, s) }),
             );
-            listener(Event::Sent { id: accepted.id });
+            listener(Event::Sent { id });
             Ok(Outcome::Sent)
         }
     }

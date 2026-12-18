@@ -77,8 +77,7 @@ fn generate() {
     writes(dir.join("chunk-2-of-two-chunks-7"), &seal_chunk(&key, 2, &content(2 * CHUNK_SIZE + 7)[2 * CHUNK_SIZE..]));
     if let Ok(bytes) = std::fs::read(dir.join("offer.json")) {
         let offer: Offer = serde_json::from_slice(&bytes).unwrap();
-        let manifest = Manifest::from_bytes(NAME, CONTENT);
-        let accepted = Acceptance::signed(&receiver(), &offer, hex::encode(manifest.root), 0, offer.session());
+        let accepted = Acceptance::signed(&receiver(), &offer, 0, offer.session());
         writes(dir.join("acceptance.json"), &serde_json::to_vec_pretty(&accepted).unwrap());
         return;
     }
@@ -86,7 +85,7 @@ fn generate() {
     let manifest = Manifest::from_bytes(NAME, CONTENT);
     let envelope = Envelope::seal(&key, &receiver().public(), Context::File);
     let offer = Offer::signed(&sender, &key, &receiver().public().encrypting, envelope, &serde_json::to_vec(&manifest).unwrap(), 53318);
-    let accepted = Acceptance::signed(&receiver(), &offer, hex::encode(manifest.root), 0, offer.session());
+    let accepted = Acceptance::signed(&receiver(), &offer, 0, offer.session());
     writes(dir.join("offer.json"), &serde_json::to_vec_pretty(&offer).unwrap());
     writes(dir.join("acceptance.json"), &serde_json::to_vec_pretty(&accepted).unwrap());
     writes(dir.join("chunk-0"), &seal_chunk(&key, 0, CONTENT));
@@ -128,9 +127,10 @@ fn what_was_already_written_still_opens() {
 
     let accepted: Acceptance = serde_json::from_slice(&read_file("acceptance.json")).unwrap();
     assert_eq!(serde_json::to_value(&accepted).unwrap(), json(&read_file("acceptance.json")));
-    assert_eq!(accepted.id, hex::encode(manifest.root));
     assert_eq!(accepted.session, offer.session(), "the session is the nonce the offer signs");
     assert!(accepted.verify(&me.public(), &offer), "the acceptance no longer verifies");
+    let root = hex::encode(manifest.root);
+    assert!(!String::from_utf8_lossy(&read_file("acceptance.json")).contains(&root), "the acceptance carries the file's root");
 
     for (file, n) in MANIFESTS {
         let written: Manifest = serde_json::from_slice(&read_file(file)).unwrap();

@@ -97,10 +97,10 @@ impl App {
         Sending { signal_value, events, task }
     }
 
-    async fn notify(&self, who: &Identity, side: Side, id: &str, session: &str) {
+    async fn notify(&self, who: &Identity, side: Side, session: &str) {
         let state = reqwest::Client::new()
-            .post(format!("http://127.0.0.1:{}/cancel/{id}?session={session}", self.port))
-            .json(&sign_cancellation(who, side, id, session))
+            .post(format!("http://127.0.0.1:{}/cancel/{session}", self.port))
+            .json(&sign_cancellation(who, side, session))
             .send()
             .await
             .unwrap()
@@ -121,20 +121,19 @@ impl Sending {
     }
 }
 
-async fn stuck_destination(session: &'static str) -> (u16, Arc<Notify>, Identity) {
+async fn stuck_destination() -> (u16, Arc<Notify>, Identity) {
     let me = Identity::generate("stuck");
     let public = me.public();
     let signer = me.clone();
     let release = Arc::new(Notify::new());
     let trigger = release.clone();
-    let id = hex::encode(Manifest::from_bytes("source.bin", DATA_DIR).root);
     let routes = Router::new()
         .route(pombo_correio_net::protocol::ROUTE_IDENTITY, get(move || async move { Json(public) }))
         .route(pombo_correio_net::protocol::ROUTE_KEY, common::a_daily_key_of(&me))
         .route(
             "/transfer",
             post(move |Json(offer): Json<pombo_correio_net::protocol::Offer>| async move {
-                Json(Acceptance::signed(&signer, &offer, id, 0, session.into()))
+                Json(Acceptance::signed(&signer, &offer, 0, offer.session()))
             }),
         )
         .route(
@@ -156,11 +155,18 @@ fn offered_offer(e: &Event) -> bool {
     matches!(e, Event::Offer { .. })
 }
 
+impl Sending {
+    async fn session(&self) -> String {
+        self.events.until_any("the offer", offered_offer).await;
+        self.events.all().into_iter().find_map(|e| if let Event::Offer { session, .. } = e { Some(session) } else { None }).unwrap()
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancel_to_one_destination_does_not_stop_the_send_to_another() {
     let a = App::new("a-two", false).await;
     let b = App::new("b-two", true).await;
-    let (port_c, release_c, _) = stuck_destination("5e55c0").await;
+    let (port_c, release_c, _) = stuck_destination().await;
 
     let to_c = a.send_to(port_c);
     to_c.events.until_any("the offer", offered_offer).await;
@@ -175,24 +181,23 @@ async fn cancel_to_one_destination_does_not_stop_the_send_to_another() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_notice_reaches_the_right_send() {
     let a = App::new("a-notice", false).await;
-    let (port_b, _release_b, b) = stuck_destination("5e55b0").await;
-    let (port_c, release_c, _) = stuck_destination("5e55c0").await;
+    let (port_b, _release_b, b) = stuck_destination().await;
+    let (port_c, release_c, _) = stuck_destination().await;
     let to_b = a.send_to(port_b);
-    to_b.events.until_any("the offer", offered_offer).await;
+    let session_b = to_b.session().await;
     let to_c = a.send_to(port_c);
     to_c.events.until_any("the offer", offered_offer).await;
 
-    let id = hex::encode(Manifest::from_bytes("source.bin", DATA_DIR).root);
     let fake = reqwest::Client::new()
-        .post(format!("http://127.0.0.1:{}/cancel/{id}?session=5e55b0", a.port))
-        .json(&sign_cancellation(&Identity::generate("intruder"), Side::Reception, &id, "5e55b0"))
+        .post(format!("http://127.0.0.1:{}/cancel/{session_b}", a.port))
+        .json(&sign_cancellation(&Identity::generate("intruder"), Side::Reception, &session_b))
         .send()
         .await
         .unwrap();
     assert_eq!(fake.status().as_u16(), 403);
     assert!(!to_b.signal_value.is_cancelled(), "an intruder's notice stopped the send");
 
-    a.notify(&b, Side::Reception, &id, "5e55b0").await;
+    a.notify(&b, Side::Reception, &session_b).await;
     let pressed = std::time::Instant::now();
     assert_eq!(to_b.ends().await, send::Outcome::Cancelled);
     assert!(
@@ -331,8 +336,8 @@ async fn make_offer(app: &App) -> (Acceptance, Vec<u8>, Identity) {
 async fn send_it(app: &App, accepted: &Acceptance, chunks: Vec<u8>) -> u16 {
     reqwest::Client::new()
         .put(format!(
-            "http://127.0.0.1:{}/transfer/{}/chunks?from=0&session={}",
-            app.port, accepted.id, accepted.session
+            "http://127.0.0.1:{}/transfer/{}/chunks?from=0",
+            app.port, accepted.session
         ))
         .body(chunks)
         .send()
@@ -345,22 +350,22 @@ async fn send_it(app: &App, accepted: &Acceptance, chunks: Vec<u8>) -> u16 {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sending_and_receiving_the_same_content_cancel_separately() {
     let a = App::new("a-button", false).await;
-    let (port_c, release_c, _) = stuck_destination("5e55c0").await;
+    let (port_c, release_c, _) = stuck_destination().await;
     let (accepted, chunks, _) = make_offer(&a).await;
     let to_c = a.send_to(port_c);
     to_c.events.until_any("the offer", offered_offer).await;
-    a.log.cancel_reception(&accepted.id);
+    a.log.cancel_reception(&hex::encode(Manifest::from_bytes("source.bin", DATA_DIR).root));
     assert!(!to_c.signal_value.is_cancelled(), "the reception's button stopped the send");
     assert_eq!(send_it(&a, &accepted, chunks).await, 409);
     release_c.notify_one();
     assert_eq!(to_c.ends().await, send::Outcome::Sent);
 
     let b = App::new("a-aviso2", false).await;
-    let (port_c, _release, c) = stuck_destination("5e55c0").await;
+    let (port_c, _release, c) = stuck_destination().await;
     let (accepted, chunks, _) = make_offer(&b).await;
     let to_c = b.send_to(port_c);
-    to_c.events.until_any("the offer", offered_offer).await;
-    b.notify(&c, Side::Reception, &accepted.id, "5e55c0").await;
+    let session_c = to_c.session().await;
+    b.notify(&c, Side::Reception, &session_c).await;
     assert_eq!(to_c.ends().await, send::Outcome::Cancelled);
     assert_eq!(send_it(&b, &accepted, chunks).await, 200);
     b.events.until_any("the file received", |e| matches!(e, Event::Received { .. })).await;
@@ -373,7 +378,7 @@ async fn the_notice_of_a_replaced_offer_does_not_close_the_new_one() {
     let (new, chunks, _) = make_offer(&a).await;
     assert_ne!(old.session, new.session);
 
-    a.notify(&who_old, Side::Sending, &old.id, &old.session).await;
+    a.notify(&who_old, Side::Sending, &old.session).await;
     assert_eq!(send_it(&a, &new, chunks).await, 200);
     a.events.until_any("the file received", |e| matches!(e, Event::Received { .. })).await;
 }

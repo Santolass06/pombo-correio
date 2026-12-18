@@ -42,6 +42,7 @@ check, and an attack without one is listed, not hidden.
 | Lie about the size to wrap a counter | `validate_rejects_a_size_that_wraps_the_counter`, `a_manifest_with_chunks_of_no_bytes_is_refused_without_dividing_by_zero` |
 | Steal a device's seed later and open what was recorded before | files are sealed only to a daily key, deleted eight days after the next one; the identity's own key opens no file: `an_envelope_opens_while_its_key_is_held_and_never_after`, `a_key_that_was_the_newest_is_held_for_eight_days_after`, `an_offer_sealed_to_the_identity_and_not_to_a_daily_key_is_refused`. The family list and invitations still use the identity's key |
 | Hand the sender a key to read the file | the daily key counts only signed by the identity already confirmed: `a_signed_key_counts_only_for_its_owner_and_as_it_was_signed`, `a_daily_key_not_signed_by_the_destination_sends_nothing` |
+| Tell which file is being sent by holding the same one | the file's Merkle root never names the transfer on the network: the URLs carry the offer's random session and the acceptance signs no root (S8): `the_files_root_never_names_the_transfer_on_the_network`, the acceptance vector in `what_was_already_written_still_opens` |
 | Weak or malformed public keys | `a_public_key_with_a_weak_or_odd_x25519_half_is_refused`, `a_ciphertext_with_a_low_order_x25519_half_is_refused`, `an_all_zero_ml_kem_half_is_refused` |
 
 ### On who may deliver

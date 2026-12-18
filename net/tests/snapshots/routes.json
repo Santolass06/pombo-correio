@@ -1,8 +1,8 @@
 [
   "GET /v7/identity",
   "POST /transfer",
-  "PUT /transfer/x/chunks?session=s",
-  "POST /cancel/x?session=s",
+  "PUT /transfer/s/chunks?from=0",
+  "POST /cancel/s",
   "POST /family/invitation",
   "POST /family/exchange"
 ]

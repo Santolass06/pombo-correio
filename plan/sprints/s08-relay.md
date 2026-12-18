@@ -215,6 +215,22 @@ in `relay/tests/collecting.rs`. Lean proves that the parts
 cover every chunk exactly once and that the confirmations add up to the total,
 tied to the code by a differential test.
 
+**The file's root stays home** (designed 2026-12-18, before the code; found
+by an outside review). Until now the transfer's id on the wire was the
+Merkle root of the file's plain bytes: in the LAN's URLs, in the signed
+acceptance, and so in every confirmation the relay reads. Anyone holding the
+same file could tell it was being sent. On the wire the offer's session (its
+random nonce) takes its place: `/transfer/{session}/chunks`,
+`/cancel/{session}`; the acceptance signs the nonce, `have` and the session,
+and a cancellation signs the session. Inside each device the root still names
+the partial file, so resuming and refusing the same file twice work as
+before; the receiver finds the root by the session of the offer it accepted.
+Pre-mortem: chunks or a cancellation for a session nobody accepted get the
+same answers an unknown id got; two offers of the same file have two sessions
+and still meet at one partial file, as today; a session is 128 random bits,
+so two never meet by chance. Protocol 7 is not released yet, so its vectors
+are rewritten instead of a new version.
+
 ### What each side sees when it fails
 
 | What happens | Sender | Receiver | Relay |

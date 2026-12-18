@@ -26,7 +26,6 @@ pub(crate) enum Warned {
 }
 
 struct Early {
-    id: String,
     session: String,
     notice: Cancellation,
     at: Instant,
@@ -48,7 +47,7 @@ impl Cancellables {
     pub(crate) fn enroll(&self, side: Side, id: &str, session: &str, par: &PublicIdentity, signal_value: &Cancel) {
         let mut inner = self.0.lock().unwrap();
         if let Some(at) = inner.early.iter().position(|e| {
-            e.id == id && e.session == session && e.notice.verify(par, side.other(), id, session)
+            e.session == session && e.notice.verify(par, side.other(), session)
         }) {
             inner.early.remove(at);
             signal_value.cancel();
@@ -66,11 +65,11 @@ impl Cancellables {
         self.0.lock().unwrap().running.retain(|i| !i.signal_value.same(signal_value));
     }
 
-    pub(crate) fn warned(&self, id: &str, session: &str, notice: &Cancellation) -> Warned {
+    pub(crate) fn warned(&self, session: &str, notice: &Cancellation) -> Warned {
         let mut seen = Warned::Nobody;
         let mut inner = self.0.lock().unwrap();
-        for i in inner.running.iter().filter(|i| i.id == id && i.session == session) {
-            if notice.verify(&i.par, i.side.other(), id, session) {
+        for i in inner.running.iter().filter(|i| i.session == session) {
+            if notice.verify(&i.par, i.side.other(), session) {
                 i.signal_value.cancel();
                 seen = Warned::Stopped;
             } else if seen == Warned::Nobody {
@@ -78,11 +77,11 @@ impl Cancellables {
             }
         }
         if seen == Warned::Nobody {
-            inner.early.retain(|e| e.at.elapsed() < EARLY_FOR && !(e.id == id && e.session == session));
+            inner.early.retain(|e| e.at.elapsed() < EARLY_FOR && e.session != session);
             if inner.early.len() >= EARLY_MAX {
                 inner.early.remove(0);
             }
-            inner.early.push(Early { id: id.to_string(), session: session.to_string(), notice: notice.clone(), at: Instant::now() });
+            inner.early.push(Early { session: session.to_string(), notice: notice.clone(), at: Instant::now() });
         }
         seen
     }
@@ -128,14 +127,14 @@ mod tests {
         let receiver = Identity::generate("B");
         let reg = Cancellables::default();
         let (done, running) = (Cancel::default(), Cancel::default());
-        reg.enroll(Side::Sending, "a", "s", &receiver.public(), &done);
-        reg.enroll(Side::Sending, "b", "s", &receiver.public(), &running);
+        reg.enroll(Side::Sending, "a", "sa", &receiver.public(), &done);
+        reg.enroll(Side::Sending, "b", "sb", &receiver.public(), &running);
         reg.remove(&done);
-        let late = sign_cancellation(&receiver, Side::Reception, "a", "s");
-        assert_eq!(reg.warned("a", "s", &late), Warned::Nobody, "a finished transfer was still registered");
+        let late = sign_cancellation(&receiver, Side::Reception, "sa");
+        assert_eq!(reg.warned("sa", &late), Warned::Nobody, "a finished transfer was still registered");
         assert!(!done.is_cancelled());
-        let notice = sign_cancellation(&receiver, Side::Reception, "b", "s");
-        assert_eq!(reg.warned("b", "s", &notice), Warned::Stopped, "removing one took the other");
+        let notice = sign_cancellation(&receiver, Side::Reception, "sb");
+        assert_eq!(reg.warned("sb", &notice), Warned::Stopped, "removing one took the other");
         assert!(running.is_cancelled());
     }
 
@@ -145,10 +144,10 @@ mod tests {
         let stranger = Identity::generate("C");
         let reg = Cancellables::default();
 
-        let notice = sign_cancellation(&receiver, Side::Reception, "id", "s1");
-        assert_eq!(reg.warned("id", "s1", &notice), Warned::Nobody);
-        let forged = sign_cancellation(&stranger, Side::Reception, "id", "s2");
-        assert_eq!(reg.warned("id", "s2", &forged), Warned::Nobody);
+        let notice = sign_cancellation(&receiver, Side::Reception, "s1");
+        assert_eq!(reg.warned("s1", &notice), Warned::Nobody);
+        let forged = sign_cancellation(&stranger, Side::Reception, "s2");
+        assert_eq!(reg.warned("s2", &forged), Warned::Nobody);
 
         let send: Cancel = Cancel::default();
         reg.enroll(Side::Sending, "id", "s1", &receiver.public(), &send);
@@ -167,11 +166,11 @@ mod tests {
     fn a_notice_repeated_many_times_is_kept_once_and_pushes_out_no_other() {
         let receiver = Identity::generate("B");
         let reg = Cancellables::default();
-        let first = sign_cancellation(&receiver, Side::Reception, "first", "s1");
-        assert_eq!(reg.warned("first", "s1", &first), Warned::Nobody);
-        let repeated = sign_cancellation(&receiver, Side::Reception, "again", "s2");
+        let first = sign_cancellation(&receiver, Side::Reception, "s1");
+        assert_eq!(reg.warned("s1", &first), Warned::Nobody);
+        let repeated = sign_cancellation(&receiver, Side::Reception, "s2");
         for _ in 0..EARLY_MAX {
-            assert_eq!(reg.warned("again", "s2", &repeated), Warned::Nobody);
+            assert_eq!(reg.warned("s2", &repeated), Warned::Nobody);
         }
         assert_eq!(reg.0.lock().unwrap().early.len(), 2);
         let send = Cancel::default();

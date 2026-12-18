@@ -70,7 +70,7 @@ fn code_of(e: &anyhow::Error) -> Rejection {
 enum Phase {
     Verifying,
     Pending(Box<Proposal>),
-    Receiving,
+    Receiving(String),
 }
 
 struct Proposal {
@@ -238,7 +238,7 @@ impl Standby {
     fn for_offer(state: &Arc<ServerState>, id: &str) -> Result<Self, Rejected> {
         let mut map = state.in_progress.lock().unwrap();
         match map.get(id) {
-            Some(Phase::Verifying | Phase::Receiving) => {
+            Some(Phase::Verifying | Phase::Receiving(_)) => {
                 return Err(rejection(Rejection::Busy));
             }
             None if map.len() >= MAX_IN_PROGRESS => {
@@ -262,7 +262,7 @@ impl Standby {
         match map.remove(id) {
             Some(Phase::Pending(p)) if p.session == session && p.announced => Err(rejection(Rejection::Cancelled)),
             Some(Phase::Pending(p)) if p.session == session => {
-                map.insert(id.to_string(), Phase::Receiving);
+                map.insert(id.to_string(), Phase::Receiving(p.session.clone()));
                 let standby = Self {
                     state: state.clone(),
                     id: id.to_string(),
@@ -325,8 +325,8 @@ async fn announce_cancellation(state: &ServerState, id: &str, session: &str) {
     state.cancellables.remove(&signal_value);
     (state.listener)(Event::Cancelled { id: id.to_string() });
     if let Some(destination) = destination {
-        let notice = sign_cancellation(&state.me, Side::Reception, id, session);
-        crate::notify_cancellation(&format!("http://{destination}"), id, session, &notice).await;
+        let notice = sign_cancellation(&state.me, Side::Reception, session);
+        crate::notify_cancellation(&format!("http://{destination}"), session, &notice).await;
     }
 }
 
@@ -796,7 +796,7 @@ async fn prepare(
         return match published {
             Ok(path) => {
                 (state.listener)(Event::Received { id: id.clone(), path });
-                Ok(Acceptance::signed(&state.me, &offer, id, already, session))
+                Ok(Acceptance::signed(&state.me, &offer, already, session))
             }
             Err(e) => {
                 state.metrics.register_it("reception_failed", serde_json::json!({ "id": id, "error": e.to_string() }));
@@ -819,29 +819,38 @@ async fn prepare(
         cancel,
     });
 
-    Ok(Acceptance::signed(&state.me, &offer, id, already, session))
+    Ok(Acceptance::signed(&state.me, &offer, already, session))
 }
 
 #[derive(serde::Deserialize)]
 struct Request {
     from: u32,
-    #[serde(default)]
-    session: String,
 }
 
-#[derive(serde::Deserialize)]
-struct Notice {
-    session: String,
+fn accepted_as(state: &ServerState, session: &str) -> String {
+    if session.is_empty() {
+        return String::new();
+    }
+    let map = state.in_progress.lock().unwrap();
+    map.iter()
+        .find_map(|(id, phase)| {
+            let of = match phase {
+                Phase::Pending(p) => p.session.as_str(),
+                Phase::Receiving(s) => s.as_str(),
+                Phase::Verifying => "",
+            };
+            (of == session).then(|| id.clone())
+        })
+        .unwrap_or_default()
 }
 
 async fn cancel_endpoint(
     State(state): State<Arc<ServerState>>,
-    Path(id): Path<String>,
-    Query(Notice { session }): Query<Notice>,
+    Path(session): Path<String>,
     Json(notice): Json<Cancellation>,
 ) -> Result<StatusCode, Rejected> {
-    match state.cancellables.warned(&id, &session, &notice) {
-        Warned::Stopped => close_pending(&state, &id, Some(&session)),
+    match state.cancellables.warned(&session, &notice) {
+        Warned::Stopped => close_pending(&state, &accepted_as(&state, &session), Some(&session)),
         Warned::Mismatch => return Err(rejection(Rejection::InvalidSignature)),
         Warned::Nobody => {}
     }
@@ -899,11 +908,12 @@ async fn exchange(
 
 async fn chunks(
     State(state): State<Arc<ServerState>>,
-    Path(id): Path<String>,
-    Query(Request { from, session }): Query<Request>,
+    Path(session): Path<String>,
+    Query(Request { from }): Query<Request>,
     ConnectInfo(sender): ConnectInfo<std::net::SocketAddr>,
     body: Body,
 ) -> Result<&'static str, Rejected> {
+    let id = accepted_as(&state, &session);
     let to_announce = matches!(
         state.in_progress.lock().unwrap().get(&id),
         Some(Phase::Pending(p)) if p.session == session && !p.announced && p.cancel.is_cancelled()
@@ -970,8 +980,8 @@ async fn receive(
             state.metrics.register_it("reception_cancelled", serde_json::json!({ "id": id, "chunks": chunks }));
             if proposal.reply_port != 0 {
                 let base = format!("http://{}", std::net::SocketAddr::new(sender_ip, proposal.reply_port));
-                let notice = sign_cancellation(&state.me, Side::Reception, &id, &proposal.session);
-                crate::notify_cancellation(&base, &id, &proposal.session, &notice).await;
+                let notice = sign_cancellation(&state.me, Side::Reception, &proposal.session);
+                crate::notify_cancellation(&base, &proposal.session, &notice).await;
             }
             (state.listener)(Event::Cancelled { id });
             Err(rejection(Rejection::Cancelled))
@@ -1184,7 +1194,7 @@ async fn collect_one(
             receive(standby, proposal, accepted.have, end, relay_ip, pieces(reply.bytes_stream())).await.map_err(refused)?;
         }
     }
-    let acceptance = Acceptance::signed(&state.me, &offer, id, confirmed, String::new());
+    let acceptance = Acceptance::signed(&state.me, &offer, confirmed, String::new());
     let reply = http
         .post(format!("{relay}{}", route_for(ROUTE_DELIVERED, &waiting.id)))
         .json(&Delivered { identity: state.me.public(), acceptance })

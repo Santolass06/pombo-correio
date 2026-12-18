@@ -11,13 +11,13 @@ pub const VERSION: u32 = 7;
 pub const ROUTE_IDENTITY: &str = "/v7/identity";
 pub const ROUTE_KEY: &str = "/v7/key";
 pub const ROUTE_TRANSFER: &str = "/transfer";
-pub const ROUTE_CHUNKS: &str = "/transfer/{id}/chunks";
-pub const ROUTE_CANCEL: &str = "/cancel/{id}";
+pub const ROUTE_CHUNKS: &str = "/transfer/{session}/chunks";
+pub const ROUTE_CANCEL: &str = "/cancel/{session}";
 pub const ROUTE_INVITATION: &str = "/family/invitation";
 pub const ROUTE_EXCHANGE: &str = "/family/exchange";
 
 pub fn route_for(route: &str, id: &str) -> String {
-    route.replace("{id}", id)
+    route.replace("{id}", id).replace("{session}", id)
 }
 
 pub const OFFER_LIMIT: usize = 64 << 20;
@@ -102,18 +102,15 @@ impl Offer {
 pub struct Acceptance {
     #[serde(default)]
     pub version: u32,
-    pub id: String,
     pub have: u32,
     #[serde(default)]
     pub session: String,
     pub signature: HybridSignature,
 }
 
-fn acceptance_message(nonce: &[u8; 16], id: &str, have: u32, session: &str) -> Vec<u8> {
+fn acceptance_message(nonce: &[u8; 16], have: u32, session: &str) -> Vec<u8> {
     let mut m = VERSION.to_le_bytes().to_vec();
     m.extend_from_slice(nonce);
-    m.extend_from_slice(&(id.len() as u64).to_le_bytes());
-    m.extend_from_slice(id.as_bytes());
     m.extend_from_slice(&have.to_le_bytes());
     m.extend_from_slice(&(session.len() as u64).to_le_bytes());
     m.extend_from_slice(session.as_bytes());
@@ -121,15 +118,15 @@ fn acceptance_message(nonce: &[u8; 16], id: &str, have: u32, session: &str) -> V
 }
 
 impl Acceptance {
-    pub fn signed(me: &pombo_correio_core::identity::Identity, offer: &Offer, id: String, have: u32, session: String) -> Self {
-        let signature = me.sign(Domain::Acceptance, &acceptance_message(&offer.nonce, &id, have, &session));
-        Self { version: VERSION, id, have, session, signature }
+    pub fn signed(me: &pombo_correio_core::identity::Identity, offer: &Offer, have: u32, session: String) -> Self {
+        let signature = me.sign(Domain::Acceptance, &acceptance_message(&offer.nonce, have, &session));
+        Self { version: VERSION, have, session, signature }
     }
 
     pub fn verify(&self, from: &PublicIdentity, offer: &Offer) -> bool {
         self.version == VERSION
             && from
-                .verify(Domain::Acceptance, &acceptance_message(&offer.nonce, &self.id, self.have, &self.session), &self.signature)
+                .verify(Domain::Acceptance, &acceptance_message(&offer.nonce, self.have, &self.session), &self.signature)
                 .is_ok()
     }
 }
@@ -424,19 +421,17 @@ impl Side {
     }
 }
 
-fn cancellation_notice(from: Side, id: &str, session: &str) -> Vec<u8> {
+fn cancellation_notice(from: Side, session: &str) -> Vec<u8> {
     let mut m = vec![match from {
         Side::Sending => b's',
         Side::Reception => b'r',
     }];
-    m.extend_from_slice(id.as_bytes());
-    m.push(0);
     m.extend_from_slice(session.as_bytes());
     m
 }
 
-pub fn sign_cancellation(me: &pombo_correio_core::identity::Identity, from: Side, id: &str, session: &str) -> Cancellation {
-    Cancellation { signature: me.sign(Domain::Cancellation, &cancellation_notice(from, id, session)) }
+pub fn sign_cancellation(me: &pombo_correio_core::identity::Identity, from: Side, session: &str) -> Cancellation {
+    Cancellation { signature: me.sign(Domain::Cancellation, &cancellation_notice(from, session)) }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -445,8 +440,8 @@ pub struct Cancellation {
 }
 
 impl Cancellation {
-    pub fn verify(&self, peer: &PublicIdentity, from: Side, id: &str, session: &str) -> bool {
-        peer.verify(Domain::Cancellation, &cancellation_notice(from, id, session), &self.signature).is_ok()
+    pub fn verify(&self, peer: &PublicIdentity, from: Side, session: &str) -> bool {
+        peer.verify(Domain::Cancellation, &cancellation_notice(from, session), &self.signature).is_ok()
     }
 }
 
@@ -501,17 +496,14 @@ mod cancellation_tests {
     #[test]
     fn only_verifies_who_signed_this_transfer_from_this_side() {
         let (me, other) = (Identity::generate("sender"), Identity::generate("other"));
-        let notice = sign_cancellation(&me, Side::Sending, "root", "5e55");
-        assert!(notice.verify(&me.public(), Side::Sending, "root", "5e55"));
-        assert!(!notice.verify(&other.public(), Side::Sending, "root", "5e55"));
-        assert!(!notice.verify(&me.public(), Side::Sending, "another", "5e55"));
-        assert!(!notice.verify(&me.public(), Side::Sending, "root", "5e56"));
-        assert!(!notice.verify(&me.public(), Side::Reception, "root", "5e55"));
-        let together = sign_cancellation(&me, Side::Sending, "ab", "c");
-        assert!(!together.verify(&me.public(), Side::Sending, "a", "bc"));
+        let notice = sign_cancellation(&me, Side::Sending, "5e55");
+        assert!(notice.verify(&me.public(), Side::Sending, "5e55"));
+        assert!(!notice.verify(&other.public(), Side::Sending, "5e55"));
+        assert!(!notice.verify(&me.public(), Side::Sending, "5e56"));
+        assert!(!notice.verify(&me.public(), Side::Reception, "5e55"));
         assert!(serde_json::from_str::<Cancellation>(r#"{"signature":"zz"}"#).is_err());
         let zero = HybridSignature::from_bytes(&[0; pombo_correio_core::hybrid::SIGNATURE_LEN]).unwrap();
-        assert!(!Cancellation { signature: zero }.verify(&me.public(), Side::Sending, "root", "5e55"));
+        assert!(!Cancellation { signature: zero }.verify(&me.public(), Side::Sending, "5e55"));
     }
 }
 

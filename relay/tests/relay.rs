@@ -119,7 +119,7 @@ impl Relay {
     }
 
     async fn delivered(&self, id: &str, by: &Identity, offer: &Offer, have: u32) -> reqwest::Response {
-        let acceptance = Acceptance::signed(by, offer, "root".into(), have, String::new());
+        let acceptance = Acceptance::signed(by, offer, have, String::new());
         self.http
             .post(format!("{}{}", self.base, route_for(ROUTE_DELIVERED, id)))
             .json(&Delivered { identity: by.public(), acceptance })
@@ -158,7 +158,7 @@ async fn a_deposit_is_kept_collected_whole_and_deleted_once_confirmed() {
 
     assert_eq!(r.delivered(&id, &p.sender, &d.offer, 3).await.status(), 403, "someone else confirmed it");
     assert_eq!(r.delivered(&id, &p.receiver, &d.offer, 2).await.status(), 403, "confirmed without every chunk");
-    let forged = Delivered { identity: p.receiver.public(), acceptance: Acceptance::signed(&p.sender, &d.offer, "root".into(), 3, String::new()) };
+    let forged = Delivered { identity: p.receiver.public(), acceptance: Acceptance::signed(&p.sender, &d.offer, 3, String::new()) };
     let url = format!("{}{}", r.base, route_for(ROUTE_DELIVERED, &id));
     assert_eq!(r.http.post(&url).json(&forged).send().await.unwrap().status(), 403, "an acceptance signed by another key confirmed it");
     assert_eq!(r.delivered(&id, &p.receiver, &d.offer, 3).await.status(), 204);
@@ -213,7 +213,7 @@ async fn only_the_holder_of_the_token_withdraws_and_that_ends_the_collection() {
     assert_eq!(r.http.delete(&url).json(&guessed).send().await.unwrap().status(), 403);
     let the_hash_itself = Withdrawal { token: d.withdraw };
     assert_eq!(r.http.delete(&url).json(&the_hash_itself).send().await.unwrap().status(), 403, "the hash the relay shows withdrew it");
-    let signed_by_the_sender = sign_cancellation(&p.sender, Side::Sending, &id, &d.offer.session());
+    let signed_by_the_sender = sign_cancellation(&p.sender, Side::Sending, &d.offer.session());
     assert_eq!(r.http.delete(&url).json(&signed_by_the_sender).send().await.unwrap().status(), 422, "a signed cancellation is no longer how a deposit is withdrawn");
     let notice = Withdrawal { token: WITHDRAW };
     assert_eq!(r.http.delete(&url).json(&notice).send().await.unwrap().status(), 204);

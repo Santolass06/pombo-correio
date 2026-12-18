@@ -117,7 +117,7 @@ fn delivered_and_encrypted_lists() {
 
 #[test]
 fn cancellation() {
-    let body = sign_cancellation(&sender(), Side::Sending, "transfer-id", "session");
+    let body = sign_cancellation(&sender(), Side::Sending, "session");
     check("cancellation", &serde_json::to_value(&body).unwrap());
 }
 
@@ -169,8 +169,8 @@ async fn routes() {
     let routes = [
         ("GET", pombo_correio_net::protocol::ROUTE_IDENTITY),
         ("POST", "/transfer"),
-        ("PUT", "/transfer/x/chunks?session=s"),
-        ("POST", "/cancel/x?session=s"),
+        ("PUT", "/transfer/s/chunks?from=0"),
+        ("POST", "/cancel/s"),
         ("POST", "/family/invitation"),
         ("POST", "/family/exchange"),
     ];
