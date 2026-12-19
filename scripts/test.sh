@@ -28,8 +28,9 @@ step() { [ -n "${STEP_START:-}" ] && printf '   (%s s)\n' $((SECONDS - STEP_STAR
 if [ "${1:-}" = --mutation ]; then
   diff=()
   if [ -n "${2:-}" ]; then
-    git diff "$2"...HEAD -- '*.rs' ':!**/tests/**' >target/branch.diff
+    git diff --no-ext-diff --src-prefix=a/ --dst-prefix=b/ "$2"...HEAD -- '*.rs' ':!**/tests/**' >target/branch.diff
     [ -s target/branch.diff ] || { echo "nothing changed in Rust since $2"; exit 0; }
+    grep -q '^+++ b/' target/branch.diff || { echo "the diff lacks a/ b/ prefixes, so cargo mutants would find nothing in it"; exit 1; }
     diff=(--in-diff target/branch.diff)
   fi
   TMPDIR=${TMPDIR:-/var/tmp} exec cargo mutants "${diff[@]}" \
