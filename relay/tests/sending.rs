@@ -20,6 +20,7 @@ struct Relay {
     address: std::net::SocketAddr,
     at: pombo_correio_net::relayed::RelayAt,
     task: tokio::task::JoinHandle<std::io::Result<()>>,
+    family: common::Family,
 }
 
 impl Drop for Relay {
@@ -37,10 +38,11 @@ fn folder(name: &str) -> PathBuf {
 
 async fn relay(dir: PathBuf) -> Relay {
     let limits = pombo_relay::Limits { keep_free: 0, hold: std::time::Duration::from_secs(2), ..pombo_relay::Limits::default() };
+    let family = common::Family::admitted_at(&dir.join("relay"));
     let (address, serving) = pombo_relay::bind(dir.join("relay"), ([127, 0, 0, 1], 0).into(), limits).await.unwrap();
     let task = tokio::spawn(serving);
     let me = pombo_correio_net::send::relay_identity_at(address).await.unwrap();
-    Relay { address, at: pombo_correio_net::relayed::RelayAt { address, fingerprint: me.fingerprint() }, task }
+    Relay { address, at: pombo_correio_net::relayed::RelayAt { address, fingerprint: me.fingerprint() }, task, family }
 }
 
 async fn publish(r: &Relay, owner: &Identity, signer: &Identity, times: &[u64]) -> reqwest::StatusCode {
@@ -70,6 +72,7 @@ async fn a_file_sent_to_a_device_that_is_away_is_kept_whole_at_the_relay() {
     let dir = folder("kept");
     let r = relay(dir.clone()).await;
     let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
+    r.family.admit_at(r.address, &[&sender, &receiver]).await;
     assert_eq!(publish(&r, &receiver, &receiver, &[pombo_correio_net::keys::now()]).await, 204);
     let data: Vec<u8> = (0..700_000u32).map(|i| u8::try_from(i % 253).unwrap()).collect();
     let path = dir.join("photo.jpg");
@@ -106,6 +109,7 @@ async fn nothing_is_deposited_without_a_fresh_key_signed_by_the_destination() {
     let dir = folder("refused");
     let r = relay(dir.clone()).await;
     let (sender, receiver, stranger) = (Identity::generate("sender"), Identity::generate("receiver"), Identity::generate("stranger"));
+    r.family.admit_at(r.address, &[&sender, &receiver]).await;
     let path = dir.join("a.txt");
     std::fs::write(&path, b"hello").unwrap();
     let (source, to) = (PathSource(path.clone()), receiver.public().fingerprint());
@@ -184,6 +188,7 @@ async fn a_relay_other_than_the_one_confirmed_gets_nothing() {
     let dir = folder("not-pinned");
     let r = relay(dir.clone()).await;
     let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
+    r.family.admit_at(r.address, &[&sender, &receiver]).await;
     assert_eq!(publish(&r, &receiver, &receiver, &[pombo_correio_net::keys::now()]).await, 204);
     let path = dir.join("a.txt");
     std::fs::write(&path, b"hello").unwrap();

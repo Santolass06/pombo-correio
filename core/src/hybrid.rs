@@ -33,10 +33,11 @@ pub enum Domain {
     RotatingKey,
     RelayAnswer,
     CollectorProof,
+    RelayRoster,
 }
 
 impl Domain {
-    pub const ALL: [Domain; 13] = [
+    pub const ALL: [Domain; 14] = [
         Domain::Offer,
         Domain::Cancellation,
         Domain::ExchangeRefusal,
@@ -50,6 +51,7 @@ impl Domain {
         Domain::RotatingKey,
         Domain::RelayAnswer,
         Domain::CollectorProof,
+        Domain::RelayRoster,
     ];
 
     fn context(self) -> &'static [u8] {
@@ -67,6 +69,7 @@ impl Domain {
             Domain::RotatingKey => b"pombo-rotating-key-v1",
             Domain::RelayAnswer => b"pombo-relay-answer-v1",
             Domain::CollectorProof => b"pombo-collector-proof-v1",
+            Domain::RelayRoster => b"pombo-relay-roster-v1",
         }
     }
 }

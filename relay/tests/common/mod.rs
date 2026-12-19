@@ -38,6 +38,45 @@ pub async fn serve_tls(app: axum::Router, signer: pombo_correio_core::identity::
     address
 }
 
+pub struct Family {
+    admin: pombo_correio_core::family::FamilyKey,
+    list: std::sync::Mutex<pombo_correio_core::family::List>,
+}
+
+impl Family {
+    pub fn admitted_at(dir: &std::path::Path) -> Self {
+        use pombo_correio_core::family::{Action, FamilyKey, List};
+        let (root, admin) = (FamilyKey::generate(), FamilyKey::generate());
+        let mut list = List::new(root.public_key());
+        list.sign(&root, Action::Appoint { admin: admin.public(), name: "admin".into(), device: None }, 1).unwrap();
+        pombo_relay::admit_family(dir, list.root()).unwrap();
+        Self { admin, list: std::sync::Mutex::new(list) }
+    }
+
+    pub fn handed(&self, members: &[&pombo_correio_core::identity::Identity]) -> pombo_correio_net::relayed::FamilyAtRelay {
+        use pombo_correio_core::family::{Action, Membership};
+        let mut list = self.list.lock().unwrap();
+        for who in members {
+            let fingerprint = who.public().fingerprint();
+            if !matches!(list.membership(&fingerprint, &Default::default()), Membership::Member { .. }) {
+                list.sign(&self.admin, Action::Enroll { fingerprint, name: who.label.clone() }, 2).unwrap();
+            }
+        }
+        pombo_correio_net::relayed::FamilyAtRelay::new(&list, &Default::default(), &self.admin, 3)
+    }
+
+    pub async fn admit(&self, http: &reqwest::Client, base: &str, members: &[&pombo_correio_core::identity::Identity]) {
+        let handed = self.handed(members);
+        let reply = http.put(format!("{base}{}", pombo_correio_net::relayed::ROUTE_FAMILY)).json(&handed).send().await.unwrap();
+        assert!(reply.status().is_success(), "the relay refused the family: {}", reply.status());
+    }
+
+    pub async fn admit_at(&self, address: std::net::SocketAddr, members: &[&pombo_correio_core::identity::Identity]) {
+        let l = link(address).await;
+        self.admit(&l.client, &l.base, members).await;
+    }
+}
+
 pub async fn link(address: std::net::SocketAddr) -> pombo_correio_net::relay_link::Link {
     let me = pombo_correio_net::relay_link::identity_at(address).await.unwrap();
     pombo_correio_net::relay_link::link(&pombo_correio_net::relayed::RelayAt { address, fingerprint: me.fingerprint() }).await.unwrap()

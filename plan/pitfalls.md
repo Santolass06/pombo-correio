@@ -70,6 +70,7 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 | a decision or a threat said to be proven by a test that no longer exists (S7e) | `scripts/guards.py`, `decisions_cite_real_tests` |
 | a test that removes a JSON field by a name that was later renamed removes nothing and proves nothing (S7e, found by mutation) | `scripts/guards.py`, `unchecked_key_removal` |
 | a machine with git's `diff.mnemonicPrefix` wrote the diff as `c/` and `w/`, and `cargo mutants --in-diff` then found nothing and passed (S8) | `scripts/test.sh`, `src-prefix` |
+| two saves of the same relay file at once collided on its temporary file, and one answered 500 (S8) | `relay/tests/relay.rs`, `rosters_and_keys_handed_at_once_are_all_saved` |
 | every client of the relay spoke plain HTTP, so the network saw fingerprints, sizes and timing and could repeat a request for five minutes (S8, found by an outside review) | `scripts/guards.py`, `relay_in_clear` |
 | the metrics, always on, kept every file's name in clear on disk (S8, found by an outside review) | `net/tests/failures.rs`, `the_metrics_on_either_side_never_hold_the_file_name` |
 | the transfer was named on the network by the Merkle root of the file's plain bytes, so whoever held the same file could tell it was sent, and the relay read it in each confirmation (S8, found by an outside review) | `net/tests/failures.rs`, `the_files_root_never_names_the_transfer_on_the_network` |

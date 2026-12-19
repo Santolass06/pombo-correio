@@ -325,7 +325,7 @@ async fn main() -> Result<()> {
             if let Some(relay) = relay {
                 let pinned = pinned_relay(&dirs, relay, relay_confirm.as_deref()).await?;
                 println!("  Also collecting at the relay {relay}");
-                destination = destination.collecting_from(pinned);
+                destination = destination.collecting_from(pinned).handing_the_family_with(dirs.admin_key());
             }
             receive::serve_in_family(
                 me,

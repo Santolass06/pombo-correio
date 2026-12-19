@@ -67,6 +67,34 @@ impl Default for Limits {
 const META: &str = "meta.json";
 const SEALED: &str = "sealed";
 const KEYS: &str = "keys.json";
+const FAMILIES: &str = "families.json";
+
+#[derive(Clone)]
+struct Known {
+    handed: pombo_correio_net::relayed::FamilyAtRelay,
+    roster: pombo_correio_net::relayed::Roster,
+}
+
+type Families = std::collections::BTreeMap<String, Option<pombo_correio_net::relayed::FamilyAtRelay>>;
+
+fn read_families(dir: &std::path::Path) -> Families {
+    pombo_correio_core::regular::open(&dir.join(FAMILIES))
+        .ok()
+        .and_then(|f| serde_json::from_reader(std::io::BufReader::new(f)).ok())
+        .unwrap_or_default()
+}
+
+pub fn admit_family(dir: &std::path::Path, root: [u8; 32]) -> anyhow::Result<bool> {
+    std::fs::create_dir_all(dir)?;
+    let mut families = read_families(dir);
+    let root = hex::encode(root);
+    if families.contains_key(&root) {
+        return Ok(false);
+    }
+    families.insert(root, None);
+    write_whole(&dir.join(FAMILIES), &serde_json::to_vec(&families)?)?;
+    Ok(true)
+}
 const READ_AT_ONCE: u64 = 1 << 20;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -108,6 +136,8 @@ struct Relay {
     limits: Limits,
     entries: Mutex<HashMap<String, Arc<Entry>>>,
     keys: Mutex<HashMap<String, PublishedKey>>,
+    families: Mutex<std::collections::BTreeMap<String, Option<Known>>>,
+    saving: tokio::sync::Mutex<()>,
     arrivals: watch::Sender<u64>,
 }
 
@@ -167,7 +197,18 @@ impl Relay {
                 Arc::new(Entry { meta: Mutex::new(meta), synced: watch::Sender::new(on_disk), writing: Default::default(), writers: watch::Sender::new(0), open: AtomicBool::new(open) }),
             );
         }
-        Self { me, certificate, dir, limits, entries: Mutex::new(entries), keys: Mutex::new(keys), arrivals: watch::Sender::new(0) }
+        let families = read_families(&dir)
+            .into_iter()
+            .map(|(root, handed)| {
+                let known = handed.and_then(|handed| handed.check().filter(|r| hex::encode(r.family) == root).map(|roster| Known { handed, roster }));
+                (root, known)
+            })
+            .collect();
+        Self { me, certificate, dir, limits, entries: Mutex::new(entries), keys: Mutex::new(keys), families: Mutex::new(families), saving: Default::default(), arrivals: watch::Sender::new(0) }
+    }
+
+    fn member(&self, fingerprint: &str) -> bool {
+        self.families.lock().unwrap().values().flatten().any(|k| k.roster.members.contains(fingerprint))
     }
 
     fn sweep(&self, at: u64) {
@@ -215,6 +256,10 @@ async fn publish_key(State(relay): State<Arc<Relay>>, Json(published): Json<Publ
         return Err(rejection(Rejection::InvalidSignature));
     }
     let fingerprint = hex::encode(published.identity.fingerprint());
+    if !relay.member(&fingerprint) {
+        return Err(rejection(Rejection::NotMember));
+    }
+    let _one_at_a_time = relay.saving.lock().await;
     let snapshot = {
         let mut keys = relay.keys.lock().unwrap();
         if keys.len() >= relay.limits.most_keys && !keys.contains_key(&fingerprint) {
@@ -246,6 +291,37 @@ async fn limits_of(State(relay): State<Arc<Relay>>) -> Json<pombo_correio_net::r
     Json(pombo_correio_net::relayed::RelayLimits { largest_deposit: relay.limits.largest_deposit })
 }
 
+async fn hand_family(State(relay): State<Arc<Relay>>, Json(handed): Json<pombo_correio_net::relayed::FamilyAtRelay>) -> Result<StatusCode, Rejected> {
+    let root = hex::encode(handed.root.hash());
+    if !relay.families.lock().unwrap().contains_key(&root) {
+        return Err(rejection(Rejection::Unknown));
+    }
+    let (handed, roster) = tokio::task::spawn_blocking(move || {
+        let roster = handed.check();
+        (handed, roster)
+    })
+    .await
+    .map_err(|_| rejection(Rejection::Internal))?;
+    let roster = roster.ok_or_else(|| rejection(Rejection::InvalidSignature))?;
+    let _one_at_a_time = relay.saving.lock().await;
+    let snapshot = {
+        let mut families = relay.families.lock().unwrap();
+        let Some(slot) = families.get_mut(&root) else { return Err(rejection(Rejection::Unknown)) };
+        if slot.as_ref().is_some_and(|k| k.roster.number >= roster.number) {
+            return Ok(StatusCode::NO_CONTENT);
+        }
+        *slot = Some(Known { handed, roster });
+        let on_disk: Families = families.iter().map(|(r, k)| (r.clone(), k.as_ref().map(|k| k.handed.clone()))).collect();
+        serde_json::to_vec(&on_disk).map_err(|_| rejection(Rejection::Internal))?
+    };
+    let path = relay.dir.join(FAMILIES);
+    tokio::task::spawn_blocking(move || write_whole(&path, &snapshot))
+        .await
+        .map_err(|_| rejection(Rejection::Internal))?
+        .map_err(|_| rejection(Rejection::NotSaved))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn certificate(
     State(relay): State<Arc<Relay>>,
     Query(asked): Query<pombo_correio_net::relayed::Asked>,
@@ -267,6 +343,9 @@ async fn deposit(
     let nonce = nonce_of(&asked)?;
     if deposit.total().is_none() || hex::decode(&collector).map_or(true, |b| b.len() != 32) {
         return Err(rejection(Rejection::InvalidManifest));
+    }
+    if !relay.member(&collector) {
+        return Err(rejection(Rejection::NotMember));
     }
     let first = same_deposit(&relay.entries.lock().unwrap(), &collector, &deposit);
     if let Some(id) = first {
@@ -580,6 +659,7 @@ pub async fn bind(
     let app = Router::new()
         .route(ROUTE_IDENTITY, get(identity))
         .route(pombo_correio_net::relayed::ROUTE_CERTIFICATE, get(certificate))
+        .route(pombo_correio_net::relayed::ROUTE_FAMILY, put(hand_family).layer(DefaultBodyLimit::max(pombo_correio_net::relayed::FAMILY_LIMIT)))
         .route(pombo_correio_net::relayed::ROUTE_LIMITS, get(limits_of))
         .route(ROUTE_KEY, put(publish_key))
         .route(ROUTE_KEY_OF, get(key_of))

@@ -739,6 +739,20 @@ impl Family {
         Some(Duration::from_secs(end.saturating_sub(now)))
     }
 
+    pub fn at_relay(&self, admin_path: &Path, unless: Option<u64>) -> Option<(u64, crate::relayed::FamilyAtRelay)> {
+        let list = self.list()?;
+        let key = load_admin_key(admin_path, &list.root())?;
+        let matured = self.matured();
+        if !list.admins(&matured).contains_key(&key.public()) {
+            return None;
+        }
+        let number = crate::relayed::roster_number(&list, &matured);
+        if unless == Some(number) {
+            return None;
+        }
+        Some((number, crate::relayed::FamilyAtRelay::new(&list, &matured, &key, clock())))
+    }
+
     pub fn is_root(&self, key: &Key) -> bool {
         self.state().list.as_ref().is_some_and(|l| &l.root() == key)
     }

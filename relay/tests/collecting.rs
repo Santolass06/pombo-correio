@@ -20,6 +20,7 @@ struct Relay {
     address: std::net::SocketAddr,
     at: pombo_correio_net::relayed::RelayAt,
     task: tokio::task::JoinHandle<std::io::Result<()>>,
+    family: common::Family,
 }
 
 impl Drop for Relay {
@@ -41,10 +42,11 @@ async fn relay(dir: &Path) -> Relay {
 
 async fn relay_taking(dir: &Path, largest_deposit: u64) -> Relay {
     let limits = pombo_relay::Limits { keep_free: 0, hold: std::time::Duration::from_secs(2), largest_deposit, ..pombo_relay::Limits::default() };
+    let family = common::Family::admitted_at(&dir.join("relay"));
     let (address, serving) = pombo_relay::bind(dir.join("relay"), ([127, 0, 0, 1], 0).into(), limits).await.unwrap();
     let task = tokio::spawn(serving);
     let me = pombo_correio_net::send::relay_identity_at(address).await.unwrap();
-    Relay { address, at: pombo_correio_net::relayed::RelayAt { address, fingerprint: me.fingerprint() }, task }
+    Relay { address, at: pombo_correio_net::relayed::RelayAt { address, fingerprint: me.fingerprint() }, task, family }
 }
 
 type Seen = Arc<Mutex<Vec<Event>>>;
@@ -89,6 +91,7 @@ async fn a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_
     let dir = folder("back");
     let r = relay(&dir).await;
     let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
+    r.family.admit_at(r.address, &[&sender, &receiver]).await;
     let receiver_public = receiver.public();
 
     let (_, first_run) = start_receiver(&dir, receiver.clone(), r.at);
@@ -179,6 +182,7 @@ async fn a_deposit_cut_anywhere_still_arrives_whole() {
         let dir = folder(&format!("cut-{n}"));
         let r = relay(&dir).await;
         let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
+        r.family.admit_at(r.address, &[&sender, &receiver]).await;
         let (_, first_run) = start_receiver(&dir, receiver.clone(), r.at);
         let fingerprint = hex::encode(receiver.public().fingerprint());
         eventually("the receiver to publish its key", || {
@@ -231,6 +235,7 @@ async fn a_collection_cut_anywhere_resumes_and_arrives_whole() {
         let dir = folder(&format!("collect-cut-{n}"));
         let r = relay(&dir).await;
         let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
+        r.family.admit_at(r.address, &[&sender, &receiver]).await;
         let (_, first_run) = start_receiver(&dir, receiver.clone(), r.at);
         let fingerprint = hex::encode(receiver.public().fingerprint());
         eventually("the receiver to publish its key", || {
@@ -296,6 +301,7 @@ async fn a_file_larger_than_the_relay_takes_goes_in_parts_and_arrives_whole() {
     let dir = folder("parts");
     let r = relay_taking(&dir, TWO_SEALED_CHUNKS).await;
     let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
+    r.family.admit_at(r.address, &[&sender, &receiver]).await;
     let data: Vec<u8> = (0..(4 * SMALL_CHUNK + 1000)).map(|i| u8::try_from(i % 239).unwrap()).collect();
     std::fs::write(dir.join("film.mkv"), &data).unwrap();
     published(&dir, &r, &receiver).await;
@@ -321,6 +327,7 @@ async fn a_receiver_that_lost_its_partial_file_between_parts_gets_the_file_from_
     let dir = folder("parts-lost");
     let r = relay_taking(&dir, TWO_SEALED_CHUNKS).await;
     let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
+    r.family.admit_at(r.address, &[&sender, &receiver]).await;
     let data: Vec<u8> = (0..(6 * SMALL_CHUNK)).map(|i| u8::try_from(i % 233).unwrap()).collect();
     std::fs::write(dir.join("film.mkv"), &data).unwrap();
     published(&dir, &r, &receiver).await;
@@ -354,4 +361,55 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
         }
     }
     found
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_admins_device_hands_its_family_to_the_relay_and_a_device_it_revokes_is_refused_there() {
+    use pombo_correio_core::family::Action;
+    use pombo_correio_net::family::{Family, Founding, load_admin_key};
+    let dir = folder("handed");
+    let (sender, receiver, tablet) = (Identity::generate("sender"), Identity::generate("receiver"), Identity::generate("tablet"));
+    let admin_path = dir.join("receiver/admin-key");
+    let family = Arc::new(Family::load(dir.join("receiver/family.json")));
+    let founding = Founding::new(&receiver.public()).unwrap();
+    let root = founding.root().public();
+    family.create(founding, &admin_path).unwrap();
+    let admin = load_admin_key(&admin_path, &root).unwrap();
+    family.sign(&admin, Action::Enroll { fingerprint: tablet.public().fingerprint(), name: "tablet".into() }).unwrap();
+    pombo_relay::admit_family(&dir.join("relay"), root).unwrap();
+    let r = relay(&dir).await;
+
+    let destination = receive::Destination::from(dir.join("receiver/received")).collecting_from(r.at).handing_the_family_with(admin_path);
+    let seen: Seen = Arc::default();
+    let record = seen.clone();
+    let _receiving = tokio::spawn(receive::serve_in_family(
+        receiver.clone(),
+        destination,
+        Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::Acceptance { previous_name: None })),
+        0,
+        Arc::new(move |e| record.lock().unwrap().push(e)),
+        Default::default(),
+        Metrics::off(),
+        family.clone(),
+    ));
+    let l = common::link(r.address).await;
+    let tablet_key = {
+        let mut ring = pombo_correio_core::keyring::Keyring::empty();
+        ring.refresh(pombo_correio_net::keys::now());
+        pombo_correio_net::relayed::PublishedKey { identity: tablet.public(), key: ring.newest(&tablet).unwrap() }
+    };
+    let put_tablet_key = || async { l.client.put(format!("{}{}", l.base, pombo_correio_net::relayed::ROUTE_KEY)).json(&tablet_key).send().await.unwrap().status() };
+    common::until("the admin's device to hand the family over", || async { put_tablet_key().await.is_success().then_some(()) }).await;
+    let fingerprint = hex::encode(receiver.public().fingerprint());
+    eventually("the receiver to publish its key", || std::fs::read_to_string(dir.join("relay/keys.json")).ok().filter(|k| k.contains(&fingerprint))).await;
+
+    let path = dir.join("a.txt");
+    std::fs::write(&path, b"for the family").unwrap();
+    let sent = send::deposit(&sender, &PathSource(path.clone()), &r.at, &receiver.public().fingerprint(), pombo_correio_net::silence(), no_cancellation(), &|_| Ok(())).await;
+    assert!(matches!(sent, Ok(Outcome::Kept)), "{sent:?}");
+
+    family.sign(&admin, Action::Revoke { fingerprint: tablet.public().fingerprint(), name: "tablet".into() }).unwrap();
+    common::until("the relay to learn of the revocation", || async { (put_tablet_key().await == 403).then_some(()) }).await;
+    let refused = send::deposit(&sender, &PathSource(path), &r.at, &tablet.public().fingerprint(), pombo_correio_net::silence(), no_cancellation(), &|_| Ok(())).await;
+    assert_eq!(format!("{:#}", refused.unwrap_err()), pombo_correio_net::texts::RELAY_DOES_NOT_KNOW_THE_FAMILY);
 }

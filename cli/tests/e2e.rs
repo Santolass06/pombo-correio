@@ -315,6 +315,14 @@ fn a_file_for_a_device_that_is_off_waits_at_the_relay_and_arrives_when_it_comes_
     let relay_dir = Temp::new("relay-relay");
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let limits = pombo_relay::Limits { keep_free: 0, ..pombo_relay::Limits::default() };
+    let status = |dir: &std::path::Path| std::process::Command::new(env!("CARGO_BIN_EXE_pombo")).args(["--data", dir.to_str().unwrap(), "family", "status"]).output().unwrap();
+    let receivers = pombo_correio_net::data_dir::DataDir::new(&receiver.0);
+    let (receiver_me, _) = receivers.open("receiver").unwrap();
+    let family = pombo_correio_net::family::Family::load(receivers.family());
+    family.create(pombo_correio_net::family::Founding::new(&receiver_me.public()).unwrap(), &receivers.admin_key()).unwrap();
+    let shown = String::from_utf8(status(&receiver.0).stdout).unwrap();
+    let code = shown.lines().find_map(|l| l.trim().strip_prefix("For a relay: pombo-relay --family ")).unwrap_or_else(|| panic!("the family's code was not shown: {shown}"));
+    pombo_relay::admit_family(&relay_dir.join("relay"), hex::decode(code).unwrap().try_into().unwrap()).unwrap();
     let (relay, serving) = runtime.block_on(pombo_relay::bind(relay_dir.join("relay"), ([127, 0, 0, 1], 0).into(), limits)).unwrap();
     runtime.spawn(serving);
     let relay = relay.to_string();

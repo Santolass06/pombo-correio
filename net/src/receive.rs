@@ -110,11 +110,12 @@ pub struct Destination {
     find_moved: Option<FindMoved>,
     free_space: fn(&std::path::Path) -> Option<u64>,
     relay: Option<crate::relayed::RelayAt>,
+    admin_key: Option<std::path::PathBuf>,
 }
 
 impl From<std::path::PathBuf> for Destination {
     fn from(folder: std::path::PathBuf) -> Self {
-        Self { folder, find_moved: None, free_space: crate::disk::free_space, relay: None }
+        Self { folder, find_moved: None, free_space: crate::disk::free_space, relay: None, admin_key: None }
     }
 }
 
@@ -125,6 +126,10 @@ impl Destination {
 
     pub fn collecting_from(self, relay: crate::relayed::RelayAt) -> Self {
         Self { relay: Some(relay), ..self }
+    }
+
+    pub fn handing_the_family_with(self, admin_key: std::path::PathBuf) -> Self {
+        Self { admin_key: Some(admin_key), ..self }
     }
 
     pub fn measuring_free_space_with(self, free_space: fn(&std::path::Path) -> Option<u64>) -> Self {
@@ -1217,9 +1222,20 @@ async fn publish_key(state: &ServerState, http: &reqwest::Client, relay: &str, p
     }
 }
 
+async fn hand_family(state: &ServerState, http: &reqwest::Client, relay: &str, handed: &mut Option<u64>) {
+    let Some(admin_key) = &state.destination.admin_key else { return };
+    let Some((number, family)) = state.family.at_relay(admin_key, *handed) else { return };
+    match http.put(format!("{relay}{}", crate::relayed::ROUTE_FAMILY)).json(&family).send().await {
+        Ok(reply) if reply.status().is_success() => *handed = Some(number),
+        Ok(reply) => state.metrics.register_it("family_not_handed", serde_json::json!({ "status": reply.status().as_u16() })),
+        Err(_) => {}
+    }
+}
+
 async fn collect_from(weak: std::sync::Weak<ServerState>, pinned: crate::relayed::RelayAt) {
     let mut linked: Option<crate::relay_link::Link> = None;
     let mut published = None;
+    let mut handed = None;
     let mut retry_at: HashMap<String, Instant> = HashMap::new();
     let mut failures: HashMap<String, u32> = HashMap::new();
     let mut unreachable = Duration::from_secs(1);
@@ -1243,6 +1259,7 @@ async fn collect_from(weak: std::sync::Weak<ServerState>, pinned: crate::relayed
             },
         };
         let (http, relay) = (&link.client, &link.base);
+        hand_family(&state, http, relay, &mut handed).await;
         publish_key(&state, http, relay, &mut published).await;
         let fingerprint = hex::encode(state.me.public().fingerprint());
         let path = route_for(crate::relayed::ROUTE_WAITING, &fingerprint);

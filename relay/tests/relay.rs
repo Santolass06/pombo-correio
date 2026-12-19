@@ -27,6 +27,7 @@ struct Relay {
     dir: PathBuf,
     task: tokio::task::JoinHandle<std::io::Result<()>>,
     http: reqwest::Client,
+    family: common::Family,
 }
 
 impl Drop for Relay {
@@ -42,10 +43,11 @@ fn folder(name: &str) -> PathBuf {
 }
 
 async fn relay_in(dir: PathBuf, limits: Limits) -> Relay {
+    let family = common::Family::admitted_at(&dir);
     let (bound, serving) = pombo_relay::bind(dir.clone(), ([127, 0, 0, 1], 0).into(), limits).await.unwrap();
     let task = tokio::spawn(serving);
     let pombo_correio_net::relay_link::Link { client: http, base, identity: me } = common::link(bound).await;
-    Relay { base, me, dir, task, http }
+    Relay { base, me, dir, task, http, family }
 }
 
 fn quick() -> Limits {
@@ -80,6 +82,7 @@ fn fingerprint(who: &Identity) -> String {
 
 impl Relay {
     async fn deposit_asking(&self, p: &People, d: &Deposit, nonce: [u8; 16]) -> reqwest::Response {
+        self.family.admit(&self.http, &self.base, &[&p.sender, &p.receiver]).await;
         let url = format!("{}{}?nonce={}", self.base, route_for(ROUTE_DEPOSITS, &fingerprint(&p.receiver)), hex::encode(nonce));
         self.http.post(url).json(d).send().await.unwrap()
     }
@@ -108,11 +111,13 @@ impl Relay {
     }
 
     async fn collect(&self, who: &Identity, id: &str, from: u32) -> reqwest::Response {
+        self.family.admit(&self.http, &self.base, &[who]).await;
         common::publish_own_key(&self.http, &self.base, who).await;
         common::chunks(&self.http, &self.base, who, &self.me, id, from).await
     }
 
     async fn waiting(&self, who: &Identity) -> Vec<Waiting> {
+        self.family.admit(&self.http, &self.base, &[who]).await;
         common::publish_own_key(&self.http, &self.base, who).await;
         common::waiting(&self.http, &self.base, who, &self.me).await
     }
@@ -227,6 +232,7 @@ async fn only_the_holder_of_the_token_withdraws_and_that_ends_the_collection() {
 async fn the_relay_keeps_only_a_key_signed_by_its_owner_and_never_an_older_one() {
     let r = relay_in(folder("keys"), quick()).await;
     let (owner, other) = (Identity::generate("owner"), Identity::generate("other"));
+    r.family.admit(&r.http, &r.base, &[&owner]).await;
     let mut ring = Keyring::empty();
     ring.refresh(1_800_000_000);
     let first = ring.newest(&owner).unwrap();
@@ -347,4 +353,55 @@ async fn a_new_upload_takes_over_from_one_that_went_silent() {
     drop(feed);
     let _ = stalled.await;
     assert_eq!(r.collect(&p.receiver, &id, 0).await.bytes().await.unwrap().to_vec(), sealed(250));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_relay_takes_deposits_and_keys_only_for_the_members_its_family_handed_it() {
+    let r = relay_in(folder("family"), quick()).await;
+    let p = people();
+    let stranger = Identity::generate("stranger");
+    let for_stranger = People { sender: Identity::generate("sender"), receiver: stranger.clone() };
+    let url = format!("{}{}?nonce={}", r.base, route_for(ROUTE_DEPOSITS, &fingerprint(&stranger)), hex::encode(new_nonce()));
+    assert_eq!(r.http.post(url).json(&deposit_for(&for_stranger, 10)).send().await.unwrap().status(), 403, "a deposit for a device no family handed was taken");
+    let mut ring = Keyring::empty();
+    ring.refresh(pombo_correio_net::keys::now());
+    let key = PublishedKey { identity: stranger.public(), key: ring.newest(&stranger).unwrap() };
+    assert_eq!(r.http.put(format!("{}{ROUTE_KEY}", r.base)).json(&key).send().await.unwrap().status(), 403, "a key of a device no family handed was kept");
+
+    let older = r.family.handed(&[]);
+    let current = r.family.handed(&[&p.sender, &p.receiver]);
+    let elsewhere = common::Family::admitted_at(&folder("family-unadmitted"));
+    let unadmitted = elsewhere.handed(&[&stranger]);
+    let put_family = |f: &pombo_correio_net::relayed::FamilyAtRelay| r.http.put(format!("{}{}", r.base, pombo_correio_net::relayed::ROUTE_FAMILY)).json(f).send();
+    assert_eq!(put_family(&unadmitted).await.unwrap().status(), 400, "a family the relay's owner never admitted was taken");
+    assert!(put_family(&current).await.unwrap().status().is_success());
+    r.deposited(&p, &deposit_for(&p, 10)).await;
+    let mut forged = current.clone();
+    forged.roster = forged.roster.replace(&fingerprint(&p.receiver), &fingerprint(&stranger));
+    assert_eq!(put_family(&forged).await.unwrap().status(), 403, "an altered roster was taken");
+    assert!(put_family(&older).await.unwrap().status().is_success());
+
+    drop(r);
+    let again = relay_in(folder_kept("family"), quick()).await;
+    let url = format!("{}{}?nonce={}", again.base, route_for(ROUTE_DEPOSITS, &fingerprint(&p.receiver)), hex::encode(new_nonce()));
+    assert!(again.http.post(url).json(&deposit_for(&p, 10)).send().await.unwrap().status().is_success(), "the roster did not survive a restart, or an older one replaced it");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rosters_and_keys_handed_at_once_are_all_saved() {
+    let r = relay_in(folder("at-once"), quick()).await;
+    let people: Vec<Identity> = (0..8).map(|n| Identity::generate(format!("device {n}"))).collect();
+    let handed: Vec<_> = (1..=people.len()).map(|n| r.family.handed(&people[..n].iter().collect::<Vec<_>>())).collect();
+    let sent = handed.iter().map(|f| r.http.put(format!("{}{}", r.base, pombo_correio_net::relayed::ROUTE_FAMILY)).json(f).send());
+    for reply in futures_util::future::join_all(sent).await {
+        assert!(reply.unwrap().status().is_success(), "a roster handed at the same time as another was not saved");
+    }
+    let keys = people.iter().map(|who| {
+        let mut ring = Keyring::empty();
+        ring.refresh(pombo_correio_net::keys::now());
+        r.http.put(format!("{}{ROUTE_KEY}", r.base)).json(&PublishedKey { identity: who.public(), key: ring.newest(who).unwrap() }).send()
+    });
+    for reply in futures_util::future::join_all(keys).await {
+        assert!(reply.unwrap().status().is_success(), "a key published at the same time as another was not saved");
+    }
 }

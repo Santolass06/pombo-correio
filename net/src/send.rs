@@ -362,7 +362,8 @@ async fn leave_at_the_relay(
         .await
         .map_err(|e| Attempt::Again(anyhow::anyhow!(friendly(&e))))?;
     if !reply.status().is_success() {
-        let (_, text) = rejection_of(reply).await;
+        let (code, text) = rejection_of(reply).await;
+        let text = if code == Some(Rejection::NotMember) { texts::RELAY_DOES_NOT_KNOW_THE_FAMILY.to_string() } else { text };
         return Err(Attempt::Stop(anyhow::anyhow!("{text}")));
     }
     let deposited: crate::relayed::Signed<crate::relayed::Deposited> = crate::json_within(reply, crate::ANSWER_LIMIT)

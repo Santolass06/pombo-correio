@@ -461,6 +461,9 @@ fn state(me: &Identity, data_dir: &Path, family: &Family) -> Result<()> {
         return Ok(());
     };
     println!("Family {}", p.family);
+    if let Some(list) = family.list() {
+        println!("  For a relay: pombo-relay --family {}", hex::encode(list.root()));
+    }
     match p.days_left {
         _ if p.expired => {
             println!("  The list EXPIRED on this device: members are no longer accepted (revocations still apply).");

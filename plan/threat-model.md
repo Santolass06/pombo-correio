@@ -65,6 +65,7 @@ check, and an attack without one is listed, not hidden.
 | A machine posing as the relay makes a file look kept | `kept_is_believed_only_signed_by_the_confirmed_relay`, `a_relay_other_than_the_one_confirmed_gets_nothing` |
 | Someone else reads what waits for a device | `only_the_device_a_deposit_is_for_sees_it_or_reads_it` |
 | The relay or a watcher learns who sends | `the_receiver_learns_the_sender_and_the_manifest_only_on_opening` |
+| Use a relay for a family its owner never admitted, or with a roster not from an admin | the relay takes a family only by the code its owner gave it (`pombo-relay --family`), and a roster only signed by an admin the root appointed and did not remove, never an older one: `a_roster_counts_only_signed_by_an_admin_the_root_appointed_and_names_no_member`, `the_relay_takes_deposits_and_keys_only_for_the_members_its_family_handed_it`, `an_admins_device_hands_its_family_to_the_relay_and_a_device_it_revokes_is_refused_there` |
 | Sit between a device and the relay, or read and repeat what passes | TLS 1.3 with X25519MLKEM768 only, to a certificate the relay's pinned identity signed: `a_middleman_who_cannot_sign_the_certificate_with_the_relays_identity_gets_nothing`, `a_link_talks_only_to_the_certificate_it_proved`, `the_link_to_the_relay_offers_only_the_hybrid_post_quantum_exchange`; no relay client is built in clear, a guard in `scripts/guards.py` |
 | Someone else withdraws a deposit | `only_the_holder_of_the_token_withdraws_and_that_ends_the_collection` |
 
@@ -118,7 +119,8 @@ check, and an attack without one is listed, not hidden.
 | Someone with the user's own account on the machine | the operating system's boundary; owner-only files do not stop the owner |
 | A hole in the unaudited X-Wing and ML-KEM crates | no audited alternative exists in Rust; the X25519 half still holds against a classical attacker ([decisions](decisions.md)) |
 | Timing side channels in the libraries | relied on the libraries' constant-time claims; not measured here |
-| Anyone using a relay they can reach, until the family's secret lands | the relay listens on loopback only; step 3 of «who may use the relay» closes it ([S8](sprints/s08-relay.md)) |
+| A stranger who knows a member's fingerprint fills the relay with deposits for it | the relay takes deposits only for the members its family handed it, and never learns who sends (owner, 2026-12-19); a stranger who knows a member's fingerprint can still fill space up to the relay's limits, which the limits per address and per family (S8.1) bound; an anonymous members' token would close it |
+| An admin removed by another admin, not by the root, still hands rosters | the relay sees only the root's acts; the next roster from a standing admin replaces it, and the root's removal shuts it out at once |
 | The relay learns each collecting device's fingerprint, sizes and timing | the fingerprint is how a sender finds the key; the name is left out (`a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_it`). Sizes and timing would need padding |
 | A dishonest relay making a file in parts arrive twice | it can deposit a later part again after the file arrived; the receiver, holding no partial file, declines it and forgets the offer, so part 0 replayed is taken again. The cost is a second copy of a file the person already accepted from that sender |
 | Losing the paper and every admin | the family cannot be recovered, by design, unless the admin named a substitute beforehand (S8.4); with none, nobody else holds the root |

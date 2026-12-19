@@ -153,7 +153,8 @@ steps, each with its own commit:
    relay checks from the family's public root; nothing to keep up to date by
    hand and no names at the relay, though it still learns how many members
    there are and their fingerprints. **Decided by the owner on 2026-12-18:
-   (c).**
+   (c).** Done 2026-12-19 as «the family at the relay» below, gating on the
+   destination since the relay never learns the sender.
 4. **The sender inside the envelope** (protocol 7; done 2026-12-16, proven
    by `the_receiver_learns_the_sender_and_the_manifest_only_on_opening`,
    `every_field_of_the_offer_is_signed` and
@@ -273,6 +274,12 @@ removed admin; two admins sending at once both raise the number and the
 higher one wins, and since each is built from the whole list they agree; a
 relay that never got a roster refuses every deposit, which the sender is
 told as "the relay does not know this family".
+**Decided by the owner on 2026-12-19, while building it:** the relay does
+not know who deposits, since the sender is sealed inside the envelope, so it
+takes a deposit only for a destination on the roster, and a key only from a
+member; the sender stays hidden from the relay. The relay's owner admits a
+family once by its code (`pombo-relay --family`, shown by `pombo family
+status`). Built 2026-12-19, proven on loopback, on the Raspberry Pi.
 
 ### What each side sees when it fails
 
