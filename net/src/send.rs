@@ -372,22 +372,7 @@ async fn leave_at_the_relay(
 }
 
 pub async fn relay_identity_at(address: std::net::SocketAddr) -> Result<PublicIdentity> {
-    let client = reqwest::Client::builder().connect_timeout(Deadlines::default().link).build()?;
-    crate::read_identity(
-        client.get(format!("http://{address}{}", crate::relayed::ROUTE_IDENTITY)).timeout(Deadlines::default().reply),
-        "could not reach the relay",
-    )
-    .await
-}
-
-pub async fn relay_identity(client: &reqwest::Client, relay: &crate::relayed::RelayAt) -> Result<PublicIdentity> {
-    let who = crate::read_identity(
-        client.get(format!("http://{}{}", relay.address, crate::relayed::ROUTE_IDENTITY)).timeout(Deadlines::default().reply),
-        "could not reach the relay",
-    )
-    .await?;
-    anyhow::ensure!(who.fingerprint() == relay.fingerprint, "{}", texts::RELAY_NOT_PROVEN);
-    Ok(who)
+    crate::relay_link::identity_at(address).await
 }
 
 async fn daily_key_at_the_relay(
@@ -418,9 +403,7 @@ pub async fn deposit(
     cancel: Cancel,
     gatekeeper: Gatekeeper<'_>,
 ) -> Result<Outcome> {
-    let relay = format!("http://{}", pinned.address);
-    let client = reqwest::Client::builder().connect_timeout(Deadlines::default().link).build()?;
-    let signer = relay_identity(&client, pinned).await?;
+    let crate::relay_link::Link { client, base: relay, identity: signer } = crate::relay_link::link(pinned).await?;
     let (who, daily) = daily_key_at_the_relay(&client, &relay, to).await?;
     gatekeeper(&who)?;
     listener(Event::Destination { who });

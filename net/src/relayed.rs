@@ -19,6 +19,13 @@ pub const ROUTE_DEPOSIT_CHUNKS: &str = "/r1/deposit/{id}/chunks";
 pub const ROUTE_DELIVERED: &str = "/r1/deposit/{id}/delivered";
 pub const ROUTE_WAITING: &str = "/r1/waiting/{id}";
 pub const ROUTE_LIMITS: &str = "/r1/limits";
+pub const ROUTE_CERTIFICATE: &str = "/r1/certificate";
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct Certificate {
+    #[serde(with = "pombo_correio_core::b64::array")]
+    pub hash: [u8; 32],
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct RelayLimits {

@@ -1154,11 +1154,11 @@ fn proof(state: &ServerState, pinned: &crate::relayed::RelayAt, path: &str) -> S
 
 async fn collect_one(
     state: &Arc<ServerState>,
-    http: &reqwest::Client,
+    link: &crate::relay_link::Link,
     pinned: &crate::relayed::RelayAt,
     waiting: &crate::relayed::Waiting,
 ) -> Result<()> {
-    let relay = &format!("http://{}", pinned.address);
+    let (http, relay) = (&link.client, &link.base);
     use crate::relayed::{Delivered, ROUTE_DELIVERED, ROUTE_DEPOSIT_CHUNKS};
     let offer = waiting.deposit.offer.clone();
     let unsealed = open_offer(state, &offer).map_err(refused)?;
@@ -1174,7 +1174,7 @@ async fn collect_one(
         tokio::task::spawn_blocking(move || forgetting.seen_offers.lock().unwrap().forget(nonce)).await?;
         confirmed = 0;
     } else if first_time || half_here {
-        let relay_ip = relay.trim_start_matches("http://").parse::<std::net::SocketAddr>().map_or(std::net::IpAddr::from([127, 0, 0, 1]), |a| a.ip());
+        let relay_ip = pinned.address.ip();
         let standby = Standby::for_offer(state, &id).map_err(refused)?;
         let accepted = prepare(standby, offer.clone(), relay_ip, unsealed).await.map_err(refused)?;
         if accepted.have < first {
@@ -1218,27 +1218,32 @@ async fn publish_key(state: &ServerState, http: &reqwest::Client, relay: &str, p
 }
 
 async fn collect_from(weak: std::sync::Weak<ServerState>, pinned: crate::relayed::RelayAt) {
-    let relay = format!("http://{}", pinned.address);
-    let Ok(http) = reqwest::Client::builder().connect_timeout(Deadlines::default().link).build() else { return };
-    let mut proven = false;
+    let mut linked: Option<crate::relay_link::Link> = None;
     let mut published = None;
     let mut retry_at: HashMap<String, Instant> = HashMap::new();
     let mut failures: HashMap<String, u32> = HashMap::new();
     let mut unreachable = Duration::from_secs(1);
     loop {
         let Some(state) = weak.upgrade() else { return };
-        if !proven {
-            proven = crate::send::relay_identity(&http, &pinned).await.is_ok();
-            if !proven {
-                state.metrics.register_it("relay_not_proven", serde_json::json!({ "relay": relay }));
-                drop(state);
-                let try_again_at = tokio::time::Instant::now() + unreachable;
-                tokio::time::sleep_until(try_again_at).await;
-                unreachable = (unreachable * 2).min(RELAY_UNREACHABLE_AT_MOST);
-                continue;
-            }
-        }
-        publish_key(&state, &http, &relay, &mut published).await;
+        let link = match linked.clone() {
+            Some(link) => link,
+            None => match crate::relay_link::link(&pinned).await {
+                Ok(link) => {
+                    linked = Some(link.clone());
+                    link
+                }
+                Err(e) => {
+                    state.metrics.register_it("relay_not_proven", serde_json::json!({ "error": format!("{e:#}") }));
+                    drop(state);
+                    let try_again_at = tokio::time::Instant::now() + unreachable;
+                    tokio::time::sleep_until(try_again_at).await;
+                    unreachable = (unreachable * 2).min(RELAY_UNREACHABLE_AT_MOST);
+                    continue;
+                }
+            },
+        };
+        let (http, relay) = (&link.client, &link.base);
+        publish_key(&state, http, relay, &mut published).await;
         let fingerprint = hex::encode(state.me.public().fingerprint());
         let path = route_for(crate::relayed::ROUTE_WAITING, &fingerprint);
         let asking = http.get(format!("{relay}{path}")).header(crate::relayed::PROOF_HEADER, proof(&state, &pinned, &path));
@@ -1246,6 +1251,7 @@ async fn collect_from(weak: std::sync::Weak<ServerState>, pinned: crate::relayed
         let waiting: Vec<crate::relayed::Waiting> = match asking.send().await {
             Ok(reply) if reply.status().is_success() => crate::json_within(reply, crate::protocol::OFFER_LIMIT * 4).await.unwrap_or_default(),
             _ => {
+                linked = None;
                 let try_again_at = tokio::time::Instant::now() + unreachable;
                 tokio::time::sleep_until(try_again_at).await;
                 unreachable = (unreachable * 2).min(RELAY_UNREACHABLE_AT_MOST);
@@ -1265,7 +1271,7 @@ async fn collect_from(weak: std::sync::Weak<ServerState>, pinned: crate::relayed
         }
         for w in due {
             let Some(state) = weak.upgrade() else { return };
-            if let Err(e) = collect_one(&state, &http, &pinned, w).await {
+            if let Err(e) = collect_one(&state, &link, &pinned, w).await {
                 state.metrics.register_it("collection_failed", serde_json::json!({ "deposit": w.id, "error": format!("{e:#}") }));
                 let failed = failures.entry(w.id.clone()).or_default();
                 *failed += 1;

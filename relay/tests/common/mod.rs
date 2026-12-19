@@ -21,6 +21,28 @@ where
     tokio::time::timeout(PATIENCE, wait).await.unwrap_or_else(|_| panic!("waited {PATIENCE:?} for {what}"))
 }
 
+pub async fn serve_tls(app: axum::Router, signer: pombo_correio_core::identity::Identity) -> std::net::SocketAddr {
+    use pombo_correio_net::relayed::{Asked, Certificate, ROUTE_CERTIFICATE, Signed};
+    let tls = pombo_relay::tls::made().unwrap();
+    let hash = pombo_relay::tls::hash(&tls);
+    let app = app.route(
+        ROUTE_CERTIFICATE,
+        axum::routing::get(move |axum::extract::Query(asked): axum::extract::Query<Asked>| {
+            let signer = signer.clone();
+            async move { axum::Json(Signed::sign(&signer, &asked.bytes().unwrap(), Certificate { hash })) }
+        }),
+    );
+    let listener = pombo_relay::tls::Listener::bind(([127, 0, 0, 1], 0).into(), tls).await.unwrap();
+    let address = listener.address;
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    address
+}
+
+pub async fn link(address: std::net::SocketAddr) -> pombo_correio_net::relay_link::Link {
+    let me = pombo_correio_net::relay_link::identity_at(address).await.unwrap();
+    pombo_correio_net::relay_link::link(&pombo_correio_net::relayed::RelayAt { address, fingerprint: me.fingerprint() }).await.unwrap()
+}
+
 pub fn proven(
     asking: reqwest::RequestBuilder,
     who: &pombo_correio_core::identity::Identity,

@@ -11,7 +11,7 @@ use pombo_correio_net::{
     protocol::{Acceptance, Offer, Side, route_for, sign_cancellation},
     relayed::{
         Withdrawal, Delivered, Deposit, DepositState, Deposited, PublishedKey, ROUTE_DELIVERED, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
-        ROUTE_DEPOSITS, ROUTE_IDENTITY, ROUTE_KEY, ROUTE_KEY_OF, ROUTE_WAITING, Signed, Status, Waiting, new_nonce,
+        ROUTE_DEPOSITS, ROUTE_KEY, ROUTE_KEY_OF, ROUTE_WAITING, Signed, Status, Waiting, new_nonce,
     },
 };
 use pombo_relay::Limits;
@@ -44,9 +44,8 @@ fn folder(name: &str) -> PathBuf {
 async fn relay_in(dir: PathBuf, limits: Limits) -> Relay {
     let (bound, serving) = pombo_relay::bind(dir.clone(), ([127, 0, 0, 1], 0).into(), limits).await.unwrap();
     let task = tokio::spawn(serving);
-    let base = format!("http://{bound}");
-    let me = reqwest::get(format!("{base}{ROUTE_IDENTITY}")).await.unwrap().json().await.unwrap();
-    Relay { base, me, dir, task, http: reqwest::Client::new() }
+    let pombo_correio_net::relay_link::Link { client: http, base, identity: me } = common::link(bound).await;
+    Relay { base, me, dir, task, http }
 }
 
 fn quick() -> Limits {

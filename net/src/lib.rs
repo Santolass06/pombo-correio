@@ -14,6 +14,7 @@ pub mod exchange;
 pub mod metrics;
 pub mod data_dir;
 pub mod keys;
+pub mod relay_link;
 pub mod relayed;
 pub mod device_name;
 pub mod protocol;

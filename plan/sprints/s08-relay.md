@@ -236,6 +236,44 @@ and still meet at one partial file, as today; a session is 128 random bits,
 so two never meet by chance. Protocol 7 is not released yet, so its vectors
 are rewritten instead of a new version.
 
+**The encrypted link** (designed 2026-12-19, before the code). The relay
+makes its own TLS key and self-signed certificate once and keeps them beside
+its identity, both in one owner-only file (`tls`). It speaks only TLS
+1.3 with X25519MLKEM768 (rustls on aws-lc-rs, the owner's choice of
+2026-12-19). No certificate authority vouches for it; instead the relay's
+identity, which every device already pins by its fingerprint, signs the
+certificate's hash (`GET /r1/certificate?nonce=`, a signed answer like the
+others). A device first opens a probe connection that accepts any
+certificate and only records its hash, checks the identity's fingerprint and
+the signed hash against what it recorded, and from then on its client
+accepts that one certificate and no other. One function in `net` makes every
+client that talks to a relay, so no code path can reach it in clear.
+Pre-mortem: someone in the middle shows their own certificate and cannot
+sign its hash with the relay's identity, so the device gets nothing and says
+the relay did not prove itself; the relay loses its certificate file and
+makes a new one, which the device proves again the same way, with no new
+confirmation by the person; a slow client that never finishes its handshake
+holds only its own task, since handshakes run beside the accepting loop and
+give up after ten seconds; the local network stays plain HTTP, since its
+content is sealed and there is no name to pin.
+
+**The family at the relay** (designed 2026-12-19, option (c)). An admin's
+device hands the relay the family's root public key at setup, then keeps it
+up to date with a roster: the members' fingerprints, a number that only
+grows, and the time, signed by an admin, sent with the root's appointment
+acts that make that key an admin. The relay checks the appointments from the
+root, as the devices do, and keeps the roster with the highest number. Only
+fingerprints in it may deposit and publish a key; collecting already needs
+the collector's own proof. The relay learns the admins' names from the
+appointments (accepted by the owner on 2026-12-19) and no member's name.
+Pre-mortem: a revoked device is out at the next roster, which its admin's
+device sends on revoking; an admin removed by the root still holds its key,
+so the relay also takes the root's removal acts and refuses a roster from a
+removed admin; two admins sending at once both raise the number and the
+higher one wins, and since each is built from the whole list they agree; a
+relay that never got a roster refuses every deposit, which the sender is
+told as "the relay does not know this family".
+
 ### What each side sees when it fails
 
 | What happens | Sender | Receiver | Relay |
@@ -331,7 +369,7 @@ Then, in order:
       collector's proof, the pinned key and the sealed sender are done; the
       family's secret follows (c), the admins' list of fingerprints with no
       names (owner, 2026-12-18).
-- [ ] **The link to the relay encrypted** before the relay leaves loopback
+- [x] **The link to the relay encrypted** before the relay leaves loopback
       (moved here on 2026-12-18 from an outside review: the roadmap promised
       TLS with a hybrid key exchange and this sprint had lost it). It hides
       the fingerprints, sizes and timing from the network and closes the
@@ -339,7 +377,8 @@ Then, in order:
       certificate made by the relay itself and checked by the fingerprint each
       device already pins, with no domain nor certificate authority; hybrid
       post-quantum if rustls offers it. A test: a relay showing another key
-      gets nothing.
+      gets nothing. Done 2026-12-19 (`relay_link.rs`, `relay/src/tls.rs`;
+      proven on loopback, on the Raspberry Pi).
 - [ ] **Where the relay runs, by default:** a computer at home (owner,
       2026-12-18). The setup screen also explains a rented server, for a
       home behind carrier-grade NAT or with a slow upload.

@@ -19,6 +19,8 @@ use axum::{
     routing::{get, post, put},
 };
 use futures_util::StreamExt;
+
+pub mod tls;
 use pombo_correio_core::regular::write_whole;
 use pombo_correio_net::{
     keys::now,
@@ -101,6 +103,7 @@ impl Entry {
 
 struct Relay {
     me: pombo_correio_core::identity::Identity,
+    certificate: [u8; 32],
     dir: PathBuf,
     limits: Limits,
     entries: Mutex<HashMap<String, Arc<Entry>>>,
@@ -142,7 +145,7 @@ impl Relay {
             .sum()
     }
 
-    fn load(me: pombo_correio_core::identity::Identity, dir: PathBuf, limits: Limits) -> Self {
+    fn load(me: pombo_correio_core::identity::Identity, certificate: [u8; 32], dir: PathBuf, limits: Limits) -> Self {
         let keys = pombo_correio_core::regular::open(&dir.join(KEYS))
             .ok()
             .and_then(|f| serde_json::from_reader::<_, HashMap<String, PublishedKey>>(std::io::BufReader::new(f)).ok())
@@ -164,7 +167,7 @@ impl Relay {
                 Arc::new(Entry { meta: Mutex::new(meta), synced: watch::Sender::new(on_disk), writing: Default::default(), writers: watch::Sender::new(0), open: AtomicBool::new(open) }),
             );
         }
-        Self { me, dir, limits, entries: Mutex::new(entries), keys: Mutex::new(keys), arrivals: watch::Sender::new(0) }
+        Self { me, certificate, dir, limits, entries: Mutex::new(entries), keys: Mutex::new(keys), arrivals: watch::Sender::new(0) }
     }
 
     fn sweep(&self, at: u64) {
@@ -241,6 +244,14 @@ fn nonce_of(asked: &Asked) -> Result<[u8; 16], Rejected> {
 
 async fn limits_of(State(relay): State<Arc<Relay>>) -> Json<pombo_correio_net::relayed::RelayLimits> {
     Json(pombo_correio_net::relayed::RelayLimits { largest_deposit: relay.limits.largest_deposit })
+}
+
+async fn certificate(
+    State(relay): State<Arc<Relay>>,
+    Query(asked): Query<pombo_correio_net::relayed::Asked>,
+) -> Result<Json<pombo_correio_net::relayed::Signed<pombo_correio_net::relayed::Certificate>>, Rejected> {
+    let nonce = asked.bytes().ok_or_else(|| rejection(Rejection::InvalidSignature))?;
+    Ok(Json(pombo_correio_net::relayed::Signed::sign(&relay.me, &nonce, pombo_correio_net::relayed::Certificate { hash: relay.certificate })))
 }
 
 async fn identity(State(relay): State<Arc<Relay>>) -> Json<pombo_correio_core::identity::PublicIdentity> {
@@ -549,13 +560,13 @@ pub async fn bind(
 ) -> anyhow::Result<(SocketAddr, impl std::future::Future<Output = std::io::Result<()>>)> {
     tokio::fs::create_dir_all(dir.join("deposits")).await?;
     let sweep = limits.sweep;
-    let relay = Arc::new(
-        tokio::task::spawn_blocking(move || -> anyhow::Result<Relay> {
-            let (me, _) = pombo_correio_core::identity::Identity::load_or_create_reporting(&dir.join("identity"), "relay")?;
-            Ok(Relay::load(me, dir, limits))
-        })
-        .await??,
-    );
+    let (relay, tls) = tokio::task::spawn_blocking(move || -> anyhow::Result<(Relay, tls::Identity)> {
+        let (me, _) = pombo_correio_core::identity::Identity::load_or_create_reporting(&dir.join("identity"), "relay")?;
+        let tls = tls::load_or_create(&dir.join(tls::FILE))?;
+        Ok((Relay::load(me, tls::hash(&tls), dir, limits), tls))
+    })
+    .await??;
+    let relay = Arc::new(relay);
     relay.sweep(now());
     let sweeping = Arc::downgrade(&relay);
     tokio::spawn(async move {
@@ -568,6 +579,7 @@ pub async fn bind(
     });
     let app = Router::new()
         .route(ROUTE_IDENTITY, get(identity))
+        .route(pombo_correio_net::relayed::ROUTE_CERTIFICATE, get(certificate))
         .route(pombo_correio_net::relayed::ROUTE_LIMITS, get(limits_of))
         .route(ROUTE_KEY, put(publish_key))
         .route(ROUTE_KEY_OF, get(key_of))
@@ -577,7 +589,7 @@ pub async fn bind(
         .route(ROUTE_DELIVERED, post(delivered))
         .route(ROUTE_WAITING, get(waiting))
         .with_state(relay);
-    let listener = tokio::net::TcpListener::bind(address).await?;
-    let bound = listener.local_addr()?;
+    let listener = tls::Listener::bind(address, tls).await?;
+    let bound = listener.address;
     Ok((bound, async move { axum::serve(listener, app).await }))
 }

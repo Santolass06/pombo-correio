@@ -49,8 +49,9 @@ async fn publish(r: &Relay, owner: &Identity, signer: &Identity, times: &[u64]) 
         ring.refresh(at);
     }
     let key = ring.newest(signer).unwrap();
-    reqwest::Client::new()
-        .put(format!("http://{}{ROUTE_KEY}", r.address))
+    let l = common::link(r.address).await;
+    l.client
+        .put(format!("{}{ROUTE_KEY}", l.base))
         .json(&PublishedKey { identity: owner.public(), key })
         .send()
         .await
@@ -81,16 +82,14 @@ async fn a_file_sent_to_a_device_that_is_away_is_kept_whole_at_the_relay() {
     let id = hex::encode(manifest.root);
     assert!(seen.lock().unwrap().iter().any(|e| matches!(e, Event::Kept { id: kept } if *kept == id)));
 
-    let http = reqwest::Client::new();
-    let base = format!("http://{}", r.address);
-    let relay_me = pombo_correio_net::send::relay_identity_at(r.address).await.unwrap();
+    let pombo_correio_net::relay_link::Link { client: http, base, identity: relay_me } = common::link(r.address).await;
     let waiting: Vec<Waiting> = common::waiting(&http, &base, &receiver, &relay_me).await;
     assert_eq!(waiting.len(), 1);
     let deposit = &waiting[0].deposit;
     let overhead = pombo_correio_core::crypto::SEAL_OVERHEAD as u64;
     assert_eq!(deposit.sealed_len, data.len() as u64 + u64::from(manifest.expected_chunks()) * overhead);
     let nonce = pombo_correio_net::relayed::new_nonce();
-    let url = format!("http://{}{}?nonce={}", r.address, route_for(ROUTE_DEPOSIT, &waiting[0].id), hex::encode(nonce));
+    let url = format!("{base}{}?nonce={}", route_for(ROUTE_DEPOSIT, &waiting[0].id), hex::encode(nonce));
     let status: Status = http.get(url).send().await.unwrap().json::<pombo_correio_net::relayed::Signed<Status>>().await.unwrap().body;
     assert_eq!((status.state, status.kept, status.total), (DepositState::Open, manifest.expected_chunks(), manifest.expected_chunks()));
     let bytes = common::chunks(&http, &base, &receiver, &relay_me, &waiting[0].id, 0)
@@ -123,15 +122,16 @@ async fn nothing_is_deposited_without_a_fresh_key_signed_by_the_destination() {
     assert_eq!(send().await.unwrap(), Outcome::Kept);
     let refused = send::deposit(&sender, &source, &r.at, &to, pombo_correio_net::silence(), no_cancellation(), &|_| anyhow::bail!("revoked"));
     assert_eq!(format!("{:#}", refused.await.unwrap_err()), "revoked");
-    let relay_me = pombo_correio_net::send::relay_identity_at(r.address).await.unwrap();
-    let waiting = common::waiting(&reqwest::Client::new(), &format!("http://{}", r.address), &receiver, &relay_me).await;
+    let l = common::link(r.address).await;
+    let waiting = common::waiting(&l.client, &l.base, &receiver, &l.identity).await;
     assert_eq!(waiting.len(), 1, "a deposit went out to a device the gate refused");
 }
 
 async fn posing_relay(handed: PublishedKey) -> (pombo_correio_net::relayed::RelayAt, Arc<std::sync::atomic::AtomicUsize>) {
     let deposits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = deposits.clone();
-    let me = Identity::generate("posing relay").public();
+    let posing = Identity::generate("posing relay");
+    let me = posing.public();
     let fingerprint = me.fingerprint();
     let app = axum::Router::new()
         .route(
@@ -155,9 +155,7 @@ async fn posing_relay(handed: PublishedKey) -> (pombo_correio_net::relayed::Rela
                 axum::http::StatusCode::IM_A_TEAPOT
             }),
         );
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let address = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let address = common::serve_tls(app, posing).await;
     (pombo_correio_net::relayed::RelayAt { address, fingerprint }, deposits)
 }
 
@@ -194,8 +192,8 @@ async fn a_relay_other_than_the_one_confirmed_gets_nothing() {
         .await
         .unwrap_err();
     assert_eq!(format!("{error:#}"), texts::RELAY_NOT_PROVEN);
-    let relay_me = pombo_correio_net::send::relay_identity_at(r.address).await.unwrap();
-    let waiting = common::waiting(&reqwest::Client::new(), &format!("http://{}", r.address), &receiver, &relay_me).await;
+    let l = common::link(r.address).await;
+    let waiting = common::waiting(&l.client, &l.base, &receiver, &l.identity).await;
     assert!(waiting.is_empty(), "a deposit went to a relay that was not the one confirmed");
 }
 
@@ -233,9 +231,7 @@ async fn relay_signing_with(shown: &Identity, deposits_by: Identity, kept_by: Id
                 async move { axum::Json(Signed::sign(&by, &asked.bytes().unwrap(), Status { state: DepositState::Open, kept: 1, total: 1, has: 0 })) }
             }),
         );
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let address = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let address = common::serve_tls(app, shown.clone()).await;
     pombo_correio_net::relayed::RelayAt { address, fingerprint }
 }
 
@@ -258,4 +254,49 @@ async fn kept_is_believed_only_signed_by_the_confirmed_relay() {
     let outcome = send::deposit(&sender, &PathSource(path), &forged_kept, &to, listener, no_cancellation(), &|_| Ok(())).await;
     assert!(!matches!(outcome, Ok(Outcome::Kept)), "a kept signed by another key was believed: {outcome:?}");
     assert!(!seen.lock().unwrap().iter().any(|e| matches!(e, Event::Kept { .. })));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_middleman_who_cannot_sign_the_certificate_with_the_relays_identity_gets_nothing() {
+    let (relay_key, middleman) = (Identity::generate("relay"), Identity::generate("middleman"));
+    let shown = relay_key.public();
+    let deposits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = deposits.clone();
+    let app = axum::Router::new()
+        .route(pombo_correio_net::relayed::ROUTE_IDENTITY, axum::routing::get(move || { let shown = shown.clone(); async move { axum::Json(shown) } }))
+        .route(
+            pombo_correio_net::relayed::ROUTE_DEPOSITS,
+            axum::routing::post(move || async move {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                axum::http::StatusCode::IM_A_TEAPOT
+            }),
+        );
+    let address = common::serve_tls(app, middleman).await;
+    let pinned = pombo_correio_net::relayed::RelayAt { address, fingerprint: relay_key.public().fingerprint() };
+    let refused = pombo_correio_net::relay_link::link(&pinned).await.err().expect("a certificate the relay never signed was believed");
+    assert_eq!(format!("{refused:#}"), texts::RELAY_NOT_PROVEN);
+
+    let dir = folder("middleman");
+    let path = dir.join("a.txt");
+    std::fs::write(&path, b"hello").unwrap();
+    let to = Identity::generate("receiver").public().fingerprint();
+    let error = send::deposit(&Identity::generate("sender"), &PathSource(path), &pinned, &to, pombo_correio_net::silence(), no_cancellation(), &|_| Ok(()))
+        .await
+        .unwrap_err();
+    assert_eq!(format!("{error:#}"), texts::RELAY_NOT_PROVEN);
+    assert_eq!(deposits.load(std::sync::atomic::Ordering::SeqCst), 0, "something was left with the middleman");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_talks_only_to_the_certificate_it_proved() {
+    let dir = folder("one-certificate");
+    let r = relay(dir.clone()).await;
+    let other = relay(dir.join("other")).await;
+    let l = common::link(r.address).await;
+    let ours = l.client.get(format!("{}{}", l.base, pombo_correio_net::relayed::ROUTE_IDENTITY)).send().await;
+    assert!(ours.is_ok_and(|reply| reply.status().is_success()));
+    let elsewhere = l.client.get(format!("https://{}{}", other.address, pombo_correio_net::relayed::ROUTE_IDENTITY)).send().await;
+    assert!(elsewhere.is_err(), "the link accepted a certificate it never proved");
+    let in_clear = l.client.get(format!("http://{}{}", r.address, pombo_correio_net::relayed::ROUTE_IDENTITY)).send().await;
+    assert!(in_clear.is_err(), "the link spoke to the relay in clear");
 }

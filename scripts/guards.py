@@ -215,6 +215,21 @@ def crossed_layers(path, text):
     return problems
 
 
+def relay_in_clear(path, text):
+    """The relay is reached only through net/src/relay_link.rs: it pins the
+    relay's certificate to the identity the device confirmed. A URL to the
+    relay built by hand would talk to it in clear (S8: every relay client was
+    plain HTTP until 2026-12-19). Take a `relay_link::Link` and use its
+    `client` and `base`."""
+    if path.endswith("relay_link.rs") or "/tests/" in path:
+        return []
+    return [
+        f"{i}: a relay reached in clear, outside relay_link"
+        for i, line in enumerate(text.splitlines(), 1)
+        if "http://" in line and re.search(r"relay|pinned", line, re.I)
+    ]
+
+
 def named_checks_exist(table):
     """Every check plan/pitfalls.md names exists where it says: a renamed
     test must not leave a pitfall guarded only on paper."""
@@ -342,6 +357,7 @@ GUARDS = [
     (comments, ["ui/src", "ui/tests"], (".ts", ".svelte")),
     (timers_outside_their_zone, ["ui/src"], (".ts", ".svelte")),
     (crossed_layers, ["core", "net", "relay", "cli"], (".rs", "Cargo.toml")),
+    (relay_in_clear, ["net/src", "cli/src", "ui/src-tauri/src"], (".rs",)),
     (crossed_layers, ["ui/src"], (".ts", ".svelte")),
     (portuguese, EVERYWHERE, EVERY_TEXT),
     (script_comments, ["scripts"], (".py", ".sh")),
@@ -394,6 +410,9 @@ def package_name(member):
 
 
 def self_test():
+    assert relay_in_clear("net/src/send.rs", 'let relay = format!("http://{}", pinned.address);')
+    assert not relay_in_clear("net/src/relay_link.rs", 'format!("http://{}", pinned.address)')
+    assert not relay_in_clear("net/src/send.rs", 'let base = format!("http://{destination}");')
     assert unmutated_members('members = ["core", "x"]', "cargo mutants -p core-pkg ", lambda m: m + "-pkg")
     assert not unmutated_members('members = ["core", "cli"]', "cargo mutants -p core-pkg ", lambda m: m + "-pkg")
     assert uncovered_members('members = ["core", "newcrate"]')

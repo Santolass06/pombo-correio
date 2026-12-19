@@ -79,8 +79,9 @@ async fn settled(relay: std::net::SocketAddr, id: &str) -> Status {
 
 async fn status(relay: std::net::SocketAddr, id: &str) -> Status {
     let nonce = pombo_correio_net::relayed::new_nonce();
-    let url = format!("http://{relay}{}?nonce={}", route_for(ROUTE_DEPOSIT, id), hex::encode(nonce));
-    reqwest::get(url).await.unwrap().json::<pombo_correio_net::relayed::Signed<Status>>().await.unwrap().body
+    let l = common::link(relay).await;
+    let url = format!("{}{}?nonce={}", l.base, route_for(ROUTE_DEPOSIT, id), hex::encode(nonce));
+    l.client.get(url).send().await.unwrap().json::<pombo_correio_net::relayed::Signed<Status>>().await.unwrap().body
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -108,9 +109,7 @@ async fn a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_
         .unwrap();
     assert_eq!(outcome, Outcome::Kept);
 
-    let http = reqwest::Client::new();
-    let base = format!("http://{}", r.address);
-    let relay_me = pombo_correio_net::send::relay_identity_at(r.address).await.unwrap();
+    let pombo_correio_net::relay_link::Link { client: http, base, identity: relay_me } = common::link(r.address).await;
     let waiting: Vec<Waiting> = common::waiting(&http, &base, &receiver, &relay_me).await;
     let deposit_id = waiting[0].id.clone();
     let sealed = common::chunks(&http, &base, &receiver, &relay_me, &deposit_id, 0)
@@ -130,7 +129,7 @@ async fn a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_
     assert_eq!(delivered.state, DepositState::Delivered);
 
     let again: Deposited = http
-        .post(format!("http://{}{}?nonce={}", r.address, route_for(ROUTE_DEPOSITS, &fingerprint), hex::encode(pombo_correio_net::relayed::new_nonce())))
+        .post(format!("{base}{}?nonce={}", route_for(ROUTE_DEPOSITS, &fingerprint), hex::encode(pombo_correio_net::relayed::new_nonce())))
         .json(&waiting[0].deposit)
         .send()
         .await
@@ -140,7 +139,7 @@ async fn a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_
         .unwrap()
         .body;
     let put = http
-        .put(format!("http://{}{}?from=0&nonce={}", r.address, route_for(ROUTE_DEPOSIT_CHUNKS, &again.id), hex::encode(pombo_correio_net::relayed::new_nonce())))
+        .put(format!("{base}{}?from=0&nonce={}", route_for(ROUTE_DEPOSIT_CHUNKS, &again.id), hex::encode(pombo_correio_net::relayed::new_nonce())))
         .body(sealed.to_vec())
         .send()
         .await
@@ -180,7 +179,6 @@ async fn a_deposit_cut_anywhere_still_arrives_whole() {
         let dir = folder(&format!("cut-{n}"));
         let r = relay(&dir).await;
         let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
-        let http = reqwest::Client::new();
         let (_, first_run) = start_receiver(&dir, receiver.clone(), r.at);
         let fingerprint = hex::encode(receiver.public().fingerprint());
         eventually("the receiver to publish its key", || {
@@ -198,13 +196,13 @@ async fn a_deposit_cut_anywhere_still_arrives_whole() {
         let first = send().await;
         if let Err(e) = &first {
             let said = format!("{e:#}");
-            assert!(!said.contains("prove") && !said.contains("answer like"), "a cut toward {toward:?} after {after} bytes read as a forgery: {said}");
+            assert!(!said.contains("prove") && !said.contains("answer like") && !said.contains(pombo_correio_net::texts::RELAY_NOT_PROVEN), "a cut toward {toward:?} after {after} bytes read as a forgery: {said}");
         }
         if !matches!(first, Ok(Outcome::Kept)) {
             assert!(matches!(send().await, Ok(Outcome::Kept)), "cut toward {toward:?} after {after} bytes, then sent again: {first:?}");
         }
-        let relay_me = pombo_correio_net::send::relay_identity_at(r.address).await.unwrap();
-        let waiting = common::waiting(&http, &format!("http://{}", r.address), &receiver, &relay_me).await;
+        let l = common::link(r.address).await;
+        let waiting = common::waiting(&l.client, &l.base, &receiver, &l.identity).await;
         assert_eq!(waiting.len(), 1, "cut toward {toward:?} after {after} bytes ({first:?}) left {} deposits at the relay", waiting.len());
 
         eprintln!("case {n}: cut toward {toward:?} after {after} bytes, first try {first:?}");
@@ -245,8 +243,8 @@ async fn a_collection_cut_anywhere_resumes_and_arrives_whole() {
         let to = receiver.public().fingerprint();
         let outcome = send::deposit(&sender, &PathSource(dir.join("report.pdf")), &r.at, &to, pombo_correio_net::silence(), no_cancellation(), &|_| Ok(())).await;
         assert!(matches!(outcome, Ok(Outcome::Kept)), "{outcome:?}");
-        let relay_me = pombo_correio_net::send::relay_identity_at(r.address).await.unwrap();
-        let id = common::waiting(&reqwest::Client::new(), &format!("http://{}", r.address), &receiver, &relay_me).await[0].id.clone();
+        let l = common::link(r.address).await;
+        let id = common::waiting(&l.client, &l.base, &receiver, &l.identity).await[0].id.clone();
 
         let through = common::cutting_once(r.address, toward, after).await;
         let (seen, _collecting) = start_receiver(&dir, receiver, pombo_correio_net::relayed::RelayAt { address: through, ..r.at });
@@ -329,8 +327,8 @@ async fn a_receiver_that_lost_its_partial_file_between_parts_gets_the_file_from_
 
     let (sent, task) = sending(&dir, sender, &r, receiver.public().fingerprint());
     eventually("the first part to be kept", || parts_kept(&sent).first().copied()).await;
-    let relay_me = pombo_correio_net::send::relay_identity_at(r.address).await.unwrap();
-    let first = common::waiting(&reqwest::Client::new(), &format!("http://{}", r.address), &receiver, &relay_me).await[0].id.clone();
+    let l = common::link(r.address).await;
+    let first = common::waiting(&l.client, &l.base, &receiver, &l.identity).await[0].id.clone();
 
     let (seen, _collecting) = start_receiver(&dir, receiver, r.at);
     assert_eq!(settled(r.address, &first).await.state, DepositState::Delivered);
