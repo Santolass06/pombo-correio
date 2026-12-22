@@ -232,7 +232,7 @@ kill $pid_a; wait $pid_a 2>/dev/null
 echo "== the family's relay: n leaves a file for a, which is off"
 PR=$(free_port)
 CODE=$(pombo a family status | sed -n 's/.*pombo-relay --family //p')
-"$RELAY" --dir "$D/relay" --port "$PR" --family "$CODE" >"$D/relay.log" 2>&1 & background+=($!)
+"$RELAY" --dir "$D/relay" --port "$PR" --listen 127.0.0.1 --family "$CODE" >"$D/relay.log" 2>&1 & background+=($!)
 in_log "$D/relay.log" 'Safety number' || fail "the relay did not start: $(tail -n2 "$D/relay.log")"
 NUM_R=$(sed -n 's/^ *Safety number: //p' "$D/relay.log")
 pombo a family relay "127.0.0.1:$PR" >"$D/c.log" 2>&1; rc=$?

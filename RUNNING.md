@@ -170,11 +170,13 @@ update the older app.
 Use `-p pombo-correio`: without it, `--release` also builds the Tauri dependency
 tree, which is huge and takes minutes.
 
-### The relay (S8, loopback only for now)
+### The relay (S8)
 
 A device that is off can still be sent to: the file waits sealed at the
-relay, and arrives when the device comes back. The relay listens on loopback
-until the family's secret lands, so for now all three run on one machine.
+relay, and arrives when the device comes back. The relay listens on every
+network of its computer (`--listen 127.0.0.1` keeps it there) on port 53912
+(TCP), which the firewall has to let in from the home network. It shows its
+address and its safety number, and serves only the families it admitted.
 
 ```sh
 cargo build -p pombo-relay -p pombo-correio

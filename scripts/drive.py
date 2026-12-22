@@ -318,7 +318,7 @@ class Relay:
             s.bind(("127.0.0.1", self.port or 0))
             self.port = s.getsockname()[1]
         self.address = f"127.0.0.1:{self.port}"
-        self.process = subprocess.Popen([RELAY, "--dir", self.dir, "--port", str(self.port), "--family", self.code],
+        self.process = subprocess.Popen([RELAY, "--dir", self.dir, "--port", str(self.port), "--listen", "127.0.0.1", "--family", self.code],
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         for line in self.process.stdout:
             if "Safety number: " in line:

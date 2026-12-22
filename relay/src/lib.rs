@@ -367,7 +367,7 @@ async fn identity(State(relay): State<Arc<Relay>>) -> Json<pombo_correio_core::i
 
 async fn deposit(
     State(relay): State<Arc<Relay>>,
-    ConnectInfo(tls::Caller(from)): ConnectInfo<tls::Caller>,
+    ConnectInfo(tls::Caller { network: from, .. }): ConnectInfo<tls::Caller>,
     Path(collector): Path<String>,
     Query(asked): Query<Asked>,
     Json(deposit): Json<Deposit>,

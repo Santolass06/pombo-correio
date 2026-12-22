@@ -488,3 +488,22 @@ async fn a_slow_upload_counts_as_kept_as_time_passes_and_not_only_by_size() {
     drop(feed);
     assert!(uploading.await.unwrap().unwrap().status().is_success());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_address_holds_only_so_many_connections_open_and_gets_a_place_back_when_one_closes() {
+    use tokio::io::AsyncReadExt;
+    let r = relay_in(folder("connections"), quick()).await;
+    let address: std::net::SocketAddr = r.base.strip_prefix("https://").unwrap().parse().unwrap();
+    let connect = || async { tokio::net::TcpStream::connect(address).await.unwrap() };
+    let refused = |mut stream: tokio::net::TcpStream| async move {
+        tokio::time::timeout(Duration::from_millis(500), stream.read(&mut [0u8; 1])).await.is_ok()
+    };
+    assert!(!refused(connect().await).await, "a connection within the limit was refused");
+    let mut held = Vec::new();
+    while held.len() < pombo_relay::tls::OPEN_PER_ADDRESS as usize {
+        held.push(connect().await);
+    }
+    assert!(refused(connect().await).await, "a connection beyond the limit was served");
+    held.clear();
+    common::until("a place to be free again", || async { pombo_correio_net::send::relay_identity_at(address).await.ok() }).await;
+}

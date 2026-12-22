@@ -1,4 +1,9 @@
-use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
+use std::{
+    net::{IpAddr, SocketAddr},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
@@ -57,9 +62,49 @@ fn server_config(tls: Identity) -> anyhow::Result<rustls::ServerConfig> {
     Ok(config)
 }
 
+pub const OPEN_PER_ADDRESS: u32 = 64;
+
+type Open = Arc<std::sync::Mutex<std::collections::HashMap<IpAddr, u32>>>;
+
+#[derive(Debug)]
+struct Place {
+    open: Open,
+    network: IpAddr,
+}
+
+impl Place {
+    fn take(open: &Open, network: IpAddr) -> Option<Self> {
+        let mut held = open.lock().unwrap();
+        let count = held.entry(network).or_default();
+        if *count >= OPEN_PER_ADDRESS {
+            return None;
+        }
+        *count += 1;
+        Some(Self { open: open.clone(), network })
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut held = self.open.lock().unwrap();
+        if let Some(count) = held.get_mut(&self.network) {
+            *count -= 1;
+            if *count == 0 {
+                held.remove(&self.network);
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Peer {
+    network: IpAddr,
+    place: Option<Arc<Place>>,
+}
+
 pub struct Listener {
     pub address: SocketAddr,
-    ready: tokio::sync::mpsc::Receiver<(tokio_rustls::server::TlsStream<tokio::net::TcpStream>, SocketAddr)>,
+    ready: tokio::sync::mpsc::Receiver<(tokio_rustls::server::TlsStream<tokio::net::TcpStream>, Peer)>,
 }
 
 impl Listener {
@@ -68,6 +113,7 @@ impl Listener {
         let tcp = tokio::net::TcpListener::bind(address).await?;
         let address = tcp.local_addr()?;
         let (done, ready) = tokio::sync::mpsc::channel(WAITING_HANDSHAKES);
+        let open = Open::default();
         tokio::spawn(async move {
             loop {
                 let (stream, from) = match tcp.accept().await {
@@ -78,10 +124,13 @@ impl Listener {
                         continue;
                     }
                 };
+                let network = pombo_correio_net::limit::network(from.ip());
+                let Some(place) = Place::take(&open, network) else { continue };
+                let peer = Peer { network, place: Some(Arc::new(place)) };
                 let (acceptor, handing) = (acceptor.clone(), done.clone());
                 tokio::spawn(async move {
                     if let Ok(Ok(tls)) = tokio::time::timeout(HANDSHAKE_WITHIN, acceptor.accept(stream)).await {
-                        let _ = handing.send((tls, from)).await;
+                        let _ = handing.send((tls, peer)).await;
                     }
                 });
                 if done.is_closed() {
@@ -95,7 +144,7 @@ impl Listener {
 
 impl axum::serve::Listener for Listener {
     type Io = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
-    type Addr = SocketAddr;
+    type Addr = Peer;
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
         match self.ready.recv().await {
@@ -105,15 +154,19 @@ impl axum::serve::Listener for Listener {
     }
 
     fn local_addr(&self) -> std::io::Result<Self::Addr> {
-        Ok(self.address)
+        Ok(Peer { network: self.address.ip(), place: None })
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct Caller(pub std::net::IpAddr);
+#[derive(Debug, Clone)]
+pub struct Caller {
+    pub network: IpAddr,
+    _place: Option<Arc<Place>>,
+}
 
 impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Listener>> for Caller {
     fn connect_info(stream: axum::serve::IncomingStream<'_, Listener>) -> Self {
-        Self(pombo_correio_net::limit::network(stream.remote_addr().ip()))
+        let peer = stream.remote_addr();
+        Self { network: peer.network, _place: peer.place.clone() }
     }
 }

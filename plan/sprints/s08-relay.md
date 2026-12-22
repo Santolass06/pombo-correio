@@ -103,8 +103,9 @@ How deposit and collect work (decided 2026-12-16, written before the code):
   collection cut midway resumes); otherwise it is confirmed without being
   received, so a lost confirmation or a replayed deposit never brings a file
   back.
-- **Until "who may use it" lands**, the relay listens on loopback only and
-  every test runs there; it is not exposed to a network.
+- **Since "who may use it" landed** (2026-12-22), the relay listens on every
+  network of its computer, or on the address `--listen` gives; one address
+  holds at most 64 connections open, so it cannot shut the family out.
 
 Who may use the relay (decided 2026-12-16, written before the code), in four
 steps, each with its own commit:
@@ -442,7 +443,7 @@ Then, in order:
       keep the device on. Missing: a wait does not survive closing the app, and
       the sender is not told later whether a kept file was collected.
 - [ ] **Setting a relay up:** done by the family's admin (Family → Relay,
-      2026-12-22); missing: the relay still listens on loopback only, and lending it to a
+      2026-12-22); missing: proven between machines, and lending it to a
       family one knows is an invitation read once, with a space of its own.
 - [ ] Builds for Linux amd64 and arm64 that run with nothing to install.
 
