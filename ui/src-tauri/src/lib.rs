@@ -369,13 +369,14 @@ async fn send_file(
 }
 
 #[tauri::command]
-fn pending(state: tauri::State<'_, State>) -> Vec<ToInterface> {
-    all_pending(&state.waits.lock().unwrap(), &state.requests)
+fn pending(state: tauri::State<'_, State>, family: tauri::State<'_, family::FamilyState>) -> Vec<ToInterface> {
+    all_pending(&state.waits.lock().unwrap(), &state.requests, &family.invitations)
 }
 
-fn all_pending(waits: &Waits, requests: &Requests) -> Vec<ToInterface> {
+fn all_pending(waits: &Waits, requests: &Requests, invitations: &family::Invitations) -> Vec<ToInterface> {
     let mut all_of: Vec<ToInterface> = waits.notices().collect();
     all_of.extend(requests.lock().unwrap().values().map(|(_, notice)| notice.clone()));
+    all_of.extend(invitations.lock().unwrap().values().map(|c| to_interface(Event::Invitation(c.clone()), None)));
     all_of
 }
 
@@ -1252,7 +1253,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_items_combine_waiting_sends_and_requests() {
+    fn what_arrived_before_the_screen_was_listening_is_still_pending() {
         let me = Identity::generate("Laptop").public();
         let mut waits = Waits::default();
         let tablet = Identity::generate("Tablet").public();
@@ -1260,11 +1261,16 @@ mod tests {
         drop(waits.keep(&Reason::Confirm(&reason), &me, files(&["a"]), somewhere()));
         let requests: Requests = Default::default();
         drop(of_receiver(&Default::default(), &requests, &Default::default(), request_of(&Identity::generate("PC").public())));
-        let kinds: Vec<_> = all_pending(&waits, &requests)
+        let invitations: family::Invitations = Default::default();
+        let admin = Identity::generate("Admin").public();
+        let list = pombo_correio_core::family::List::new(pombo_correio_core::family::FamilyKey::generate().public_key());
+        let invitation = pombo_correio_net::exchange::Invitation { from: admin, admin: "Admin".into(), list };
+        assert!(family::keep_invitation(&invitations, invitation));
+        let kinds: Vec<_> = all_pending(&waits, &requests, &invitations)
             .iter()
             .map(|a| serde_json::to_value(a).unwrap()["kind"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(kinds, ["to_confirm", "request"]);
+        assert_eq!(kinds, ["to_confirm", "request", "invitation"]);
     }
 
     #[test]

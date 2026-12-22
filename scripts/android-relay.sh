@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
+  cat <<'HELP'
+The family's relay with the real Android app, on an emulator or a device
+driven by `adb`. This computer is the relay and the admin; the app joins the
+family, sends to the admin while it is off, and collects at its next start
+what was sent to it while it was closed.
+
+  scripts/android-relay.sh      # variables: BINARY, RELAY, PACKAGE, SERIAL,
+                                # HERE (this computer's address, as the device
+                                # reaches it)
+
+Starts from an empty app: **clears the data of PACKAGE**, which has to be a
+test variant (it is refused otherwise).
+
+Notes:
+  - `adb forward` reaches the app, so an emulator behind its own network works.
+  - Evaluates JavaScript in the app's WebView (only the test variant allows it).
+  - A page that navigates or an app that starts has no DevTools for a moment:
+    the evaluation is repeated until the condition holds.
+  - Clearing the data also closes the app's task, and Android kills an app
+    started meanwhile: the start is asked for again while there is no process.
+HELP
+  exit 0
+fi
+set -u
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+BINARY=${BINARY:-$ROOT/target/release/pombo}
+RELAY=${RELAY:-$(dirname "$BINARY")/pombo-relay}
+PACKAGE=${PACKAGE:-pt.pombo.correio.teste}
+ADB=("${ADB:-${ANDROID_HOME:-$HOME/Android/Sdk}/platform-tools/adb}" ${SERIAL:+-s "$SERIAL"})
+case $PACKAGE in *.test | *.teste) ;; *) echo "$PACKAGE is not a test variant: its data would be cleared"; exit 2 ;; esac
+for program in "$BINARY" "$RELAY"; do [ -x "$program" ] || { echo "$program missing"; exit 2; }; done
+"${ADB[@]}" shell pm list packages | tr -d '\r' | grep -qx "package:$PACKAGE" || { echo "$PACKAGE needs installing"; exit 2; }
+HERE=${HERE:-$(ip -4 route get 192.0.2.1 | grep -oE 'src [0-9.]+' | cut -d' ' -f2)}
+
+D=$(mktemp -d /var/tmp/pombo-android-relay.XXXXXX)
+background=() failures=0
+NAME=pombo-relay-test-$$.bin
+cleanup() {
+  [ ${#background[@]} -gt 0 ] && kill "${background[@]}" 2>/dev/null
+  "${ADB[@]}" shell "rm -f '/sdcard/Download/$NAME'" >/dev/null 2>&1
+  "${ADB[@]}" forward --remove "tcp:$APP" >/dev/null 2>&1
+  "${ADB[@]}" forward --remove "tcp:$TOOLS" >/dev/null 2>&1
+  rm -rf "$D"
+}
+pass() { echo "  ok: $1"; }
+fail() { echo "  FAILED: $1"; failures=$((failures + 1)); }
+free_port() { python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+pombo() { "$BINARY" --data "$D/admin" "$@"; }
+until_true() { local end=$((SECONDS + 90)); until "$@"; do [ $SECONDS -lt $end ] || return 1; sleep 0.5; done; }
+APP=$(free_port) TOOLS=$(free_port) PR=$(free_port) PA=$(free_port)
+trap cleanup EXIT
+
+dom() {
+  local pid
+  pid=$("${ADB[@]}" shell pidof "$PACKAGE" | tr -d '\r')
+  [ -n "$pid" ] || return 1
+  "${ADB[@]}" forward "tcp:$TOOLS" "localabstract:webview_devtools_remote_$pid" >/dev/null || return 1
+  timeout 20 node --input-type=module -e '
+    const pages = await (await fetch(`http://127.0.0.1:${process.argv[2]}/json`)).json();
+    const ws = new WebSocket(pages.find((p) => p.type === "page").webSocketDebuggerUrl);
+    await new Promise((r) => (ws.onopen = r));
+    ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate",
+      params: { expression: process.argv[1], returnByValue: true, awaitPromise: true } }));
+    ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id !== 1) return;
+      console.log(d.result.result.value ?? ""); ws.close(); };
+  ' "$1" "$TOOLS" 2>/dev/null
+}
+shows() { [ "$(dom "document.body.innerText.includes('$1')")" = true ]; }
+press() { [ "$(dom "(() => { const b = [...document.querySelectorAll('button')].find(b => b.innerText.includes('$1') && !b.disabled); b?.click(); return !!b; })()")" = true ]; }
+screen() { dom 'document.body.innerText' || echo "no answer from the page; in front: $("${ADB[@]}" shell dumpsys window | grep -m1 -oE 'mCurrentFocus=.*')"; }
+running() { [ -n "$("${ADB[@]}" shell pidof "$PACKAGE" | tr -d '\r')" ]; }
+stopped() { ! running; }
+listening() {
+  curl -sf -m 2 -o /dev/null "http://127.0.0.1:$APP/v7/identity" && return
+  running || "${ADB[@]}" shell am start -n "$PACKAGE/pt.pombo.correio.MainActivity" >/dev/null
+  return 1
+}
+start() {
+  "${ADB[@]}" forward "tcp:$APP" tcp:53318 >/dev/null
+  until_true listening || { echo "the app did not start listening"; exit 2; }
+}
+receive() { "$BINARY" --data "$D/admin" receive --port "$PA" >"$D/admin.log" 2>&1 & pid=$!; background+=("$pid"); }
+both_keys() { [ "$(python3 -I -c 'import json, sys; print(len(json.load(open(sys.argv[1]))))' "$D/relay/keys.json" 2>/dev/null)" = 2 ]; }
+nothing_left() { [ -z "$(find "$D/relay/deposits" -name sealed 2>/dev/null)" ]; }
+
+echo "== the app joins a family that has a relay"
+python3 -I "$ROOT/scripts/terminal.py" "$BINARY" --family "$D/admin" >/dev/null || { echo "could not create the family"; exit 2; }
+CODE=$(pombo family status | sed -n 's/.*pombo-relay --family //p')
+"$RELAY" --dir "$D/relay" --port "$PR" --listen "$HERE" --family "$CODE" >"$D/relay.log" 2>&1 & background+=($!)
+until_true grep -q 'Safety number' "$D/relay.log" || { echo "the relay did not start: $(cat "$D/relay.log")"; exit 2; }
+pombo family relay "$HERE:$PR" --confirm "$(sed -n 's/^ *Safety number: //p' "$D/relay.log")" >/dev/null || { echo "could not choose the relay"; exit 2; }
+"${ADB[@]}" shell am force-stop "$PACKAGE"
+until_true stopped
+"${ADB[@]}" shell pm clear "$PACKAGE" >/dev/null
+start
+NUMBER=$(pombo family enroll "127.0.0.1:$APP" | grep -oE '[0-9]{5}( [0-9]{5}){5}' | head -n1)
+pombo family enroll "127.0.0.1:$APP" --confirm "$NUMBER" >"$D/enroll.log" 2>&1 && grep -q 'invitation was delivered' "$D/enroll.log" || { fail "the invitation was not delivered to «$NUMBER»: $(cat "$D/enroll.log")"; exit 1; }
+until_true press 'It matches: join' || { fail "no invitation to accept on the screen: $(screen)"; exit 1; }
+until_true shows "At $HERE:$PR." && pass "the app joined and learned the relay" || { fail "the app did not join: $(screen)"; exit 1; }
+receive
+until_true both_keys && pass "the app proved the relay and left its key there, over the encrypted link" || { fail "the app's key is not at the relay"; exit 1; }
+kill "$pid"; wait "$pid" 2>/dev/null
+
+echo "== the app sends to a computer that is off"
+"${ADB[@]}" shell "run-as $PACKAGE sh -c 'head -c 3000000 /dev/urandom > from-app.bin'"
+SENT=$("${ADB[@]}" shell "run-as $PACKAGE sha256sum from-app.bin" | cut -d' ' -f1)
+press Devices; until_true shows 'Away: what you send waits at the relay' || fail "the computer does not show as away"
+dom "(async () => { const invoke = window.__TAURI_INTERNALS__.invoke; const all = await invoke('devices');
+  await invoke('send_file', { file: '/data/data/$PACKAGE/from-app.bin', destination: all.find(d => d.away) }); return 'sent'; })()" >/dev/null
+until_true shows 'Kept at the relay: this device may be switched off' && pass "kept at the relay, and the card says so" || fail "not kept: $(screen)"
+"${ADB[@]}" shell am force-stop "$PACKAGE"
+receive
+arrived() { [ "$(sha256sum "$D/admin/received/from-app.bin" 2>/dev/null | cut -d' ' -f1)" = "$SENT" ]; }
+until_true arrived && pass "the computer came back and collected it, byte for byte" || fail "it did not arrive: $(tail -n3 "$D/admin.log")"
+kill "$pid"; wait "$pid" 2>/dev/null
+
+echo "== a computer sends to the app while it is closed"
+head -c 3000000 /dev/urandom >"$D/$NAME"
+pombo send "$D/$NAME" "$NUMBER" >"$D/send.log" 2>&1 && grep -q 'kept at the relay' "$D/send.log" && pass "the app is closed: kept at the relay" || fail "not kept: $(tail -n3 "$D/send.log")"
+start
+delivered() { [ "$("${ADB[@]}" shell "sha256sum '/sdcard/Download/$NAME' 2>/dev/null" | cut -d' ' -f1)" = "$(sha256sum <"$D/$NAME" | cut -d' ' -f1)" ]; }
+until_true delivered && pass "the app opened and collected it into Downloads, byte for byte" || fail "it did not arrive on the device"
+until_true nothing_left && pass "the relay deleted what was collected" || fail "the relay still holds sealed files"
+
+echo
+[ $failures = 0 ] && echo "ALL GOOD" || echo "$failures checks failed"
+[ $failures = 0 ]

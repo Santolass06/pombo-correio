@@ -440,7 +440,10 @@ Then, in order:
       the real app in `scripts/drive.py relay`): a member that is off shows as
       «Away»; with neither the device nor the relay in reach the card waits,
       retries after 1 s up to a minute and can be cancelled; between parts it says to
-      keep the device on. Missing: a wait does not survive closing the app, and
+      keep the device on. On Android too (2026-12-22, `scripts/android-relay.sh`,
+      Android 14 emulator, not yet a real device): the app joins, sends to a
+      computer that is off and collects what was sent while it was closed.
+      Missing: a wait does not survive closing the app, and
       the sender is not told later whether a kept file was collected.
 - [ ] **Setting a relay up:** done by the family's admin (Family → Relay,
       2026-12-22); missing: proven between machines, and lending it to a

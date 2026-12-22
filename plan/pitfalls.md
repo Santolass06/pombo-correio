@@ -10,6 +10,7 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 
 | Pitfall | Locked by |
 |---|---|
+| An invitation that arrived while the app was still loading, kept but never shown (seen on a slow Android start) | `what_arrived_before_the_screen_was_listening_is_still_pending` in `ui/src-tauri/src/lib.rs` |
 | An answer cut by the network read as a forgery («did not prove its key») | `a_deposit_cut_anywhere_still_arrives_whole` in `relay/tests/collecting.rs` |
 | A lost «deposited» answer leaving an orphan deposit at the relay for 7 days | `a_deposit_cut_anywhere_still_arrives_whole` in `relay/tests/collecting.rs` |
 | A collection cut by a blip waiting a whole minute before it is tried again | `a_failed_collection_is_tried_again_soon_then_less_often_up_to_a_minute` in `net/src/receive.rs`, `a_collection_cut_anywhere_resumes_and_arrives_whole` in `relay/tests/collecting.rs` |

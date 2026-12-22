@@ -251,6 +251,7 @@ Between real devices (each script lists what it needs at the top):
 | What | Script |
 |---|---|
 | from this computer to an Android device over Wi-Fi, with cuts and resuming | `scripts/android.sh` |
+| the family's relay with the Android app, on an emulator or a device (clears the test app's data) | `scripts/android-relay.sh` |
 | from an Android device to a computer, with geotagged photos and videos | `scripts/android-send.sh` |
 | between Linux and Windows, both ways | `scripts/windows.sh` |
 

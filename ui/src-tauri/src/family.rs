@@ -58,7 +58,7 @@ pub(crate) struct FamilyState {
     data_dir: PathBuf,
     founding: Mutex<Option<(Founding, [usize; 2])>>,
     file: Mutex<Option<Vec<u8>>>,
-    invitations: Invitations,
+    pub(crate) invitations: Invitations,
 }
 
 impl FamilyState {

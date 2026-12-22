@@ -80,7 +80,7 @@ start() {
   ssh "${SSH[@]}" -o ControlPath=none "$WIN" \
     "powershell -NoProfile -NonInteractive -Command \"& $PROGRAM --data (Join-Path $BASE '$FOLDER\\r') receive --port $PORT --accept '$SENDER_NUM'\"" >>"$D/r.log" 2>&1 &
   RPID=$!
-  for _ in $(seq 60); do curl -sf -m 1 -o /dev/null "http://$IP:$PORT/v6/identity" && return; sleep 0.5; done
+  for _ in $(seq 60); do curl -sf -m 1 -o /dev/null "http://$IP:$PORT/v7/identity" && return; sleep 0.5; done
   fail "cannot reach $IP:$PORT (did the app start? is there another firewall, from an antivirus?)"
   tail -5 "$D/r.log"
   kill_receiver

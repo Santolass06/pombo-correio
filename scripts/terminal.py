@@ -5,6 +5,7 @@ back at the end, and a Ctrl+C halfway exits with 130, restores echo and saves
 nothing.
 
     python3 -I scripts/terminal.py [BINARY]
+    python3 -I scripts/terminal.py BINARY --family DATA   # only creates a family there
 
 Linux/macOS only (`pty` does not exist on Windows). Exits with 1 if anything
 fails.
@@ -118,5 +119,15 @@ def main():
     sys.exit(1 if failures else 0)
 
 
+def create_family(data):
+    """A family without a root file, for the other runs."""
+    t = Terminal(f"{BINARY} --data {data} family create")
+    confirm_groups(t)
+    rc, _ = t.finish()
+    sys.exit(rc)
+
+
 if __name__ == "__main__":
+    if sys.argv[2:3] == ["--family"]:
+        create_family(sys.argv[3])
     main()
