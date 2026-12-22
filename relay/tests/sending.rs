@@ -305,3 +305,55 @@ async fn a_link_talks_only_to_the_certificate_it_proved() {
     let in_clear = l.client.get(format!("http://{}{}", r.address, pombo_correio_net::relayed::ROUTE_IDENTITY)).send().await;
     assert!(in_clear.is_err(), "the link spoke to the relay in clear");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_declined_before_or_while_it_is_sent_makes_the_sender_start_over() {
+    use axum::{Json, extract::{Path, Query}, http::StatusCode, routing};
+    use pombo_correio_net::relayed::{Asked, Deposit, Deposited, ROUTE_DEPOSIT_CHUNKS, ROUTE_DEPOSITS, ROUTE_KEY_OF, ROUTE_LIMITS, RelayLimits, Signed};
+    const CHUNK: u64 = pombo_correio_core::chunk::SMALL_FILE_CHUNK as u64;
+    let dir = folder("declined-early");
+    let path = dir.join("film.mkv");
+    std::fs::write(&path, vec![7u8; usize::try_from(4 * CHUNK).unwrap()]).unwrap();
+    for declined_before_sending in [true, false] {
+        let (relay_key, receiver) = (Identity::generate("relay"), Identity::generate("receiver"));
+        let mut ring = Keyring::empty();
+        ring.refresh(pombo_correio_net::keys::now());
+        let key = PublishedKey { identity: receiver.public(), key: ring.newest(&receiver).unwrap() };
+        let left: Arc<Mutex<Vec<(Deposit, bool)>>> = Arc::default();
+        let (at_deposit, at_status, at_chunks) = (left.clone(), left.clone(), left.clone());
+        let (by_deposit, by_status, me) = (relay_key.clone(), relay_key.clone(), relay_key.public());
+        let app = axum::Router::new()
+            .route(pombo_correio_net::relayed::ROUTE_IDENTITY, routing::get(move || { let me = me.clone(); async move { Json(me) } }))
+            .route(ROUTE_KEY_OF, routing::get(move || { let key = key.clone(); async move { Json(key) } }))
+            .route(ROUTE_LIMITS, routing::get(|| async { Json(RelayLimits { largest_deposit: 2 * (CHUNK + pombo_correio_core::crypto::SEAL_OVERHEAD as u64) }) }))
+            .route(ROUTE_DEPOSITS, routing::post(move |Query(asked): Query<Asked>, Json(deposit): Json<Deposit>| {
+                let mut left = at_deposit.lock().unwrap();
+                left.push((deposit, false));
+                let answer = Json(Signed::sign(&by_deposit, &asked.bytes().unwrap(), Deposited { id: (left.len() - 1).to_string() }));
+                async move { answer }
+            }))
+            .route(ROUTE_DEPOSIT, routing::get(move |Path(id): Path<usize>, Query(asked): Query<Asked>| {
+                let (deposit, tried) = at_status.lock().unwrap()[id].clone();
+                let total = deposit.total().unwrap();
+                let status = match (id, tried) {
+                    (1, tried) if tried || declined_before_sending => Status { state: DepositState::Declined, kept: 0, total, has: 0 },
+                    (_, true) => Status { state: DepositState::Delivered, kept: total, total, has: deposit.first + total },
+                    (_, false) => Status { state: DepositState::Open, kept: 0, total, has: 0 },
+                };
+                let answer = Json(Signed::sign(&by_status, &asked.bytes().unwrap(), status));
+                async move { answer }
+            }))
+            .route(ROUTE_DEPOSIT_CHUNKS, routing::put(move |Path(id): Path<usize>, body: axum::body::Bytes| {
+                at_chunks.lock().unwrap()[id].1 = true;
+                drop(body);
+                async move { if id == 1 { pombo_correio_net::receive::rejection(pombo_correio_net::protocol::Rejection::Unknown) } else { (StatusCode::OK, Json(pombo_correio_net::protocol::RejectionBody { code: pombo_correio_net::protocol::Rejection::Unknown })) } }
+            }).layer(axum::extract::DefaultBodyLimit::disable()));
+        let fingerprint = relay_key.public().fingerprint();
+        let address = common::serve_tls(app, relay_key).await;
+        let at = pombo_correio_net::relayed::RelayAt { address, fingerprint };
+        let outcome = send::deposit(&Identity::generate("sender"), &PathSource(path.clone()), &at, &receiver.public().fingerprint(), pombo_correio_net::silence(), no_cancellation(), &|_| Ok(())).await;
+        assert!(matches!(outcome, Ok(Outcome::Kept)), "declined before sending: {declined_before_sending}, {outcome:?}");
+        let firsts: Vec<u32> = left.lock().unwrap().iter().map(|(d, _)| d.first).collect();
+        assert_eq!(firsts, [0, 2, 0, 2]);
+    }
+}

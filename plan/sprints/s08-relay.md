@@ -280,6 +280,19 @@ takes a deposit only for a destination on the roster, and a key only from a
 member; the sender stays hidden from the relay. The relay's owner admits a
 family once by its code (`pombo-relay --family`, shown by `pombo family
 status`). Built 2026-12-19, proven on loopback, on the Raspberry Pi.
+**Corrected on 2026-12-22:** the relay checked only the root's acts that came
+with each roster, so a removed admin could leave its removal out. It now
+keeps the root's acts and merges them. The roster also carries the revoked
+fingerprints, which add up and are never taken back, so an admin behind the
+times cannot let a revoked device in; what waits for a revoked device is
+deleted with its key.
+
+**Limits** (2026-12-22). Each family has 20 GiB of its own, one address (one
+/64 on IPv6) may hold half of that, and a deposit counts for at least 1 MiB,
+so many tiny ones do not get past. The address of a deposit is kept in memory
+only, never on disk. Refused requests are not counted by address: one refused
+device would silence the admin behind the same address, and a refusal is
+cheap.
 
 ### What each side sees when it fails
 
@@ -369,9 +382,9 @@ Then, in order:
       only the «delivered» record). Seen once under a full run and not again
       in 9: `invite_accept_and_exchange_lists` failed at an exchange; still to
       look into. Still to do: the relay's address in the app (S8.2), the memory rule (everything goes
-      to disk for now), and the limits per address and family, which wait
-      for "who may use it".
-- [ ] **Who may use it:** the family's secret, the collector's proof, the
+      to disk for now). The limits per address and family are done
+      (2026-12-22, `relay/tests/relay.rs`, loopback only).
+- [x] **Who may use it:** the family's secret, the collector's proof, the
       relay's pinned key, and the sender moved inside the envelope. The
       collector's proof, the pinned key and the sealed sender are done; the
       family's secret follows (c), the admins' list of fingerprints with no

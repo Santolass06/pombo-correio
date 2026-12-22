@@ -41,7 +41,11 @@ async fn relay(dir: &Path) -> Relay {
 }
 
 async fn relay_taking(dir: &Path, largest_deposit: u64) -> Relay {
-    let limits = pombo_relay::Limits { keep_free: 0, hold: std::time::Duration::from_secs(2), largest_deposit, ..pombo_relay::Limits::default() };
+    relay_holding(dir, largest_deposit, common::PATIENCE).await
+}
+
+async fn relay_holding(dir: &Path, largest_deposit: u64, hold: std::time::Duration) -> Relay {
+    let limits = pombo_relay::Limits { keep_free: 0, hold, largest_deposit, ..pombo_relay::Limits::default() };
     let family = common::Family::admitted_at(&dir.join("relay"));
     let (address, serving) = pombo_relay::bind(dir.join("relay"), ([127, 0, 0, 1], 0).into(), limits).await.unwrap();
     let task = tokio::spawn(serving);
@@ -62,7 +66,7 @@ fn start_receiver(dir: &Path, me: Identity, relay: pombo_correio_net::relayed::R
         0,
         Arc::new(move |e| record.lock().unwrap().push(e)),
         Default::default(),
-        Metrics::off(),
+        Metrics::in_dir(&dir.join("receiver")),
     ));
     (seen, task)
 }
@@ -343,7 +347,11 @@ async fn a_receiver_that_lost_its_partial_file_between_parts_gets_the_file_from_
     assert_eq!(partials.len(), 1, "{partials:?}");
     std::fs::remove_file(&partials[0]).unwrap();
 
-    let path = eventually("the file to arrive", || arrived(&seen)).await;
+    let path = eventually("the file to arrive", || {
+        assert!(!task.is_finished() || matches!(sent.lock().unwrap().last(), Some(Event::Kept { .. })), "the sender gave up: {:?}", sent.lock().unwrap());
+        arrived(&seen)
+    })
+    .await;
     assert_eq!(std::fs::read(&path).unwrap(), data);
     assert!(matches!(task.await.unwrap(), Ok(Outcome::Kept)));
     let firsts = parts_kept(&sent).iter().filter(|(part, _)| *part == 1).count();
@@ -377,7 +385,7 @@ async fn an_admins_device_hands_its_family_to_the_relay_and_a_device_it_revokes_
     let admin = load_admin_key(&admin_path, &root).unwrap();
     family.sign(&admin, Action::Enroll { fingerprint: tablet.public().fingerprint(), name: "tablet".into() }).unwrap();
     pombo_relay::admit_family(&dir.join("relay"), root).unwrap();
-    let r = relay(&dir).await;
+    let r = relay_holding(&dir, pombo_relay::Limits::default().largest_deposit, std::time::Duration::from_secs(1)).await;
 
     let destination = receive::Destination::from(dir.join("receiver/received")).collecting_from(r.at).handing_the_family_with(admin_path);
     let seen: Seen = Arc::default();

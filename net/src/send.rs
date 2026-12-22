@@ -363,7 +363,11 @@ async fn leave_at_the_relay(
         .map_err(|e| Attempt::Again(anyhow::anyhow!(friendly(&e))))?;
     if !reply.status().is_success() {
         let (code, text) = rejection_of(reply).await;
-        let text = if code == Some(Rejection::NotMember) { texts::RELAY_DOES_NOT_KNOW_THE_FAMILY.to_string() } else { text };
+        let text = match code {
+            Some(Rejection::NotMember) => texts::RELAY_DOES_NOT_KNOW_THE_FAMILY.to_string(),
+            Some(Rejection::NoSpace) => texts::RELAY_WITHOUT_ROOM.to_string(),
+            _ => text,
+        };
         return Err(Attempt::Stop(anyhow::anyhow!("{text}")));
     }
     let deposited: crate::relayed::Signed<crate::relayed::Deposited> = crate::json_within(reply, crate::ANSWER_LIMIT)
@@ -384,7 +388,8 @@ async fn daily_key_at_the_relay(
     let url = format!("{relay}{}", route_for(crate::relayed::ROUTE_KEY_OF, &hex::encode(to)));
     let reply = client.get(url).send().await.map_err(|e| anyhow::anyhow!(friendly(&e)))?;
     if !reply.status().is_success() {
-        bail!(texts::NOT_AT_THE_RELAY);
+        let (code, _) = rejection_of(reply).await;
+        bail!(if code == Some(Rejection::NotMember) { texts::RELAY_DOES_NOT_KNOW_THE_FAMILY } else { texts::NOT_AT_THE_RELAY });
     }
     let published: crate::relayed::PublishedKey = crate::json_within(reply, crate::ANSWER_LIMIT).await.map_err(|e| crate::unless_cut(e, texts::KEY_NOT_PROVEN))?;
     let who = published.identity.clone();
@@ -464,16 +469,20 @@ pub async fn deposit(
             });
             announced = true;
         }
-        if let Some(ended) = leaving.upload(&deposited.id, &deposit, source, &manifest, &key).await? {
-            return Ok(ended);
-        }
-        let (_, end) = parts.range(part);
-        if part + 1 >= parts.count() {
-            listener(Event::Kept { id });
-            return Ok(Outcome::Kept);
-        }
-        listener(Event::PartKept { id: id.clone(), part: part + 1, parts: parts.count(), done: end, total });
-        match leaving.collected(&deposited.id).await {
+        let collected = match leaving.upload(&deposited.id, &deposit, source, &manifest, &key).await? {
+            Uploaded::Kept if part + 1 >= parts.count() => {
+                listener(Event::Kept { id });
+                return Ok(Outcome::Kept);
+            }
+            Uploaded::Kept => {
+                let (_, end) = parts.range(part);
+                listener(Event::PartKept { id: id.clone(), part: part + 1, parts: parts.count(), done: end, total });
+                leaving.collected(&deposited.id).await
+            }
+            Uploaded::Declined { has } => Collected::Declined { has },
+            Uploaded::Ended(outcome) => return Ok(outcome),
+        };
+        match collected {
             Collected::Delivered => part += 1,
             Collected::Declined { has } if started_over < RESUMES_AT_THE_RELAY => {
                 started_over += 1;
@@ -496,6 +505,12 @@ struct Leaving<'a> {
     cancel: &'a Cancel,
     listener: &'a Listener,
     id: &'a str,
+}
+
+enum Uploaded {
+    Kept,
+    Declined { has: u32 },
+    Ended(Outcome),
 }
 
 enum Collected {
@@ -524,23 +539,34 @@ impl Leaving<'_> {
         source: &dyn crate::Source,
         manifest: &Manifest,
         key: &Arc<TransferKey>,
-    ) -> Result<Option<Outcome>> {
+    ) -> Result<Uploaded> {
         let part_total = deposit.total().unwrap_or(0);
         let mut attempts = 0;
+        let mut refused = None;
         loop {
             if self.cancel.is_cancelled() {
-                return Ok(Some(self.withdrawn(deposited).await));
+                return Ok(Uploaded::Ended(self.withdrawn(deposited).await));
             }
-            let kept = relay_status(self.client, self.relay, self.signer, deposited).await.map(|s| s.kept);
+            let status = relay_status(self.client, self.relay, self.signer, deposited).await;
+            if let Ok(crate::relayed::Status { state: crate::relayed::DepositState::Declined, has, .. }) = status {
+                return Ok(Uploaded::Declined { has });
+            }
+            if status.is_ok()
+                && let Some(error) = refused.take()
+            {
+                (self.listener)(Event::Failed { id: self.id.to_string(), error });
+                return Ok(Uploaded::Ended(Outcome::Failed));
+            }
+            let kept = status.map(|s| s.kept);
             if let Ok(kept) = kept
                 && kept >= part_total
             {
-                return Ok(None);
+                return Ok(Uploaded::Kept);
             }
             if attempts > RESUMES_AT_THE_RELAY {
                 let error = kept.err().map_or_else(|| texts::CONNECTION_ENDED.to_string(), |e| format!("{e:#}"));
                 (self.listener)(Event::Failed { id: self.id.to_string(), error });
-                return Ok(Some(Outcome::Failed));
+                return Ok(Uploaded::Ended(Outcome::Failed));
             }
             attempts += 1;
             let Ok(kept) = kept else {
@@ -572,9 +598,8 @@ impl Leaving<'_> {
                 && !reply.status().is_success()
             {
                 let (code, text) = rejection_of(reply).await;
-                if !matches!(code, Some(Rejection::Dropped | Rejection::OutOfOrder | Rejection::Busy)) && !self.cancel.is_cancelled() {
-                    (self.listener)(Event::Failed { id: self.id.to_string(), error: text });
-                    return Ok(Some(Outcome::Failed));
+                if !matches!(code, Some(Rejection::Dropped | Rejection::OutOfOrder | Rejection::Busy)) {
+                    refused = Some(text);
                 }
             }
         }

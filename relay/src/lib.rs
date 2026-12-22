@@ -2,7 +2,7 @@
 
 use std::{
     collections::HashMap,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -14,7 +14,7 @@ use std::{
 use axum::{
     Json, Router,
     body::Body,
-    extract::{DefaultBodyLimit, Path, Query, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State},
     http::StatusCode,
     routing::{get, post, put},
 };
@@ -27,7 +27,7 @@ use pombo_correio_net::{
     protocol::{OFFER_LIMIT, Rejection},
     receive::{Rejected, rejection},
     relayed::{
-        Asked, Delivered, Deposit, DepositState, Deposited, PublishedKey, ROUTE_DELIVERED, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
+        Asked, Delivered, Deposit, DepositState, Deposited, HeldFamily, PublishedKey, ROUTE_DELIVERED, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
         ROUTE_DEPOSITS, ROUTE_IDENTITY, ROUTE_KEY, ROUTE_KEY_OF, ROUTE_WAITING, Signed, Status, Waiting,
     },
 };
@@ -40,7 +40,9 @@ use tokio::{
 #[derive(Debug, Clone)]
 pub struct Limits {
     pub largest_deposit: u64,
-    pub all_deposits: u64,
+    pub per_family: u64,
+    pub per_address: u64,
+    pub least_charged: u64,
     pub keep_free: u64,
     pub deadline: Duration,
     pub hold: Duration,
@@ -53,7 +55,9 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             largest_deposit: 10 << 30,
-            all_deposits: 20 << 30,
+            per_family: 20 << 30,
+            per_address: 10 << 30,
+            least_charged: 1 << 20,
             keep_free: 20 << 30,
             deadline: Duration::from_secs(7 * 24 * 60 * 60),
             hold: Duration::from_secs(60),
@@ -69,24 +73,21 @@ const SEALED: &str = "sealed";
 const KEYS: &str = "keys.json";
 const FAMILIES: &str = "families.json";
 
-#[derive(Clone)]
-struct Known {
-    handed: pombo_correio_net::relayed::FamilyAtRelay,
-    roster: pombo_correio_net::relayed::Roster,
-}
+type Families = std::collections::BTreeMap<String, Option<HeldFamily>>;
 
-type Families = std::collections::BTreeMap<String, Option<pombo_correio_net::relayed::FamilyAtRelay>>;
-
-fn read_families(dir: &std::path::Path) -> Families {
-    pombo_correio_core::regular::open(&dir.join(FAMILIES))
-        .ok()
-        .and_then(|f| serde_json::from_reader(std::io::BufReader::new(f)).ok())
-        .unwrap_or_default()
+fn read_families(dir: &std::path::Path) -> anyhow::Result<Families> {
+    let path = dir.join(FAMILIES);
+    if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(Families::new());
+    }
+    let file = pombo_correio_core::regular::open(&path)?;
+    serde_json::from_reader(std::io::BufReader::new(file))
+        .map_err(|_| anyhow::anyhow!("{} is damaged; move it aside and admit the families again with --family", path.display()))
 }
 
 pub fn admit_family(dir: &std::path::Path, root: [u8; 32]) -> anyhow::Result<bool> {
     std::fs::create_dir_all(dir)?;
-    let mut families = read_families(dir);
+    let mut families = read_families(dir)?;
     let root = hex::encode(root);
     if families.contains_key(&root) {
         return Ok(false);
@@ -109,6 +110,7 @@ struct Meta {
 }
 
 struct Entry {
+    from: Option<IpAddr>,
     meta: Mutex<Meta>,
     synced: watch::Sender<u64>,
     writing: tokio::sync::Mutex<()>,
@@ -136,7 +138,7 @@ struct Relay {
     limits: Limits,
     entries: Mutex<HashMap<String, Arc<Entry>>>,
     keys: Mutex<HashMap<String, PublishedKey>>,
-    families: Mutex<std::collections::BTreeMap<String, Option<Known>>>,
+    families: Mutex<Families>,
     saving: tokio::sync::Mutex<()>,
     arrivals: watch::Sender<u64>,
 }
@@ -163,19 +165,54 @@ impl Relay {
         self.entries.lock().unwrap().remove(id);
     }
 
-    fn open_bytes(&self) -> u64 {
-        self.entries
+    fn has_room(&self, entries: &HashMap<String, Arc<Entry>>, collector: &str, from: IpAddr, sealed_len: u64) -> bool {
+        let charged = |len: u64| len.max(self.limits.least_charged);
+        let open = |counts: &dyn Fn(&Entry, &Meta) -> bool| -> u64 {
+            entries
+                .values()
+                .filter_map(|e| {
+                    let meta = e.meta.lock().unwrap();
+                    (meta.state == DepositState::Open && counts(e, &meta)).then(|| charged(meta.deposit.sealed_len))
+                })
+                .fold(charged(sealed_len), u64::saturating_add)
+        };
+        if open(&|e, _| e.from == Some(from)) > self.limits.per_address {
+            return false;
+        }
+        self.families
             .lock()
             .unwrap()
             .values()
-            .filter_map(|e| {
-                let meta = e.meta.lock().unwrap();
-                (meta.state == DepositState::Open).then_some(meta.deposit.sealed_len)
-            })
-            .sum()
+            .flatten()
+            .filter(|f| f.serves(collector))
+            .any(|f| open(&|_, meta| f.serves(&meta.collector)) <= self.limits.per_family)
     }
 
-    fn load(me: pombo_correio_core::identity::Identity, certificate: [u8; 32], dir: PathBuf, limits: Limits) -> Self {
+    fn drop_the_revoked(&self) -> std::io::Result<()> {
+        let shut_out = |who: &str| {
+            let families = self.families.lock().unwrap();
+            families.values().flatten().any(|f| f.shut_out(who)) && !families.values().flatten().any(|f| f.serves(who))
+        };
+        let waiting: Vec<(String, String)> = self.entries.lock().unwrap().iter().map(|(id, e)| (id.clone(), e.meta.lock().unwrap().collector.clone())).collect();
+        for (id, collector) in waiting {
+            if shut_out(&collector) {
+                self.forget(&id);
+            }
+        }
+        let left = {
+            let mut keys = self.keys.lock().unwrap();
+            let before = keys.len();
+            keys.retain(|who, _| !shut_out(who));
+            if keys.len() == before {
+                return Ok(());
+            }
+            serde_json::to_vec(&*keys).map_err(std::io::Error::other)?
+        };
+        write_whole(&self.dir.join(KEYS), &left)
+    }
+
+    fn load(me: pombo_correio_core::identity::Identity, certificate: [u8; 32], dir: PathBuf, limits: Limits) -> anyhow::Result<Self> {
+        let families = read_families(&dir)?;
         let keys = pombo_correio_core::regular::open(&dir.join(KEYS))
             .ok()
             .and_then(|f| serde_json::from_reader::<_, HashMap<String, PublishedKey>>(std::io::BufReader::new(f)).ok())
@@ -194,21 +231,14 @@ impl Relay {
             let open = meta.state == DepositState::Open;
             entries.insert(
                 id,
-                Arc::new(Entry { meta: Mutex::new(meta), synced: watch::Sender::new(on_disk), writing: Default::default(), writers: watch::Sender::new(0), open: AtomicBool::new(open) }),
+                Arc::new(Entry { from: None, meta: Mutex::new(meta), synced: watch::Sender::new(on_disk), writing: Default::default(), writers: watch::Sender::new(0), open: AtomicBool::new(open) }),
             );
         }
-        let families = read_families(&dir)
-            .into_iter()
-            .map(|(root, handed)| {
-                let known = handed.and_then(|handed| handed.check().filter(|r| hex::encode(r.family) == root).map(|roster| Known { handed, roster }));
-                (root, known)
-            })
-            .collect();
-        Self { me, certificate, dir, limits, entries: Mutex::new(entries), keys: Mutex::new(keys), families: Mutex::new(families), saving: Default::default(), arrivals: watch::Sender::new(0) }
+        Ok(Self { me, certificate, dir, limits, entries: Mutex::new(entries), keys: Mutex::new(keys), families: Mutex::new(families), saving: Default::default(), arrivals: watch::Sender::new(0) })
     }
 
     fn member(&self, fingerprint: &str) -> bool {
-        self.families.lock().unwrap().values().flatten().any(|k| k.roster.members.contains(fingerprint))
+        self.families.lock().unwrap().values().flatten().any(|f| f.serves(fingerprint))
     }
 
     fn sweep(&self, at: u64) {
@@ -252,12 +282,12 @@ fn new_id() -> String {
 }
 
 async fn publish_key(State(relay): State<Arc<Relay>>, Json(published): Json<PublishedKey>) -> Result<StatusCode, Rejected> {
-    if !published.checks() {
-        return Err(rejection(Rejection::InvalidSignature));
-    }
     let fingerprint = hex::encode(published.identity.fingerprint());
     if !relay.member(&fingerprint) {
         return Err(rejection(Rejection::NotMember));
+    }
+    if !published.checks() {
+        return Err(rejection(Rejection::InvalidSignature));
     }
     let _one_at_a_time = relay.saving.lock().await;
     let snapshot = {
@@ -280,6 +310,9 @@ async fn publish_key(State(relay): State<Arc<Relay>>, Json(published): Json<Publ
 }
 
 async fn key_of(State(relay): State<Arc<Relay>>, Path(fingerprint): Path<String>) -> Result<Json<PublishedKey>, Rejected> {
+    if !relay.member(&fingerprint) {
+        return Err(rejection(Rejection::NotMember));
+    }
     relay.keys.lock().unwrap().get(&fingerprint).cloned().map(Json).ok_or_else(|| rejection(Rejection::Unknown))
 }
 
@@ -296,29 +329,27 @@ async fn hand_family(State(relay): State<Arc<Relay>>, Json(handed): Json<pombo_c
     if !relay.families.lock().unwrap().contains_key(&root) {
         return Err(rejection(Rejection::Unknown));
     }
-    let (handed, roster) = tokio::task::spawn_blocking(move || {
-        let roster = handed.check();
-        (handed, roster)
-    })
-    .await
-    .map_err(|_| rejection(Rejection::Internal))?;
-    let roster = roster.ok_or_else(|| rejection(Rejection::InvalidSignature))?;
     let _one_at_a_time = relay.saving.lock().await;
-    let snapshot = {
-        let mut families = relay.families.lock().unwrap();
-        let Some(slot) = families.get_mut(&root) else { return Err(rejection(Rejection::Unknown)) };
-        if slot.as_ref().is_some_and(|k| k.roster.number >= roster.number) {
-            return Ok(StatusCode::NO_CONTENT);
-        }
-        *slot = Some(Known { handed, roster });
-        let on_disk: Families = families.iter().map(|(r, k)| (r.clone(), k.as_ref().map(|k| k.handed.clone()))).collect();
-        serde_json::to_vec(&on_disk).map_err(|_| rejection(Rejection::Internal))?
-    };
-    let path = relay.dir.join(FAMILIES);
-    tokio::task::spawn_blocking(move || write_whole(&path, &snapshot))
+    let held = relay.families.lock().unwrap().get(&root).cloned().flatten();
+    let before = held.clone();
+    let after = tokio::task::spawn_blocking(move || HeldFamily::after(held.as_ref(), &handed))
         .await
         .map_err(|_| rejection(Rejection::Internal))?
-        .map_err(|_| rejection(Rejection::NotSaved))?;
+        .ok_or_else(|| rejection(Rejection::InvalidSignature))?;
+    if before.as_ref() == Some(&after) {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    let mut families = relay.families.lock().unwrap().clone();
+    families.insert(root, Some(after));
+    let saving = relay.clone();
+    tokio::task::spawn_blocking(move || {
+        write_whole(&saving.dir.join(FAMILIES), &serde_json::to_vec(&families).map_err(std::io::Error::other)?)?;
+        *saving.families.lock().unwrap() = families;
+        saving.drop_the_revoked()
+    })
+    .await
+    .map_err(|_| rejection(Rejection::Internal))?
+    .map_err(|_| rejection(Rejection::NotSaved))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -336,6 +367,7 @@ async fn identity(State(relay): State<Arc<Relay>>) -> Json<pombo_correio_core::i
 
 async fn deposit(
     State(relay): State<Arc<Relay>>,
+    ConnectInfo(tls::Caller(from)): ConnectInfo<tls::Caller>,
     Path(collector): Path<String>,
     Query(asked): Query<Asked>,
     Json(deposit): Json<Deposit>,
@@ -354,7 +386,7 @@ async fn deposit(
     let limits = &relay.limits;
     let fits_free = pombo_correio_net::free_space(&relay.dir).is_none_or(|free| free >= deposit.sealed_len.saturating_add(limits.keep_free));
     if deposit.sealed_len > limits.largest_deposit
-        || relay.open_bytes().saturating_add(deposit.sealed_len) > limits.all_deposits
+        || !relay.has_room(&relay.entries.lock().unwrap(), &collector, from, deposit.sealed_len)
         || !fits_free
     {
         return Err(rejection(Rejection::NoSpace));
@@ -373,11 +405,18 @@ async fn deposit(
     .await
     .map_err(|_| rejection(Rejection::Internal))?
     .map_err(|_| rejection(Rejection::NotSaved))?;
-    let first = {
+    let (first, refused) = {
         let mut entries = relay.entries.lock().unwrap();
         let first = same_deposit(&entries, &collector, &deposit);
-        if first.is_none() {
+        let refused = if first.is_some() {
+            None
+        } else if !relay.member(&collector) {
+            Some(Rejection::NotMember)
+        } else if !relay.has_room(&entries, &collector, from, deposit.sealed_len) {
+            Some(Rejection::NoSpace)
+        } else {
             let entry = Entry {
+                from: Some(from),
                 meta: Mutex::new(meta),
                 synced: watch::Sender::new(0),
                 writing: Default::default(),
@@ -385,13 +424,17 @@ async fn deposit(
                 open: AtomicBool::new(true),
             };
             entries.insert(id.clone(), Arc::new(entry));
-        }
-        first
+            None
+        };
+        (first, refused)
     };
-    if let Some(first) = first {
+    if first.is_some() || refused.is_some() {
         let (gone, id) = (relay.clone(), id);
         let _ = tokio::task::spawn_blocking(move || gone.forget(&id)).await;
-        return Ok(Json(Signed::sign(&relay.me, &nonce, Deposited { id: first })));
+        return match (first, refused) {
+            (Some(first), _) => Ok(Json(Signed::sign(&relay.me, &nonce, Deposited { id: first }))),
+            (None, code) => Err(rejection(code.unwrap_or(Rejection::Internal))),
+        };
     }
     relay.arrivals.send_modify(|n| *n = n.wrapping_add(1));
     Ok(Json(Signed::sign(&relay.me, &nonce, Deposited { id })))
@@ -464,6 +507,7 @@ async fn put_chunks(
 
     let mut at = start;
     let mut since_sync = 0u64;
+    let mut last_sync = std::time::Instant::now();
     let mut body = body.into_data_stream();
     let mut ended = None;
     newer.borrow_and_update();
@@ -488,10 +532,11 @@ async fn put_chunks(
         file.write_all(&piece).await.map_err(saved)?;
         at += len;
         since_sync += len;
-        if since_sync >= relay.limits.sync_every {
+        if since_sync >= relay.limits.sync_every || last_sync.elapsed() >= relay.limits.hold / 4 {
             file.sync_data().await.map_err(saved)?;
             entry.synced.send_replace(at);
             since_sync = 0;
+            last_sync = std::time::Instant::now();
         }
         if !entry.open.load(Ordering::SeqCst) {
             ended = Some(Rejection::Cancelled);
@@ -642,7 +687,9 @@ pub async fn bind(
     let (relay, tls) = tokio::task::spawn_blocking(move || -> anyhow::Result<(Relay, tls::Identity)> {
         let (me, _) = pombo_correio_core::identity::Identity::load_or_create_reporting(&dir.join("identity"), "relay")?;
         let tls = tls::load_or_create(&dir.join(tls::FILE))?;
-        Ok((Relay::load(me, tls::hash(&tls), dir, limits), tls))
+        let relay = Relay::load(me, tls::hash(&tls), dir, limits)?;
+        relay.drop_the_revoked()?;
+        Ok((relay, tls))
     })
     .await??;
     let relay = Arc::new(relay);
@@ -671,5 +718,5 @@ pub async fn bind(
         .with_state(relay);
     let listener = tls::Listener::bind(address, tls).await?;
     let bound = listener.address;
-    Ok((bound, async move { axum::serve(listener, app).await }))
+    Ok((bound, async move { axum::serve(listener, app.into_make_service_with_connect_info::<tls::Caller>()).await }))
 }

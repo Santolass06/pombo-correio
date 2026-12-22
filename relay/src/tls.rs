@@ -108,3 +108,12 @@ impl axum::serve::Listener for Listener {
         Ok(self.address)
     }
 }
+
+#[derive(Debug, Clone, Copy)]
+pub struct Caller(pub std::net::IpAddr);
+
+impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Listener>> for Caller {
+    fn connect_info(stream: axum::serve::IncomingStream<'_, Listener>) -> Self {
+        Self(pombo_correio_net::limit::network(stream.remote_addr().ip()))
+    }
+}

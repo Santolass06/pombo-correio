@@ -51,7 +51,7 @@ async fn relay_in(dir: PathBuf, limits: Limits) -> Relay {
 }
 
 fn quick() -> Limits {
-    Limits { keep_free: 0, hold: Duration::from_secs(2), sync_every: CHUNK, ..Limits::default() }
+    Limits { keep_free: 0, hold: Duration::from_secs(2), sync_every: CHUNK, least_charged: 0, ..Limits::default() }
 }
 
 struct People {
@@ -285,7 +285,7 @@ async fn an_uncollected_deposit_is_deleted_at_the_deadline() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_deposit_that_does_not_fit_is_refused_before_any_byte() {
-    let limits = Limits { largest_deposit: 300, all_deposits: 400, ..quick() };
+    let limits = Limits { largest_deposit: 300, per_family: 400, ..quick() };
     let r = relay_in(folder("space"), limits).await;
     let p = people();
     assert_eq!(r.deposit(&p, &deposit_for(&p, 301)).await.status(), 507);
@@ -404,4 +404,86 @@ async fn rosters_and_keys_handed_at_once_are_all_saved() {
     for reply in futures_util::future::join_all(keys).await {
         assert!(reply.unwrap().status().is_success(), "a key published at the same time as another was not saved");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_address_cannot_fill_the_whole_space_of_a_family() {
+    let r = relay_in(folder("per-address"), Limits { per_address: 200, per_family: 400, ..quick() }).await;
+    let p = people();
+    let first = r.deposited(&p, &deposit_for(&p, 150)).await;
+    assert_eq!(r.deposit(&p, &deposit_for(&p, 51)).await.status(), 507, "one address went over its share");
+    r.deposited(&p, &deposit_for(&p, 50)).await;
+    assert!(r.put(&first, 0, sealed(150)).await.status().is_success(), "a deposit already taken was cut off by the limit");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_family_has_a_space_of_its_own() {
+    let dir = folder("per-family");
+    let other_family = common::Family::admitted_at(&dir);
+    let r = relay_in(dir, Limits { per_family: 200, ..quick() }).await;
+    let (p, other) = (people(), people());
+    r.deposited(&p, &deposit_for(&p, 200)).await;
+    assert_eq!(r.deposit(&p, &deposit_for(&p, 1)).await.status(), 507, "a family went over its space");
+    other_family.admit(&r.http, &r.base, &[&other.receiver]).await;
+    let url = format!("{}{}?nonce={}", r.base, route_for(ROUTE_DEPOSITS, &fingerprint(&other.receiver)), hex::encode(new_nonce()));
+    let reply = r.http.post(url).json(&deposit_for(&other, 200)).send().await.unwrap();
+    assert!(reply.status().is_success(), "one family filled the space of another: {}", reply.status());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tiny_deposits_and_deposits_at_once_count_against_the_space_too() {
+    let r = relay_in(folder("tiny"), Limits { per_family: 400, least_charged: 100, ..quick() }).await;
+    let p = people();
+    r.family.admit(&r.http, &r.base, &[&p.receiver]).await;
+    let asked = (0..8).map(|_| {
+        let url = format!("{}{}?nonce={}", r.base, route_for(ROUTE_DEPOSITS, &fingerprint(&p.receiver)), hex::encode(new_nonce()));
+        r.http.post(url).json(&deposit_for(&p, 1)).send()
+    });
+    let taken = futures_util::future::join_all(asked).await.into_iter().filter(|reply| reply.as_ref().unwrap().status().is_success()).count();
+    assert_eq!(taken, 4, "eight tiny deposits at once were not held to the space of four");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_waits_for_a_revoked_device_is_deleted_with_its_key() {
+    let r = relay_in(folder("revoked"), quick()).await;
+    let (lost, kept) = (people(), people());
+    let gone = r.deposited(&lost, &deposit_for(&lost, 100)).await;
+    let stays = r.deposited(&kept, &deposit_for(&kept, 100)).await;
+    common::publish_own_key(&r.http, &r.base, &lost.receiver).await;
+    common::publish_own_key(&r.http, &r.base, &kept.receiver).await;
+    let handed = r.family.revoking(&lost.receiver);
+    let url = format!("{}{}", r.base, pombo_correio_net::relayed::ROUTE_FAMILY);
+    assert!(r.http.put(url).json(&handed).send().await.unwrap().status().is_success());
+    assert_eq!(r.status(&gone).await.state, DepositState::Gone, "a file still waits for a revoked device");
+    assert_eq!(r.status(&stays).await.state, DepositState::Open);
+    let keys = std::fs::read_to_string(r.dir.join("keys.json")).unwrap();
+    assert!(!keys.contains(&fingerprint(&lost.receiver)) && keys.contains(&fingerprint(&kept.receiver)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_record_of_the_families_is_said_and_never_written_over() {
+    let dir = folder("damaged-families");
+    let _ = common::Family::admitted_at(&dir);
+    let path = dir.join("families.json");
+    std::fs::write(&path, b"{ damaged").unwrap();
+    assert!(pombo_relay::admit_family(&dir, [1; 32]).is_err());
+    let started = pombo_relay::bind(dir, ([127, 0, 0, 1], 0).into(), quick()).await;
+    assert!(started.err().is_some_and(|e| e.to_string().contains("damaged")), "the relay started as if it had never known a family");
+    assert_eq!(std::fs::read(&path).unwrap(), b"{ damaged");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_upload_counts_as_kept_as_time_passes_and_not_only_by_size() {
+    let r = Arc::new(relay_in(folder("slow"), Limits { sync_every: u64::MAX, hold: Duration::ZERO, ..quick() }).await);
+    let p = people();
+    let id = r.deposited(&p, &deposit_for(&p, 250)).await;
+    let (feed, slow) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(1);
+    feed.send(Ok(sealed(250)[..100].to_vec())).await.unwrap();
+    let stream = futures_util::stream::unfold(slow, |mut rx| async move { rx.recv().await.map(|piece| (piece, rx)) });
+    let url = format!("{}{}?from=0&nonce={}", r.base, route_for(ROUTE_DEPOSIT_CHUNKS, &id), hex::encode(new_nonce()));
+    let uploading = tokio::spawn(r.http.put(url).body(reqwest::Body::wrap_stream(stream)).send());
+    r.until(&id, |s| s.kept == 1).await;
+    feed.send(Ok(sealed(250)[100..].to_vec())).await.unwrap();
+    drop(feed);
+    assert!(uploading.await.unwrap().unwrap().status().is_success());
 }

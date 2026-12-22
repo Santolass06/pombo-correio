@@ -70,6 +70,9 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 | a decision or a threat said to be proven by a test that no longer exists (S7e) | `scripts/guards.py`, `decisions_cite_real_tests` |
 | a test that removes a JSON field by a name that was later renamed removes nothing and proves nothing (S7e, found by mutation) | `scripts/guards.py`, `unchecked_key_removal` |
 | a machine with git's `diff.mnemonicPrefix` wrote the diff as `c/` and `w/`, and `cargo mutants --in-diff` then found nothing and passed (S8) | `scripts/test.sh`, `src-prefix` |
+| a part declined before its first byte arrived made the sender give up instead of starting over (S8, one run in five under load) | `relay/tests/sending.rs`, `a_part_declined_before_or_while_it_is_sent_makes_the_sender_start_over` |
+| a relay that counted as kept only every 4 MiB told the receiver of a slow upload that the connection had dropped (S8) | `relay/tests/relay.rs`, `a_slow_upload_counts_as_kept_as_time_passes_and_not_only_by_size` |
+| an admin the root had removed handed the relay a roster without the removal and was believed (S8, found on rereading, before any release) | `net/src/relayed.rs`, `an_admin_the_root_removed_is_refused_even_leaving_the_removal_out` |
 | two saves of the same relay file at once collided on its temporary file, and one answered 500 (S8) | `relay/tests/relay.rs`, `rosters_and_keys_handed_at_once_are_all_saved` |
 | every client of the relay spoke plain HTTP, so the network saw fingerprints, sizes and timing and could repeat a request for five minutes (S8, found by an outside review) | `scripts/guards.py`, `relay_in_clear` |
 | the metrics, always on, kept every file's name in clear on disk (S8, found by an outside review) | `net/tests/failures.rs`, `the_metrics_on_either_side_never_hold_the_file_name` |

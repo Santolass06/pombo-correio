@@ -65,6 +65,12 @@ impl Family {
         pombo_correio_net::relayed::FamilyAtRelay::new(&list, &Default::default(), &self.admin, 3)
     }
 
+    pub fn revoking(&self, who: &pombo_correio_core::identity::Identity) -> pombo_correio_net::relayed::FamilyAtRelay {
+        let act = pombo_correio_core::family::Action::Revoke { fingerprint: who.public().fingerprint(), name: who.label.clone() };
+        self.list.lock().unwrap().sign(&self.admin, act, 4).unwrap();
+        self.handed(&[])
+    }
+
     pub async fn admit(&self, http: &reqwest::Client, base: &str, members: &[&pombo_correio_core::identity::Identity]) {
         let handed = self.handed(members);
         let reply = http.put(format!("{base}{}", pombo_correio_net::relayed::ROUTE_FAMILY)).json(&handed).send().await.unwrap();

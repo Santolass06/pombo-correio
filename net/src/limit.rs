@@ -35,7 +35,7 @@ impl AcceptedWork {
     }
 }
 
-fn key(ip: IpAddr) -> IpAddr {
+pub fn network(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
             Some(v4) => IpAddr::V4(v4),
@@ -55,14 +55,14 @@ impl Limit {
 
     pub(crate) fn refund(&self, ip: IpAddr, _proof: AcceptedWork) {
         let now = Instant::now();
-        if let Some(b) = self.0.lock().unwrap().get_mut(&key(ip)) {
+        if let Some(b) = self.0.lock().unwrap().get_mut(&network(ip)) {
             *b = Bucket { tokens: (b.now(now) + 1.0).min(CAPACITY), when: now };
         }
     }
 
     fn reserve_at(&self, ip: IpAddr, now: Instant) -> bool {
         let mut buckets = self.0.lock().unwrap();
-        if buckets.get(&key(ip)).is_some_and(|b| b.now(now) < 1.0) {
+        if buckets.get(&network(ip)).is_some_and(|b| b.now(now) < 1.0) {
             return false;
         }
         Self::spend_with(&mut buckets, ip, now);
@@ -71,7 +71,7 @@ impl Limit {
 
     #[cfg(test)]
     fn may_at(&self, ip: IpAddr, now: Instant) -> bool {
-        self.0.lock().unwrap().get(&key(ip)).is_none_or(|b| b.now(now) >= 1.0)
+        self.0.lock().unwrap().get(&network(ip)).is_none_or(|b| b.now(now) >= 1.0)
     }
 
     #[cfg(test)]
@@ -80,7 +80,7 @@ impl Limit {
     }
 
     fn spend_with(buckets: &mut HashMap<IpAddr, Bucket>, ip: IpAddr, now: Instant) {
-        let k = key(ip);
+        let k = network(ip);
         if !buckets.contains_key(&k) && buckets.len() >= MAX {
             buckets.retain(|_, b| b.now(now) < CAPACITY);
             if buckets.len() >= MAX
