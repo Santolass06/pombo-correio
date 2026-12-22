@@ -443,8 +443,12 @@ Then, in order:
       keep the device on. On Android too (2026-12-22, `scripts/android-relay.sh`,
       Android 14 emulator, not yet a real device): the app joins, sends to a
       computer that is off and collects what was sent while it was closed.
-      Missing: a wait does not survive closing the app, and
-      the sender is not told later whether a kept file was collected.
+      Since 2026-12-22 the app writes down what is on its way to a member
+      (`net/src/outbox.rs`): closed and opened again, it withdraws a deposit
+      cut halfway and sends again, and every two minutes asks the relay what
+      became of what it keeps. On Android, not yet tried: a file shared by another
+      app should not be readable after closing, and its card fail. The terminal keeps
+      nothing.
 - [ ] **Setting a relay up:** done by the family's admin (Family → Relay,
       2026-12-22); missing: proven between machines, and lending it to a
       family one knows is an invitation read once, with a space of its own.

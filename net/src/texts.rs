@@ -73,6 +73,7 @@ pub const NOT_AT_THE_RELAY: &str = "the relay has never seen that device: open i
 pub const AWAY_TOO_LONG: &str = "that device has been away for over a week: nothing was sent, it would not be able to open it";
 pub const RELAY_NOT_PROVEN: &str = "that is not the relay confirmed on this device: nothing was left there";
 pub const NOT_COLLECTED: &str = "the destination did not collect it from the relay in time: send it again";
+pub const NEVER_KNOWN: &str = "the relay did not answer for over a week: whether the file was collected is not known";
 pub const STARTED_OVER_TOO_OFTEN: &str = "the destination lost what it had received of this file more than once: send it again";
 pub const ANOTHER_DEVICE_ANSWERED: &str = "another device answered at that address";
 pub const PART_KEPT: &str = "kept at the relay; keep this device on until the rest is collected";

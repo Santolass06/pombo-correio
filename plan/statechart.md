@@ -12,10 +12,12 @@ A new send of the same file replaces the card that finished. A finished card
 does not go back with a late event (the network can send two endings in a
 race between cancelling and finishing): what arrived stays arrived, and
 cancelled or failed only give way to «arrived», because the file is there.
-«Kept» means the relay holds every chunk and the sender may switch off; only
-«sent» (it was delivered) or a new send moves it on. «Waiting» means neither
+«Kept» means the relay holds every chunk and the sender may switch off; it
+moves on when the other device collected it («sent»), when it was not collected
+in time («failed»), or when that device lost what it had and the app sends
+again («waiting»). «Waiting» means neither
 the device nor the relay answers: the app tries again by itself, and only the
-person cancels it. The
+person cancels it. Both survive closing the app. The
 race that explains it is in the TLA+ model ([tla/README.md](tla/README.md)).
 
 ```mermaid
@@ -40,6 +42,8 @@ stateDiagram-v2
   kept --> done: sent
   kept --> done: received
   kept --> running: offer
+  kept --> waiting: waiting
+  kept --> failed: failed
   running --> cancelled: cancelled
   running --> failed: failed
   done --> running: offer

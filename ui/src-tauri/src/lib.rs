@@ -13,6 +13,7 @@ use pombo_correio_net::{
     trusted::Trusted,
     data_dir::DataDir,
     destinations::{Destinations, ToConfirm},
+    outbox::{Outbox, Outgoing},
     send::{self, NotYetAccepted},
     device_name, receive, exchange,
 };
@@ -32,6 +33,8 @@ struct State {
     reception: ReceptionState,
     destinations: Arc<Destinations>,
     waits: std::sync::Mutex<Waits>,
+    outbox: Arc<Outbox>,
+    screen_is_listening: tokio::sync::Notify,
     trusted: Arc<Trusted>,
     requests: Requests,
 }
@@ -231,22 +234,16 @@ async fn route_to(app: tauri::AppHandle, destination: Neighbor) -> send::Route {
 }
 
 fn with_the_members(found: Vec<Neighbor>, members: Vec<([u8; 32], String)>, relay: bool) -> Vec<Neighbor> {
-    let mut members: Vec<(String, String)> = members.into_iter().map(|(fingerprint, name)| (hex::encode(fingerprint), name)).collect();
+    let mut members = members;
     let mut all: Vec<Neighbor> = found
         .into_iter()
         .map(|n| {
-            let at = members.iter().position(|(full, _)| n.fingerprint.as_deref().is_some_and(|short| !short.is_empty() && full.starts_with(short)));
-            Neighbor { member: at.map(|i| members.remove(i).0), ..n }
+            let at = members.iter().position(|(to, _)| n.fingerprint.as_deref().is_some_and(|short| !short.is_empty() && hex::encode(to).starts_with(short)));
+            Neighbor { member: at.map(|i| hex::encode(members.remove(i).0)), ..n }
         })
         .collect();
     if relay {
-        all.extend(members.into_iter().map(|(full, name)| Neighbor {
-            name: displayable(&name),
-            address: String::new(),
-            fingerprint: Some(full[..16].to_string()),
-            member: Some(full),
-            away: true,
-        }));
+        all.extend(members.into_iter().map(|(to, name)| member_away(to, displayable(&name))));
     }
     all
 }
@@ -277,9 +274,6 @@ fn dispatch(
     destination: Neighbor,
     confirm: Option<String>,
 ) {
-    let me = app.state::<State>().me.clone();
-    let metrics = app.state::<State>().metrics.clone();
-    let destinations = app.state::<State>().destinations.clone();
     let app = app.clone();
 
     #[cfg(target_os = "android")]
@@ -294,6 +288,27 @@ fn dispatch(
         }
     }
 
+    let to = at_the_relay(&app, &destination).map(|(_, to)| to);
+    let queue: Vec<Queued> = sources.into_iter().map(|source| (send_key(), source)).collect();
+    for (key, source) in &queue {
+        if let Some(to) = to {
+            app.state::<State>().outbox.add(key, source.as_ref(), to, &destination.name);
+        }
+    }
+    send_in_turn(app, queue, destination, confirm);
+}
+
+type Queued = (String, Box<dyn pombo_correio_net::Source>);
+
+fn send_in_turn(app: tauri::AppHandle, queue: Vec<Queued>, destination: Neighbor, confirm: Option<String>) {
+    let me = app.state::<State>().me.clone();
+    let metrics = app.state::<State>().metrics.clone();
+    let destinations = app.state::<State>().destinations.clone();
+    let cancels: Vec<Cancel> = queue.iter().map(|_| Cancel::default()).collect();
+    for ((key, _), cancel) in queue.iter().zip(&cancels) {
+        app.state::<State>().sends.lock().unwrap().insert(key.clone(), cancel.clone());
+    }
+
     tauri::async_runtime::spawn(async move {
         let seen: std::sync::Mutex<Option<PublicIdentity>> = Default::default();
         let gatekeeper = |who: &PublicIdentity| {
@@ -301,15 +316,11 @@ fn dispatch(
             destinations.verify(who, confirm.as_deref())
         };
         let mut sent = None;
-        let mut queue = sources.into_iter();
-        while let Some(source) = queue.next() {
-            let cancel: Cancel = Default::default();
-            let key = send_key();
+        let mut queue = queue.into_iter().zip(cancels);
+        while let Some(((key, source), cancel)) = queue.next() {
             let state = app.state::<State>();
-            state.sends.lock().unwrap().insert(key.clone(), cancel.clone());
-            let listener = state
-                .cancellables
-                .follow_send(cancel.clone(), send_listener(app.clone(), key.clone()));
+            let followed = state.outbox.follow(key.clone(), send_listener(app.clone(), key.clone()));
+            let listener = state.cancellables.follow_send(cancel.clone(), followed);
             let last_address: Arc<std::sync::Mutex<Option<std::net::SocketAddr>>> = Default::default();
             let find = || {
                 let (app, destination, last_address) = (app.clone(), destination.clone(), last_address.clone());
@@ -333,8 +344,14 @@ fn dispatch(
             app.state::<State>().sends.lock().unwrap().remove(&key);
             match &outgoing {
                 Err(e) if let Some(reason) = Reason::from(e.as_ref()) => {
-                    let sources = std::iter::once(source).chain(queue).collect();
                     let state = app.state::<State>();
+                    let mut sources = vec![source];
+                    state.outbox.forget(&key);
+                    for ((key, source), _) in queue {
+                        state.sends.lock().unwrap().remove(&key);
+                        state.outbox.forget(&key);
+                        sources.push(source);
+                    }
                     let notice = state.waits.lock().unwrap().keep(&reason, &me.public(), sources, destination);
                     let _ = app.emit(CHANNEL, notice);
                     return;
@@ -357,6 +374,54 @@ fn dispatch(
     });
 }
 
+#[cfg(not(target_os = "android"))]
+fn source_at(_app: &tauri::AppHandle, outgoing: &Outgoing) -> Box<dyn pombo_correio_net::Source> {
+    Box::new(pombo_correio_net::PathSource(outgoing.place.clone().into()))
+}
+
+#[cfg(target_os = "android")]
+fn source_at(app: &tauri::AppHandle, outgoing: &Outgoing) -> Box<dyn pombo_correio_net::Source> {
+    let uri = tauri_plugin_android_fs::FsUri::from_uri(outgoing.place.clone());
+    Box::new(AndroidSource { app: app.clone(), uri, name: outgoing.file.clone() })
+}
+
+#[cfg(target_os = "android")]
+fn keep_only_the_permissions_in_use(app: &tauri::AppHandle) {
+    use tauri_plugin_android_fs::AndroidFsExt;
+    let in_use: Vec<String> = app.state::<State>().outbox.all().into_iter().map(|(_, o)| o.place).collect();
+    let picker = app.android_fs().picker();
+    for held in picker.get_all_persisted_uri_permissions().unwrap_or_default() {
+        if !in_use.contains(&held.uri().uri) {
+            let _ = picker.release_persisted_uri_permission(held.uri());
+        }
+    }
+}
+
+fn member_away(to: [u8; 32], name: String) -> Neighbor {
+    let full = hex::encode(to);
+    Neighbor { name, address: String::new(), fingerprint: Some(full[..16].to_string()), member: Some(full), away: true }
+}
+
+async fn look_at_what_was_left(app: tauri::AppHandle) {
+    let outbox = app.state::<State>().outbox.clone();
+    let screen = app.clone();
+    let tell = move |key: &str, e: Event| send_listener(screen.clone(), key.into())(e);
+    app.state::<State>().screen_is_listening.notified().await;
+    let mut clock = tokio::time::interval(pombo_correio_net::outbox::LOOK_EVERY);
+    clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        clock.tick().await;
+        let mut again: std::collections::BTreeMap<[u8; 32], (String, Vec<Queued>)> = Default::default();
+        for (key, outgoing) in outbox.look(pombo_correio_net::keys::now(), &tell).await {
+            let source = source_at(&app, &outgoing);
+            again.entry(outgoing.to).or_insert_with(|| (outgoing.name, Vec::new())).1.push((key, source));
+        }
+        for (to, (name, queue)) in again {
+            send_in_turn(app.clone(), queue, member_away(to, name), None);
+        }
+    }
+}
+
 #[tauri::command]
 async fn send_file(
     app: tauri::AppHandle,
@@ -370,13 +435,24 @@ async fn send_file(
 
 #[tauri::command]
 fn pending(state: tauri::State<'_, State>, family: tauri::State<'_, family::FamilyState>) -> Vec<ToInterface> {
-    all_pending(&state.waits.lock().unwrap(), &state.requests, &family.invitations)
+    all_pending(&state.waits.lock().unwrap(), &state.requests, &family.invitations, &state.outbox)
 }
 
-fn all_pending(waits: &Waits, requests: &Requests, invitations: &family::Invitations) -> Vec<ToInterface> {
+#[tauri::command]
+fn screen_ready(state: tauri::State<'_, State>) {
+    state.screen_is_listening.notify_one();
+}
+
+fn all_pending(waits: &Waits, requests: &Requests, invitations: &family::Invitations, outbox: &Outbox) -> Vec<ToInterface> {
     let mut all_of: Vec<ToInterface> = waits.notices().collect();
     all_of.extend(requests.lock().unwrap().values().map(|(_, notice)| notice.clone()));
-    all_of.extend(invitations.lock().unwrap().values().map(|c| to_interface(Event::Invitation(c.clone()), None)));
+    all_of.extend(invitations.lock().unwrap().values().filter_map(|c| to_interface(Event::Invitation(c.clone()), None)));
+    for (key, outgoing) in outbox.all() {
+        all_of.push(ToInterface::Waiting { key: key.clone(), file: displayable(&outgoing.file) });
+        if outgoing.kept {
+            all_of.push(ToInterface::Kept { key });
+        }
+    }
     all_of
 }
 
@@ -415,15 +491,16 @@ fn give_up_send(state: tauri::State<'_, State>, key: String) {
 }
 
 fn send_key() -> String {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    format!("envio-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    format!("envio-{}", hex::encode(&pombo_correio_net::relayed::new_token()[..8]))
 }
 
 const RECEPTION_PREFIX: &str = "rececao-";
 
 fn send_listener(app: tauri::AppHandle, key: String) -> pombo_correio_net::Listener {
     Arc::new(move |e: Event| {
-        let _ = app.emit(CHANNEL, to_interface(e, Some(&key)));
+        if let Some(notice) = to_interface(e, Some(&key)) {
+            let _ = app.emit(CHANNEL, notice);
+        }
     })
 }
 
@@ -445,6 +522,9 @@ impl pombo_correio_net::Source for AndroidSource {
             .android_fs()
             .open_file_readable(&self.uri)
             .map_err(std::io::Error::other)
+    }
+    fn place(&self) -> Option<String> {
+        Some(self.uri.uri.clone())
     }
 }
 
@@ -471,6 +551,7 @@ async fn send_android(app: tauri::AppHandle, destination: Neighbor) -> Result<()
             match uri {
                 Some(uri) => {
                     let name = afs.get_name(&uri).unwrap_or_else(|_| "file".into());
+                    let _ = afs.picker().persist_uri_permission(&uri);
                     Ok::<_, String>(Some((uri, name)))
                 }
                 None => Ok(None),
@@ -606,7 +687,7 @@ fn of_receiver(
 ) -> Option<ToInterface> {
     match e {
         Event::Invitation(ref c) => {
-            family::keep_invitation(invitations, c.clone()).then(|| to_interface(e, None))
+            family::keep_invitation(invitations, c.clone()).then(|| to_interface(e, None)).flatten()
         }
         Event::Listening { port, announced } => {
             Some(record(saved, Reception::Listening { port, announced }))
@@ -618,11 +699,11 @@ fn of_receiver(
                 return None;
             }
             let who = from.clone();
-            let notice = to_interface(e, None);
+            let notice = to_interface(e, None)?;
             requests.insert(fingerprint, (who, notice.clone()));
             Some(notice)
         }
-        e => Some(to_interface(e, None)),
+        e => to_interface(e, None),
     }
 }
 
@@ -698,12 +779,13 @@ enum ToInterface {
     Alert { text: String },
 }
 
-fn to_interface(e: Event, outgoing: Option<&str>) -> ToInterface {
+fn to_interface(e: Event, outgoing: Option<&str>) -> Option<ToInterface> {
     let key = |id: &str| match outgoing {
         Some(key) => key.to_string(),
         None => format!("{RECEPTION_PREFIX}{id}"),
     };
-    match e {
+    Some(match e {
+        Event::Deposited { .. } => return None,
         Event::Listening { port, announced } => {
             ToInterface::Reception(Reception::Listening { port, announced })
         }
@@ -759,7 +841,7 @@ fn to_interface(e: Event, outgoing: Option<&str>) -> ToInterface {
         Event::Cancelled { id } => ToInterface::Cancelled { key: key(&id) },
         Event::Failed { id, error } => ToInterface::Failed { key: key(&id), error },
         Event::Invitation(c) => ToInterface::Invitation { name: displayable(&c.from.label) },
-    }
+    })
 }
 
 fn device_name_of(data_dir: &std::path::Path) -> String {
@@ -875,9 +957,14 @@ pub fn run() {
                 reception,
                 destinations: Arc::new(Destinations::load(dirs.destinations()).with_family(family)),
                 waits: Default::default(),
+                outbox: Arc::new(Outbox::load(dirs.outbox())),
+                screen_is_listening: Default::default(),
                 trusted,
                 requests,
             });
+            #[cfg(target_os = "android")]
+            keep_only_the_permissions_in_use(app.handle());
+            tauri::async_runtime::spawn(look_at_what_was_left(app.handle().clone()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -893,6 +980,7 @@ pub fn run() {
             cancel,
             resume_send,
             pending,
+            screen_ready,
             give_up_send,
             accept_device,
             reject_device,
@@ -1104,8 +1192,8 @@ mod tests {
         let end = || Event::Sent { id: "abc".into() };
         let (one, other) = (send_key(), send_key());
         assert_ne!(one, other);
-        assert_eq!(key(to_interface(end(), Some(&one))), one.as_str());
-        assert_eq!(key(to_interface(end(), None)), format!("{RECEPTION_PREFIX}abc").as_str());
+        assert_eq!(key(to_interface(end(), Some(&one)).unwrap()), one.as_str());
+        assert_eq!(key(to_interface(end(), None).unwrap()), format!("{RECEPTION_PREFIX}abc").as_str());
         assert!(!one.starts_with(RECEPTION_PREFIX));
     }
 
@@ -1266,11 +1354,19 @@ mod tests {
         let list = pombo_correio_core::family::List::new(pombo_correio_core::family::FamilyKey::generate().public_key());
         let invitation = pombo_correio_net::exchange::Invitation { from: admin, admin: "Admin".into(), list };
         assert!(family::keep_invitation(&invitations, invitation));
-        let kinds: Vec<_> = all_pending(&waits, &requests, &invitations)
+        let dir = std::env::temp_dir().join(format!("pombo-pending-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let outbox = Arc::new(Outbox::load(dir.join("outbox.json")));
+        for key in ["a", "b"] {
+            outbox.add(key, &pombo_correio_net::PathSource("/f".into()), [1; 32], "Tablet");
+        }
+        outbox.follow("b".into(), pombo_correio_net::silence())(Event::Kept { id: String::new() });
+        let _ = std::fs::remove_dir_all(&dir);
+        let kinds: Vec<_> = all_pending(&waits, &requests, &invitations, &outbox)
             .iter()
             .map(|a| serde_json::to_value(a).unwrap()["kind"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(kinds, ["to_confirm", "request", "invitation"]);
+        assert_eq!(kinds, ["to_confirm", "request", "invitation", "waiting", "waiting", "kept"]);
     }
 
     #[test]

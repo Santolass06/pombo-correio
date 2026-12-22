@@ -8,6 +8,7 @@ pub mod destinations;
 mod disk;
 pub use disk::free_space;
 pub mod send;
+pub mod outbox;
 pub mod family;
 pub mod panel;
 pub mod exchange;
@@ -86,6 +87,7 @@ pub enum Event {
     Sent { id: String },
 
     ThroughRelay,
+    Deposited { left: outbox::Left },
     Waiting { id: String, file: String },
     Kept { id: String },
     PartKept { id: String, part: u32, parts: u32, done: u32, total: u32 },
@@ -100,6 +102,9 @@ pub enum Event {
 pub trait Source: Send + Sync {
     fn name(&self) -> String;
     fn open(&self) -> std::io::Result<std::fs::File>;
+    fn place(&self) -> Option<String> {
+        None
+    }
 }
 
 pub fn readable(text: &str) -> String {
@@ -136,6 +141,9 @@ impl Source for PathSource {
     }
     fn open(&self) -> std::io::Result<std::fs::File> {
         pombo_correio_core::regular::open(&self.0)
+    }
+    fn place(&self) -> Option<String> {
+        Some(self.0.to_str()?.into())
     }
 }
 

@@ -8,6 +8,7 @@ use std::{
 use pombo_correio_core::identity::Identity;
 use pombo_correio_net::{
     Event, Metrics, PathSource, no_cancellation,
+    outbox::Outbox,
     protocol::route_for,
     receive,
     relayed::{DepositState, Deposited, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS, ROUTE_DEPOSITS, Status, Waiting},
@@ -473,4 +474,133 @@ async fn a_member_follows_the_relay_the_family_chooses_and_moves_with_it() {
         })
         .await;
     }
+}
+
+struct Told(Arc<Mutex<Vec<(String, Event)>>>);
+
+impl Told {
+    fn new() -> Self {
+        Self(Arc::default())
+    }
+    fn take(&self) -> Vec<(String, Event)> {
+        std::mem::take(&mut self.0.lock().unwrap())
+    }
+    async fn look(&self, outbox: &Outbox, now: u64) -> Vec<(String, pombo_correio_net::outbox::Outgoing)> {
+        let told = self.0.clone();
+        outbox.look(now, &move |key: &str, e: Event| told.lock().unwrap().push((key.into(), e))).await
+    }
+}
+
+async fn away_member(dir: &Path, r: &Relay) -> (Identity, Identity) {
+    let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
+    r.family.admit_at(r.address, &[&sender, &receiver]).await;
+    let (_, run) = start_receiver(dir, receiver.clone(), r.at);
+    let fingerprint = hex::encode(receiver.public().fingerprint());
+    eventually("the receiver to publish its key", || {
+        std::fs::read_to_string(dir.join("relay/keys.json")).ok().filter(|k| k.contains(&fingerprint))
+    })
+    .await;
+    run.abort();
+    let _ = run.await;
+    (sender, receiver)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sender_learns_after_a_restart_what_became_of_a_kept_file() {
+    let dir = folder("aftermath");
+    let r = relay(&dir).await;
+    let (sender, receiver) = away_member(&dir, &r).await;
+    let to = receiver.public().fingerprint();
+    let now = pombo_correio_net::keys::now();
+    let outbox = Arc::new(Outbox::load(dir.join("outbox.json")));
+    for name in ["collected", "withdrawn"] {
+        let source = PathSource(dir.join(name));
+        std::fs::write(&source.0, name).unwrap();
+        outbox.add(name, &source, to, "receiver");
+        let listener = outbox.follow(name.into(), pombo_correio_net::silence());
+        let outcome = send::deposit(&sender, &source, &r.at, &to, listener, no_cancellation(), &|_| Ok(())).await.unwrap();
+        assert_eq!(outcome, Outcome::Kept);
+    }
+
+    let outbox = Outbox::load(dir.join("outbox.json"));
+    let told = Told::new();
+    assert!(told.look(&outbox, now).await.is_empty());
+    assert!(told.take().is_empty(), "both still wait at the relay: there is nothing to tell");
+
+    let withdrawn = outbox.all().into_iter().find(|(key, _)| key == "withdrawn").unwrap().1.left.unwrap();
+    send::withdraw(&withdrawn).await.unwrap();
+    let (seen, _run) = start_receiver(&dir, receiver.clone(), r.at);
+    eventually("the file to arrive", || seen.lock().unwrap().iter().any(|e| matches!(e, Event::Received { .. })).then_some(())).await;
+    common::until("the sender to learn both ends", || async {
+        assert!(told.look(&outbox, now).await.is_empty(), "nothing is to be sent again");
+        outbox.all().is_empty().then_some(())
+    })
+    .await;
+    let mut told = told.take();
+    told.sort_by(|a, b| a.0.cmp(&b.0));
+    assert!(matches!(&told[..], [(a, Event::Sent { .. }), (b, Event::Failed { error, .. })]
+        if a == "collected" && b == "withdrawn" && error == pombo_correio_net::texts::NOT_COLLECTED), "{told:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_cut_by_closing_the_app_is_sent_again_and_leaves_nothing_behind() {
+    let dir = folder("closed");
+    let r = relay(&dir).await;
+    let (sender, receiver) = away_member(&dir, &r).await;
+    let to = receiver.public().fingerprint();
+    let now = pombo_correio_net::keys::now();
+    let source = PathSource(dir.join("long.bin"));
+    std::fs::write(&source.0, vec![5u8; 3 << 20]).unwrap();
+    let (gate, open) = tokio::sync::watch::channel(true);
+    let gate = Arc::new(gate);
+    let through = pombo_correio_net::relayed::RelayAt { address: common::gated(r.address, open).await, ..r.at };
+
+    let outbox = Arc::new(Outbox::load(dir.join("outbox.json")));
+    outbox.add("k", &source, to, "receiver");
+    let (close, closed) = (gate.clone(), Arc::new(tokio::sync::Notify::new()));
+    let at_deposit = closed.clone();
+    let listener = outbox.follow("k".into(), Arc::new(move |e| {
+        if matches!(e, Event::Deposited { .. }) {
+            close.send_replace(false);
+            at_deposit.notify_one();
+        }
+    }));
+    let sending = tokio::spawn(async move {
+        send::deposit(&sender, &source, &through, &to, listener, no_cancellation(), &|_| Ok(())).await.map(|_| ())
+    });
+    closed.notified().await;
+    sending.abort();
+    let _ = sending.await;
+
+    let outbox = Arc::new(Outbox::load(dir.join("outbox.json")));
+    let first = outbox.all()[0].1.left.clone().expect("the deposit was not written down");
+    let told = Told::new();
+    let again = told.look(&outbox, now).await;
+    assert_eq!(again.len(), 1);
+    assert!(matches!(&told.take()[..], [(key, Event::Waiting { file, .. })] if key == "k" && file == "long.bin"));
+    assert!(told.look(&outbox, now).await.is_empty(), "a send already going on was started twice");
+    assert_eq!(status(r.address, &first.deposit).await.state, DepositState::Open, "the relay was out of reach");
+
+    gate.send_replace(true);
+    told.look(&outbox, now).await;
+    assert_eq!(status(r.address, &first.deposit).await.state, DepositState::Gone, "the abandoned deposit stayed at the relay");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_that_never_answers_again_is_given_up_after_a_week() {
+    let dir = folder("never");
+    let nobody = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let relay = pombo_correio_net::relayed::RelayAt { address: nobody, fingerprint: [1; 32] };
+    let outbox = Arc::new(Outbox::load(dir.join("outbox.json")));
+    outbox.add("k", &PathSource(dir.join("a")), [2; 32], "receiver");
+    let tell = outbox.follow("k".into(), pombo_correio_net::silence());
+    let left = pombo_correio_net::outbox::Left { relay, deposit: "d".into(), withdraw: [0; 32], last: true, at: 1000 };
+    tell(Event::Deposited { left });
+    tell(Event::Kept { id: String::new() });
+    let told = Told::new();
+    let day = 24 * 60 * 60;
+    assert!(told.look(&outbox, 1000 + 7 * day).await.is_empty() && told.take().is_empty());
+    assert!(told.look(&outbox, 1000 + 8 * day).await.is_empty());
+    assert!(matches!(&told.take()[..], [(_, Event::Failed { error, .. })] if error == pombo_correio_net::texts::NEVER_KNOWN));
+    assert!(outbox.all().is_empty());
 }

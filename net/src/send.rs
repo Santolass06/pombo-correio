@@ -93,6 +93,23 @@ mod sentence_and_size_tests {
     }
 
     #[test]
+    fn only_the_last_part_whole_or_delivered_ends_a_send() {
+        use crate::relayed::{DepositState, Status};
+        let of = |state, kept, last| aftermath(&Status { state, kept, total: 3, has: 0 }, last);
+        for (state, kept, last, expected) in [
+            (DepositState::Open, 3, true, Aftermath::Kept),
+            (DepositState::Open, 2, true, Aftermath::Unfinished),
+            (DepositState::Open, 3, false, Aftermath::Unfinished),
+            (DepositState::Delivered, 3, true, Aftermath::Delivered),
+            (DepositState::Delivered, 3, false, Aftermath::Unfinished),
+            (DepositState::Declined, 3, true, Aftermath::Unfinished),
+            (DepositState::Gone, 0, true, Aftermath::Gone),
+        ] {
+            assert_eq!(of(state, kept, last), expected, "{state:?} {kept}/3 last={last}");
+        }
+    }
+
+    #[test]
     fn waiting_for_acceptance_names_the_device() {
         let destination = Identity::generate("Tablet").public();
         assert_eq!(NotYetAccepted { destination }.to_string(), "«Tablet» has not accepted this device yet");
@@ -403,6 +420,44 @@ fn sealed_chunks(
 
 pub const RESUMES_AT_THE_RELAY: u32 = 3;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Aftermath {
+    Delivered,
+    Kept,
+    Unfinished,
+    Gone,
+}
+
+pub async fn look_back(left: &crate::outbox::Left) -> Result<Aftermath> {
+    let crate::relay_link::Link { client, base, identity } = crate::relay_link::link(&left.relay).await?;
+    Ok(aftermath(&relay_status(&client, &base, &identity, &left.deposit).await?, left.last))
+}
+
+fn aftermath(status: &crate::relayed::Status, last: bool) -> Aftermath {
+    use crate::relayed::DepositState;
+    match status.state {
+        DepositState::Gone => Aftermath::Gone,
+        DepositState::Delivered if last => Aftermath::Delivered,
+        DepositState::Open if last && status.kept >= status.total => Aftermath::Kept,
+        DepositState::Delivered | DepositState::Open | DepositState::Declined => Aftermath::Unfinished,
+    }
+}
+
+pub async fn withdraw(left: &crate::outbox::Left) -> Result<()> {
+    let link = crate::relay_link::link(&left.relay).await?;
+    ask_to_withdraw(&link.client, &link.base, &left.deposit, &left.withdraw).await
+}
+
+async fn ask_to_withdraw(client: &reqwest::Client, relay: &str, deposit: &str, token: &[u8; 32]) -> Result<()> {
+    client
+        .delete(format!("{relay}{}", route_for(crate::relayed::ROUTE_DEPOSIT, deposit)))
+        .json(&crate::relayed::Withdrawal { token: *token })
+        .timeout(crate::NOTICE_DEADLINE)
+        .send()
+        .await?;
+    Ok(())
+}
+
 async fn relay_status(client: &reqwest::Client, relay: &str, signer: &PublicIdentity, id: &str) -> Result<crate::relayed::Status> {
     let nonce = crate::relayed::new_nonce();
     let reply = client
@@ -534,6 +589,15 @@ pub async fn deposit(
                 Err(Attempt::Again(e) | Attempt::Stop(e)) => return Err(e),
             }
         };
+        listener(Event::Deposited {
+            left: crate::outbox::Left {
+                relay: *pinned,
+                deposit: deposited.id.clone(),
+                withdraw,
+                last: part + 1 >= parts.count(),
+                at: crate::keys::now(),
+            },
+        });
         if !announced {
             listener(Event::Offer {
                 id: id.clone(),
@@ -600,13 +664,7 @@ enum Collected {
 
 impl Leaving<'_> {
     async fn withdrawn(&self, deposit: &str) -> Outcome {
-        let _ = self
-            .client
-            .delete(format!("{}{}", self.relay, route_for(crate::relayed::ROUTE_DEPOSIT, deposit)))
-            .json(&crate::relayed::Withdrawal { token: *self.withdraw })
-            .timeout(crate::NOTICE_DEADLINE)
-            .send()
-            .await;
+        let _ = ask_to_withdraw(self.client, self.relay, deposit, self.withdraw).await;
         (self.listener)(Event::Cancelled { id: self.id.to_string() });
         Outcome::Cancelled
     }

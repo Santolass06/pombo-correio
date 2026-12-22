@@ -19,6 +19,7 @@
     startFailure,
     pendingShare,
     pending,
+    screenReady,
     readableSize,
     familyView,
     type Me,
@@ -63,7 +64,8 @@
       stop.fn = off;
       const now = await receptionState();
       reception = merge(reception, now);
-      for (const p of await pending()) handle(p);
+      for (const p of await pending()) handle(p, false);
+      await screenReady();
       me = await identity();
       if (me.notices.length) alert = me.notices.join(" ");
       familyProblem = (await familyView()).problem;
@@ -101,7 +103,7 @@
     }
   }
 
-  function handle(e: Event) {
+  function handle(e: Event, live = true) {
     if (e.kind === "reception") {
       reception = merge(reception, e);
       return;
@@ -143,7 +145,7 @@
 
     const changed = apply(transfers, e);
     transfers = changed.transfers;
-    if (e.kind === "offer" || e.kind === "waiting") tab = "transfers";
+    if (live && (e.kind === "offer" || e.kind === "waiting")) tab = "transfers";
     if (changed.notice) notice = changed.notice;
   }
 

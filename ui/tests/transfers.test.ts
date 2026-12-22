@@ -140,3 +140,11 @@ test("between parts the card says to keep this device on", () => {
   const { list } = run([offer("a"), { kind: "part_kept", key: "a", part: 1, parts: 2, done: 2, total: 4 }]);
   assert.match(list[0].detail ?? "", /Part 1 of 2.*keep this device on/);
 });
+
+test("a kept file says it was collected, or why it was not", () => {
+  const kept = [offer("a"), finals[4]("a")];
+  const collected = run([...kept, finals[1]("a")]).list[0];
+  assert.deepEqual([collected.status, collected.detail], ["done", "The other device collected it from the relay"]);
+  const lost = run([...kept, finals[3]("a")]).list[0];
+  assert.deepEqual([lost.status, lost.detail], ["failed", "dropped"]);
+});

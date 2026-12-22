@@ -45,6 +45,10 @@ impl DataDir {
         self.root.join("destinations.json")
     }
 
+    pub fn outbox(&self) -> PathBuf {
+        self.root.join("outbox.json")
+    }
+
     pub fn relays(&self) -> PathBuf {
         self.root.join("relays.json")
     }

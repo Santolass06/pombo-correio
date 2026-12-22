@@ -20,6 +20,7 @@ As a module, for other runs:
         app.press("Family")
         app.wait_text("No family yet")
 """
+import contextlib
 import http.client
 import json
 import os
@@ -441,7 +442,8 @@ def broken_identity_run():
 
 def relay_run():
     """The app is a member and the admin, a `pombo`, is off: what the app sends
-    waits at the relay. With the relay off too, the card waits by itself."""
+    waits at the relay. With the relay off too, the card waits by itself, also
+    across closing the app, which later says that both were collected."""
     print("== send to a member that is off, through the family's relay")
     if not (os.path.exists(CLI) and os.path.exists(RELAY)):
         print(f"  ({CLI} or {RELAY} missing: run skipped)")
@@ -466,10 +468,13 @@ def relay_run():
                   invoke('devices').then(all => invoke('send_file', { file: arguments[0], destination: all.find(d => d.away) }));""", path)
 
     receiver = None
+    held = contextlib.ExitStack()
     try:
         family_in_cli(admin)
         code = re.search(r"--family ([0-9a-f]{64})", pombo("family", "status")).group(1)
-        with Relay(os.path.join(admin, "relay"), code) as relay, App() as app:
+        relay = held.enter_context(Relay(os.path.join(admin, "relay"), code))
+        with App() as app:
+            data = app.data
             pombo("family", "relay", relay.address, "--confirm", relay.number)
             app.press("Settings")
             number = wait_for(lambda: re.search(r"\d{5}(?: \d{5}){5}", app.text()), 10, "the app's number").group(0)
@@ -502,18 +507,30 @@ def relay_run():
             send(app, files[1])
             app.wait_text("Neither the device nor the relay answers", 40)
             check("Waiting" in app.text(), "with the relay off too, the card waits")
+
+        with App(data) as app:
+            app.press("Transfers")
+            app.wait_text("Neither the device nor the relay answers", 40)
+            check("first.bin" in app.text() and "Kept" in app.text(), "closed and opened again: one still waits, the other is still kept")
             relay.start()
             wait_for(lambda: app.text().count("Kept at the relay") == 2, 90, "the second file at the relay")
             check(True, "the relay came back and the send went on by itself")
-            receiver = receiving()
 
-            def arrived(path):
-                there = os.path.join(admin, "received", os.path.basename(path))
-                return os.path.exists(there) and open(there, "rb").read() == open(path, "rb").read()
-            wait_for(lambda: all(map(arrived, files)), 60, "both files on the admin")
-            check(True, "the admin came back and collected both, byte for byte")
-            shutil.rmtree(app.data, ignore_errors=True)
+        receiver = receiving()
+
+        def arrived(path):
+            there = os.path.join(admin, "received", os.path.basename(path))
+            return os.path.exists(there) and open(there, "rb").read() == open(path, "rb").read()
+        wait_for(lambda: all(map(arrived, files)), 60, "both files on the admin")
+        check(True, "the admin came back and collected both, byte for byte")
+
+        with App(data) as app:
+            app.press("Transfers")
+            wait_for(lambda: app.text().count("The other device collected it from the relay") == 2, 60, "both cards to say collected")
+            check(True, "the app, opened again, says both were collected")
+        shutil.rmtree(data, ignore_errors=True)
     finally:
+        held.close()
         if receiver:
             receiver.terminate()
         shutil.rmtree(admin, ignore_errors=True)

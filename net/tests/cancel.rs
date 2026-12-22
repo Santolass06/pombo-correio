@@ -40,6 +40,7 @@ fn kind(e: &Event) -> &'static str {
         Event::Cancelled { .. } => "cancelled",
         Event::Failed { .. } => "failed",
         Event::Invitation(_) => "invitation",
+        Event::Deposited { .. } => "deposited",
         Event::ThroughRelay => "through_relay",
         Event::Waiting { .. } => "waiting",
     }

@@ -10,6 +10,7 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 
 | Pitfall | Locked by |
 |---|---|
+| What the app learned as it opened, told before the screen was listening, and lost (S8: a kept file already collected) | `relay_run` in `scripts/drive.py`: the app looks only after the screen says it is ready |
 | An invitation that arrived while the app was still loading, kept but never shown (seen on a slow Android start) | `what_arrived_before_the_screen_was_listening_is_still_pending` in `ui/src-tauri/src/lib.rs` |
 | An answer cut by the network read as a forgery («did not prove its key») | `a_deposit_cut_anywhere_still_arrives_whole` in `relay/tests/collecting.rs` |
 | A lost «deposited» answer leaving an orphan deposit at the relay for 7 days | `a_deposit_cut_anywhere_still_arrives_whole` in `relay/tests/collecting.rs` |

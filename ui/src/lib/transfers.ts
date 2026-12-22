@@ -67,7 +67,8 @@ export function apply(
   const transfers = list.map((t): Transfer => {
     if (t.key !== e.key) return t;
     const arrived = e.kind === "received" || e.kind === "sent";
-    if (t.status === "done" || (!open(t) && !arrived)) return t;
+    const undone = t.status === "kept" && (e.kind === "waiting" || e.kind === "failed");
+    if (t.status === "done" || (!open(t) && !arrived && !undone)) return t;
     switch (e.kind) {
       case "progress":
         return {
@@ -81,7 +82,7 @@ export function apply(
       case "received":
         return { ...t, status: "done", done: t.total, detail: e.path, canOpen: e.can_open };
       case "sent":
-        return { ...t, status: "done", done: t.total };
+        return { ...t, status: "done", done: t.total, detail: t.status === "kept" ? texts.transfer.collected : t.detail };
       case "kept":
         return { ...t, status: "kept", done: t.total, detail: texts.transfer.kept };
       case "cancelled":

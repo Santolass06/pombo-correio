@@ -139,7 +139,7 @@ pub struct Delivered {
     pub acceptance: Acceptance,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelayAt {
     pub address: std::net::SocketAddr,
     pub fingerprint: [u8; 32],

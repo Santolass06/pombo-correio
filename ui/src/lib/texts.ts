@@ -1,7 +1,8 @@
 export const texts = {
   openReceived: "Open",
   transfer: {
-    waiting: "Neither the device nor the relay answers: it goes on by itself when one does. Keep the app open.",
+    waiting: "Neither the device nor the relay answers: it goes on by itself when one does.",
+    collected: "The other device collected it from the relay",
     partKept: (part: number, parts: number) =>
       `Part ${part} of ${parts} is at the relay: keep this device on until the rest is collected`,
     kept: "Kept at the relay: this device may be switched off",

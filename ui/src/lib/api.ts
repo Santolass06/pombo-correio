@@ -97,6 +97,7 @@ export const resumeSend = (key: string, number: string | null) =>
   invoke<void>("resume_send", { key, number });
 
 export const pending = () => invoke<Event[]>("pending");
+export const screenReady = () => invoke<void>("screen_ready");
 
 export const acceptDevice = (fingerprint: string) =>
   invoke<void>("accept_device", { fingerprint });

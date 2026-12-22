@@ -164,6 +164,7 @@ fn terminal_listener() -> Listener {
             println!("Sent.");
         }
 
+        Event::Deposited { .. } => {}
         Event::ThroughRelay => println!("It does not answer here. Leaving it at the relay..."),
 
         Event::Waiting { .. } => println!("  The network dropped: waiting for it, to go on from here."),
