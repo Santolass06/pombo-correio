@@ -225,6 +225,11 @@ mod tests {
     }
 
     #[test]
+    fn what_is_on_its_way_is_written_beside_the_identity() {
+        assert_eq!(DataDir::new("/data").outbox(), Path::new("/data/outbox.json"));
+    }
+
+    #[test]
     fn an_older_identity_is_set_aside_with_what_depended_on_it() {
         let d = dir("older");
         older_identity(&d.join("identity"));

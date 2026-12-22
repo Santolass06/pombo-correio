@@ -115,6 +115,24 @@ async fn a_record_that_leads_to_another_relay_is_not_followed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn where_the_relay_was_found_is_remembered_after_a_restart() {
+    use pombo_correio_net::relay_link;
+    let dir = folder("remembered");
+    let (at, _serving) = relay_at(&dir).await;
+    let gone = tokio::net::TcpSocket::new_v4().unwrap();
+    gone.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let old = RelayAt { address: gone.local_addr().unwrap(), ..at };
+    let beacons = beacon::Beacons::load(dir.join("relay-beacons.json"));
+    beacons.keep(&old, announce::load_or_create(&dir.join("relay")).unwrap().beacon());
+    beacons.found(&old, at.address);
+
+    relay_link::moved(at.fingerprint, old.address);
+    assert!(relay_link::link(&old).await.is_err());
+    beacon::Beacons::load(dir.join("relay-beacons.json"));
+    assert_eq!(relay_link::link(&old).await.unwrap().identity.fingerprint(), at.fingerprint);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_relay_with_a_domain_is_found_by_its_name_when_its_address_no_longer_answers() {
     use pombo_correio_core::family::{FamilyKey, List};
     use pombo_correio_net::relay_link;
@@ -124,7 +142,8 @@ async fn a_relay_with_a_domain_is_found_by_its_name_when_its_address_no_longer_a
     let found = relay_link::who_is_at(&name).await.unwrap();
     assert_eq!((found.at.fingerprint, found.domain.as_deref()), (at.fingerprint, Some(name.as_str())));
     assert_eq!(relay_link::who_is_at(&at.address.to_string()).await.unwrap().domain, None);
-    assert!(relay_link::who_is_at("at home").await.is_err());
+    let refused = relay_link::who_is_at("at home").await.err().unwrap().to_string();
+    assert!(refused.contains("is like"), "the person is not told what an address looks like: {refused}");
 
     let gone = tokio::net::TcpSocket::new_v4().unwrap();
     gone.bind(([127, 0, 0, 1], 0).into()).unwrap();

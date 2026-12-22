@@ -630,6 +630,18 @@ mod tests {
     }
 
     #[test]
+    fn the_relay_the_admin_chooses_is_the_familys_until_taken_away() {
+        let c = Home::new("relay");
+        let identity = Identity::generate("relay").public();
+        let at = crate::relayed::RelayAt { address: "192.0.2.1:53912".parse().unwrap(), fingerprint: identity.fingerprint() };
+        let found = crate::relay_link::Found { at, domain: None, identity };
+        c.family.use_relay(Some(&found), &c.admin()).unwrap();
+        assert_eq!(c.family.relay(), Some(at));
+        c.family.use_relay(None, &c.admin()).unwrap();
+        assert_eq!(c.family.relay(), None);
+    }
+
+    #[test]
     fn revoke_and_validity_show_in_the_panel_and_the_log() {
         let c = Home::new("revoke");
         let other = Identity::generate("Tablet").public();

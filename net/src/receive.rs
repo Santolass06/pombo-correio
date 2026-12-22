@@ -1517,6 +1517,7 @@ mod tests {
     fn the_search_for_the_relay_grows_rarer_and_starts_afresh_once_it_answers() {
         let start = Instant::now();
         let mut search = Search { next: start, pause: FIRST_SEARCH_PAUSE };
+        assert!(search.due(start), "the first search waits");
         let day = 24 * 60 * 60;
         let searches = (0..day).step_by(30).filter(|s| search.due(start + Duration::from_secs(*s))).count();
         assert!((48..=56).contains(&searches), "{searches} searches in a day away");
