@@ -420,6 +420,8 @@ fn sealed_chunks(
 
 pub const RESUMES_AT_THE_RELAY: u32 = 3;
 
+const LONGEST_PAUSE: u32 = 4;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Aftermath {
     Delivered,
@@ -475,7 +477,7 @@ enum Attempt {
 }
 
 async fn pause_before_trying_again(attempt: u32) {
-    let at = tokio::time::Instant::now() + Duration::from_millis(250 << attempt.min(4));
+    let at = tokio::time::Instant::now() + Duration::from_millis(250 << attempt.min(LONGEST_PAUSE));
     tokio::time::sleep_until(at).await;
 }
 
@@ -670,7 +672,7 @@ impl Leaving<'_> {
     }
 
     async fn pause_and_link_again(&mut self) {
-        pause_before_trying_again(RESUMES_AT_THE_RELAY + 1).await;
+        pause_before_trying_again(LONGEST_PAUSE).await;
         if let Ok(link) = crate::relay_link::link(&self.pinned).await {
             self.link = link;
         }
@@ -778,8 +780,8 @@ impl Leaving<'_> {
                     (self.listener)(Event::Failed { id: self.id.to_string(), error: texts::NOT_COLLECTED.into() });
                     return Collected::Ended(Outcome::Failed);
                 }
-                Err(e) if e.is::<Unreachable>() => self.pause_and_link_again().await,
-                _ => pause_before_trying_again(RESUMES_AT_THE_RELAY + 1).await,
+                Err(_) => self.pause_and_link_again().await,
+                Ok(_) => pause_before_trying_again(LONGEST_PAUSE).await,
             }
         }
     }

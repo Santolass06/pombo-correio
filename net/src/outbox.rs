@@ -216,6 +216,23 @@ mod tests {
     }
 
     #[test]
+    fn a_source_that_cannot_be_opened_again_is_not_written_down() {
+        struct Nowhere;
+        impl crate::Source for Nowhere {
+            fn name(&self) -> String {
+                "a.jpg".into()
+            }
+            fn open(&self) -> std::io::Result<std::fs::File> {
+                Err(std::io::ErrorKind::NotFound.into())
+            }
+        }
+        let path = at("nowhere");
+        let outbox = Outbox::load(path.clone());
+        outbox.add("k", &Nowhere, [1; 32], "Phone");
+        assert!(outbox.all().is_empty() && Outbox::load(path).all().is_empty());
+    }
+
+    #[test]
     fn an_unreadable_outbox_is_set_aside_and_a_new_one_works() {
         let path = at("unreadable");
         std::fs::write(&path, b"{half").unwrap();

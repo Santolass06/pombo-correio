@@ -41,10 +41,13 @@ async fn relay(dir: &Path) -> Relay {
     relay_taking(dir, pombo_relay::Limits::default().largest_deposit).await
 }
 
+fn taking(largest_deposit: u64) -> pombo_relay::Limits {
+    pombo_relay::Limits { keep_free: 0, hold: 2 * common::PATIENCE, largest_deposit, ..pombo_relay::Limits::default() }
+}
+
 async fn relay_taking(dir: &Path, largest_deposit: u64) -> Relay {
-    let limits = pombo_relay::Limits { keep_free: 0, hold: 2 * common::PATIENCE, largest_deposit, ..pombo_relay::Limits::default() };
     let family = common::Family::admitted_at(&dir.join("relay"));
-    let (address, serving) = pombo_relay::bind(dir.join("relay"), ([127, 0, 0, 1], 0).into(), limits).await.unwrap();
+    let (address, serving) = pombo_relay::bind(dir.join("relay"), ([127, 0, 0, 1], 0).into(), taking(largest_deposit)).await.unwrap();
     let task = tokio::spawn(serving);
     let me = pombo_correio_net::send::relay_identity_at(address).await.unwrap();
     Relay { address, at: pombo_correio_net::relayed::RelayAt { address, fingerprint: me.fingerprint() }, task, family }
@@ -365,6 +368,36 @@ async fn a_receiver_that_lost_its_partial_file_between_parts_gets_the_file_from_
     assert!(matches!(task.await.unwrap(), Ok(Outcome::Kept)));
     let firsts = parts_kept(&sent).iter().filter(|(part, _)| *part == 1).count();
     assert_eq!(firsts, 2, "the sender did not start over: {:?}", parts_kept(&sent));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_that_moves_between_parts_is_followed_and_the_file_arrives_whole() {
+    let dir = folder("parts-moved");
+    let old_machine = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let there = dir.clone();
+    let r = old_machine.spawn(async move { relay_taking(&there, TWO_SEALED_CHUNKS).await }).await.unwrap();
+    let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
+    r.family.admit_at(r.address, &[&sender, &receiver]).await;
+    let data: Vec<u8> = (0..(4 * SMALL_CHUNK)).map(|i| u8::try_from(i % 229).unwrap()).collect();
+    std::fs::write(dir.join("film.mkv"), &data).unwrap();
+    published(&dir, &r, &receiver).await;
+
+    let (sent, task) = sending(&dir, sender, &r, receiver.public().fingerprint());
+    eventually("the first part to be kept", || parts_kept(&sent).first().copied()).await;
+    old_machine.shutdown_background();
+    let (address, serving) = pombo_relay::bind(dir.join("relay"), ([127, 0, 0, 1], 0).into(), taking(TWO_SEALED_CHUNKS)).await.unwrap();
+    let _serving = tokio::spawn(serving);
+    assert_ne!(address, r.address);
+    pombo_correio_net::relay_link::moved(r.at.fingerprint, address);
+
+    let (seen, _collecting) = start_receiver(&dir, receiver, pombo_correio_net::relayed::RelayAt { address, ..r.at });
+    let path = eventually("the file to arrive", || {
+        assert!(!task.is_finished() || matches!(sent.lock().unwrap().last(), Some(Event::Kept { .. })), "the sender gave up: {:?}", sent.lock().unwrap());
+        arrived(&seen)
+    })
+    .await;
+    assert_eq!(std::fs::read(&path).unwrap(), data);
+    assert!(matches!(task.await.unwrap(), Ok(Outcome::Kept)));
 }
 
 fn walk(dir: &Path) -> Vec<PathBuf> {

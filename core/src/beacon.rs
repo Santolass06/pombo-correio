@@ -102,6 +102,7 @@ mod tests {
         let again = Keeper::from_bytes(&keeper.to_bytes()).unwrap();
         assert_eq!((again.beacon(), again.signing_seed()), (keeper.beacon(), keeper.signing_seed()));
         assert!(Keeper::from_bytes(&keeper.to_bytes()[..63]).is_none());
+        assert_eq!(keeper.signing_seed()[..], keeper.to_bytes()[..32], "the record is signed by another key than the one handed out");
         assert_eq!(format!("{:?}", keeper.beacon()), "Beacon(..)");
     }
 }

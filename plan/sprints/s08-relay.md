@@ -431,7 +431,7 @@ Then, in order:
       (`core/src/keyring.rs`, `net/src/keys.rs`, route `/v6/key`). Proven on
       loopback and by a property test; the fixed v6 vectors still seal to an
       identity key, which is a format vector and not what a v6 receiver takes.
-- [ ] **Deposit and collect** (`relay/`), resumable both ways, with the
+- [x] **Deposit and collect** (`relay/`), resumable both ways, with the
       deadline, the memory and disk rule and the limits per address and family.
       The relay's side is done (2026-12-16, `relay/tests/relay.rs`, loopback
       only): kept after the sync, resumed only from what it kept, collected
