@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use pombo_correio_core::identity::PublicIdentity;
 use rustls::{
     DigitallySignedStruct, SignatureScheme,
@@ -110,18 +110,67 @@ pub async fn identity_at(address: std::net::SocketAddr) -> Result<PublicIdentity
     .await
 }
 
-static MOVED: std::sync::LazyLock<Mutex<std::collections::HashMap<[u8; 32], std::net::SocketAddr>>> = std::sync::LazyLock::new(Mutex::default);
+#[derive(Default, Clone)]
+struct Elsewhere {
+    last: Option<std::net::SocketAddr>,
+    domain: Option<String>,
+}
+
+static ELSEWHERE: std::sync::LazyLock<Mutex<std::collections::HashMap<[u8; 32], Elsewhere>>> = std::sync::LazyLock::new(Mutex::default);
 
 pub fn moved(relay: [u8; 32], address: std::net::SocketAddr) {
-    MOVED.lock().unwrap().insert(relay, address);
+    ELSEWHERE.lock().unwrap().entry(relay).or_default().last = Some(address);
+}
+
+pub fn named(relay: [u8; 32], domain: Option<String>) {
+    ELSEWHERE.lock().unwrap().entry(relay).or_default().domain = domain;
+}
+
+const ADDRESSES_OF_A_NAME: usize = 4;
+
+async fn addresses_of(domain: &str) -> Vec<std::net::SocketAddr> {
+    let looking = tokio::net::lookup_host(domain);
+    let found = tokio::time::timeout(crate::Deadlines::default().reply, looking).await;
+    found.ok().and_then(Result::ok).into_iter().flatten().take(ADDRESSES_OF_A_NAME).collect()
+}
+
+pub struct Found {
+    pub at: RelayAt,
+    pub domain: Option<String>,
+    pub identity: PublicIdentity,
+}
+
+pub async fn who_is_at(place: &str) -> Result<Found> {
+    let place = place.trim();
+    let (addresses, domain) = match place.parse() {
+        Ok(address) => (vec![address], None),
+        Err(_) if pombo_correio_core::family::is_domain(place) => (addresses_of(place).await, Some(place.to_string())),
+        Err(_) => anyhow::bail!("the relay's address is like 192.168.1.5:53912, or relay.example.org:53912"),
+    };
+    anyhow::ensure!(!addresses.is_empty(), "no address was found for {place}");
+    let asking = addresses.into_iter().map(|address| Box::pin(async move { Ok::<_, anyhow::Error>((address, identity_at(address).await?)) }));
+    let ((address, identity), _) = futures_util::future::select_ok(asking).await?;
+    Ok(Found { at: RelayAt { address, fingerprint: identity.fingerprint() }, domain, identity })
 }
 
 pub async fn link(pinned: &RelayAt) -> Result<Link> {
-    let last = MOVED.lock().unwrap().get(&pinned.fingerprint).copied().filter(|last| *last != pinned.address);
-    let Some(address) = last else { return link_at(pinned).await };
-    let moved = RelayAt { address, ..*pinned };
-    let (link, _) = futures_util::future::select_ok([Box::pin(link_at(pinned)), Box::pin(link_at(&moved))]).await?;
-    Ok(link)
+    let Elsewhere { last, domain } = ELSEWHERE.lock().unwrap().get(&pinned.fingerprint).cloned().unwrap_or_default();
+    let known = async move |address| link_at(&RelayAt { address, ..*pinned }).await;
+    let by_name = async {
+        let addresses = addresses_of(&domain.context("the relay has no domain")?).await;
+        anyhow::ensure!(!addresses.is_empty(), "the relay's domain has no address");
+        Ok(futures_util::future::select_ok(addresses.into_iter().map(|a| Box::pin(known(a)))).await?.0)
+    };
+    let by_address = async {
+        let addresses = std::iter::once(pinned.address).chain(last.filter(|last| *last != pinned.address));
+        Ok(futures_util::future::select_ok(addresses.map(|a| Box::pin(known(a)))).await?.0)
+    };
+    tokio::pin!(by_name, by_address);
+    match futures_util::future::select(by_address, by_name).await {
+        futures_util::future::Either::Left((Err(e), by_name)) => by_name.await.map_err(|_| e),
+        futures_util::future::Either::Right((Err(_), by_address)) => by_address.await,
+        futures_util::future::Either::Left((link, _)) | futures_util::future::Either::Right((link, _)) => link,
+    }
 }
 
 pub async fn link_at(pinned: &RelayAt) -> Result<Link> {

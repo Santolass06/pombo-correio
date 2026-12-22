@@ -105,6 +105,7 @@ export const texts = {
         "If your internet provider gives you no address of your own (CGNAT), or your upload is slow, run the same program on a " +
         "rented server instead. It holds no key: it sees sizes, times and addresses, never names of files or what is in them.",
       address: "Relay address",
+      example: "192.168.1.5:53912, or relay.example.org:53912",
       check: "Check",
       compare: (address: string) => `Compare this number with the one pombo-relay shows at ${address}:`,
       equal: "They match: use it",

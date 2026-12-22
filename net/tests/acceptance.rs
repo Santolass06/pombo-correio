@@ -71,7 +71,7 @@ impl Receiver {
 }
 
 async fn send_from(me: &Identity, r: &Receiver, source_path: &Path) -> anyhow::Result<send::Outcome> {
-    send::send(
+    common::send_patiently(
         me,
         source_path,
         ([127, 0, 0, 1], r.port).into(),

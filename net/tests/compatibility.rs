@@ -1,5 +1,6 @@
 #![allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves")]
 
+mod common;
 use std::path::PathBuf;
 
 use pombo_correio_core::{
@@ -178,7 +179,7 @@ async fn another_version_404_says_so() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("f.txt");
     std::fs::write(&file, b"x").unwrap();
-    let err = pombo_correio_net::send::send(
+    let err = common::send_patiently(
         &receiver(),
         &file,
         address,

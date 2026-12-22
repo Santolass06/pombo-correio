@@ -45,7 +45,7 @@ ip -n other link set vthere up
 ip -n other link set lo up
 set +e
 
-D=$(mktemp -d /var/tmp/pombo-rede.XXXXXX)
+D=$(mktemp -d /var/tmp/pombo-network.XXXXXX)
 RPID='' failures=0
 trap '[ -n "$RPID" ] && kill -9 $RPID 2>/dev/null; rm -rf "$D"' EXIT
 

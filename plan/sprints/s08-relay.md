@@ -74,7 +74,12 @@ does not answer, and the file waits; a computer whose clock went back publishes
 a record older than the last, ignored until the clock is right; a relay whose
 folder was lost has another identity too, and the admin chooses it again.
 Proven on loopback with a list of ten nodes, never on the real one.
-Not built: the family's own domain, optional, tried before the list.
+The family's own domain is optional: the admin writes `relay.example.org:53912`
+instead of an address, and the signed list carries the name beside the address
+it had then. Every device looks the name up each time, together with the
+addresses it knows, and the first where the relay proves its key wins; so a
+device that never was at home finds the relay too. Whoever answers for the
+name can only make it fail.
 
 **Keys.** Each device publishes a new encryption key every day and deletes the
 old one 8 days after publishing the next. A file waits at most 7 days, so the
@@ -402,8 +407,13 @@ Then, in order:
       offer. At most 32 768 chunks, a quarter of before, so the largest offer
       shrank too. On this laptop, a 256 MiB file costs the same CPU with 256 KiB
       as with 1 MiB chunks; the disk's sync varies from 0.8 to 4 s in both.
-      Still owed: the 4 MiB range measured with cuts, and not sending the whole
-      list again on a resume weighed.
+      The 4 MiB range with cuts (2026-12-22, simulated network, this laptop): a
+      16.5 GiB file cut seven times arrived byte for byte; a cut costs at most
+      the chunk on its way (at 10 Mbit/s, 6 s of sending kept 4 MiB), and each
+      new try reads the whole file again first, about 10 s for this one.
+      Sending the whole list of hashes again on a resume was weighed and stays:
+      about 60 bytes for each chunk, so at most 2 MB, less than the chunk a cut
+      already costs in such a file.
 - [x] **The file's date** travels sealed in the manifest and is set on
       arrival (to the second); the permission to run is not carried. Proven on
       loopback with the real program; on Android it is set on the copy in
@@ -437,9 +447,11 @@ Then, in order:
       with real processes in `cli/tests/e2e.rs` and by hand with the
       `pombo-relay` binary on loopback (2026-12-16: 5 MB left at the relay
       while the receiver was off, identical on its return, the relay keeping
-      only the «delivered» record). Seen once under a full run and not again
-      in 9: `invite_accept_and_exchange_lists` failed at an exchange; still to
-      look into. The memory rule was dropped (owner, 2026-12-22), since «kept» may only be said of what is on disk. The limits per address and family are done
+      only the «delivered» record). Two tests that failed now and then
+      were a busy disk, not a race: under load one sync took 3.9 s, an offer
+      makes several, and the tests used the real deadlines. They wait patiently
+      now, a guard keeps it so, and an exchange waits 30 s for an answer, not 5
+      (2026-12-22). The memory rule was dropped (owner, 2026-12-22), since «kept» may only be said of what is on disk. The limits per address and family are done
       (2026-12-22, `relay/tests/relay.rs`, loopback only).
 - [x] **Who may use it:** the family's secret, the collector's proof, the
       relay's pinned key, and the sender moved inside the envelope. The
@@ -456,8 +468,8 @@ Then, in order:
       post-quantum if rustls offers it. A test: a relay showing another key
       gets nothing. Done 2026-12-19 (`relay_link.rs`, `relay/src/tls.rs`;
       proven on loopback, on the Raspberry Pi).
-- [ ] **Where the relay runs, by default:** a computer at home (owner,
-      2026-12-18). The setup screen also explains a rented server, for a
+- [x] **Where the relay runs, by default:** a computer at home (owner,
+      2026-12-18). The setup screen (Family → Relay, 2026-12-22) also explains a rented server, for a
       home behind carrier-grade NAT or with a slow upload.
 - [x] **Parts** for a file larger than the relay takes (2026-12-18, above).
 - [x] **The file's root off the network and out of the metrics** (2026-12-18,
@@ -473,8 +485,9 @@ Then, in order:
       Since 2026-12-22 the app writes down what is on its way to a member
       (`net/src/outbox.rs`): closed and opened again, it withdraws a deposit
       cut halfway and sends again, and every two minutes asks the relay what
-      became of what it keeps. On Android, not yet tried: a file shared by another
-      app should not be readable after closing, and its card fail. The terminal keeps
+      became of what it keeps. A file another app shared can no longer be read
+      after closing: its card fails and says so (Android 14 emulator,
+      2026-12-22, `scripts/android-relay.sh`). The terminal keeps
       nothing.
 - [ ] **Setting a relay up:** done by the family's admin (Family → Relay,
       2026-12-22); missing: proven between machines. Lending
@@ -495,8 +508,11 @@ network is done, 2026-12-16: a proxy cuts the deposit at 21 points, 6 toward the
 the file always arrives whole and no orphan is left; collecting is cut at 7
 points and resumes within seconds, its pause growing from 1 s to a minute;
 it found three faults,
-now in [pitfalls](../pitfalls.md). The power is not: a process kill does not
-drop the disk's cache, so it would prove less than it claims).
+now in [pitfalls](../pitfalls.md). The power is
+done, 2026-12-22, `scripts/power-cut.sh`: the relay in a virtual machine
+killed while files are being left; after four cuts all 18 files said to be
+kept arrived byte for byte, and a relay changed to answer before its sync
+lost one. A disk that lies about its own cache is not covered).
 
 **It is done when** a file sent from a phone on mobile data reaches a computer
 that was off, through the relay at home, byte for byte, and the relay's disk
@@ -590,6 +606,7 @@ and somebody can still be talked into saying yes.
 | Android | the relay and the battery night with the app on the tablet | the end of S8.1 |
 - [ ] What S7 still owes: the whole mutation run and real Windows and macOS.
 - [ ] Every proof and model passes, then the CI and the tag.
+- [ ] `scripts/clean.sh`: old builds and test leftovers deleted.
 
 ## Left out
 

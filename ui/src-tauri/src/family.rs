@@ -458,15 +458,10 @@ pub(crate) async fn family_validity(app: AppHandle, days: Option<u32>) -> Result
     act(app, move |e| e.family.change_validity(days, &e.admin())).await
 }
 
-async fn relay_at(address: &str) -> Result<(std::net::SocketAddr, pombo_correio_core::identity::PublicIdentity), String> {
-    let address = address.trim().parse().map_err(|_| "the relay's address is like 192.168.1.5:53912".to_string())?;
-    Ok((address, pombo_correio_net::send::relay_identity_at(address).await.map_err(text)?))
-}
-
 #[tauri::command]
 pub(crate) async fn family_relay_who(address: String) -> Result<Who, String> {
-    let (at, who) = relay_at(&address).await?;
-    Ok(Who { name: at.to_string(), safety_number: who.safety_number() })
+    let found = pombo_correio_net::relay_link::who_is_at(&address).await.map_err(text)?;
+    Ok(Who { name: found.domain.unwrap_or_else(|| found.at.address.to_string()), safety_number: found.identity.safety_number() })
 }
 
 #[tauri::command]
@@ -474,14 +469,14 @@ pub(crate) async fn family_relay(app: AppHandle, address: Option<String>, number
     let relay = match address {
         None => None,
         Some(address) => {
-            let (address, who) = relay_at(&address).await?;
-            if digits(&number) != digits(&who.safety_number()) {
+            let found = pombo_correio_net::relay_link::who_is_at(&address).await.map_err(text)?;
+            if digits(&number) != digits(&found.identity.safety_number()) {
                 return Err("the number is no longer that relay's: compare again".into());
             }
-            Some(pombo_correio_net::relayed::RelayAt { address, fingerprint: who.fingerprint() })
+            Some(found)
         }
     };
-    act(app, move |e| e.family.use_relay(relay, &e.admin())).await
+    act(app, move |e| e.family.use_relay(relay.as_ref(), &e.admin())).await
 }
 
 #[cfg(test)]

@@ -53,7 +53,7 @@ async fn a_member_finds_the_relay_at_its_new_address_and_so_does_what_it_sends()
     list.sign(&root, Action::Appoint { admin: admin.public(), name: "admin".into(), device: None }, 1).unwrap();
     let family = Arc::new(Family::load(dir.join("receiver/family.json")));
     family.follow(list).unwrap();
-    let place = RelayPlace { fingerprint: old.fingerprint, address: old.address.to_string() };
+    let place = RelayPlace { fingerprint: old.fingerprint, address: old.address.to_string(), domain: None };
     family.sign(&admin, Action::Relay { relay: Some(place) }).unwrap();
     let (heard, mut hears) = tokio::sync::mpsc::unbounded_channel();
     let _receiving = tokio::spawn(receive::serve_in_family(
@@ -112,4 +112,40 @@ async fn a_record_that_leads_to_another_relay_is_not_followed() {
     assert_eq!(beacon::find(&dht, &keeper.beacon(), &mine).await, None, "another relay was taken for the family's");
     beacon::publish(&dht, &keeper, &[other.address, mine.address], now + 1).await.unwrap();
     assert_eq!(beacon::find(&dht, &keeper.beacon(), &mine).await, Some(mine.address));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_with_a_domain_is_found_by_its_name_when_its_address_no_longer_answers() {
+    use pombo_correio_core::family::{FamilyKey, List};
+    use pombo_correio_net::relay_link;
+    let dir = folder("domain");
+    let (at, _serving) = relay_at(&dir).await;
+    let name = format!("localhost:{}", at.address.port());
+    let found = relay_link::who_is_at(&name).await.unwrap();
+    assert_eq!((found.at.fingerprint, found.domain.as_deref()), (at.fingerprint, Some(name.as_str())));
+    assert_eq!(relay_link::who_is_at(&at.address.to_string()).await.unwrap().domain, None);
+    assert!(relay_link::who_is_at("at home").await.is_err());
+
+    let gone = tokio::net::TcpSocket::new_v4().unwrap();
+    gone.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let old = RelayAt { address: gone.local_addr().unwrap(), ..at };
+    assert!(relay_link::link(&old).await.is_err(), "nothing tells where the relay is yet");
+
+    let (root, admin) = (FamilyKey::generate(), FamilyKey::generate());
+    let mut list = List::new(root.public_key());
+    list.sign(&root, Action::Appoint { admin: admin.public(), name: "admin".into(), device: None }, 1).unwrap();
+    let family = Family::none();
+    family.follow(list).unwrap();
+    let place = |domain: Option<String>| Action::Relay {
+        relay: Some(RelayPlace { fingerprint: at.fingerprint, address: old.address.to_string(), domain }),
+    };
+    family.sign(&admin, place(Some(name.clone()))).unwrap();
+    assert_eq!(family.relay().unwrap(), old);
+    assert_eq!(relay_link::link(&old).await.unwrap().identity.fingerprint(), at.fingerprint);
+    let me = Identity::generate("me").public();
+    assert_eq!(family.panel(&dir.join("no-admin-key"), &me).unwrap().relay.unwrap().address, name, "the person sees the name");
+
+    family.sign(&admin, place(None)).unwrap();
+    family.relay().unwrap();
+    assert!(relay_link::link(&old).await.is_err(), "the domain the admin took away still counts");
 }

@@ -71,7 +71,7 @@ else
   HERE=$(ip -4 route get "$DEVICE_IP" | grep -oE 'src [0-9.]+' | awk '{print $2}')
 fi
 
-D=$(mktemp -d /var/tmp/pombo-envia.XXXXXX)
+D=$(mktemp -d /var/tmp/pombo-android-send.XXXXXX)
 ON_DEVICE=/sdcard/DCIM/pombo-test-auto
 BEFORE=$("$ADB" shell settings get global stay_on_while_plugged_in | tr -d '\r')
 failures=0 RPID='' R=''
@@ -259,7 +259,7 @@ open_app
 APP_NUM=$(app_number)
 [ -n "$APP_NUM" ] || { echo "could not read the app's number"; exit 2; }
 if [ -n "$REMOTE" ]; then
-  R=$(there 'mktemp -d /var/tmp/pombo-envia.XXXXXX') || { echo "no SSH to $REMOTE"; exit 2; }
+  R=$(there 'mktemp -d /var/tmp/pombo-android-send.XXXXXX') || { echo "no SSH to $REMOTE"; exit 2; }
   scp -q "${SSH[@]}" "$BINARY" "$REMOTE:$R/pombo" || { echo "could not copy the binary"; exit 2; }
   RECEIVER_NUM=$(there "'$R/pombo' --data '$R/data' identity" | sed -n 's/^Safety number: //p')
   there "nohup '$R/pombo' --data '$R/data' receive --port $PORT --accept '$APP_NUM' >'$R/log' 2>&1 </dev/null &

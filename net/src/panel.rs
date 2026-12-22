@@ -229,7 +229,7 @@ impl Family {
                     | Action::Remove { name, .. }
                     | Action::RequestRemoval { name, .. } => displayable(name),
                     Action::Validity { days } => days.map_or_else(|| "never".into(), |d| d.to_string()),
-                    Action::Relay { relay } => relay.as_ref().map_or_else(|| "none".into(), |place| displayable(&place.address)),
+                    Action::Relay { relay } => relay.as_ref().map_or_else(|| "none".into(), |place| displayable(place.shown())),
                     Action::CancelRemoval { request } => request_name.get(request).cloned().unwrap_or_default(),
                     Action::Presence | Action::Unknown => String::new(),
                 };
@@ -244,7 +244,7 @@ impl Family {
             validity: list.validity_days(&matured),
             code_for_relay: hex::encode(list.root()),
             relay: list.relay(&matured).map(|place| RelayView {
-                address: displayable(&place.address),
+                address: displayable(place.shown()),
                 safety_number: pombo_correio_core::identity::safety_number_of(&place.fingerprint),
             }),
             i_administer: admins.iter().any(|a| a.this_one),
@@ -387,9 +387,13 @@ impl Family {
         self.sign(&me, Action::Validity { days })
     }
 
-    pub fn use_relay(&self, relay: Option<crate::relayed::RelayAt>, admin_path: &Path) -> Result<()> {
+    pub fn use_relay(&self, relay: Option<&crate::relay_link::Found>, admin_path: &Path) -> Result<()> {
         let me = self.key_of_admin(admin_path)?;
-        let relay = relay.map(|at| RelayPlace { fingerprint: at.fingerprint, address: at.address.to_string() });
+        let relay = relay.map(|found| RelayPlace {
+            fingerprint: found.at.fingerprint,
+            address: found.at.address.to_string(),
+            domain: found.domain.clone(),
+        });
         self.sign(&me, Action::Relay { relay })
     }
 }

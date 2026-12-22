@@ -772,6 +772,7 @@ impl Family {
 
     pub fn relay(&self) -> Option<crate::relayed::RelayAt> {
         let place = self.list()?.relay(&self.matured())?;
+        crate::relay_link::named(place.fingerprint, place.domain.clone());
         Some(crate::relayed::RelayAt { address: place.socket()?, fingerprint: place.fingerprint })
     }
 

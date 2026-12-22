@@ -18,6 +18,8 @@ Notes:
   - Evaluates JavaScript in the app's WebView (only the test variant allows it).
   - A page that navigates or an app that starts has no DevTools for a moment:
     the evaluation is repeated until the condition holds.
+  - Sharing asks for the photos' location, in a window that covers the app:
+    the permission is given before.
   - Clearing the data also closes the app's task, and Android kills an app
     started meanwhile: the start is asked for again while there is no process.
 HELP
@@ -40,7 +42,7 @@ background=() failures=0
 NAME=pombo-relay-test-$$.bin
 cleanup() {
   [ ${#background[@]} -gt 0 ] && kill "${background[@]}" 2>/dev/null
-  "${ADB[@]}" shell "rm -f '/sdcard/Download/$NAME'" >/dev/null 2>&1
+  "${ADB[@]}" shell "rm -f '/sdcard/Download/$NAME' '/sdcard/Download/shared-$NAME'" >/dev/null 2>&1
   "${ADB[@]}" forward --remove "tcp:$APP" >/dev/null 2>&1
   "${ADB[@]}" forward --remove "tcp:$TOOLS" >/dev/null 2>&1
   rm -rf "$D"
@@ -89,7 +91,8 @@ nothing_left() { [ -z "$(find "$D/relay/deposits" -name sealed 2>/dev/null)" ]; 
 echo "== the app joins a family that has a relay"
 python3 -I "$ROOT/scripts/terminal.py" "$BINARY" --family "$D/admin" >/dev/null || { echo "could not create the family"; exit 2; }
 CODE=$(pombo family status | sed -n 's/.*pombo-relay --family //p')
-"$RELAY" --not-announced --dir "$D/relay" --port "$PR" --listen "$HERE" --family "$CODE" >"$D/relay.log" 2>&1 & background+=($!)
+relay_on() { "$RELAY" --not-announced --dir "$D/relay" --port "$PR" --listen "$HERE" --family "$CODE" >"$D/relay.log" 2>&1 & relay=$!; background+=("$relay"); }
+relay_on
 until_true grep -q 'Safety number' "$D/relay.log" || { echo "the relay did not start: $(cat "$D/relay.log")"; exit 2; }
 pombo family relay "$HERE:$PR" --confirm "$(sed -n 's/^ *Safety number: //p' "$D/relay.log")" >/dev/null || { echo "could not choose the relay"; exit 2; }
 "${ADB[@]}" shell am force-stop "$PACKAGE"
@@ -125,6 +128,31 @@ delivered() { [ "$("${ADB[@]}" shell "sha256sum '/sdcard/Download/$NAME' 2>/dev/
 until_true delivered && pass "the app opened and collected it into Downloads, byte for byte" || fail "it did not arrive on the device"
 until_true press Transfers && until_true shows 'The other device collected it from the relay' && pass "the app, closed since it sent, says the computer collected it" || fail "the app does not say it was collected: $(screen)"
 until_true nothing_left && pass "the relay deleted what was collected" || fail "the relay still holds sealed files"
+
+echo "== a file another app shared waits, and the app is closed"
+kill "$relay"; wait "$relay" 2>/dev/null
+SHARED=shared-$NAME
+"${ADB[@]}" shell pm grant "$PACKAGE" android.permission.ACCESS_MEDIA_LOCATION
+"${ADB[@]}" push -q "$D/$NAME" "/sdcard/Download/$SHARED"
+"${ADB[@]}" shell content call --uri content://media --method scan_file --arg "/sdcard/Download/$SHARED" >/dev/null
+"${ADB[@]}" shell input keyevent KEYCODE_HOME
+behind() { [ "$(dom document.visibilityState)" = hidden ]; }
+until_true behind || fail "the app did not leave the screen"
+ID=$("${ADB[@]}" shell "content query --uri content://media/external/file --projection _id --where \"_display_name='$SHARED'\"" | grep -oE '_id=[0-9]+' | cut -d= -f2)
+"${ADB[@]}" shell am start -a android.intent.action.SEND -t application/octet-stream --grant-read-uri-permission \
+  -d "content://media/external/file/$ID" \
+  --eu android.intent.extra.STREAM "content://media/external/file/$ID" -n "$PACKAGE/pt.pombo.correio.MainActivity" >/dev/null
+until_true shows "$SHARED" || { fail "the shared file is not on the screen (id «$ID»): $(screen)"; exit 1; }
+until_true press 'Send here' || fail "nowhere to send it: $(screen)"
+press Transfers
+until_true shows 'Neither the device nor the relay answers' && pass "it waits while nobody answers" || fail "it does not wait: $(screen)"
+"${ADB[@]}" shell am force-stop "$PACKAGE"
+until_true stopped
+relay_on
+start
+until_true press Transfers
+unreadable() { shows "$SHARED" && ! shows Waiting; }
+until_true unreadable && pass "opened again: $(screen | grep -A3 -m1 "$SHARED" | tr '\n' ' ')" || fail "the card does not say what became of it: $(screen)"
 
 echo
 [ $failures = 0 ] && echo "ALL GOOD" || echo "$failures checks failed"

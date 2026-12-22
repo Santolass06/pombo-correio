@@ -32,6 +32,36 @@ pub fn patient_deadlines() -> Deadlines {
     Deadlines { link: PATIENCE, reply: PATIENCE, ..Default::default() }
 }
 
+#[allow(clippy::too_many_arguments)]
+pub async fn send_source_patiently(
+    me: &pombo_correio_core::identity::Identity,
+    source: &dyn pombo_correio_net::Source,
+    destination: std::net::SocketAddr,
+    listener: Listener,
+    cancel: pombo_correio_net::Cancel,
+    metrics: &pombo_correio_net::Metrics,
+    reply_port: u16,
+    gatekeeper: pombo_correio_net::send::Gatekeeper<'_>,
+) -> anyhow::Result<pombo_correio_net::send::Outcome> {
+    let deadlines = patient_deadlines();
+    pombo_correio_net::send::send_source_with_deadlines(me, source, destination, listener, cancel, metrics, reply_port, gatekeeper, deadlines).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn send_patiently(
+    me: &pombo_correio_core::identity::Identity,
+    file: &std::path::Path,
+    destination: std::net::SocketAddr,
+    listener: Listener,
+    cancel: pombo_correio_net::Cancel,
+    metrics: &pombo_correio_net::Metrics,
+    reply_port: u16,
+    gatekeeper: pombo_correio_net::send::Gatekeeper<'_>,
+) -> anyhow::Result<pombo_correio_net::send::Outcome> {
+    let source = pombo_correio_net::PathSource(file.to_owned());
+    send_source_patiently(me, &source, destination, listener, cancel, metrics, reply_port, gatekeeper).await
+}
+
 #[derive(Default)]
 pub struct Events {
     seen: Mutex<Vec<Event>>,

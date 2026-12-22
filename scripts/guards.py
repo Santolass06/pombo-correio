@@ -151,6 +151,17 @@ def freed_ports_in_tests(path, text):
     return problems
 
 
+def hurried_sends_in_tests(path, text):
+    """A busy disk held one fsync for 3.9 s, and an offer makes several: with
+    the real 10 s deadline a sound test fails. Send with
+    common::send_patiently or common::send_source_patiently."""
+    return [
+        f"{i}: a send with the real deadlines"
+        for i, line in enumerate(text.splitlines(), 1)
+        if re.search(r"\bsend::send(_source)?\(", line)
+    ]
+
+
 def signature_as_identifier(path, text):
     """One message has many valid hybrid signatures (hedged ML-DSA): never name
     a session, an entry or a cache by signature bytes; use a nonce the
@@ -354,6 +365,7 @@ GUARDS = [
     (comments, RUST, (".rs",)),
     (unchecked_key_removal, RUST, (".rs",)),
     (freed_ports_in_tests, TESTS, (".rs",)),
+    (hurried_sends_in_tests, TESTS, (".rs",)),
     (comments, ["ui/src", "ui/tests"], (".ts", ".svelte")),
     (timers_outside_their_zone, ["ui/src"], (".ts", ".svelte")),
     (crossed_layers, ["core", "net", "relay", "cli"], (".rs", "Cargo.toml")),
@@ -455,6 +467,8 @@ def self_test():
     assert not comments("x.rs", 'let url = "http://x"; let y = 2;')
     assert comments("x.svelte", "<!-- a note -->")
     assert freed_ports_in_tests("x.rs", "    drop(tcp_listener);")
+    assert hurried_sends_in_tests("net/tests/x.rs", "    send::send(&me, &path, addr)")
+    assert not hurried_sends_in_tests("net/tests/x.rs", "    common::send_patiently(&me, &path, addr)")
     assert not freed_ports_in_tests("x.rs", "    reserved.bind(addr).unwrap();")
     assert timers_outside_their_zone("ui/src/App.svelte", "  const t = setInterval(f, 10);")
     assert timers_outside_their_zone("ui/src/lib/Family.svelte", "  $effect(() => refresh());")

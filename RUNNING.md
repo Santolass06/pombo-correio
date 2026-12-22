@@ -203,6 +203,10 @@ them, every half hour and when they change. For that:
   it needs to read those addresses;
 - `--not-announced` keeps the relay out of the list.
 
+With a domain that points at the home, choose the relay by its name
+(`relay.example.org:53912`): every device then finds it without having been
+there first.
+
 With no address of your own from the provider (CGNAT), or a slow upload, run
 the same program on a rented server: it holds no key.
 
@@ -264,6 +268,8 @@ scripts/test.sh --fuzz 120  # needs cargo-fuzz and Rust nightly
 | what a person feels, in numbers (receiver ready, a small file by name and by address, MB/s, resend), compared with the previous run on this machine; `--app` adds the window's startup | `python3 -I scripts/metrics.py` |
 | the TLA+ models in `plan/tla` (every order of the steps of cancelling); needs java and `tla2tools.jar` in `~/.local/share/tla2tools/` | `scripts/tla.sh` |
 | delay, loss and silent cuts (Linux only, simulated) | `scripts/simulated-network.sh` |
+| the power failing on the relay's computer, in an emulator (about 1 min, and 20 s for each cut) | `scripts/power-cut.sh` |
+| deleting old builds and test leftovers | `scripts/clean.sh` (`--list` only shows them) |
 | fuzzing of what arrives from the network | `net/fuzz/` |
 | Linux x64 and ARM64, Windows, macOS, Android build | `.github/workflows/tests.yml`, run on demand: `gh workflow run tests` |
 

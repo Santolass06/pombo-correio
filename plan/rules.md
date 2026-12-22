@@ -9,7 +9,9 @@ The rules for every session, with the reasoning. The operational summary is in [
 2. **Commits per coherent unit**, not only at the end of the sprint. A sprint
    is days; a single giant commit makes `git bisect` useless.
 3. End of sprint: green tests, the sprint file updated, and a **tag**
-   `sprint-N` marking the boundary. **Branches and continuous integration
+   `sprint-N` marking the boundary. Then `scripts/clean.sh`, so that old
+   builds and test leftovers do not pile up (owner, 2026-12-22: they had
+   taken over 300 GB). **Branches and continuous integration
    (decided on 2026-12-01):** each feature on its own branch, merged into
    `main` as it gets ready, after being tested locally as well as possible.
    Continuous integration runs only at the end of the sprint, on request, and

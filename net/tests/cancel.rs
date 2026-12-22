@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pombo_correio_core::identity::Identity;
-use pombo_correio_net::{Cancel, Event, Metrics, receive, send};
+use pombo_correio_net::{Cancel, Event, Metrics, receive};
 
 fn accept_all() -> receive::Gatekeeper {
     Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::Acceptance { previous_name: None }))
@@ -106,7 +106,7 @@ async fn cancel_stops_and_keeps_what_already_arrived() {
     });
 
     let addr = format!("127.0.0.1:{port}").parse().unwrap();
-    send::send(&sender, &source_path, addr, reg_e.listener(), cancel, &Metrics::off(), 0, &|_| Ok(()))
+    common::send_patiently(&sender, &source_path, addr, reg_e.listener(), cancel, &Metrics::off(), 0, &|_| Ok(()))
         .await
         .unwrap();
 
@@ -165,7 +165,7 @@ async fn cancel_on_the_receiver_stops_the_sender() {
     let addr = format!("127.0.0.1:{port}").parse().unwrap();
     let r = tokio::time::timeout(
         Duration::from_secs(10),
-        send::send(&Identity::generate("e"), &source_path, addr, reg_e.listener(), Default::default(), &Metrics::off(), 0, &|_| Ok(())),
+        common::send_patiently(&Identity::generate("e"), &source_path, addr, reg_e.listener(), Default::default(), &Metrics::off(), 0, &|_| Ok(())),
     )
     .await;
     assert!(r.is_ok(), "the send did not end: it got stuck despite the receiver's cancellation");
@@ -221,7 +221,7 @@ async fn cancel_reaches_both_sides_through_the_channel() {
     let a_id = Identity::generate("A-envio");
     let r = tokio::time::timeout(
         Duration::from_secs(15),
-        send::send(&a_id, &source_path, addr_b, listener_a, token_a, &Metrics::off(), port_a, &|_| Ok(())),
+        common::send_patiently(&a_id, &source_path, addr_b, listener_a, token_a, &Metrics::off(), port_a, &|_| Ok(())),
     )
     .await;
     assert!(r.is_ok(), "the send got stuck");
@@ -250,7 +250,7 @@ async fn cancel_before_start_does_not_crash() {
     let addr = format!("127.0.0.1:{port}").parse().unwrap();
     let already = Cancel::default();
     already.cancel();
-    send::send(&Identity::generate("e"), &source_path, addr, reg.listener(), already, &Metrics::off(), 0, &|_| Ok(()))
+    common::send_patiently(&Identity::generate("e"), &source_path, addr, reg.listener(), already, &Metrics::off(), 0, &|_| Ok(()))
         .await
         .unwrap();
 

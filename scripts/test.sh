@@ -17,11 +17,17 @@ Notes:
   - `npm ci` again when the lock changed (another branch, an update): a
     node_modules from other versions fails only later, when building the app.
   - builds the app with the interface embedded
+  - Everything temporary goes into one folder in /var/tmp, deleted at the end,
+    also when stopped: test leftovers and copies of the tree once took 60 GB.
 HELP
   exit 0
 fi
 set -euo pipefail
 cd "$(dirname "$0")/.."
+TMPDIR=$(mktemp -d /var/tmp/pombo-tests.XXXXXX)
+export TMPDIR
+trap 'jobs -p | xargs -r kill 2>/dev/null; wait; rm -rf "$TMPDIR"' EXIT
+trap 'exit 130' INT TERM
 
 step() { [ -n "${STEP_START:-}" ] && printf '   (%s s)\n' $((SECONDS - STEP_START)); STEP_START=$SECONDS; printf '\n== %s\n' "$*"; }
 
@@ -33,10 +39,12 @@ if [ "${1:-}" = --mutation ]; then
     grep -q '^+++ b/' target/branch.diff || { echo "the diff lacks a/ b/ prefixes, so cargo mutants would find nothing in it"; exit 1; }
     diff=(--in-diff target/branch.diff)
   fi
-  TMPDIR=${TMPDIR:-/var/tmp} exec cargo mutants "${diff[@]}" \
+  cargo mutants "${diff[@]}" \
     -p pombo-correio-core -p pombo-correio-net -p pombo-relay \
     --test-package pombo-correio-core,pombo-correio-net,pombo-relay,pombo-correio \
-    --jobs "${JOBS:-4}" --timeout 120 -o target/mutation
+    --jobs "${JOBS:-4}" --timeout 120 -o target/mutation &
+  wait $!
+  exit
 fi
 if [ "${1:-}" = --fuzz ]; then
   cd net

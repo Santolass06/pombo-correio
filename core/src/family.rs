@@ -32,7 +32,10 @@ impl Action {
             | Action::Revoke { name, .. }
             | Action::Remove { name, .. }
             | Action::RequestRemoval { name, .. } => cut(name),
-            Action::Relay { relay: Some(place) } => cut(&mut place.address),
+            Action::Relay { relay: Some(place) } => {
+                cut(&mut place.address);
+                place.domain = place.domain.take().filter(|d| is_domain(d));
+            }
             Action::Validity { .. } | Action::CancelRemoval { .. } | Action::Relay { relay: None } | Action::Presence | Action::Unknown => {}
         }
     }
@@ -166,9 +169,21 @@ pub struct RelayPlace {
     #[serde(with = "b64")]
     pub fingerprint: Fingerprint,
     pub address: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+}
+
+pub fn is_domain(text: &str) -> bool {
+    let Some((name, port)) = text.rsplit_once(':') else { return false };
+    let labels = |n: &str| n.split('.').all(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+    text.len() <= 260 && name.bytes().any(|b| b.is_ascii_alphabetic()) && labels(name) && port.parse::<u16>().is_ok_and(|p| p != 0)
 }
 
 impl RelayPlace {
+    pub fn shown(&self) -> &str {
+        self.domain.as_deref().unwrap_or(&self.address)
+    }
+
     pub fn socket(&self) -> Option<std::net::SocketAddr> {
         self.address.parse().ok()
     }
@@ -789,6 +804,7 @@ impl List {
             Action::Validity { days: Some(d) } if !VALIDITIES.contains(d) => Some("the validity is 30, 90 or 365 days, or never"),
             Action::Validity { days } if *days == self.validity_days(matured) => Some("the validity is already that"),
             Action::Relay { relay: Some(place) } if place.socket().is_none() => Some("a relay's address is like 192.168.1.5:53912"),
+            Action::Relay { relay: Some(RelayPlace { domain: Some(d), .. }) } if !is_domain(d) => Some("a relay's domain is like relay.example.org:53912"),
             Action::Relay { relay } if *relay == self.relay(matured) => Some(match relay {
                 Some(_) => "the family already uses that relay",
                 None => "the family has no relay",
@@ -805,7 +821,7 @@ mod tests {
     static NOTHING: Matured = BTreeSet::new();
 
     fn at(address: &str) -> Action {
-        Action::Relay { relay: Some(RelayPlace { fingerprint: [7; 32], address: address.into() }) }
+        Action::Relay { relay: Some(RelayPlace { fingerprint: [7; 32], address: address.into(), domain: None }) }
     }
 
     #[test]
@@ -834,6 +850,27 @@ mod tests {
         l.sign(&f.ana, at("192.168.1.5:53912"), 10).unwrap();
         assert!(l.why_not(&f.ana.public(), &at("192.168.1.5:53912"), &NOTHING).is_some());
         assert!(l.why_not(&f.ana.public(), &at("[fd00::5]:53912"), &NOTHING).is_none());
+    }
+
+    #[test]
+    fn a_relays_domain_is_a_name_and_a_port_and_changing_it_is_a_choice() {
+        for good in ["relay.example.org:53912", "home-1:1", "1.example:65535"] {
+            assert!(is_domain(good), "{good}");
+        }
+        for bad in ["relay.example.org", "relay.example.org:0", "relay.example.org:70000", "192.0.2.7:53912", "a..b:1", ":1", "a/b:1", "a b:1", "u@a:1", "é.org:1"] {
+            assert!(!is_domain(bad), "{bad}");
+        }
+        assert!(!is_domain(&format!("{}:1", "a".repeat(300))));
+        let f = family();
+        let mut l = f.list;
+        let named = |domain: &str| Action::Relay {
+            relay: Some(RelayPlace { fingerprint: [7; 32], address: "192.0.2.7:53912".into(), domain: Some(domain.into()) }),
+        };
+        l.sign(&f.ana, at("192.0.2.7:53912"), 10).unwrap();
+        assert!(l.why_not(&f.ana.public(), &named("a/b:1"), &NOTHING).is_some());
+        assert!(l.why_not(&f.ana.public(), &named("relay.example.org:53912"), &NOTHING).is_none());
+        l.sign(&f.ana, named("relay.example.org:53912"), 11).unwrap();
+        assert_eq!(l.relay(&NOTHING).unwrap().domain.as_deref(), Some("relay.example.org:53912"));
     }
 
     struct Family {

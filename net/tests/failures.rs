@@ -1012,7 +1012,7 @@ async fn file_that_vanishes_before_leaving_does_not_leave_the_send_open() {
     std::fs::write(&source_path, [1u8; 100]).unwrap();
     let seen_devices: Arc<Mutex<Vec<Event>>> = Default::default();
     let guard = seen_devices.clone();
-    let outcome = send::send_source(
+    let outcome = common::send_source_patiently(
         &Identity::generate("sender"),
         &OpensOnce(source_path, Default::default()),
         ([127, 0, 0, 1], r.port).into(),
@@ -1106,7 +1106,7 @@ async fn a_daily_key_not_signed_by_the_destination_sends_nothing() {
     tokio::spawn(async move { axum::serve(tcp_listener, app).await });
     let source_path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("failures-unproven-key-{}.bin", std::process::id()));
     std::fs::write(&source_path, data(100, 5)).unwrap();
-    let error = send::send(&Identity::generate("sender"), &source_path, addr, pombo_correio_net::silence(), no_cancellation(), &Metrics::off(), 0, &|_| Ok(()))
+    let error = common::send_patiently(&Identity::generate("sender"), &source_path, addr, pombo_correio_net::silence(), no_cancellation(), &Metrics::off(), 0, &|_| Ok(()))
         .await
         .unwrap_err();
     let _ = std::fs::remove_file(&source_path);

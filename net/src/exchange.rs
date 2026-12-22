@@ -206,7 +206,7 @@ pub async fn exchange(
     })
     .await??;
     let Some((mine, body)) = prepared else { return Ok(0) };
-    let reply = client_with(Duration::from_secs(60), Duration::from_secs(5))?
+    let reply = client_with(Duration::from_secs(60), ROUND_DEADLINE)?
         .post(format!("http://{address}{ROUTE_EXCHANGE}"))
         .json(&body)
         .send()

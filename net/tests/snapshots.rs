@@ -83,7 +83,7 @@ fn every_action() -> (List, FamilyKey) {
     list.sign(&other, Action::CancelRemoval { request: request.id() }, 7).unwrap();
     list.sign(&root, Action::Remove { admin: other.public(), name: "B".into(), keep: vec![] }, 8).unwrap();
     list.sign(&admin, Action::Revoke { fingerprint: device, name: "Receiver".into() }, 9).unwrap();
-    let place = RelayPlace { fingerprint: [11; 32], address: "192.168.1.5:53912".into() };
+    let place = RelayPlace { fingerprint: [11; 32], address: "192.168.1.5:53912".into(), domain: None };
     list.sign(&admin, Action::Relay { relay: Some(place) }, 10).unwrap();
     (list, admin)
 }

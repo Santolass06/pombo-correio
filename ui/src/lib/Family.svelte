@@ -462,7 +462,7 @@
           <code style="overflow-wrap: anywhere">pombo-relay --dir relay --family {p.code_for_relay}</code>
           <label class="card-meta" for="relay-address" style="display: block; margin-top: var(--space-3)">{t.relay.address}</label>
           <div class="row" style="margin-top: var(--space-1)">
-            <input id="relay-address" class="input grow" autocomplete="off" spellcheck="false" placeholder="192.168.1.5:53912" bind:value={relayAddress} />
+            <input id="relay-address" class="input grow" autocomplete="off" spellcheck="false" placeholder={t.relay.example} bind:value={relayAddress} />
             {#if p.relay}
               <button class="btn btn-ghost" disabled={busy} onclick={() => act(() => familyRelay(null, ""))}>{t.relay.stop}</button>
             {/if}

@@ -59,7 +59,7 @@ impl Receiver {
 }
 
 async fn send_to(r: &Receiver, source_path: &Path, destinations: &Destinations, confirm: Option<&str>) -> anyhow::Result<send::Outcome> {
-    send::send(
+    common::send_patiently(
         &Identity::generate("sender"),
         source_path,
         ([127, 0, 0, 1], r.port).into(),
@@ -133,7 +133,7 @@ async fn the_file_is_only_read_after_the_destination_passes() {
     std::fs::write(&source_path, [7u8; 1000]).unwrap();
     let openings: Arc<std::sync::atomic::AtomicUsize> = Default::default();
     let destinations = Destinations::in_memory();
-    let outgoing = send::send_source(
+    let outgoing = common::send_source_patiently(
         &Identity::generate("sender"),
         &Counted(source_path, openings.clone()),
         ([127, 0, 0, 1], r.port).into(),

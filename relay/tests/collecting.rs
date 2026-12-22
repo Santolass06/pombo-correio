@@ -459,7 +459,7 @@ async fn a_member_follows_the_relay_the_family_chooses_and_moves_with_it() {
     ));
     family.follow(list).unwrap();
     let to = receiver.public().fingerprint();
-    let place = |at: &RelayAt| Action::Relay { relay: Some(pombo_correio_core::family::RelayPlace { fingerprint: at.fingerprint, address: at.address.to_string() }) };
+    let place = |at: &RelayAt| Action::Relay { relay: Some(pombo_correio_core::family::RelayPlace { fingerprint: at.fingerprint, address: at.address.to_string(), domain: None }) };
     for (r, name) in [(&first, "one.txt"), (&second, "two.txt")] {
         family.sign(&admin, place(&r.at)).unwrap();
         let path = dir.join(name);

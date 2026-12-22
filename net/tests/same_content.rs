@@ -81,7 +81,7 @@ impl App {
         let listener = self.log.follow_send(signal_value.clone(), events.listener());
         let (source_path, reply_port, s) = (self.root.join("source.bin"), self.port, signal_value.clone());
         let task = tokio::spawn(async move {
-            send::send(
+            common::send_patiently(
                 &Identity::generate("sender"),
                 &source_path,
                 ([127, 0, 0, 1], port).into(),
@@ -237,7 +237,7 @@ async fn a_file_that_moved_on_is_not_received_again_unless_it_changed() {
     ));
     let port = events.port().await;
     let send = || async {
-        send::send(
+        common::send_patiently(
             &Identity::generate("sender"), &root.join("source.bin"), ([127, 0, 0, 1], port).into(),
             Arc::new(|_| {}), Default::default(), &Metrics::off(), 0, &|_| Ok(()),
         )
@@ -275,7 +275,7 @@ async fn a_file_that_does_not_fit_is_refused_before_any_chunk_and_says_how_much_
     let send = |port: u16| {
         let source = root.join("source.bin");
         async move {
-            send::send(
+            common::send_patiently(
                 &Identity::generate("sender"), &source, ([127, 0, 0, 1], port).into(),
                 Arc::new(|_| {}), Default::default(), &Metrics::off(), 0, &|_| Ok(()),
             )

@@ -430,16 +430,15 @@ async fn relay(data_dir: &Path, family: &Family, address: &str, confirm: Option<
         println!("The family stopped using a relay.");
         return Ok(());
     }
-    let address = address.parse().context("the relay's address is like 192.168.1.5:53912, or «none»")?;
     let root = family.list().context("this device is not in any family")?.root();
-    let who = pombo_correio_net::send::relay_identity_at(address).await?;
-    let number = who.safety_number();
+    let found = pombo_correio_net::relay_link::who_is_at(address).await?;
+    let number = found.identity.safety_number();
     if confirm.map(digits) != Some(digits(&number)) {
         println!("The relay at {address} has the safety number {number}.");
         println!("  Compare it with the one `pombo-relay` showed, then repeat with --confirm \"{number}\"");
         std::process::exit(3);
     }
-    family.use_relay(Some(pombo_correio_net::relayed::RelayAt { address, fingerprint: who.fingerprint() }), &admin)?;
+    family.use_relay(Some(&found), &admin)?;
     println!("The family uses the relay at {address}. The others learn it when they receive the list.");
     println!("  The relay must admit this family, once: pombo-relay --family {}", hex::encode(root));
     Ok(())

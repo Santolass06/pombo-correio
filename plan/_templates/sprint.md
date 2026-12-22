@@ -15,6 +15,11 @@ now, what does each side conclude? (rules 8 and 9)}
 
 - [ ] {piece, with the test that fails if it breaks}
 
+## Closing
+
+- [ ] Every check passes, then the CI and the tag.
+- [ ] `scripts/clean.sh`: old builds and test leftovers deleted.
+
 ## How it ended
 
 {What was done and where it was proven: loopback or between machines, and

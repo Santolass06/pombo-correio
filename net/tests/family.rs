@@ -111,7 +111,7 @@ async fn send_from(
 ) -> anyhow::Result<send::Outcome> {
     let source_path = r.root.join(format!("de-{}.bin", me.label));
     std::fs::write(&source_path, [5u8; 500]).unwrap();
-    send::send(
+    common::send_patiently(
         me,
         &source_path,
         ([127, 0, 0, 1], r.port).into(),
