@@ -111,11 +111,12 @@ pub struct Destination {
     free_space: fn(&std::path::Path) -> Option<u64>,
     relay: Option<crate::relayed::RelayAt>,
     admin_key: Option<std::path::PathBuf>,
+    public_list: crate::beacon::Bootstrap,
 }
 
 impl From<std::path::PathBuf> for Destination {
     fn from(folder: std::path::PathBuf) -> Self {
-        Self { folder, find_moved: None, free_space: crate::disk::free_space, relay: None, admin_key: None }
+        Self { folder, find_moved: None, free_space: crate::disk::free_space, relay: None, admin_key: None, public_list: None }
     }
 }
 
@@ -130,6 +131,10 @@ impl Destination {
 
     pub fn handing_the_family_with(self, admin_key: std::path::PathBuf) -> Self {
         Self { admin_key: Some(admin_key), ..self }
+    }
+
+    pub fn looking_for_the_relay_from(self, nodes: Vec<String>) -> Self {
+        Self { public_list: Some(nodes), ..self }
     }
 
     pub fn measuring_free_space_with(self, free_space: fn(&std::path::Path) -> Option<u64>) -> Self {
@@ -1232,6 +1237,67 @@ async fn hand_family(state: &ServerState, http: &reqwest::Client, relay: &str, h
     }
 }
 
+async fn learn_the_beacon(state: &ServerState, pinned: &crate::relayed::RelayAt, link: &crate::relay_link::Link) -> bool {
+    let path = route_for(crate::relayed::ROUTE_BEACON, &hex::encode(state.me.public().fingerprint()));
+    let asking = link.client.get(format!("{}{path}", link.base)).header(crate::relayed::PROOF_HEADER, proof(state, pinned, &path));
+    let Ok(reply) = asking.send().await else { return false };
+    if !reply.status().is_success() {
+        return false;
+    }
+    let Ok(beacon) = crate::json_within(reply, crate::ANSWER_LIMIT).await else { return false };
+    if state.family.beacons.of(pinned).as_ref() != Some(&beacon) {
+        state.family.beacons.keep(pinned, beacon);
+    }
+    true
+}
+
+const FIRST_SEARCH_PAUSE: Duration = Duration::from_secs(60);
+const LONGEST_SEARCH_PAUSE: Duration = Duration::from_secs(30 * 60);
+
+struct Search {
+    next: Instant,
+    pause: Duration,
+}
+
+impl Search {
+    fn ready() -> Self {
+        Self { next: Instant::now(), pause: FIRST_SEARCH_PAUSE }
+    }
+
+    fn due(&mut self, now: Instant) -> bool {
+        if now < self.next {
+            return false;
+        }
+        self.next = now + self.pause;
+        self.pause = (self.pause * 2).min(LONGEST_SEARCH_PAUSE);
+        true
+    }
+}
+
+async fn worth_linking_again_after_a_search(
+    state: Arc<ServerState>,
+    pinned: &crate::relayed::RelayAt,
+    changes: &mut tokio::sync::watch::Receiver<()>,
+) -> bool {
+    let Some(beacon) = state.family.beacons.of(pinned) else { return false };
+    let (list, weak) = (state.destination.public_list.clone(), Arc::downgrade(&state));
+    drop(state);
+    let looking = async {
+        let dht = crate::beacon::enter(&list).await.ok()?;
+        crate::beacon::find(&dht, &beacon, pinned).await
+    };
+    let found = tokio::select! {
+        found = looking => found,
+        Ok(()) = changes.changed() => return true,
+    };
+    let Some(state) = weak.upgrade() else { return false };
+    state.metrics.register_it("relay_looked_for", serde_json::json!({ "found": found.is_some() }));
+    if let Some(address) = found {
+        state.family.beacons.found(pinned, address);
+    }
+    found.is_some()
+}
+
 fn relay_of(state: &ServerState) -> Option<crate::relayed::RelayAt> {
     state.destination.relay.or_else(|| state.family.relay())
 }
@@ -1269,6 +1335,8 @@ async fn collect_from(
     let mut retry_at: HashMap<String, Instant> = HashMap::new();
     let mut failures: HashMap<String, u32> = HashMap::new();
     let mut unreachable = Duration::from_secs(1);
+    let mut search = Search::ready();
+    let mut knows_the_beacon = false;
     loop {
         changes.borrow_and_update();
         let Some(state) = weak.upgrade() else { return };
@@ -1284,7 +1352,9 @@ async fn collect_from(
                 }
                 Err(e) => {
                     state.metrics.register_it("relay_not_proven", serde_json::json!({ "error": format!("{e:#}") }));
-                    drop(state);
+                    if search.due(Instant::now()) && worth_linking_again_after_a_search(state, &pinned, changes).await {
+                        continue;
+                    }
                     pause_or_change(unreachable, changes).await;
                     unreachable = (unreachable * 2).min(RELAY_UNREACHABLE_AT_MOST);
                     continue;
@@ -1294,6 +1364,7 @@ async fn collect_from(
         let (http, relay) = (&link.client, &link.base);
         hand_family(&state, http, relay, &mut handed).await;
         publish_key(&state, http, relay, &mut published).await;
+        knows_the_beacon = knows_the_beacon || learn_the_beacon(&state, &pinned, &link).await;
         let fingerprint = hex::encode(state.me.public().fingerprint());
         let path = route_for(crate::relayed::ROUTE_WAITING, &fingerprint);
         let asking = http.get(format!("{relay}{path}")).header(crate::relayed::PROOF_HEADER, proof(&state, &pinned, &path));
@@ -1312,6 +1383,7 @@ async fn collect_from(
             }
         };
         unreachable = Duration::from_secs(1);
+        search = Search::ready();
         let now = Instant::now();
         retry_at.retain(|id, at| *at > now && waiting.iter().any(|w| &w.id == id));
         failures.retain(|id, _| waiting.iter().any(|w| &w.id == id));
@@ -1440,6 +1512,17 @@ pub async fn serve_with_deadlines(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_search_for_the_relay_grows_rarer_and_starts_afresh_once_it_answers() {
+        let start = Instant::now();
+        let mut search = Search { next: start, pause: FIRST_SEARCH_PAUSE };
+        let day = 24 * 60 * 60;
+        let searches = (0..day).step_by(30).filter(|s| search.due(start + Duration::from_secs(*s))).count();
+        assert!((48..=56).contains(&searches), "{searches} searches in a day away");
+        assert!(!search.due(start + Duration::from_secs(day)));
+        assert!(Search::ready().due(Instant::now()));
+    }
 
     #[test]
     fn a_failed_collection_is_tried_again_soon_then_less_often_up_to_a_minute() {

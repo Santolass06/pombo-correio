@@ -269,6 +269,9 @@ def family_run():
         if os.path.exists(RELAY):
             code = re.search(r"--family ([0-9a-f]{64})", app.text()).group(1)
             with Relay(os.path.join(app.data, "relay"), code) as relay:
+                app.js("document.querySelector('summary').click(); return true;")
+                app.wait_text("open TCP port 53912 in your router")
+                check("rented server" in app.text(), "the app explains how to set up a relay, at home or on a rented server")
                 app.type("Relay address", relay.address)
                 app.press("Check")
                 app.wait_text("Compare this number")
@@ -319,7 +322,7 @@ class Relay:
             s.bind(("127.0.0.1", self.port or 0))
             self.port = s.getsockname()[1]
         self.address = f"127.0.0.1:{self.port}"
-        self.process = subprocess.Popen([RELAY, "--dir", self.dir, "--port", str(self.port), "--listen", "127.0.0.1", "--family", self.code],
+        self.process = subprocess.Popen([RELAY, "--dir", self.dir, "--port", str(self.port), "--listen", "127.0.0.1", "--not-announced", "--family", self.code],
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         for line in self.process.stdout:
             if "Safety number: " in line:

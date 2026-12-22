@@ -9,6 +9,7 @@ mod disk;
 pub use disk::free_space;
 pub mod send;
 pub mod outbox;
+pub mod beacon;
 pub mod family;
 pub mod panel;
 pub mod exchange;

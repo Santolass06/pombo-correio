@@ -110,7 +110,21 @@ pub async fn identity_at(address: std::net::SocketAddr) -> Result<PublicIdentity
     .await
 }
 
+static MOVED: std::sync::LazyLock<Mutex<std::collections::HashMap<[u8; 32], std::net::SocketAddr>>> = std::sync::LazyLock::new(Mutex::default);
+
+pub fn moved(relay: [u8; 32], address: std::net::SocketAddr) {
+    MOVED.lock().unwrap().insert(relay, address);
+}
+
 pub async fn link(pinned: &RelayAt) -> Result<Link> {
+    let last = MOVED.lock().unwrap().get(&pinned.fingerprint).copied().filter(|last| *last != pinned.address);
+    let Some(address) = last else { return link_at(pinned).await };
+    let moved = RelayAt { address, ..*pinned };
+    let (link, _) = futures_util::future::select_ok([Box::pin(link_at(pinned)), Box::pin(link_at(&moved))]).await?;
+    Ok(link)
+}
+
+pub async fn link_at(pinned: &RelayAt) -> Result<Link> {
     let base = format!("https://{}", pinned.address);
     let recording = verifier(None);
     let probe = client(recording.clone())?;

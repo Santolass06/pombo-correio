@@ -17,7 +17,9 @@ pub const ROUTE_INVITATION: &str = "/family/invitation";
 pub const ROUTE_EXCHANGE: &str = "/family/exchange";
 
 pub fn route_for(route: &str, id: &str) -> String {
-    route.replace("{id}", id).replace("{session}", id)
+    let path = route.replace("{id}", id).replace("{session}", id);
+    debug_assert!(!path.contains('{'), "{route} has a field route_for does not fill");
+    path
 }
 
 pub const OFFER_LIMIT: usize = 64 << 20;

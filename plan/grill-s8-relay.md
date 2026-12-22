@@ -161,6 +161,8 @@ on 2026-12-14.
   memory, what arrives stays there; above it, what arrives next goes to disk,
   so a machine with little memory uses the disk from the start.
   This also settles the slow receiver. Owner; nothing is moved back and forth.
+  **Dropped by the owner on 2026-12-22:** everything goes to disk, since only
+  what is on disk survives a power cut.
 
 - **Family and Network are two separate places in the app,** and what may be
   removed from a photo is any metadata, location being one of the choices

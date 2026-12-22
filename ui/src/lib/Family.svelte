@@ -451,6 +451,13 @@
             <button class="btn btn-primary" disabled={busy} onclick={useRelay}>{t.relay.equal}</button>
           </div>
         {:else}
+          <details class="card-meta" style="margin-top: var(--space-2)">
+            <summary>{t.relay.setUp}</summary>
+            <ol style="padding-left: var(--space-4)">
+              {#each t.relay.steps as step (step)}<li>{step}</li>{/each}
+            </ol>
+            <p>{t.relay.rented}</p>
+          </details>
           <p class="card-meta text-muted">{t.relay.admit}</p>
           <code style="overflow-wrap: anywhere">pombo-relay --dir relay --family {p.code_for_relay}</code>
           <label class="card-meta" for="relay-address" style="display: block; margin-top: var(--space-3)">{t.relay.address}</label>

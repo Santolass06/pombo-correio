@@ -93,6 +93,17 @@ export const texts = {
       none: "None: a file only goes when both devices are on, on the same network.",
       inUse: (address: string) => `At ${address}. It keeps, sealed, what is sent to a member that is off.`,
       admit: "On the computer that runs the relay, admit this family once with:",
+      setUp: "How to set up a relay",
+      steps: [
+        "Choose a computer at home that is always on, such as a Raspberry Pi, and copy the pombo-relay program to it.",
+        "Start it with the command below. It shows its address and its number.",
+        "Write that address here, press Check, and compare the number.",
+        "To use it away from home, open TCP port 53912 in your router and forward it to that computer. The devices then " +
+          "find the home by themselves, even when its address changes. Each device must reach the relay once at home first.",
+      ],
+      rented:
+        "If your internet provider gives you no address of your own (CGNAT), or your upload is slow, run the same program on a " +
+        "rented server instead. It holds no key: it sees sizes, times and addresses, never names of files or what is in them.",
       address: "Relay address",
       check: "Check",
       compare: (address: string) => `Compare this number with the one pombo-relay shows at ${address}:`,

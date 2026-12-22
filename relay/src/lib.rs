@@ -20,6 +20,7 @@ use axum::{
 };
 use futures_util::StreamExt;
 
+pub mod announce;
 pub mod tls;
 use pombo_correio_core::regular::write_whole;
 use pombo_correio_net::{
@@ -134,6 +135,7 @@ impl Entry {
 struct Relay {
     me: pombo_correio_core::identity::Identity,
     certificate: [u8; 32],
+    beacon: pombo_correio_core::beacon::Beacon,
     dir: PathBuf,
     limits: Limits,
     entries: Mutex<HashMap<String, Arc<Entry>>>,
@@ -213,6 +215,7 @@ impl Relay {
 
     fn load(me: pombo_correio_core::identity::Identity, certificate: [u8; 32], dir: PathBuf, limits: Limits) -> anyhow::Result<Self> {
         let families = read_families(&dir)?;
+        let beacon = announce::load_or_create(&dir)?.beacon();
         let keys = pombo_correio_core::regular::open(&dir.join(KEYS))
             .ok()
             .and_then(|f| serde_json::from_reader::<_, HashMap<String, PublishedKey>>(std::io::BufReader::new(f)).ok())
@@ -234,7 +237,7 @@ impl Relay {
                 Arc::new(Entry { from: None, meta: Mutex::new(meta), synced: watch::Sender::new(on_disk), writing: Default::default(), writers: watch::Sender::new(0), open: AtomicBool::new(open) }),
             );
         }
-        Ok(Self { me, certificate, dir, limits, entries: Mutex::new(entries), keys: Mutex::new(keys), families: Mutex::new(families), saving: Default::default(), arrivals: watch::Sender::new(0) })
+        Ok(Self { me, certificate, beacon, dir, limits, entries: Mutex::new(entries), keys: Mutex::new(keys), families: Mutex::new(families), saving: Default::default(), arrivals: watch::Sender::new(0) })
     }
 
     fn member(&self, fingerprint: &str) -> bool {
@@ -644,6 +647,16 @@ async fn delivered(State(relay): State<Arc<Relay>>, Path(id): Path<String>, Json
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn beacon(
+    State(relay): State<Arc<Relay>>,
+    Path(member): Path<String>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+) -> Result<Json<pombo_correio_core::beacon::Beacon>, Rejected> {
+    proven(&relay, &headers, &uri, &member)?;
+    Ok(Json(relay.beacon.clone()))
+}
+
 async fn waiting(
     State(relay): State<Arc<Relay>>,
     Path(collector): Path<String>,
@@ -708,6 +721,7 @@ pub async fn bind(
         .route(pombo_correio_net::relayed::ROUTE_CERTIFICATE, get(certificate))
         .route(pombo_correio_net::relayed::ROUTE_FAMILY, put(hand_family).layer(DefaultBodyLimit::max(pombo_correio_net::relayed::FAMILY_LIMIT)))
         .route(pombo_correio_net::relayed::ROUTE_LIMITS, get(limits_of))
+        .route(pombo_correio_net::relayed::ROUTE_BEACON, get(beacon))
         .route(ROUTE_KEY, put(publish_key))
         .route(ROUTE_KEY_OF, get(key_of))
         .route(ROUTE_DEPOSITS, post(deposit).layer(DefaultBodyLimit::max(OFFER_LIMIT)))

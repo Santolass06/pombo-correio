@@ -310,6 +310,7 @@ pub struct Family {
     state: Mutex<State>,
     recognition: Mutex<Recognition>,
     changes: tokio::sync::watch::Sender<()>,
+    pub(crate) beacons: crate::beacon::Beacons,
 }
 
 #[derive(Default)]
@@ -330,6 +331,7 @@ impl Family {
         }
         pin_root(&path, &state);
         Self {
+            beacons: crate::beacon::Beacons::load(path.with_file_name("relay-beacons.json")),
             path: Some(path),
             state: Mutex::new(state),
             recognition: Default::default(),
@@ -407,7 +409,7 @@ impl Family {
     }
 
     pub fn none() -> Self {
-        Self { path: None, state: Mutex::new(State::empty()), recognition: Default::default(), changes: Default::default() }
+        Self { path: None, state: Mutex::new(State::empty()), recognition: Default::default(), changes: Default::default(), beacons: crate::beacon::Beacons::none() }
     }
 
     pub fn problem(&self) -> Option<String> {

@@ -1,0 +1,115 @@
+#![allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves")]
+
+use std::{path::Path, sync::Arc};
+
+use pombo_correio_core::{
+    family::{Action, RelayPlace},
+    identity::Identity,
+};
+use pombo_correio_net::{
+    Event, Metrics, PathSource, beacon,
+    family::Family,
+    no_cancellation, receive,
+    relayed::RelayAt,
+    send::{self, Outcome},
+};
+use pombo_relay::announce::{self, Announcement};
+
+mod common;
+
+fn folder(name: &str) -> std::path::PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("finding-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("receiver/received")).unwrap();
+    dir
+}
+
+async fn relay_at(dir: &Path) -> (RelayAt, tokio::task::JoinHandle<std::io::Result<()>>) {
+    let limits = pombo_relay::Limits { keep_free: 0, ..pombo_relay::Limits::default() };
+    let (address, serving) = pombo_relay::bind(dir.join("relay"), ([127, 0, 0, 1], 0).into(), limits).await.unwrap();
+    let serving = tokio::spawn(serving);
+    let me = send::relay_identity_at(address).await.unwrap();
+    (RelayAt { address, fingerprint: me.fingerprint() }, serving)
+}
+
+fn announced_at(address: std::net::SocketAddr, list: &[String]) -> Announcement {
+    Announcement { port: address.port(), public: Some(address), list: Some(list.to_vec()) }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_finds_the_relay_at_its_new_address_and_so_does_what_it_sends() {
+    use pombo_correio_core::family::{FamilyKey, List};
+    let dir = folder("moved");
+    let public_list = tokio::task::spawn_blocking(|| mainline::Testnet::builder(10).build().unwrap()).await.unwrap();
+    let at_the_relay = common::Family::admitted_at(&dir.join("relay"));
+    let old_machine = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let there = dir.clone();
+    let (old, _) = old_machine.spawn(async move { relay_at(&there).await }).await.unwrap();
+    let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
+    at_the_relay.admit_at(old.address, &[&sender, &receiver]).await;
+
+    let (root, admin) = (FamilyKey::generate(), FamilyKey::generate());
+    let mut list = List::new(root.public_key());
+    list.sign(&root, Action::Appoint { admin: admin.public(), name: "admin".into(), device: None }, 1).unwrap();
+    let family = Arc::new(Family::load(dir.join("receiver/family.json")));
+    family.follow(list).unwrap();
+    let place = RelayPlace { fingerprint: old.fingerprint, address: old.address.to_string() };
+    family.sign(&admin, Action::Relay { relay: Some(place) }).unwrap();
+    let (heard, mut hears) = tokio::sync::mpsc::unbounded_channel();
+    let _receiving = tokio::spawn(receive::serve_in_family(
+        receiver.clone(),
+        receive::Destination::from(dir.join("receiver/received")).looking_for_the_relay_from(public_list.bootstrap.clone()),
+        Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::Acceptance { previous_name: None })),
+        0,
+        Arc::new(move |e| drop(heard.send(e))),
+        Default::default(),
+        Metrics::off(),
+        family.clone(),
+    ));
+    let beacons = dir.join("receiver/relay-beacons.json");
+    common::until("the member to be given the beacon", || std::future::ready(beacons.exists().then_some(()))).await;
+
+    let (new, _serving) = relay_at(&dir).await;
+    let keeper = announce::load_or_create(&dir.join("relay")).unwrap();
+    let said = announced_at(new.address, &public_list.bootstrap).publish_once(&keeper, pombo_correio_net::keys::now()).await.unwrap();
+    assert!(said.contains(&new.address));
+    old_machine.shutdown_background();
+
+    let new_address = new.address.to_string();
+    common::until("the member to find the relay", || {
+        std::future::ready(std::fs::read_to_string(&beacons).ok().filter(|held| held.contains(&new_address)))
+    })
+    .await;
+    std::fs::write(dir.join("away.txt"), "from far").unwrap();
+    let to = receiver.public().fingerprint();
+    let sent = send::deposit(&sender, &PathSource(dir.join("away.txt")), &old, &to, pombo_correio_net::silence(), no_cancellation(), &|_| Ok(())).await;
+    assert_eq!(sent.unwrap(), Outcome::Kept, "a send that knows only the old address did not reach the relay");
+    let arrived = async {
+        while let Some(e) = hears.recv().await {
+            if let Event::Received { path, .. } = e {
+                return path;
+            }
+        }
+        panic!("the receiver stopped");
+    };
+    let path = tokio::time::timeout(common::PATIENCE, arrived).await.unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"from far");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_record_that_leads_to_another_relay_is_not_followed() {
+    let dir = folder("impostor");
+    let public_list = tokio::task::spawn_blocking(|| mainline::Testnet::builder(10).build().unwrap()).await.unwrap();
+    std::fs::create_dir_all(dir.join("mine/relay")).unwrap();
+    let (mine, _a) = relay_at(&dir.join("mine")).await;
+    let (other, _b) = relay_at(&dir.join("other")).await;
+    let keeper = announce::load_or_create(&dir.join("mine/relay")).unwrap();
+    let bootstrap = Some(public_list.bootstrap.clone());
+    let dht = beacon::enter(&bootstrap).await.unwrap();
+    let now = pombo_correio_net::keys::now();
+
+    beacon::publish(&dht, &keeper, &[other.address], now).await.unwrap();
+    assert_eq!(beacon::find(&dht, &keeper.beacon(), &mine).await, None, "another relay was taken for the family's");
+    beacon::publish(&dht, &keeper, &[other.address, mine.address], now + 1).await.unwrap();
+    assert_eq!(beacon::find(&dht, &keeper.beacon(), &mine).await, Some(mine.address));
+}

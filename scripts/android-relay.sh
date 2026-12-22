@@ -89,7 +89,7 @@ nothing_left() { [ -z "$(find "$D/relay/deposits" -name sealed 2>/dev/null)" ]; 
 echo "== the app joins a family that has a relay"
 python3 -I "$ROOT/scripts/terminal.py" "$BINARY" --family "$D/admin" >/dev/null || { echo "could not create the family"; exit 2; }
 CODE=$(pombo family status | sed -n 's/.*pombo-relay --family //p')
-"$RELAY" --dir "$D/relay" --port "$PR" --listen "$HERE" --family "$CODE" >"$D/relay.log" 2>&1 & background+=($!)
+"$RELAY" --not-announced --dir "$D/relay" --port "$PR" --listen "$HERE" --family "$CODE" >"$D/relay.log" 2>&1 & background+=($!)
 until_true grep -q 'Safety number' "$D/relay.log" || { echo "the relay did not start: $(cat "$D/relay.log")"; exit 2; }
 pombo family relay "$HERE:$PR" --confirm "$(sed -n 's/^ *Safety number: //p' "$D/relay.log")" >/dev/null || { echo "could not choose the relay"; exit 2; }
 "${ADB[@]}" shell am force-stop "$PACKAGE"
@@ -123,6 +123,7 @@ pombo send "$D/$NAME" "$NUMBER" >"$D/send.log" 2>&1 && grep -q 'kept at the rela
 start
 delivered() { [ "$("${ADB[@]}" shell "sha256sum '/sdcard/Download/$NAME' 2>/dev/null" | cut -d' ' -f1)" = "$(sha256sum <"$D/$NAME" | cut -d' ' -f1)" ]; }
 until_true delivered && pass "the app opened and collected it into Downloads, byte for byte" || fail "it did not arrive on the device"
+until_true press Transfers && until_true shows 'The other device collected it from the relay' && pass "the app, closed since it sent, says the computer collected it" || fail "the app does not say it was collected: $(screen)"
 until_true nothing_left && pass "the relay deleted what was collected" || fail "the relay still holds sealed files"
 
 echo

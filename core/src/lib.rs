@@ -2,6 +2,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves"))]
 
 pub mod b64;
+pub mod beacon;
 pub mod chunk;
 pub mod crypto;
 pub mod error;

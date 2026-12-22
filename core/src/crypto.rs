@@ -11,7 +11,7 @@ use crate::{
     xwing::{KEM_ID, XWingCiphertext, XWingPublic, XWingSecret},
 };
 
-fn random_bytes<const N: usize>() -> [u8; N] {
+pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
     getrandom::fill(&mut b).expect("the system CSPRNG failed");
     b
@@ -30,6 +30,10 @@ impl ZeroizeOnDrop for TransferKey {}
 impl TransferKey {
     pub fn generate() -> Self {
         Self(random_bytes())
+    }
+
+    pub(crate) fn from_secret(secret: [u8; 32]) -> Self {
+        Self(secret)
     }
 
     fn cipher(&self) -> XChaCha20Poly1305 {
@@ -164,6 +168,16 @@ pub fn seal_manifest(key: &TransferKey, plaintext: &[u8]) -> Vec<u8> {
 
 pub fn open_manifest(key: &TransferKey, sealed: &[u8]) -> Result<Vec<u8>> {
     open_with(key, AAD_MANIFEST, sealed)
+}
+
+const AAD_BEACON: &[u8] = b"pombo-beacon-v1";
+
+pub(crate) fn seal_beacon(key: &TransferKey, plaintext: &[u8]) -> Vec<u8> {
+    seal_with(key, AAD_BEACON, plaintext)
+}
+
+pub(crate) fn open_beacon(key: &TransferKey, sealed: &[u8]) -> Result<Vec<u8>> {
+    open_with(key, AAD_BEACON, sealed)
 }
 
 const AAD_LIST: &[u8] = b"pombo-list-v1";

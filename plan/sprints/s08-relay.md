@@ -48,6 +48,34 @@ if it has one, then a record on the public DHT, encrypted for the family and
 renewed each hour. The record is only a hint: our signature does not fit in
 its 1000 bytes, so what counts is the relay proving its key on connecting.
 
+How finding it works (`net/src/beacon.rs`, `relay/src/announce.rs`, decided
+2026-12-22 with the crate `mainline`, owner):
+
+- The relay keeps a random `beacon` in its folder: an Ed25519 seed, since the
+  list takes no other signature, and a secret that encrypts the record. They
+  do not come from its fingerprint, or anyone who once reached the relay could
+  follow the home's address or cover the record with a newer one.
+- The record holds up to four addresses, padded to one size: the one the
+  list's nodes see from outside, with the relay's port (or `--public`), and
+  the one on the home network. Renewed every half hour and when the home
+  network's address changes; a change only outside waits for that half hour.
+- A member asks the relay for the beacon, proving itself as when it collects,
+  and keeps it beside the family's list with the last address that worked.
+  Only the public half of the signing key is handed out, so a member reads the
+  record and cannot write one.
+- A device looks only when the relay answers at no address it knows: at once,
+  then after 1, 2, 4 minutes and so on up to every 30, for a minute at most.
+  It tries every address found, and one counts only after the relay proves its
+  pinned key there. A send that waits follows the address found.
+
+Pre-mortem: a device that never reached the relay has no beacon and must do it
+once at home; with the router closed or behind CGNAT the address is found and
+does not answer, and the file waits; a computer whose clock went back publishes
+a record older than the last, ignored until the clock is right; a relay whose
+folder was lost has another identity too, and the admin chooses it again.
+Proven on loopback with a list of ten nodes, never on the real one.
+Not built: the family's own domain, optional, tried before the list.
+
 **Keys.** Each device publishes a new encryption key every day and deletes the
 old one 8 days after publishing the next. A file waits at most 7 days, so the
 key it was sealed to still exists. Each part of a large file wraps
@@ -336,7 +364,7 @@ the real programs in `scripts/family.sh`. In the app since the same day.
 | the sender cancels | "cancelled" | the notice disappears | deletes |
 | the relay is full | refused before sending, with the reason | nothing | refuses |
 | the receiver lacks the space | refused before sending, when the receiver is there; otherwise told later | told how much is missing | keeps it until the 7 days |
-| the relay's address changed | finds the new one and resumes | the same | publishes the new one |
+| the relay's address changed | finds the new one and resumes | the same | publishes the new one within half an hour |
 | somebody poses as the relay | refuses, without sending | the same | does not apply |
 | the receiver is revoked meanwhile | told it was not delivered | refused | deletes what waits for it |
 
@@ -355,7 +383,7 @@ First, what could sink the design, before building on it:
       of 900 random bytes kept by 12 of 12 nodes, found 3 times in 3 within a
       minute, in about 14 s each. From a phone's mobile data: the
       record published at home found 2 times in 2, and a new one kept by 12 of
-      12 and found. Missing: how long a record lasts without renewal, and a
+      12 and found. The relay and the devices do it by themselves since 2026-12-22, on loopback only. Missing: from the home and a phone with the real programs, how long a record lasts without renewal, and a
       quicker lookup.
 - [ ] **The idle connection:** its battery cost over a whole night on Android,
       asleep, and whether the notice still arrives.
@@ -411,8 +439,7 @@ Then, in order:
       while the receiver was off, identical on its return, the relay keeping
       only the «delivered» record). Seen once under a full run and not again
       in 9: `invite_accept_and_exchange_lists` failed at an exchange; still to
-      look into. Still to do: the relay's address in the app (S8.2), the memory rule (everything goes
-      to disk for now). The limits per address and family are done
+      look into. The memory rule was dropped (owner, 2026-12-22), since «kept» may only be said of what is on disk. The limits per address and family are done
       (2026-12-22, `relay/tests/relay.rs`, loopback only).
 - [x] **Who may use it:** the family's secret, the collector's proof, the
       relay's pinned key, and the sender moved inside the envelope. The
@@ -450,9 +477,13 @@ Then, in order:
       app should not be readable after closing, and its card fail. The terminal keeps
       nothing.
 - [ ] **Setting a relay up:** done by the family's admin (Family → Relay,
-      2026-12-22); missing: proven between machines, and lending it to a
-      family one knows is an invitation read once, with a space of its own.
-- [ ] Builds for Linux amd64 and arm64 that run with nothing to install.
+      2026-12-22); missing: proven between machines. Lending
+      it to a family one knows is starting it with their code too, with a space
+      of its own (`each_family_has_a_space_of_its_own`); an invitation read
+      once moved to S8b (owner, 2026-12-22).
+- [x] Builds for Linux amd64 and arm64 that run with nothing to install
+      (2026-12-22, `scripts/relay-builds.sh`: one static file each; the ARM64
+      one started under emulation, not yet on the Raspberry Pi).
 
 Checks that go with them: a TLA+ model of deposit, confirmation, cancellation
 and deadline (done before the code: [Relay.tla](../tla/README.md), it holds and

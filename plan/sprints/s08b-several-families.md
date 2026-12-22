@@ -23,6 +23,8 @@ one asks, except in the simple mode and in a company).
 - Leaving a family takes away that one and those inside it.
 - More than three admins ([admins](s07/admins.md) fixes three today, and the
   rules for removing one count on it).
+- Lending the relay by an invitation read once, instead of typing the other
+  family's code (moved from S8 by the owner, 2026-12-22).
 - Any always-on device as a relay, ranked by how suitable it is; a phone only
   as a last resort ([ideas.md](../ideas.md)).
 

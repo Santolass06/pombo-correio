@@ -185,6 +185,27 @@ pombo receive --relay 127.0.0.1:53913 --relay-confirm "<the relay's number>"
 pombo send big.bin "<the device's number>" --relay 127.0.0.1:53913 --relay-confirm "<the relay's number>"
 ```
 
+`scripts/relay-builds.sh` makes one file for Linux x86-64 and one for ARM64 (a
+Raspberry Pi with a 64-bit system), in `target/relay/`: copy the right one and
+run it, there is nothing to install.
+
+To lend the relay to another family, start it with their code too (`--family`
+once for each family, each with a space of its own); they choose it in their
+app like any other.
+
+Away from home, the family finds the relay by itself: the relay leaves its
+addresses in BitTorrent's public list, encrypted so that only the members read
+them, every half hour and when they change. For that:
+
+- the router has to forward TCP port 53912 to the relay's computer; if the port
+  outside is another, say it with `--public 203.0.113.9:4000`;
+- each device has to reach the relay once at home first, where it is given what
+  it needs to read those addresses;
+- `--not-announced` keeps the relay out of the list.
+
+With no address of your own from the provider (CGNAT), or a slow upload, run
+the same program on a rented server: it holds no key.
+
 In a family, an admin chooses the relay once and the members learn it from the
 list, with no `--relay` and no question:
 

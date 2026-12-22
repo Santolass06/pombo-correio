@@ -572,7 +572,7 @@ pub async fn deposit(
             first,
         }
     };
-    let leaving = Leaving { client: &client, relay: &relay, signer: &signer, withdraw: &withdraw, cancel: &cancel, listener: &listener, id: &id, file: source.name() };
+    let mut leaving = Leaving { link: crate::relay_link::Link { client: client.clone(), base: relay.clone(), identity: signer.clone() }, pinned: *pinned, signer: &signer, withdraw: &withdraw, cancel: &cancel, listener: &listener, id: &id, file: source.name() };
     let mut part = 0;
     let mut announced = false;
     let mut started_over = 0;
@@ -580,7 +580,7 @@ pub async fn deposit(
         let deposit = part_of(part);
         let mut tries = 0;
         let deposited = loop {
-            match leave_at_the_relay(&client, &relay, to, &deposit, &signer).await {
+            match leave_at_the_relay(&leaving.link.client, &leaving.link.base, to, &deposit, &signer).await {
                 Ok(deposited) => break deposited,
                 Err(Attempt::Again(_)) if tries < RESUMES_AT_THE_RELAY => {
                     tries += 1;
@@ -640,8 +640,8 @@ pub async fn deposit(
 }
 
 struct Leaving<'a> {
-    client: &'a reqwest::Client,
-    relay: &'a str,
+    link: crate::relay_link::Link,
+    pinned: crate::relayed::RelayAt,
     signer: &'a PublicIdentity,
     withdraw: &'a [u8; 32],
     cancel: &'a Cancel,
@@ -664,13 +664,20 @@ enum Collected {
 
 impl Leaving<'_> {
     async fn withdrawn(&self, deposit: &str) -> Outcome {
-        let _ = ask_to_withdraw(self.client, self.relay, deposit, self.withdraw).await;
+        let _ = ask_to_withdraw(&self.link.client, &self.link.base, deposit, self.withdraw).await;
         (self.listener)(Event::Cancelled { id: self.id.to_string() });
         Outcome::Cancelled
     }
 
+    async fn pause_and_link_again(&mut self) {
+        pause_before_trying_again(RESUMES_AT_THE_RELAY + 1).await;
+        if let Ok(link) = crate::relay_link::link(&self.pinned).await {
+            self.link = link;
+        }
+    }
+
     async fn upload(
-        &self,
+        &mut self,
         deposited: &str,
         deposit: &crate::relayed::Deposit,
         source: &dyn crate::Source,
@@ -686,7 +693,7 @@ impl Leaving<'_> {
             if self.cancel.is_cancelled() {
                 return Ok(Uploaded::Ended(self.withdrawn(deposited).await));
             }
-            let status = relay_status(self.client, self.relay, self.signer, deposited).await;
+            let status = relay_status(&self.link.client, &self.link.base, self.signer, deposited).await;
             if let Ok(crate::relayed::Status { state: crate::relayed::DepositState::Declined, has, .. }) = status {
                 return Ok(Uploaded::Declined { has });
             }
@@ -700,7 +707,7 @@ impl Leaving<'_> {
                 if !std::mem::replace(&mut waiting, true) {
                     (self.listener)(Event::Waiting { id: self.id.to_string(), file: self.file.clone() });
                 }
-                pause_before_trying_again(RESUMES_AT_THE_RELAY + 1).await;
+                self.pause_and_link_again().await;
                 continue;
             }
             waiting = false;
@@ -737,10 +744,11 @@ impl Leaving<'_> {
                 None,
             );
             let put = self
+                .link
                 .client
                 .put(format!(
                     "{}{}?from={kept}&nonce={}",
-                    self.relay,
+                    self.link.base,
                     route_for(crate::relayed::ROUTE_DEPOSIT_CHUNKS, deposited),
                     hex::encode(crate::relayed::new_nonce())
                 ))
@@ -758,18 +766,19 @@ impl Leaving<'_> {
         }
     }
 
-    async fn collected(&self, deposited: &str) -> Collected {
+    async fn collected(&mut self, deposited: &str) -> Collected {
         loop {
             if self.cancel.is_cancelled() {
                 return Collected::Ended(self.withdrawn(deposited).await);
             }
-            match relay_status(self.client, self.relay, self.signer, deposited).await {
+            match relay_status(&self.link.client, &self.link.base, self.signer, deposited).await {
                 Ok(s) if s.state == crate::relayed::DepositState::Delivered => return Collected::Delivered,
                 Ok(s) if s.state == crate::relayed::DepositState::Declined => return Collected::Declined { has: s.has },
                 Ok(s) if s.state == crate::relayed::DepositState::Gone => {
                     (self.listener)(Event::Failed { id: self.id.to_string(), error: texts::NOT_COLLECTED.into() });
                     return Collected::Ended(Outcome::Failed);
                 }
+                Err(e) if e.is::<Unreachable>() => self.pause_and_link_again().await,
                 _ => pause_before_trying_again(RESUMES_AT_THE_RELAY + 1).await,
             }
         }
