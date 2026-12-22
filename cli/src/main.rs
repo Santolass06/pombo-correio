@@ -276,7 +276,7 @@ async fn through_relay(
 ) -> Result<Outcome> {
     let to = match destinations.named(name).as_slice() {
         [one] => *one,
-        [] => anyhow::bail!("«{}» is not a device confirmed here: send to it once on the local network first", displayable(name)),
+        [] => anyhow::bail!("«{}» is not in the family nor a device confirmed here: send to it once on the local network first", displayable(name)),
         _ => anyhow::bail!("more than one confirmed device is called «{}»: send to it on the local network", displayable(name)),
     };
     println!("Leaving it at the relay {}...", relay.address);
@@ -321,11 +321,11 @@ async fn main() -> Result<()> {
                 family.clone(),
                 dirs.admin_key(),
             ));
-            let mut destination = receive::Destination::from(dirs.received());
+            let mut destination = receive::Destination::from(dirs.received()).handing_the_family_with(dirs.admin_key());
             if let Some(relay) = relay {
                 let pinned = pinned_relay(&dirs, relay, relay_confirm.as_deref()).await?;
                 println!("  Also collecting at the relay {relay}");
-                destination = destination.collecting_from(pinned).handing_the_family_with(dirs.admin_key());
+                destination = destination.collecting_from(pinned);
             }
             receive::serve_in_family(
                 me,
@@ -341,9 +341,10 @@ async fn main() -> Result<()> {
         }
 
         Command::Send { file, destination, confirm, relay, relay_confirm } => {
+            let family = Arc::new(load_family(&data_dir));
             let relay = match relay {
                 Some(relay) => Some(pinned_relay(&dirs, relay, relay_confirm.as_deref()).await?),
-                None => None,
+                None => family.relay(),
             };
             let fp = discovery::short_fingerprint(&me.public());
             let address = match resolve_reporting(&destination, &fp) {
@@ -356,7 +357,6 @@ async fn main() -> Result<()> {
             };
             println!("Preparing {}...", file.display());
             let metrics = Metrics::in_dir(&data_dir);
-            let family = Arc::new(load_family(&data_dir));
             let destinations = Destinations::load(dirs.destinations()).with_family(family.clone());
             let seen: std::sync::Mutex<Option<PublicIdentity>> = Default::default();
             let gatekeeper = |who: &PublicIdentity| {

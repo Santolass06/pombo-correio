@@ -1232,7 +1232,37 @@ async fn hand_family(state: &ServerState, http: &reqwest::Client, relay: &str, h
     }
 }
 
-async fn collect_from(weak: std::sync::Weak<ServerState>, pinned: crate::relayed::RelayAt) {
+fn relay_of(state: &ServerState) -> Option<crate::relayed::RelayAt> {
+    state.destination.relay.or_else(|| state.family.relay())
+}
+
+async fn pause_or_change(pause: Duration, changes: &mut tokio::sync::watch::Receiver<()>) {
+    let until = tokio::time::Instant::now() + pause;
+    tokio::select! {
+        () = tokio::time::sleep_until(until) => {}
+        Ok(()) = changes.changed() => {}
+    }
+}
+
+async fn collect(weak: std::sync::Weak<ServerState>, mut changes: tokio::sync::watch::Receiver<()>) {
+    loop {
+        changes.borrow_and_update();
+        let Some(state) = weak.upgrade() else { return };
+        let relay = relay_of(&state);
+        drop(state);
+        match relay {
+            Some(pinned) => collect_from(&weak, pinned, &mut changes).await,
+            None if changes.changed().await.is_err() => return,
+            None => {}
+        }
+    }
+}
+
+async fn collect_from(
+    weak: &std::sync::Weak<ServerState>,
+    pinned: crate::relayed::RelayAt,
+    changes: &mut tokio::sync::watch::Receiver<()>,
+) {
     let mut linked: Option<crate::relay_link::Link> = None;
     let mut published = None;
     let mut handed = None;
@@ -1240,7 +1270,11 @@ async fn collect_from(weak: std::sync::Weak<ServerState>, pinned: crate::relayed
     let mut failures: HashMap<String, u32> = HashMap::new();
     let mut unreachable = Duration::from_secs(1);
     loop {
+        changes.borrow_and_update();
         let Some(state) = weak.upgrade() else { return };
+        if relay_of(&state) != Some(pinned) {
+            return;
+        }
         let link = match linked.clone() {
             Some(link) => link,
             None => match crate::relay_link::link(&pinned).await {
@@ -1251,8 +1285,7 @@ async fn collect_from(weak: std::sync::Weak<ServerState>, pinned: crate::relayed
                 Err(e) => {
                     state.metrics.register_it("relay_not_proven", serde_json::json!({ "error": format!("{e:#}") }));
                     drop(state);
-                    let try_again_at = tokio::time::Instant::now() + unreachable;
-                    tokio::time::sleep_until(try_again_at).await;
+                    pause_or_change(unreachable, changes).await;
                     unreachable = (unreachable * 2).min(RELAY_UNREACHABLE_AT_MOST);
                     continue;
                 }
@@ -1265,12 +1298,15 @@ async fn collect_from(weak: std::sync::Weak<ServerState>, pinned: crate::relayed
         let path = route_for(crate::relayed::ROUTE_WAITING, &fingerprint);
         let asking = http.get(format!("{relay}{path}")).header(crate::relayed::PROOF_HEADER, proof(&state, &pinned, &path));
         drop(state);
-        let waiting: Vec<crate::relayed::Waiting> = match asking.send().await {
+        let asked = tokio::select! {
+            asked = asking.send() => asked,
+            Ok(()) = changes.changed() => continue,
+        };
+        let waiting: Vec<crate::relayed::Waiting> = match asked {
             Ok(reply) if reply.status().is_success() => crate::json_within(reply, crate::protocol::OFFER_LIMIT * 4).await.unwrap_or_default(),
             _ => {
                 linked = None;
-                let try_again_at = tokio::time::Instant::now() + unreachable;
-                tokio::time::sleep_until(try_again_at).await;
+                pause_or_change(unreachable, changes).await;
                 unreachable = (unreachable * 2).min(RELAY_UNREACHABLE_AT_MOST);
                 continue;
             }
@@ -1282,7 +1318,7 @@ async fn collect_from(weak: std::sync::Weak<ServerState>, pinned: crate::relayed
         let due: Vec<_> = waiting.iter().filter(|w| !retry_at.contains_key(&w.id)).collect();
         if due.is_empty() {
             if let Some(next) = retry_at.values().min() {
-                tokio::time::sleep_until(tokio::time::Instant::from_std(*next)).await;
+                pause_or_change(next.saturating_duration_since(now), changes).await;
             }
             continue;
         }
@@ -1362,9 +1398,7 @@ pub async fn serve_with_deadlines(
         keys,
     });
 
-    if let Some(relay) = destination.relay {
-        tokio::spawn(collect_from(Arc::downgrade(&state), relay));
-    }
+    tokio::spawn(collect(Arc::downgrade(&state), state.family.changes()));
     let limited = || axum::middleware::from_fn_with_state(state.clone(), per_address);
     let app = Router::new()
         .route(ROUTE_IDENTITY, get(identity))

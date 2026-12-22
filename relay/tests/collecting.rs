@@ -41,11 +41,7 @@ async fn relay(dir: &Path) -> Relay {
 }
 
 async fn relay_taking(dir: &Path, largest_deposit: u64) -> Relay {
-    relay_holding(dir, largest_deposit, common::PATIENCE).await
-}
-
-async fn relay_holding(dir: &Path, largest_deposit: u64, hold: std::time::Duration) -> Relay {
-    let limits = pombo_relay::Limits { keep_free: 0, hold, largest_deposit, ..pombo_relay::Limits::default() };
+    let limits = pombo_relay::Limits { keep_free: 0, hold: 2 * common::PATIENCE, largest_deposit, ..pombo_relay::Limits::default() };
     let family = common::Family::admitted_at(&dir.join("relay"));
     let (address, serving) = pombo_relay::bind(dir.join("relay"), ([127, 0, 0, 1], 0).into(), limits).await.unwrap();
     let task = tokio::spawn(serving);
@@ -166,7 +162,6 @@ async fn a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_deposit_cut_anywhere_still_arrives_whole() {
-    let data: Vec<u8> = (0..3_000_000u32).map(|i| u8::try_from(i % 251).unwrap()).collect();
     let cuts = [
         (common::Toward::Relay, 60),
         (common::Toward::Relay, 3_000),
@@ -182,50 +177,56 @@ async fn a_deposit_cut_anywhere_still_arrives_whole() {
     ]
     .into_iter()
     .chain((14_000..19_000).step_by(500).map(|b| (common::Toward::Device, b)));
+    let mut cases = tokio::task::JoinSet::new();
     for (n, (toward, after)) in cuts.enumerate() {
-        let dir = folder(&format!("cut-{n}"));
-        let r = relay(&dir).await;
-        let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
-        r.family.admit_at(r.address, &[&sender, &receiver]).await;
-        let (_, first_run) = start_receiver(&dir, receiver.clone(), r.at);
-        let fingerprint = hex::encode(receiver.public().fingerprint());
-        eventually("the receiver to publish its key", || {
-            std::fs::read_to_string(dir.join("relay/keys.json")).ok().filter(|k| k.contains(&fingerprint))
-        })
-        .await;
-        first_run.abort();
-        let _ = first_run.await;
-        std::fs::write(dir.join("report.pdf"), &data).unwrap();
-        let through = common::cutting_once(r.address, toward, after).await;
-        let cutting = pombo_correio_net::relayed::RelayAt { address: through, ..r.at };
-        let to = receiver.public().fingerprint();
-        let source = PathSource(dir.join("report.pdf"));
-        let send = || send::deposit(&sender, &source, &cutting, &to, pombo_correio_net::silence(), no_cancellation(), &|_| Ok(()));
-        let first = send().await;
-        if let Err(e) = &first {
-            let said = format!("{e:#}");
-            assert!(!said.contains("prove") && !said.contains("answer like") && !said.contains(pombo_correio_net::texts::RELAY_NOT_PROVEN), "a cut toward {toward:?} after {after} bytes read as a forgery: {said}");
-        }
-        if !matches!(first, Ok(Outcome::Kept)) {
-            assert!(matches!(send().await, Ok(Outcome::Kept)), "cut toward {toward:?} after {after} bytes, then sent again: {first:?}");
-        }
-        let l = common::link(r.address).await;
-        let waiting = common::waiting(&l.client, &l.base, &receiver, &l.identity).await;
-        assert_eq!(waiting.len(), 1, "cut toward {toward:?} after {after} bytes ({first:?}) left {} deposits at the relay", waiting.len());
-
-        eprintln!("case {n}: cut toward {toward:?} after {after} bytes, first try {first:?}");
-        let (seen, _collecting) = start_receiver(&dir, receiver, r.at);
-        let path = eventually("the file to arrive", || {
-            seen.lock().unwrap().iter().find_map(|e| if let Event::Received { path, .. } = e { Some(path.clone()) } else { None })
-        })
-        .await;
-        assert_eq!(std::fs::read(&path).unwrap(), data, "cut toward {toward:?} after {after} bytes");
+        cases.spawn(deposit_cut(n, toward, after));
     }
+    cases.join_all().await;
+}
+
+async fn deposit_cut(n: usize, toward: common::Toward, after: u64) {
+    let data: Vec<u8> = (0..3_000_000u32).map(|i| u8::try_from(i % 251).unwrap()).collect();
+    let dir = folder(&format!("cut-{n}"));
+    let r = relay(&dir).await;
+    let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
+    r.family.admit_at(r.address, &[&sender, &receiver]).await;
+    let (_, first_run) = start_receiver(&dir, receiver.clone(), r.at);
+    let fingerprint = hex::encode(receiver.public().fingerprint());
+    eventually("the receiver to publish its key", || {
+        std::fs::read_to_string(dir.join("relay/keys.json")).ok().filter(|k| k.contains(&fingerprint))
+    })
+    .await;
+    first_run.abort();
+    let _ = first_run.await;
+    std::fs::write(dir.join("report.pdf"), &data).unwrap();
+    let through = common::cutting_once(r.address, toward, after).await;
+    let cutting = pombo_correio_net::relayed::RelayAt { address: through, ..r.at };
+    let to = receiver.public().fingerprint();
+    let source = PathSource(dir.join("report.pdf"));
+    let send = || send::deposit(&sender, &source, &cutting, &to, pombo_correio_net::silence(), no_cancellation(), &|_| Ok(()));
+    let first = send().await;
+    if let Err(e) = &first {
+        let said = format!("{e:#}");
+        assert!(!said.contains("prove") && !said.contains("answer like") && !said.contains(pombo_correio_net::texts::RELAY_NOT_PROVEN), "a cut toward {toward:?} after {after} bytes read as a forgery: {said}");
+    }
+    if !matches!(first, Ok(Outcome::Kept)) {
+        assert!(matches!(send().await, Ok(Outcome::Kept)), "cut toward {toward:?} after {after} bytes, then sent again: {first:?}");
+    }
+    let l = common::link(r.address).await;
+    let waiting = common::waiting(&l.client, &l.base, &receiver, &l.identity).await;
+    assert_eq!(waiting.len(), 1, "cut toward {toward:?} after {after} bytes ({first:?}) left {} deposits at the relay", waiting.len());
+
+    eprintln!("case {n}: cut toward {toward:?} after {after} bytes, first try {first:?}");
+    let (seen, _collecting) = start_receiver(&dir, receiver, r.at);
+    let path = eventually("the file to arrive", || {
+        seen.lock().unwrap().iter().find_map(|e| if let Event::Received { path, .. } = e { Some(path.clone()) } else { None })
+    })
+    .await;
+    assert_eq!(std::fs::read(&path).unwrap(), data, "cut toward {toward:?} after {after} bytes");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_collection_cut_anywhere_resumes_and_arrives_whole() {
-    let data: Vec<u8> = (0..3_000_000u32).map(|i| u8::try_from(i % 239).unwrap()).collect();
     let cuts = [
         (common::Toward::Device, 3_000),
         (common::Toward::Device, 60_000),
@@ -235,37 +236,44 @@ async fn a_collection_cut_anywhere_resumes_and_arrives_whole() {
         (common::Toward::Relay, 9_000),
         (common::Toward::Relay, 30_000),
     ];
+    let mut cases = tokio::task::JoinSet::new();
     for (n, (toward, after)) in cuts.into_iter().enumerate() {
-        let dir = folder(&format!("collect-cut-{n}"));
-        let r = relay(&dir).await;
-        let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
-        r.family.admit_at(r.address, &[&sender, &receiver]).await;
-        let (_, first_run) = start_receiver(&dir, receiver.clone(), r.at);
-        let fingerprint = hex::encode(receiver.public().fingerprint());
-        eventually("the receiver to publish its key", || {
-            std::fs::read_to_string(dir.join("relay/keys.json")).ok().filter(|k| k.contains(&fingerprint))
-        })
-        .await;
-        first_run.abort();
-        let _ = first_run.await;
-        std::fs::write(dir.join("report.pdf"), &data).unwrap();
-        let to = receiver.public().fingerprint();
-        let outcome = send::deposit(&sender, &PathSource(dir.join("report.pdf")), &r.at, &to, pombo_correio_net::silence(), no_cancellation(), &|_| Ok(())).await;
-        assert!(matches!(outcome, Ok(Outcome::Kept)), "{outcome:?}");
-        let l = common::link(r.address).await;
-        let id = common::waiting(&l.client, &l.base, &receiver, &l.identity).await[0].id.clone();
-
-        let through = common::cutting_once(r.address, toward, after).await;
-        let (seen, _collecting) = start_receiver(&dir, receiver, pombo_correio_net::relayed::RelayAt { address: through, ..r.at });
-        let path = eventually("the file to arrive", || {
-            seen.lock().unwrap().iter().find_map(|e| if let Event::Received { path, .. } = e { Some(path.clone()) } else { None })
-        })
-        .await;
-        assert_eq!(std::fs::read(&path).unwrap(), data, "cut toward {toward:?} after {after} bytes");
-        assert_eq!(settled(r.address, &id).await.state, DepositState::Delivered, "cut toward {toward:?} after {after} bytes");
-        let received: Vec<_> = std::fs::read_dir(dir.join("receiver/received")).unwrap().flatten().map(|e| e.file_name()).collect();
-        assert_eq!(received, ["report.pdf"], "cut toward {toward:?} after {after} bytes");
+        cases.spawn(collection_cut(n, toward, after));
     }
+    cases.join_all().await;
+}
+
+async fn collection_cut(n: usize, toward: common::Toward, after: u64) {
+    let data: Vec<u8> = (0..3_000_000u32).map(|i| u8::try_from(i % 239).unwrap()).collect();
+    let dir = folder(&format!("collect-cut-{n}"));
+    let r = relay(&dir).await;
+    let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
+    r.family.admit_at(r.address, &[&sender, &receiver]).await;
+    let (_, first_run) = start_receiver(&dir, receiver.clone(), r.at);
+    let fingerprint = hex::encode(receiver.public().fingerprint());
+    eventually("the receiver to publish its key", || {
+        std::fs::read_to_string(dir.join("relay/keys.json")).ok().filter(|k| k.contains(&fingerprint))
+    })
+    .await;
+    first_run.abort();
+    let _ = first_run.await;
+    std::fs::write(dir.join("report.pdf"), &data).unwrap();
+    let to = receiver.public().fingerprint();
+    let outcome = send::deposit(&sender, &PathSource(dir.join("report.pdf")), &r.at, &to, pombo_correio_net::silence(), no_cancellation(), &|_| Ok(())).await;
+    assert!(matches!(outcome, Ok(Outcome::Kept)), "{outcome:?}");
+    let l = common::link(r.address).await;
+    let id = common::waiting(&l.client, &l.base, &receiver, &l.identity).await[0].id.clone();
+
+    let through = common::cutting_once(r.address, toward, after).await;
+    let (seen, _collecting) = start_receiver(&dir, receiver, pombo_correio_net::relayed::RelayAt { address: through, ..r.at });
+    let path = eventually("the file to arrive", || {
+        seen.lock().unwrap().iter().find_map(|e| if let Event::Received { path, .. } = e { Some(path.clone()) } else { None })
+    })
+    .await;
+    assert_eq!(std::fs::read(&path).unwrap(), data, "cut toward {toward:?} after {after} bytes");
+    assert_eq!(settled(r.address, &id).await.state, DepositState::Delivered, "cut toward {toward:?} after {after} bytes");
+    let received: Vec<_> = std::fs::read_dir(dir.join("receiver/received")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(received, ["report.pdf"], "cut toward {toward:?} after {after} bytes");
 }
 
 const SMALL_CHUNK: u64 = pombo_correio_core::chunk::SMALL_FILE_CHUNK as u64;
@@ -385,7 +393,7 @@ async fn an_admins_device_hands_its_family_to_the_relay_and_a_device_it_revokes_
     let admin = load_admin_key(&admin_path, &root).unwrap();
     family.sign(&admin, Action::Enroll { fingerprint: tablet.public().fingerprint(), name: "tablet".into() }).unwrap();
     pombo_relay::admit_family(&dir.join("relay"), root).unwrap();
-    let r = relay_holding(&dir, pombo_relay::Limits::default().largest_deposit, std::time::Duration::from_secs(1)).await;
+    let r = relay(&dir).await;
 
     let destination = receive::Destination::from(dir.join("receiver/received")).collecting_from(r.at).handing_the_family_with(admin_path);
     let seen: Seen = Arc::default();
@@ -420,4 +428,49 @@ async fn an_admins_device_hands_its_family_to_the_relay_and_a_device_it_revokes_
     common::until("the relay to learn of the revocation", || async { (put_tablet_key().await == 403).then_some(()) }).await;
     let refused = send::deposit(&sender, &PathSource(path), &r.at, &tablet.public().fingerprint(), pombo_correio_net::silence(), no_cancellation(), &|_| Ok(())).await;
     assert_eq!(format!("{:#}", refused.unwrap_err()), pombo_correio_net::texts::RELAY_DOES_NOT_KNOW_THE_FAMILY);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_follows_the_relay_the_family_chooses_and_moves_with_it() {
+    use pombo_correio_core::family::{Action, FamilyKey, List};
+    use pombo_correio_net::{family::Family, relayed::RelayAt};
+    let dir = folder("chosen");
+    let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
+    let (first, second) = (relay(&dir.join("first")).await, relay(&dir.join("second")).await);
+    for r in [&first, &second] {
+        r.family.admit_at(r.address, &[&sender, &receiver]).await;
+    }
+    let (root, admin) = (FamilyKey::generate(), FamilyKey::generate());
+    let mut list = List::new(root.public_key());
+    list.sign(&root, Action::Appoint { admin: admin.public(), name: "admin".into(), device: None }, 1).unwrap();
+    let family = Arc::new(Family::none());
+    let seen: Seen = Arc::default();
+    let record = seen.clone();
+    let _receiving = tokio::spawn(receive::serve_in_family(
+        receiver.clone(),
+        dir.join("receiver/received"),
+        Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::Acceptance { previous_name: None })),
+        0,
+        Arc::new(move |e| record.lock().unwrap().push(e)),
+        Default::default(),
+        Metrics::off(),
+        family.clone(),
+    ));
+    family.follow(list).unwrap();
+    let to = receiver.public().fingerprint();
+    let place = |at: &RelayAt| Action::Relay { relay: Some(pombo_correio_core::family::RelayPlace { fingerprint: at.fingerprint, address: at.address.to_string() }) };
+    for (r, name) in [(&first, "one.txt"), (&second, "two.txt")] {
+        family.sign(&admin, place(&r.at)).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, name).unwrap();
+        common::until("the member to reach the relay the family chose", || async {
+            let sent = send::deposit(&sender, &PathSource(path.clone()), &r.at, &to, pombo_correio_net::silence(), no_cancellation(), &|_| Ok(())).await;
+            matches!(sent, Ok(Outcome::Kept)).then_some(())
+        })
+        .await;
+        eventually("the file to arrive", || {
+            seen.lock().unwrap().iter().find(|e| matches!(e, Event::Received { path, .. } if path.ends_with(name))).map(|_| ())
+        })
+        .await;
+    }
 }

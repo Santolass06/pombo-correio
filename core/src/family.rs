@@ -32,7 +32,8 @@ impl Action {
             | Action::Revoke { name, .. }
             | Action::Remove { name, .. }
             | Action::RequestRemoval { name, .. } => cut(name),
-            Action::Validity { .. } | Action::CancelRemoval { .. } | Action::Presence | Action::Unknown => {}
+            Action::Relay { relay: Some(place) } => cut(&mut place.address),
+            Action::Validity { .. } | Action::CancelRemoval { .. } | Action::Relay { relay: None } | Action::Presence | Action::Unknown => {}
         }
     }
 }
@@ -154,9 +155,23 @@ pub enum Action {
         #[serde(with = "b64")]
         request: EntryId,
     },
+    Relay { relay: Option<RelayPlace> },
     Presence,
     #[serde(other)]
     Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayPlace {
+    #[serde(with = "b64")]
+    pub fingerprint: Fingerprint,
+    pub address: String,
+}
+
+impl RelayPlace {
+    pub fn socket(&self) -> Option<std::net::SocketAddr> {
+        self.address.parse().ok()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -225,7 +240,7 @@ pub struct List {
 fn may(root: &Key, appointed: &BTreeSet<Key>, e: &Admission) -> bool {
     match &e.action {
         Action::Appoint { .. } | Action::Remove { .. } => e.author == *root,
-        Action::Enroll { .. } | Action::Revoke { .. } | Action::RequestRemoval { .. } | Action::Presence => {
+        Action::Enroll { .. } | Action::Revoke { .. } | Action::RequestRemoval { .. } | Action::Relay { .. } | Action::Presence => {
             appointed.contains(&e.author)
         }
         Action::Validity { days } => appointed.contains(&e.author) && days.is_none_or(|d| VALIDITIES.contains(&d)),
@@ -634,6 +649,17 @@ impl List {
         validities.last().copied().unwrap_or(Some(DEFAULT_VALIDITY))
     }
 
+    pub fn relay(&self, matured: &Matured) -> Option<RelayPlace> {
+        let view = self.view(matured);
+        self.count(&view)
+            .filter_map(|(_, e)| match &e.action {
+                Action::Relay { relay } => Some(relay.clone()),
+                _ => None,
+            })
+            .last()
+            .flatten()
+    }
+
     pub fn requests(&self) -> Vec<Request> {
         let cancellations = self.cancellations();
         self.in_order()
@@ -752,7 +778,7 @@ impl List {
                 Some(p) if !root && p.admin != *author => Some("only the admin named or the root cancels a request"),
                 Some(_) => None,
             },
-            Action::Enroll { .. } | Action::Revoke { .. } | Action::Validity { .. } | Action::Presence if root => {
+            Action::Enroll { .. } | Action::Revoke { .. } | Action::Validity { .. } | Action::Relay { .. } | Action::Presence if root => {
                 Some("the root only appoints and removes admins")
             }
             Action::Enroll { fingerprint, .. } | Action::Revoke { fingerprint, .. }
@@ -762,6 +788,11 @@ impl List {
             }
             Action::Validity { days: Some(d) } if !VALIDITIES.contains(d) => Some("the validity is 30, 90 or 365 days, or never"),
             Action::Validity { days } if *days == self.validity_days(matured) => Some("the validity is already that"),
+            Action::Relay { relay: Some(place) } if place.socket().is_none() => Some("a relay's address is like 192.168.1.5:53912"),
+            Action::Relay { relay } if *relay == self.relay(matured) => Some(match relay {
+                Some(_) => "the family already uses that relay",
+                None => "the family has no relay",
+            }),
             _ => None,
         }
     }
@@ -772,6 +803,38 @@ mod tests {
     use super::*;
 
     static NOTHING: Matured = BTreeSet::new();
+
+    fn at(address: &str) -> Action {
+        Action::Relay { relay: Some(RelayPlace { fingerprint: [7; 32], address: address.into() }) }
+    }
+
+    #[test]
+    fn the_newest_relay_of_an_admin_in_office_is_the_familys() {
+        let f = family();
+        let mut l = f.list;
+        let address = |l: &List| l.relay(&NOTHING).map(|place| place.address);
+        assert_eq!(address(&l), None);
+        l.sign(&f.ana, at("192.168.1.5:53912"), 10).unwrap();
+        l.sign(&f.rui, at("192.168.1.6:53912"), 11).unwrap();
+        assert_eq!(address(&l).as_deref(), Some("192.168.1.6:53912"));
+        let mut without_rui = l.clone();
+        without_rui.sign(&f.root, Action::Remove { admin: f.rui.public(), name: "Rui".into(), keep: vec![] }, 12).unwrap();
+        assert_eq!(address(&without_rui).as_deref(), Some("192.168.1.5:53912"), "what the removed admin chose no longer counts");
+        l.sign(&f.ana, Action::Relay { relay: None }, 13).unwrap();
+        assert_eq!(address(&l), None);
+    }
+
+    #[test]
+    fn a_relay_nobody_can_reach_by_its_address_or_that_changes_nothing_is_refused() {
+        let f = family();
+        let mut l = f.list;
+        assert!(l.why_not(&f.root.public(), &at("192.168.1.5:53912"), &NOTHING).is_some(), "the root chooses no relay");
+        assert!(l.why_not(&f.ana.public(), &at("at home"), &NOTHING).is_some());
+        assert!(l.why_not(&f.ana.public(), &Action::Relay { relay: None }, &NOTHING).is_some());
+        l.sign(&f.ana, at("192.168.1.5:53912"), 10).unwrap();
+        assert!(l.why_not(&f.ana.public(), &at("192.168.1.5:53912"), &NOTHING).is_some());
+        assert!(l.why_not(&f.ana.public(), &at("[fd00::5]:53912"), &NOTHING).is_none());
+    }
 
     struct Family {
         root: FamilyKey,

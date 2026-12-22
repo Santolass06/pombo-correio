@@ -309,6 +309,7 @@ pub struct Family {
     path: Option<PathBuf>,
     state: Mutex<State>,
     recognition: Mutex<Recognition>,
+    changes: tokio::sync::watch::Sender<()>,
 }
 
 #[derive(Default)]
@@ -332,6 +333,19 @@ impl Family {
             path: Some(path),
             state: Mutex::new(state),
             recognition: Default::default(),
+            changes: Default::default(),
+        }
+    }
+
+    pub(crate) fn changes(&self) -> tokio::sync::watch::Receiver<()> {
+        self.changes.subscribe()
+    }
+
+    fn replace(&self, state: &mut State, new: State) {
+        let changed = state.list.as_ref().map(List::ids) != new.list.as_ref().map(List::ids);
+        *state = new;
+        if changed {
+            self.changes.send_replace(());
         }
     }
 
@@ -349,7 +363,7 @@ impl Family {
                 f.seen_saved = f.max_seen;
                 f.stamp = stamp(c);
             }
-            *g = f;
+            self.replace(&mut g, f);
         }
         g
     }
@@ -388,12 +402,12 @@ impl Family {
         }
         clean.seen_saved = clean.max_seen;
         clean.stamp = stamp(path);
-        *g = clean;
+        self.replace(&mut g, clean);
         Ok(copy)
     }
 
     pub fn none() -> Self {
-        Self { path: None, state: Mutex::new(State::empty()), recognition: Default::default() }
+        Self { path: None, state: Mutex::new(State::empty()), recognition: Default::default(), changes: Default::default() }
     }
 
     pub fn problem(&self) -> Option<String> {
@@ -410,11 +424,11 @@ impl Family {
             if stamp(path) != state.stamp {
                 new = merge_with_disk(&new, read_from_disk(path), path);
                 if let Some(problem) = new.problem.clone() {
-                    *state = new;
+                    self.replace(state, new);
                     bail!("{problem}; it is not written over");
                 }
                 if new.list.is_none() {
-                    *state = new;
+                    self.replace(state, new);
                     bail!("this device left the family");
                 }
                 let now = new.max_seen;
@@ -423,7 +437,8 @@ impl Family {
             write(path, &new)?;
             new.stamp = stamp(path);
         }
-        *state = State { seen_saved: new.max_seen, ..new };
+        let new = State { seen_saved: new.max_seen, ..new };
+        self.replace(state, new);
         Ok(())
     }
 
@@ -462,7 +477,7 @@ impl Family {
                 }
             }
         }
-        *state = State::empty();
+        self.replace(&mut state, State::empty());
         *self.recognition.lock().unwrap() = Recognition::default();
         Ok(())
     }
@@ -751,6 +766,11 @@ impl Family {
             return None;
         }
         Some((number, crate::relayed::FamilyAtRelay::new(&list, &matured, &key, clock())))
+    }
+
+    pub fn relay(&self) -> Option<crate::relayed::RelayAt> {
+        let place = self.list()?.relay(&self.matured())?;
+        Some(crate::relayed::RelayAt { address: place.socket()?, fingerprint: place.fingerprint })
     }
 
     pub fn is_root(&self, key: &Key) -> bool {

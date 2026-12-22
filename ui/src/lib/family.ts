@@ -12,6 +12,8 @@ export function sentence(l: LogLine, t: typeof texts.family.log): string {
       return t.revoke(who, l.target);
     case "validity":
       return l.target === "never" ? t.neverExpires(who) : t.validity(who, l.target);
+    case "relay":
+      return l.target === "none" ? t.noRelay(who) : t.relay(who, l.target);
     case "remove":
       return t.remove(who, l.target);
     case "request_removal":

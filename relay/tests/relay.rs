@@ -274,11 +274,12 @@ async fn what_was_kept_survives_a_restart() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_uncollected_deposit_is_deleted_at_the_deadline() {
-    let limits = Limits { deadline: Duration::from_secs(1), sweep: Duration::from_millis(50), ..quick() };
-    let r = relay_in(folder("deadline"), limits).await;
+    let r = relay_in(folder("deadline"), quick()).await;
     let p = people();
     let id = r.deposited(&p, &deposit_for(&p, 250)).await;
     assert!(r.put(&id, 0, sealed(250)).await.status().is_success());
+    drop(r);
+    let r = relay_in(folder_kept("deadline"), Limits { deadline: Duration::from_secs(1), sweep: Duration::from_millis(50), ..quick() }).await;
     r.until(&id, |s| s.state == DepositState::Gone).await;
     assert!(!r.dir.join("deposits").join(&id).exists());
 }

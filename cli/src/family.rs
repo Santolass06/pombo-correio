@@ -64,6 +64,13 @@ pub enum FamilyAction {
     },
     #[command(name = "validity", about = "Changes the list's validity: 30, 90, 365 days, or «never» (no end)")]
     Validity { #[arg(value_name = "DAYS")] days: String },
+    #[command(name = "relay", about = "Chooses the relay the whole family uses: every member collects from it and leaves there what a device that is off should receive")]
+    Relay {
+        #[arg(value_name = "ADDRESS", help = "The relay's address, like `192.168.1.5:53912`, or «none» to stop using one")]
+        address: String,
+        #[arg(long = "confirm", value_name = "NUMBER", help = "The relay's safety number, after comparing it with the one `pombo-relay` shows")]
+        confirm: Option<String>,
+    },
     #[command(name = "enroll", about = "Enrolls a device in the family and sends it the invitation. The other side must be running `pombo receive --join \"<this device's number>\"`")]
     Enroll {
         #[arg(value_name = "DESTINATION", help = "Name of the device on the local network, or an address (`192.168.1.50:53318`)")]
@@ -112,6 +119,7 @@ pub async fn run(
         }
         FamilyAction::Revoke { name } => revoke(me, data_dir, family, &name),
         FamilyAction::Validity { days } => validity(data_dir, family, &days),
+        FamilyAction::Relay { address, confirm } => relay(data_dir, family, &address, confirm.as_deref()).await,
         FamilyAction::State => state(me, data_dir, family),
         FamilyAction::Log => log(me, data_dir, family),
         FamilyAction::Leave => {
@@ -415,6 +423,28 @@ fn validity(data_dir: &Path, family: &Family, days: &str) -> Result<()> {
     Ok(())
 }
 
+async fn relay(data_dir: &Path, family: &Family, address: &str, confirm: Option<&str>) -> Result<()> {
+    let admin = DataDir::new(data_dir).admin_key();
+    if address == "none" {
+        family.use_relay(None, &admin)?;
+        println!("The family stopped using a relay.");
+        return Ok(());
+    }
+    let address = address.parse().context("the relay's address is like 192.168.1.5:53912, or «none»")?;
+    let root = family.list().context("this device is not in any family")?.root();
+    let who = pombo_correio_net::send::relay_identity_at(address).await?;
+    let number = who.safety_number();
+    if confirm.map(digits) != Some(digits(&number)) {
+        println!("The relay at {address} has the safety number {number}.");
+        println!("  Compare it with the one `pombo-relay` showed, then repeat with --confirm \"{number}\"");
+        std::process::exit(3);
+    }
+    family.use_relay(Some(pombo_correio_net::relayed::RelayAt { address, fingerprint: who.fingerprint() }), &admin)?;
+    println!("The family uses the relay at {address}. The others learn it when they receive the list.");
+    println!("  The relay must admit this family, once: pombo-relay --family {}", hex::encode(root));
+    Ok(())
+}
+
 pub(crate) fn data(seconds: u64) -> String {
     let days = i64::try_from(seconds / 86_400).expect("days since 1970 fit an i64") + 719_468;
     let era = days.div_euclid(146_097);
@@ -437,6 +467,8 @@ fn sentence(l: &LogLine) -> String {
         LogAction::Revoke => format!("{who} revoked {target}"),
         LogAction::Validity if target == "never" => format!("{who} made the list never expire"),
         LogAction::Validity => format!("{who} changed the validity to {target} days"),
+        LogAction::Relay if target == "none" => format!("{who} stopped using a relay"),
+        LogAction::Relay => format!("{who} chose the relay at {target}"),
         LogAction::Remove => format!("{who} removed {target} as admin"),
         LogAction::RequestRemoval => format!("{who} asked to remove {target}"),
         LogAction::CancelRemoval => format!("{who} cancelled the request against {target}"),
@@ -463,6 +495,9 @@ fn state(me: &Identity, data_dir: &Path, family: &Family) -> Result<()> {
     println!("Family {}", p.family);
     if let Some(list) = family.list() {
         println!("  For a relay: pombo-relay --family {}", hex::encode(list.root()));
+    }
+    if let Some(relay) = &p.relay {
+        println!("  Relay: {}  ({})", relay.address, relay.safety_number);
     }
     match p.days_left {
         _ if p.expired => {

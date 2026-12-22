@@ -90,7 +90,7 @@ fi
 
 if [ "${1:-}" != --quick ]; then
   step "real processes"
-  cargo build --release -p pombo-correio
+  cargo build --release -p pombo-correio -p pombo-relay
   scripts/processes.sh
 
   step "family: create, paper, encrypted file"

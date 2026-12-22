@@ -47,6 +47,7 @@ export const view: FamilyView = {
       }
     ],
     "members_total": 1,
+    "relay": null,
     "requests": [],
     "revoked": [
       {

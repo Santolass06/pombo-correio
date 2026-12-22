@@ -183,7 +183,16 @@ pombo receive --relay 127.0.0.1:53913 --relay-confirm "<the relay's number>"
 pombo send big.bin "<the device's number>" --relay 127.0.0.1:53913 --relay-confirm "<the relay's number>"
 ```
 
-The relay's number is confirmed once per device, like another device's; after
+In a family, an admin chooses the relay once and the members learn it from the
+list, with no `--relay` and no question:
+
+```sh
+pombo family status                                              # shows the code for the relay
+pombo-relay --dir /var/tmp/relay --port 53913 --family "<the code>"
+pombo family relay 127.0.0.1:53913 --confirm "<the relay's number>"
+```
+
+Outside a family, the relay's number is confirmed once per device, like another device's; after
 that `--relay` alone is enough, and a relay that answers with another key is
 refused.
 

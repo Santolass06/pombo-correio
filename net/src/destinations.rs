@@ -88,16 +88,21 @@ impl Destinations {
         if let Some(path) = &self.path {
             crate::disk::refresh(path, &mut map);
         }
+        let called = |fp: &[u8; 32], label: &str| {
+            label == name
+                || (!digits(name).is_empty() && digits(name) == digits(&pombo_correio_core::identity::safety_number_of(fp)))
+        };
         let mut found: Vec<[u8; 32]> = map
             .iter()
             .filter_map(|(key, label)| Some((<[u8; 32]>::try_from(hex::decode(key).ok()?).ok()?, label)))
-            .filter(|(fp, label)| {
-                label.as_str() == name
-                    || (!digits(name).is_empty() && digits(name) == digits(&pombo_correio_core::identity::safety_number_of(fp)))
-            })
+            .filter(|(fp, label)| called(fp, label))
             .map(|(fp, _)| fp)
             .collect();
+        if let Some(list) = self.family.list() {
+            found.extend(list.members(&self.family.matured()).into_iter().filter(|(fp, member)| called(fp, member)).map(|(fp, _)| fp));
+        }
         found.sort_unstable();
+        found.dedup();
         found
     }
 }
@@ -109,6 +114,24 @@ mod tests {
 
     fn to_confirm(r: Result<()>) -> ToConfirm {
         r.unwrap_err().downcast::<ToConfirm>().expect("should ask for confirmation")
+    }
+
+    #[test]
+    fn a_member_is_found_by_the_name_in_the_list_without_ever_being_met() {
+        use pombo_correio_core::family::{Action, FamilyKey, List};
+        let (root, admin) = (FamilyKey::generate(), FamilyKey::generate());
+        let tablet = Identity::generate("Tablet").public();
+        let mut list = List::new(root.public_key());
+        list.sign(&root, Action::Appoint { admin: admin.public(), name: "A".into(), device: None }, 1).unwrap();
+        list.sign(&admin, Action::Enroll { fingerprint: tablet.fingerprint(), name: "Kitchen".into() }, 2).unwrap();
+        let family = Arc::new(Family::none());
+        family.follow(list).unwrap();
+        let d = Destinations::in_memory().with_family(family.clone());
+        assert_eq!(d.named("Kitchen"), [tablet.fingerprint()]);
+        assert_eq!(d.named(&tablet.safety_number()), [tablet.fingerprint()], "two members may have the same name");
+        assert!(d.named("Tablet").is_empty());
+        family.sign(&admin, Action::Revoke { fingerprint: tablet.fingerprint(), name: "Kitchen".into() }).unwrap();
+        assert!(d.named("Kitchen").is_empty());
     }
 
     #[test]

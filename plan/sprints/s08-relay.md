@@ -294,6 +294,36 @@ only, never on disk. Refused requests are not counted by address: one refused
 device would silence the admin behind the same address, and a refusal is
 cheap.
 
+**Which relay the family uses** (designed 2026-12-22, before the code). The
+family list carries it: an act signed by an admin with the relay's
+fingerprint and address, or with none to stop using it. The newest one from
+an admin in office counts, as with the validity. So the number is compared
+once, by the admin, and every member follows the relay without a question.
+Each device publishes its key there, collects from it, and leaves there what
+a member that does not answer should receive. A member is found by the name
+the list gives it, even if this device never met it.
+
+- The device follows a change at once: a change in the list ends the wait it
+  holds open at the relay, so a revocation is also handed over at once
+  instead of within the minute the wait lasts.
+- The relay still serves only a family its owner admitted (`--family`). The
+  two halves stay apart: whoever runs the relay admits the family, and an
+  admin points the family at the relay.
+
+Pre-mortem: an address that no longer answers leaves the family on its local
+network, as without a relay, and the admin signs the new one (the DHT record
+comes later); another machine at that address cannot prove the fingerprint
+and gets nothing; a removed admin's act stops counting with its author, and
+the one before it applies again; two admins choosing at once end with the
+same relay everywhere, since the order of the acts is the same everywhere; an
+address nobody can read is ignored, never an unreadable list; a dishonest
+admin can point the family at a relay of their own, which would see sizes,
+times and addresses and no content, and the act is in the log for all to see.
+Done 2026-12-22 in the terminal (`pombo family relay`), on loopback:
+`a_member_follows_the_relay_the_family_chooses_and_moves_with_it`, and with
+the real programs in `scripts/family.sh`. The app comes with "the app goes
+direct, then to the relay".
+
 ### What each side sees when it fails
 
 | What happens | Sender | Receiver | Relay |

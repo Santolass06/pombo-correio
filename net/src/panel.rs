@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use pombo_correio_core::{
-    family::{Action, Key, FamilyKey, Fingerprint, List, Membership},
+    family::{Action, Key, FamilyKey, Fingerprint, List, Membership, RelayPlace},
     identity::PublicIdentity,
     root,
 };
@@ -49,11 +49,18 @@ pub struct LogLine {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct RelayView {
+    pub address: String,
+    pub safety_number: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Panel {
     pub family: String,
     pub days_left: Option<u64>,
     pub expired: bool,
     pub validity: Option<u32>,
+    pub relay: Option<RelayView>,
     pub admins: Vec<AdminView>,
     pub standby: Vec<AdminView>,
     pub requests: Vec<RequestView>,
@@ -97,6 +104,7 @@ pub enum LogAction {
     Enroll,
     Revoke,
     Validity,
+    Relay,
     Remove,
     RequestRemoval,
     CancelRemoval,
@@ -110,6 +118,7 @@ fn action_name(action: &Action) -> LogAction {
         Action::Enroll { .. } => LogAction::Enroll,
         Action::Revoke { .. } => LogAction::Revoke,
         Action::Validity { .. } => LogAction::Validity,
+        Action::Relay { .. } => LogAction::Relay,
         Action::Remove { .. } => LogAction::Remove,
         Action::RequestRemoval { .. } => LogAction::RequestRemoval,
         Action::CancelRemoval { .. } => LogAction::CancelRemoval,
@@ -219,6 +228,7 @@ impl Family {
                     | Action::Remove { name, .. }
                     | Action::RequestRemoval { name, .. } => displayable(name),
                     Action::Validity { days } => days.map_or_else(|| "never".into(), |d| d.to_string()),
+                    Action::Relay { relay } => relay.as_ref().map_or_else(|| "none".into(), |place| displayable(&place.address)),
                     Action::CancelRemoval { request } => request_name.get(request).cloned().unwrap_or_default(),
                     Action::Presence | Action::Unknown => String::new(),
                 };
@@ -231,6 +241,10 @@ impl Family {
             days_left: remaining.map(|r| r.as_secs().div_ceil(DAY)),
             expired: self.expired(),
             validity: list.validity_days(&matured),
+            relay: list.relay(&matured).map(|place| RelayView {
+                address: displayable(&place.address),
+                safety_number: pombo_correio_core::identity::safety_number_of(&place.fingerprint),
+            }),
             i_administer: admins.iter().any(|a| a.this_one),
             admins,
             standby,
@@ -369,6 +383,12 @@ impl Family {
     pub fn change_validity(&self, days: Option<u32>, admin_path: &Path) -> Result<()> {
         let me = self.key_of_admin(admin_path)?;
         self.sign(&me, Action::Validity { days })
+    }
+
+    pub fn use_relay(&self, relay: Option<crate::relayed::RelayAt>, admin_path: &Path) -> Result<()> {
+        let me = self.key_of_admin(admin_path)?;
+        let relay = relay.map(|at| RelayPlace { fingerprint: at.fingerprint, address: at.address.to_string() });
+        self.sign(&me, Action::Relay { relay })
     }
 }
 

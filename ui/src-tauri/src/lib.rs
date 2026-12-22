@@ -753,12 +753,12 @@ pub fn run() {
             let (saved, window) = (reception.clone(), app.handle().clone());
             let receiver = me.clone();
             #[cfg(not(target_os = "android"))]
-            let destination = receive::Destination::from(dirs.received());
+            let destination = receive::Destination::from(dirs.received()).handing_the_family_with(dirs.admin_key());
             #[cfg(target_os = "android")]
             let destination = {
                 let app = app.handle().clone();
                 let find = Arc::new(move |id: &str| app.state::<downloads::Downloads>().find(&app, id));
-                receive::Destination::whose_files_move_on(dirs.received(), find)
+                receive::Destination::whose_files_move_on(dirs.received(), find).handing_the_family_with(dirs.admin_key())
             };
             let family = Arc::new(pombo_correio_net::family::Family::load(dirs.family()));
             if let Some(problem) = family.problem() {

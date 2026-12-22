@@ -5,7 +5,7 @@ if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
 it shows, answers the groups it asks for, picks passwords, recovers the root
 from paper and from the file. Exits with 1 if any check fails.
 
-  scripts/family.sh          # needs target/release/pombo (BINARY changes it)
+  scripts/family.sh          # needs target/release/pombo (BINARY changes it) and pombo-relay beside it
   KEEP=1 scripts/family.sh   # leaves the run's folder, to look at it
 
 Notes:
@@ -32,6 +32,8 @@ set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BINARY=${BINARY:-$ROOT/target/release/pombo}
 [ -x "$BINARY" ] || { echo "$BINARY missing: cargo build --release -p pombo-correio"; exit 2; }
+RELAY=${RELAY:-$(dirname "$BINARY")/pombo-relay}
+[ -x "$RELAY" ] || { echo "$RELAY missing: cargo build --release -p pombo-relay"; exit 2; }
 
 D=$(mktemp -d /var/tmp/pombo-family.XXXXXX)
 background=()
@@ -226,6 +228,28 @@ grep -q 'Family list: 2 new acts' "$D/e.log" && pass "the exchange brought the n
 LOG=$(pombo n family log)
 head -n1 <<<"$LOG" | grep -q 'validity to 90 days' && pass "n's log already has it" || fail "n does not have the new validity"
 kill $pid_a; wait $pid_a 2>/dev/null
+
+echo "== the family's relay: n leaves a file for a, which is off"
+PR=$(free_port)
+CODE=$(pombo a family status | sed -n 's/.*pombo-relay --family //p')
+"$RELAY" --dir "$D/relay" --port "$PR" --family "$CODE" >"$D/relay.log" 2>&1 & background+=($!)
+in_log "$D/relay.log" 'Safety number' || fail "the relay did not start: $(tail -n2 "$D/relay.log")"
+NUM_R=$(sed -n 's/^ *Safety number: //p' "$D/relay.log")
+pombo a family relay "127.0.0.1:$PR" >"$D/c.log" 2>&1; rc=$?
+[ $rc = 3 ] && grep -qF "$NUM_R" "$D/c.log" && pass "without confirming the relay's number, it shows it and changes nothing" || fail "relay without confirming: rc=$rc"
+grep -q 'uses the relay' <<<"$(pombo a family relay "127.0.0.1:$PR" --confirm "$NUM_R")" && pass "a chose the relay" || fail "a could not choose the relay"
+"$BINARY" --data "$D/a" receive --port "$PA" >"$D/a.log" 2>&1 & pid_a=$!; background+=($pid_a)
+in_log "$D/a.log" 'Listening' || fail "a's receiver did not start again"
+pombo n send "$D/um.bin" "127.0.0.1:$PA" >/dev/null 2>&1
+grep -q "Relay: 127.0.0.1:$PR" <<<"$(pombo n family status)" && pass "n learned the relay from the list" || fail "n does not know the relay"
+in_log "$D/relay/keys.json" 'identity' && pass "the relay took a's key: it knows the family" || fail "a's key never reached the relay"
+kill $pid_a; wait $pid_a 2>/dev/null
+head -c 700000 /dev/urandom >"$D/away.bin"
+pombo n send "$D/away.bin" "$NUM_A" >"$D/e.log" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q 'Leaving it at the relay' "$D/e.log" && pass "a is off: n left the file at the relay, with no address and no question" || fail "not left at the relay: rc=$rc $(tail -n3 "$D/e.log")"
+"$BINARY" --data "$D/a" receive --port "$PA" >"$D/a.log" 2>&1 & background+=($!)
+in_log "$D/a.log" 'away.bin' && for _ in $(seq 100); do [ -f "$D/a/received/away.bin" ] && break; sleep 0.1; done
+cmp -s "$D/away.bin" "$D/a/received/away.bin" && pass "a came back and collected it, byte for byte" || fail "the file did not arrive: $(tail -n3 "$D/a.log")"
 
 echo
 [ $failures = 0 ] && echo "ALL GOOD" || echo "$failures checks failed"

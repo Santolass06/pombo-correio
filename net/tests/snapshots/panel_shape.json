@@ -28,6 +28,7 @@
     }
   ],
   "members_total": "number",
+  "relay": null,
   "requests": [],
   "revoked": [],
   "revoked_total": "number",

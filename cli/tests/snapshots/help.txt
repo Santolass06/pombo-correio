@@ -76,6 +76,7 @@ Commands:
   cancel    Cancels the requests to remove this device as admin. With the root, the requests against NAME
   revoke    Revokes a member, for good (a lost device, or one of someone who left)
   validity  Changes the list's validity: 30, 90, 365 days, or «never» (no end)
+  relay     Chooses the relay the whole family uses: every member collects from it and leaves there what a device that is off should receive
   enroll    Enrolls a device in the family and sends it the invitation. The other side must be running `pombo receive --join "<this device's number>"`
   status    Shows the family this device follows
   log       Shows the family's log of actions, most recent first
@@ -169,6 +170,19 @@ Arguments:
 Options:
       --data <DATA>  Folder with the identity and the received files
   -h, --help         Print help
+
+==== pombo family relay
+Chooses the relay the whole family uses: every member collects from it and leaves there what a device that is off should receive
+
+Usage: pombo family relay [OPTIONS] <ADDRESS>
+
+Arguments:
+  <ADDRESS>  The relay's address, like `192.168.1.5:53912`, or «none» to stop using one
+
+Options:
+      --confirm <NUMBER>  The relay's safety number, after comparing it with the one `pombo-relay` shows
+      --data <DATA>       Folder with the identity and the received files
+  -h, --help              Print help
 
 ==== pombo family enroll
 Enrolls a device in the family and sends it the invitation. The other side must be running `pombo receive --join "<this device's number>"`

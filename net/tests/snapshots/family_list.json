@@ -36,6 +36,11 @@
       "signature": "hybrid signature, different every time"
     },
     {
+      "author": "Wkooh8MU0d2xHkQk_agIJn6rskhJXtPI6Q6-p8jRCvw",
+      "body": "{\"action\":{\"kind\":\"relay\",\"relay\":{\"address\":\"192.168.1.5:53912\",\"fingerprint\":\"CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCws\"}},\"family\":\"fJ2v8fNhF3E3xonF2mRRc8ekBIZ7i-3Tpv2Awi1Txa4\",\"order\":10,\"when\":10}",
+      "signature": "hybrid signature, different every time"
+    },
+    {
       "author": "fJ2v8fNhF3E3xonF2mRRc8ekBIZ7i-3Tpv2Awi1Txa4",
       "body": "{\"action\":{\"admin\":\"Wkooh8MU0d2xHkQk_agIJn6rskhJXtPI6Q6-p8jRCvw\",\"device\":\"QiF0S4HCPE0UNz65kO_84QJ9Dv5vZJHXKhgx6XKOydI\",\"kind\":\"appoint\",\"name\":\"A\"},\"family\":\"fJ2v8fNhF3E3xonF2mRRc8ekBIZ7i-3Tpv2Awi1Txa4\",\"order\":1,\"when\":1}",
       "signature": "hybrid signature, different every time"

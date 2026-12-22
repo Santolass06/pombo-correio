@@ -141,6 +141,7 @@ export type LogLine = {
     | "enroll"
     | "revoke"
     | "validity"
+    | "relay"
     | "remove"
     | "request_removal"
     | "cancel_removal"
@@ -152,6 +153,7 @@ export type Panel = {
   days_left: number | null;
   expired: boolean;
   validity: number | null;
+  relay: { address: string; safety_number: string } | null;
   admins: AdminView[];
   standby: AdminView[];
   requests: RequestView[];
