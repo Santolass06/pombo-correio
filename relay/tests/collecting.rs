@@ -617,6 +617,14 @@ async fn a_send_cut_by_closing_the_app_is_sent_again_and_leaves_nothing_behind()
     gate.send_replace(true);
     told.look(&outbox, now).await;
     assert_eq!(status(r.address, &first.deposit).await.state, DepositState::Gone, "the abandoned deposit stayed at the relay");
+    let written = || std::fs::read_to_string(dir.join("outbox.json")).unwrap();
+    assert!(!written().contains(&first.deposit), "a deposit already withdrawn is still to be withdrawn");
+
+    outbox.follow("k".into(), pombo_correio_net::silence())(Event::Deposited { left: first.clone() });
+    let outbox = Outbox::load(dir.join("outbox.json"));
+    told.take();
+    assert_eq!(told.look(&outbox, now).await.len(), 1, "what the relay never said it kept is sent again when it is gone");
+    assert!(matches!(&told.take()[..], [(_, Event::Waiting { .. })]));
 }
 
 #[tokio::test(flavor = "multi_thread")]
