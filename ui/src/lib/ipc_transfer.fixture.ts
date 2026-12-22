@@ -10,7 +10,9 @@ export const me: Me = {
 
 export const neighbor: Neighbor = {
   "address": "e",
+  "away": false,
   "fingerprint": "p",
+  "member": "m",
   "name": "n"
 };
 
@@ -97,6 +99,22 @@ export const events: Event[] = [
   {
     "key": "k",
     "kind": "sent"
+  },
+  {
+    "kind": "through_relay"
+  },
+  {
+    "file": "f",
+    "key": "k",
+    "kind": "waiting"
+  },
+  {
+    "done": 2,
+    "key": "k",
+    "kind": "part_kept",
+    "part": 1,
+    "parts": 3,
+    "total": 6
   },
   {
     "key": "k",

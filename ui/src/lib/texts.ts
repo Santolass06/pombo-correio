@@ -1,5 +1,13 @@
 export const texts = {
   openReceived: "Open",
+  transfer: {
+    waiting: "Neither the device nor the relay answers: it goes on by itself when one does. Keep the app open.",
+    partKept: (part: number, parts: number) =>
+      `Part ${part} of ${parts} is at the relay: keep this device on until the rest is collected`,
+    kept: "Kept at the relay: this device may be switched off",
+    throughRelay: "It does not answer on this network: leaving it at the family's relay",
+  },
+  away: "Away: what you send waits at the relay",
   confirm: {
     title: (name: string) => `Confirm «${name}»`,
     body:
@@ -78,6 +86,17 @@ export const texts = {
         "Without a validity, a device that never receives a revocation keeps accepting the revoked one: " +
         "revocation then depends on the devices exchanging lists.",
       option: (d: number | null) => (d === null ? "Never" : `${d} days`),
+    },
+    relay: {
+      title: "Relay",
+      none: "None: a file only goes when both devices are on, on the same network.",
+      inUse: (address: string) => `At ${address}. It keeps, sealed, what is sent to a member that is off.`,
+      admit: "On the computer that runs the relay, admit this family once with:",
+      address: "Relay address",
+      check: "Check",
+      compare: (address: string) => `Compare this number with the one pombo-relay shows at ${address}:`,
+      equal: "They match: use it",
+      stop: "Stop using it",
     },
     admins: "Admins",
     standby: "In reserve (joins when one of the three leaves)",

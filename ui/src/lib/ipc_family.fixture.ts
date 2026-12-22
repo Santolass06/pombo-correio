@@ -19,6 +19,7 @@ export const view: FamilyView = {
         "this_one": true
       }
     ],
+    "code_for_relay": "0",
     "days_left": 90,
     "expired": false,
     "family": "0",

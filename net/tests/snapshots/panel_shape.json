@@ -6,6 +6,7 @@
       "this_one": "bool"
     }
   ],
+  "code_for_relay": "string",
   "days_left": "number",
   "expired": "bool",
   "family": "string",

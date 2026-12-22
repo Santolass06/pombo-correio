@@ -9,6 +9,8 @@ export type Neighbor = {
   name: string;
   address: string;
   fingerprint: string | null;
+  member: string | null;
+  away: boolean;
 };
 
 export type Event =
@@ -58,6 +60,9 @@ export type Event =
     }
   | { kind: "received"; key: string; path: string; can_open: boolean }
   | { kind: "sent"; key: string }
+  | { kind: "through_relay" }
+  | { kind: "waiting"; key: string; file: string }
+  | { kind: "part_kept"; key: string; part: number; parts: number; done: number; total: number }
   | { kind: "kept"; key: string }
   | { kind: "cancelled"; key: string }
   | { kind: "failed"; key: string; error: string }
@@ -154,6 +159,7 @@ export type Panel = {
   expired: boolean;
   validity: number | null;
   relay: { address: string; safety_number: string } | null;
+  code_for_relay: string;
   admins: AdminView[];
   standby: AdminView[];
   requests: RequestView[];
@@ -212,6 +218,11 @@ export const familyRevokeByName = (name: string) =>
 export const familyLeave = () => invoke<FamilyView>("family_leave");
 export const familyValidity = (days: number | null) =>
   invoke<FamilyView>("family_validity", { days });
+
+export const familyRelayWho = (address: string) => invoke<Who>("family_relay_who", { address });
+
+export const familyRelay = (address: string | null, number: string) =>
+  invoke<FamilyView>("family_relay", { address, number });
 export const familyAcceptInvitation = (fingerprint: string) =>
   invoke<FamilyView>("family_accept_invitation", { fingerprint });
 export const familyRejectInvitation = (fingerprint: string) =>

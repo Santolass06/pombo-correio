@@ -13,13 +13,27 @@ does not go back with a late event (the network can send two endings in a
 race between cancelling and finishing): what arrived stays arrived, and
 cancelled or failed only give way to «arrived», because the file is there.
 «Kept» means the relay holds every chunk and the sender may switch off; only
-«sent» (it was delivered) or a new send moves it on. The
+«sent» (it was delivered) or a new send moves it on. «Waiting» means neither
+the device nor the relay answers: the app tries again by itself, and only the
+person cancels it. The
 race that explains it is in the TLA+ model ([tla/README.md](tla/README.md)).
 
 ```mermaid
 stateDiagram-v2
   [*] --> running: offer
+  [*] --> waiting: waiting
   running --> running: progress
+  running --> running: part_kept
+  running --> waiting: waiting
+  waiting --> waiting: waiting
+  waiting --> running: offer
+  waiting --> running: progress
+  waiting --> running: part_kept
+  waiting --> done: received
+  waiting --> done: sent
+  waiting --> kept: kept
+  waiting --> cancelled: cancelled
+  waiting --> failed: failed
   running --> done: received
   running --> done: sent
   running --> kept: kept

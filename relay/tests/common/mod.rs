@@ -194,3 +194,24 @@ pub async fn cutting_once(upstream: std::net::SocketAddr, toward: Toward, after:
     });
     address
 }
+
+pub async fn gated(upstream: std::net::SocketAddr, open: tokio::sync::watch::Receiver<bool>) -> std::net::SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut near, _)) = listener.accept().await {
+            let mut open = open.clone();
+            if !*open.borrow_and_update() {
+                continue;
+            }
+            tokio::spawn(async move {
+                let Ok(mut far) = tokio::net::TcpStream::connect(upstream).await else { return };
+                tokio::select! {
+                    _ = tokio::io::copy_bidirectional(&mut near, &mut far) => {}
+                    _ = open.wait_for(|open| !open) => {}
+                }
+            });
+        }
+    });
+    address
+}

@@ -30,7 +30,7 @@
   import { every } from "./lib/timing";
   import { merge, type Reception } from "./lib/reception";
   import { texts } from "./lib/texts";
-  import { apply, type Transfer } from "./lib/transfers";
+  import { apply, open as stillOpen, type Transfer } from "./lib/transfers";
 
   let me = $state<Me | null>(null);
   let failedToStart = $state<string | null>(null);
@@ -49,7 +49,7 @@
   let requests = $state<Extract<Event, { kind: "request" }>[]>([]);
   let share = $state<SharedItem[]>([]);
 
-  const inProgress = $derived(transfers.filter((t) => t.status === "running"));
+  const inProgress = $derived(transfers.filter(stillOpen));
 
   onMount(() => {
     let alive = true;
@@ -131,6 +131,11 @@
       return;
     }
 
+    if (e.kind === "through_relay") {
+      notice = texts.transfer.throughRelay;
+      return;
+    }
+
     if (e.kind === "destination") {
       notice = `Talking to ${e.name}`;
       return;
@@ -138,7 +143,7 @@
 
     const changed = apply(transfers, e);
     transfers = changed.transfers;
-    if (e.kind === "offer") tab = "transfers";
+    if (e.kind === "offer" || e.kind === "waiting") tab = "transfers";
     if (changed.notice) notice = changed.notice;
   }
 
@@ -365,11 +370,11 @@
       </div>
     {:else}
       <div class="list">
-        {#each neighbors as v (v.address)}
+        {#each neighbors as v (v.member ?? v.address)}
           <div class="card elev-sm row">
             <div class="grow">
               <div class="card-title truncate">{v.name}</div>
-              <div class="card-meta text-muted truncate">{v.address}</div>
+              <div class="card-meta text-muted truncate">{v.away ? texts.away : v.address}</div>
             </div>
             <button class="btn btn-primary btn-block-mobile" onclick={() => sendTo(v)}>
               {share.length > 0 ? "Send here" : "Send file"}
@@ -392,7 +397,7 @@
             <div class="row">
               <div class="grow">
                 <div class="card-title truncate">{t.file}</div>
-                <div class="card-meta text-muted">{readableSize(t.size)}</div>
+                {#if t.size > 0}<div class="card-meta text-muted">{readableSize(t.size)}</div>{/if}
               </div>
               <span class="tag {t.status === 'running' || t.status === 'done' ? 'tag-accent' : 'tag-outline'}">
                 {t.status === "done"
@@ -403,6 +408,8 @@
                       ? "Cancelled"
                       : t.status === "kept"
                         ? "Kept"
+                        : t.status === "waiting"
+                          ? "Waiting"
                         : "Running"}
               </span>
             </div>
@@ -419,8 +426,15 @@
               </div>
             {/if}
 
+            {#if t.status === "waiting"}
+              <div class="row" style="margin-top: var(--space-2)">
+                <span class="grow"></span>
+                <button class="btn btn-ghost" onclick={() => cancel(t.key)}>Cancel</button>
+              </div>
+            {/if}
+
             {#if t.detail}
-              <div class="card-meta text-muted truncate" style="margin-top: var(--space-2)">
+              <div class="card-meta text-muted {t.status === 'done' ? 'truncate' : ''}" style="margin-top: var(--space-2)">
                 {t.detail}
               </div>
             {/if}

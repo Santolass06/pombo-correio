@@ -321,8 +321,7 @@ admin can point the family at a relay of their own, which would see sizes,
 times and addresses and no content, and the act is in the log for all to see.
 Done 2026-12-22 in the terminal (`pombo family relay`), on loopback:
 `a_member_follows_the_relay_the_family_chooses_and_moves_with_it`, and with
-the real programs in `scripts/family.sh`. The app comes with "the app goes
-direct, then to the relay".
+the real programs in `scripts/family.sh`. In the app since the same day.
 
 ### What each side sees when it fails
 
@@ -436,9 +435,14 @@ Then, in order:
 - [x] **The file's root off the network and out of the metrics** (2026-12-18,
       from an outside review): the transfer is named by the offer's random
       session, and the metrics keep no file names.
-- [ ] **The app goes direct, then to the relay:** waiting, retrying by itself,
-      cancelling, parts, and the messages of the table above.
-- [ ] **Setting a relay up:** done by the family's admin; lending it to a
+- [x] **The app goes direct, then to the relay** (2026-12-22, on loopback, with
+      the real app in `scripts/drive.py relay`): a member that is off shows as
+      «Away»; with neither the device nor the relay in reach the card waits,
+      retries after 1 s up to a minute and can be cancelled; between parts it says to
+      keep the device on. Missing: a wait does not survive closing the app, and
+      the sender is not told later whether a kept file was collected.
+- [ ] **Setting a relay up:** done by the family's admin (Family → Relay,
+      2026-12-22); missing: the relay still listens on loopback only, and lending it to a
       family one knows is an invitation read once, with a space of its own.
 - [ ] Builds for Linux amd64 and arm64 that run with nothing to install.
 

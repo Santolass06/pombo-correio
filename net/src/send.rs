@@ -208,6 +208,83 @@ impl std::fmt::Display for Unreachable {
 
 impl std::error::Error for Unreachable {}
 
+fn unreachable_or(e: anyhow::Error) -> anyhow::Error {
+    let away = e.downcast_ref::<reqwest::Error>().is_some_and(|r| r.is_connect() || r.is_timeout());
+    if away { Unreachable { said: format!("{e:#}") }.into() } else { e }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Route {
+    pub address: Option<std::net::SocketAddr>,
+    pub relay: Option<(crate::relayed::RelayAt, [u8; 32])>,
+}
+
+pub type FindRoute<'a> = &'a (dyn Fn() -> std::pin::Pin<Box<dyn Future<Output = Route> + Send>> + Sync);
+
+#[allow(clippy::too_many_arguments)]
+pub async fn send_or_leave(
+    me: &Identity,
+    source: &dyn crate::Source,
+    route: Route,
+    listener: Listener,
+    cancel: Cancel,
+    metrics: &crate::Metrics,
+    reply_port: u16,
+    gatekeeper: Gatekeeper<'_>,
+) -> Result<Outcome> {
+    let only_the_one_meant = |who: &PublicIdentity| {
+        if route.relay.is_some_and(|(_, to)| to != who.fingerprint()) {
+            bail!(Unreachable { said: texts::ANOTHER_DEVICE_ANSWERED.into() });
+        }
+        gatekeeper(who)
+    };
+    let direct = match route.address {
+        Some(address) => {
+            send_source(me, source, address, listener.clone(), cancel.clone(), metrics, reply_port, &only_the_one_meant).await
+        }
+        None => Err(Unreachable { said: texts::NO_CONNECTION.into() }.into()),
+    };
+    match (direct, route.relay) {
+        (Err(e), Some((relay, to))) if e.is::<Unreachable>() => {
+            deposit(me, source, &relay, &to, listener, cancel, gatekeeper).await
+        }
+        (direct, _) => direct,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn send_when_reachable(
+    me: &Identity,
+    source: &dyn crate::Source,
+    find: FindRoute<'_>,
+    listener: Listener,
+    cancel: Cancel,
+    metrics: &crate::Metrics,
+    reply_port: u16,
+    gatekeeper: Gatekeeper<'_>,
+) -> Result<Outcome> {
+    let mut failures = 0;
+    loop {
+        let route = tokio::select! {
+            route = find() => route,
+            () = cancel.cancelled() => break,
+        };
+        match send_or_leave(me, source, route, listener.clone(), cancel.clone(), metrics, reply_port, gatekeeper).await {
+            Err(e) if e.is::<Unreachable>() && route.relay.is_some() => {}
+            ended => return ended,
+        }
+        failures += 1;
+        listener(Event::Waiting { id: String::new(), file: source.name() });
+        let again_at = tokio::time::Instant::now() + crate::receive::retry_a_deposit_after(failures);
+        tokio::select! {
+            () = tokio::time::sleep_until(again_at) => {}
+            () = cancel.cancelled() => break,
+        }
+    }
+    listener(Event::Cancelled { id: String::new() });
+    Ok(Outcome::Cancelled)
+}
+
 pub type Gatekeeper<'a> = &'a (dyn Fn(&PublicIdentity) -> Result<()> + Sync);
 
 #[derive(Debug, Clone)]
@@ -332,7 +409,7 @@ async fn relay_status(client: &reqwest::Client, relay: &str, signer: &PublicIden
         .get(format!("{relay}{}?nonce={}", route_for(crate::relayed::ROUTE_DEPOSIT, id), hex::encode(nonce)))
         .send()
         .await
-        .map_err(|e| anyhow::anyhow!(friendly(&e)))?;
+        .map_err(|e| Unreachable { said: friendly(&e) })?;
     let signed: crate::relayed::Signed<crate::relayed::Status> = crate::json_within(reply, crate::ANSWER_LIMIT).await?;
     signed.open(signer, &nonce).ok_or_else(|| anyhow::anyhow!(texts::RELAY_NOT_PROVEN))
 }
@@ -409,10 +486,11 @@ pub async fn deposit(
     cancel: Cancel,
     gatekeeper: Gatekeeper<'_>,
 ) -> Result<Outcome> {
-    let crate::relay_link::Link { client, base: relay, identity: signer } = crate::relay_link::link(pinned).await?;
+    let crate::relay_link::Link { client, base: relay, identity: signer } = crate::relay_link::link(pinned).await.map_err(unreachable_or)?;
     let (who, daily) = daily_key_at_the_relay(&client, &relay, to).await?;
     gatekeeper(&who)?;
     listener(Event::Destination { who });
+    listener(Event::ThroughRelay);
 
     let Some(manifest) = describe(source, &cancel).await? else {
         listener(Event::Cancelled { id: String::new() });
@@ -439,7 +517,7 @@ pub async fn deposit(
             first,
         }
     };
-    let leaving = Leaving { client: &client, relay: &relay, signer: &signer, withdraw: &withdraw, cancel: &cancel, listener: &listener, id: &id };
+    let leaving = Leaving { client: &client, relay: &relay, signer: &signer, withdraw: &withdraw, cancel: &cancel, listener: &listener, id: &id, file: source.name() };
     let mut part = 0;
     let mut announced = false;
     let mut started_over = 0;
@@ -505,6 +583,7 @@ struct Leaving<'a> {
     cancel: &'a Cancel,
     listener: &'a Listener,
     id: &'a str,
+    file: String,
 }
 
 enum Uploaded {
@@ -543,6 +622,8 @@ impl Leaving<'_> {
         let part_total = deposit.total().unwrap_or(0);
         let mut attempts = 0;
         let mut refused = None;
+        let mut most_kept = 0;
+        let mut waiting = false;
         loop {
             if self.cancel.is_cancelled() {
                 return Ok(Uploaded::Ended(self.withdrawn(deposited).await));
@@ -557,7 +638,21 @@ impl Leaving<'_> {
                 (self.listener)(Event::Failed { id: self.id.to_string(), error });
                 return Ok(Uploaded::Ended(Outcome::Failed));
             }
+            if status.as_ref().is_err_and(anyhow::Error::is::<Unreachable>) {
+                if !std::mem::replace(&mut waiting, true) {
+                    (self.listener)(Event::Waiting { id: self.id.to_string(), file: self.file.clone() });
+                }
+                pause_before_trying_again(RESUMES_AT_THE_RELAY + 1).await;
+                continue;
+            }
+            waiting = false;
             let kept = status.map(|s| s.kept);
+            if let Ok(kept) = kept
+                && kept > most_kept
+            {
+                most_kept = kept;
+                attempts = 0;
+            }
             if let Ok(kept) = kept
                 && kept >= part_total
             {
@@ -692,10 +787,7 @@ pub async fn send_source_with_deadlines(
         "could not reach the destination",
     )
     .await
-    .map_err(|e| {
-        let away = e.downcast_ref::<reqwest::Error>().is_some_and(|r| r.is_connect() || r.is_timeout());
-        if away { anyhow::Error::new(Unreachable { said: format!("{e:#}") }) } else { e }
-    })?;
+    .map_err(unreachable_or)?;
 
     gatekeeper(&theirs)?;
     let daily = crate::read_daily_key(client.get(format!("{base}{ROUTE_KEY}")).timeout(deadlines.reply), &theirs).await?;

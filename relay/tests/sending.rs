@@ -357,3 +357,117 @@ async fn a_part_declined_before_or_while_it_is_sent_makes_the_sender_start_over(
         assert_eq!(firsts, [0, 2, 0, 2]);
     }
 }
+
+type Found = std::pin::Pin<Box<dyn Future<Output = send::Route> + Send>>;
+
+fn found(address: Option<std::net::SocketAddr>, relay: Option<(pombo_correio_net::relayed::RelayAt, [u8; 32])>) -> Found {
+    Box::pin(std::future::ready(send::Route { address, relay }))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_waits_until_the_relay_answers_and_can_be_cancelled_meanwhile() {
+    let dir = folder("waits");
+    let path = dir.join("a.txt");
+    std::fs::write(&path, b"patience").unwrap();
+    let r = relay(dir.join("relay")).await;
+    let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
+    r.family.admit_at(r.address, &[&receiver]).await;
+    assert!(publish(&r, &receiver, &receiver, &[pombo_correio_net::keys::now()]).await.is_success());
+    let to = receiver.public().fingerprint();
+    let nobody: std::net::SocketAddr = {
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        held.local_addr().unwrap()
+    };
+    let at = r.at;
+    let gone = pombo_correio_net::relayed::RelayAt { address: nobody, ..at };
+    let metrics = pombo_correio_net::Metrics::off();
+    let source = PathSource(path);
+
+    let tries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let find = move || {
+        let first = tries.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+        found(Some(nobody), Some((if first { gone } else { at }, to)))
+    };
+    let (listener, events) = recorder();
+    let outcome = send::send_when_reachable(&sender, &source, &find, listener, no_cancellation(), &metrics, 0, &|_| Ok(())).await;
+    assert!(matches!(outcome, Ok(Outcome::Kept)), "{outcome:?}");
+    let waited = events.lock().unwrap().iter().filter(|e| matches!(e, Event::Waiting { file, .. } if file == "a.txt")).count();
+    assert_eq!(waited, 1);
+
+    let never = move || found(None, Some((gone, to)));
+    let cancel = pombo_correio_net::Cancel::default();
+    let (seen, stop) = (Arc::new(Mutex::new(Vec::new())), cancel.clone());
+    let record = seen.clone();
+    let listener: pombo_correio_net::Listener = Arc::new(move |e| {
+        if matches!(e, Event::Waiting { .. }) {
+            stop.cancel();
+        }
+        record.lock().unwrap().push(e);
+    });
+    let outcome = send::send_when_reachable(&sender, &source, &never, listener, cancel, &metrics, 0, &|_| Ok(())).await;
+    assert!(matches!(outcome, Ok(Outcome::Cancelled)), "{outcome:?}");
+    assert!(matches!(seen.lock().unwrap().last(), Some(Event::Cancelled { .. })));
+
+    let without_a_relay = || found(None, None);
+    let outcome = send::send_when_reachable(&sender, &source, &without_a_relay, pombo_correio_net::silence(), no_cancellation(), &metrics, 0, &|_| Ok(())).await;
+    assert!(outcome.unwrap_err().is::<send::Unreachable>(), "with no relay there is nothing to wait for");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_device_at_the_address_of_the_one_meant_gets_nothing_and_the_file_goes_to_the_relay() {
+    let dir = folder("another");
+    let path = dir.join("a.txt");
+    std::fs::write(&path, b"not for you").unwrap();
+    let r = relay(dir.join("relay")).await;
+    let (sender, receiver, other) = (Identity::generate("sender"), Identity::generate("receiver"), Identity::generate("other"));
+    r.family.admit_at(r.address, &[&receiver]).await;
+    assert!(publish(&r, &receiver, &receiver, &[pombo_correio_net::keys::now()]).await.is_success());
+    let (listener, events) = recorder();
+    tokio::spawn(pombo_correio_net::receive::serve(
+        other,
+        dir.join("other/received"),
+        Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::Acceptance { previous_name: None })),
+        0,
+        listener,
+        Default::default(),
+        pombo_correio_net::Metrics::off(),
+    ));
+    let port = common::until("the other device to listen", || {
+        std::future::ready(events.lock().unwrap().iter().find_map(|e| if let Event::Listening { port, .. } = e { Some(*port) } else { None }))
+    })
+    .await;
+    let at = r.at;
+    let route = send::Route { address: Some(([127, 0, 0, 1], port).into()), relay: Some((at, receiver.public().fingerprint())) };
+    let outcome = send::send_or_leave(&sender, &PathSource(path), route, pombo_correio_net::silence(), no_cancellation(), &pombo_correio_net::Metrics::off(), 0, &|_| Ok(())).await;
+    assert!(matches!(outcome, Ok(Outcome::Kept)), "{outcome:?}");
+    assert_eq!(std::fs::read_dir(dir.join("other/received")).unwrap().count(), 0, "a device that was not the one meant got the file");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deposit_whose_network_drops_waits_for_it_and_goes_on_from_where_it_was() {
+    let dir = folder("drops");
+    let path = dir.join("film.mkv");
+    std::fs::write(&path, vec![5u8; 3_000_000]).unwrap();
+    let r = relay(dir.join("relay")).await;
+    let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
+    r.family.admit_at(r.address, &[&receiver]).await;
+    assert!(publish(&r, &receiver, &receiver, &[pombo_correio_net::keys::now()]).await.is_success());
+    let open = tokio::sync::watch::Sender::new(true);
+    let through = common::gated(r.address, open.subscribe()).await;
+    let at = pombo_correio_net::relayed::RelayAt { address: through, ..r.at };
+    let waited = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = waited.clone();
+    let listener: pombo_correio_net::Listener = Arc::new(move |e| match e {
+        Event::Progress { .. } if count.load(std::sync::atomic::Ordering::SeqCst) == 0 => {
+            open.send_replace(false);
+        }
+        Event::Waiting { .. } => {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            open.send_replace(true);
+        }
+        _ => {}
+    });
+    let outcome = send::deposit(&sender, &PathSource(path), &at, &receiver.public().fingerprint(), listener, no_cancellation(), &|_| Ok(())).await;
+    assert!(matches!(outcome, Ok(Outcome::Kept)), "{outcome:?}");
+    assert_eq!(waited.load(std::sync::atomic::Ordering::SeqCst), 1, "the network never dropped, or it was said more than once");
+}

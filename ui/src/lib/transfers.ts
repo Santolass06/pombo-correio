@@ -1,4 +1,7 @@
 import type { Event } from "./api";
+import { texts } from "./texts.ts";
+
+export const open = (t: Transfer) => t.status === "running" || t.status === "waiting";
 
 export type Transfer = {
   key: string;
@@ -8,7 +11,7 @@ export type Transfer = {
   size: number;
   done: number;
   total: number;
-  status: "running" | "kept" | "done" | "cancelled" | "failed";
+  status: "running" | "waiting" | "kept" | "done" | "cancelled" | "failed";
   detail?: string;
   canOpen?: boolean;
   speed: number;
@@ -23,6 +26,7 @@ export type TransferEvent = Exclude<
   | { kind: "awaiting_acceptance" }
   | { kind: "request" }
   | { kind: "invitation" }
+  | { kind: "through_relay" }
 >;
 
 export function apply(
@@ -48,25 +52,38 @@ export function apply(
             : undefined,
     };
     const repeatedItem = (t: Transfer) =>
-      t.key === e.key || (t.id === e.id && t.outgoing === e.outgoing && t.status !== "running");
+      t.key === e.key || (t.id === e.id && t.outgoing === e.outgoing && !open(t));
     return { transfers: [fresh, ...list.filter((t) => !repeatedItem(t))] };
+  }
+
+  if (e.kind === "waiting" && !list.some((t) => t.key === e.key)) {
+    const fresh: Transfer = {
+      key: e.key, id: "", outgoing: true, file: e.file, size: 0, done: 0, total: 0,
+      status: "waiting", speed: 0, detail: texts.transfer.waiting,
+    };
+    return { transfers: [fresh, ...list] };
   }
 
   const transfers = list.map((t): Transfer => {
     if (t.key !== e.key) return t;
     const arrived = e.kind === "received" || e.kind === "sent";
-    if (t.status === "done" || (t.status !== "running" && !arrived)) return t;
+    if (t.status === "done" || (!open(t) && !arrived)) return t;
     switch (e.kind) {
       case "progress":
-        return { ...t, done: e.done, speed: e.bytes_per_sec };
+        return {
+          ...t, status: "running", done: e.done, speed: e.bytes_per_sec,
+          detail: t.status === "waiting" ? undefined : t.detail,
+        };
+      case "waiting":
+        return { ...t, status: "waiting", speed: 0, detail: texts.transfer.waiting };
+      case "part_kept":
+        return { ...t, status: "running", done: e.done, total: e.total, speed: 0, detail: texts.transfer.partKept(e.part, e.parts) };
       case "received":
         return { ...t, status: "done", done: t.total, detail: e.path, canOpen: e.can_open };
       case "sent":
         return { ...t, status: "done", done: t.total };
       case "kept":
-        return t.status === "running"
-          ? { ...t, status: "kept", done: t.total, detail: "Kept at the relay: this device may be switched off" }
-          : t;
+        return { ...t, status: "kept", done: t.total, detail: texts.transfer.kept };
       case "cancelled":
         return { ...t, status: "cancelled", detail: "Cancelled: what already arrived is kept" };
       case "failed":

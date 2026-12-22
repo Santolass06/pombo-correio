@@ -21,6 +21,8 @@ const transferEvents: Record<string, TransferEvent> = {
   received: { kind: "received", key: "k", path: "/x", can_open: false },
   sent: { kind: "sent", key: "k" },
   kept: { kind: "kept", key: "k" },
+  waiting: { kind: "waiting", key: "k", file: "f.bin" },
+  part_kept: { kind: "part_kept", key: "k", part: 1, parts: 2, done: 2, total: 4 },
   cancelled: { kind: "cancelled", key: "k" },
   failed: { kind: "failed", key: "k", error: "dropped" },
 };

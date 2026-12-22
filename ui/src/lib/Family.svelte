@@ -20,6 +20,8 @@
     familyRevokeByName,
     familyLeave,
     familySuggest,
+    familyRelay,
+    familyRelayWho,
     familyValidity,
     familyView,
     type Root,
@@ -64,6 +66,23 @@
   let leaving = $state(false);
 
   let enrolling = $state<{ destination: Neighbor; name: string; number: string } | null>(null);
+
+  let relayAddress = $state("");
+  let relayFound = $state<{ address: string; number: string } | null>(null);
+
+  const checkRelay = () =>
+    run(async () => {
+      const q = await familyRelayWho(relayAddress);
+      relayFound = { address: q.name, number: q.safety_number };
+    });
+
+  const useRelay = () =>
+    run(async () => {
+      if (!relayFound) return;
+      show(await familyRelay(relayFound.address, relayFound.number));
+      relayFound = null;
+      relayAddress = "";
+    });
 
   const checkWhoIs = (destination: Neighbor) =>
     run(async () => {
@@ -419,6 +438,34 @@
     </div>
 
     <div class="card elev-sm">
+      <div class="card-title">{t.relay.title}</div>
+      <div class="card-meta text-muted">{p.relay ? t.relay.inUse(p.relay.address) : t.relay.none}</div>
+      {#if p.relay}<div class="safety-number">{p.relay.safety_number}</div>{/if}
+      {#if p.i_administer}
+        {#if relayFound}
+          <p class="text-muted">{t.relay.compare(relayFound.address)}</p>
+          <div class="safety-number">{relayFound.number}</div>
+          <div class="row" style="margin-top: var(--space-3)">
+            <span class="grow"></span>
+            <button class="btn btn-ghost" onclick={() => (relayFound = null)}>{t.giveUp}</button>
+            <button class="btn btn-primary" disabled={busy} onclick={useRelay}>{t.relay.equal}</button>
+          </div>
+        {:else}
+          <p class="card-meta text-muted">{t.relay.admit}</p>
+          <code style="overflow-wrap: anywhere">pombo-relay --dir relay --family {p.code_for_relay}</code>
+          <label class="card-meta" for="relay-address" style="display: block; margin-top: var(--space-3)">{t.relay.address}</label>
+          <div class="row" style="margin-top: var(--space-1)">
+            <input id="relay-address" class="input grow" autocomplete="off" spellcheck="false" placeholder="192.168.1.5:53912" bind:value={relayAddress} />
+            {#if p.relay}
+              <button class="btn btn-ghost" disabled={busy} onclick={() => act(() => familyRelay(null, ""))}>{t.relay.stop}</button>
+            {/if}
+            <button class="btn btn-secondary" disabled={busy || !relayAddress.trim()} onclick={checkRelay}>{t.relay.check}</button>
+          </div>
+        {/if}
+      {/if}
+    </div>
+
+    <div class="card elev-sm">
       <div class="card-title">{t.admins}</div>
       {#each p.admins as a (a.key)}
         <div class="row" style="margin-top: var(--space-2); flex-wrap: wrap">
@@ -532,7 +579,7 @@
           </div>
         {:else}
           <p class="card-meta text-muted">{t.enroll.body}</p>
-          {#each neighbors as v (v.address)}
+          {#each neighbors.filter((v) => !v.away) as v (v.address)}
             <div class="row" style="margin-top: var(--space-2)">
               <span class="grow truncate">{v.name}</span>
               <button class="btn btn-ghost" disabled={busy} onclick={() => checkWhoIs(v)}>{t.enroll.title}</button>

@@ -164,6 +164,10 @@ fn terminal_listener() -> Listener {
             println!("Sent.");
         }
 
+        Event::ThroughRelay => println!("It does not answer here. Leaving it at the relay..."),
+
+        Event::Waiting { .. } => println!("  The network dropped: waiting for it, to go on from here."),
+
         Event::Kept { id } => {
             bars.finish(&id);
             println!("{}.", pombo_correio_net::texts::KEPT_AT_THE_RELAY);
@@ -265,22 +269,12 @@ async fn pinned_relay(
     }
 }
 
-async fn through_relay(
-    me: &pombo_correio_core::identity::Identity,
-    file: &std::path::Path,
-    name: &str,
-    relay: pombo_correio_net::relayed::RelayAt,
-    destinations: &Destinations,
-    listener: pombo_correio_net::Listener,
-    gatekeeper: send::Gatekeeper<'_>,
-) -> Result<Outcome> {
-    let to = match destinations.named(name).as_slice() {
-        [one] => *one,
+fn known(name: &str, destinations: &Destinations) -> Result<[u8; 32]> {
+    match destinations.named(name).as_slice() {
+        [one] => Ok(*one),
         [] => anyhow::bail!("«{}» is not in the family nor a device confirmed here: send to it once on the local network first", displayable(name)),
-        _ => anyhow::bail!("more than one confirmed device is called «{}»: send to it on the local network", displayable(name)),
-    };
-    println!("Leaving it at the relay {}...", relay.address);
-    send::deposit(me, &pombo_correio_net::PathSource(file.to_path_buf()), &relay, &to, listener, no_cancellation(), gatekeeper).await
+        _ => anyhow::bail!("more than one confirmed device is called «{}»: use its safety number", displayable(name)),
+    }
 }
 
 fn load_family(data_dir: &std::path::Path) -> Family {
@@ -363,19 +357,13 @@ async fn main() -> Result<()> {
                 *seen.lock().unwrap() = Some(who.clone());
                 destinations.verify(who, confirm.as_deref())
             };
-            let direct = match address {
-                Some(address) => Some(send::send(&me, &file, address, listener.clone(), no_cancellation(), &metrics, 0, &gatekeeper).await),
-                None => None,
+            let relay = match relay.map(|relay| known(&destination, &destinations).map(|to| (relay, to))) {
+                Some(Err(e)) if address.is_none() => return Err(e),
+                at_the_relay => at_the_relay.and_then(Result::ok),
             };
-            let outgoing = match (direct, relay) {
-                (Some(Err(e)), Some(relay)) if e.downcast_ref::<send::Unreachable>().is_some() => {
-                    println!("{}", readable(&format!("{e:#}")));
-                    through_relay(&me, &file, &destination, relay, &destinations, listener, &gatekeeper).await
-                }
-                (None, Some(relay)) => through_relay(&me, &file, &destination, relay, &destinations, listener, &gatekeeper).await,
-                (Some(outgoing), _) => outgoing,
-                (None, None) => unreachable!("without a relay a failed search already returned"),
-            };
+            let route = send::Route { address, relay };
+            let source = pombo_correio_net::PathSource(file);
+            let outgoing = send::send_or_leave(&me, &source, route, listener, no_cancellation(), &metrics, 0, &gatekeeper).await;
             if let Err(e) = &outgoing
                 && let Some(p) = e.downcast_ref::<ToConfirm>()
             {

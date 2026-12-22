@@ -61,6 +61,7 @@ pub struct Panel {
     pub expired: bool,
     pub validity: Option<u32>,
     pub relay: Option<RelayView>,
+    pub code_for_relay: String,
     pub admins: Vec<AdminView>,
     pub standby: Vec<AdminView>,
     pub requests: Vec<RequestView>,
@@ -241,6 +242,7 @@ impl Family {
             days_left: remaining.map(|r| r.as_secs().div_ceil(DAY)),
             expired: self.expired(),
             validity: list.validity_days(&matured),
+            code_for_relay: hex::encode(list.root()),
             relay: list.relay(&matured).map(|place| RelayView {
                 address: displayable(&place.address),
                 safety_number: pombo_correio_core::identity::safety_number_of(&place.fingerprint),

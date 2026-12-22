@@ -3,7 +3,8 @@
 text, types into fields, reads what is on screen. Proves the interface loaded
 and does what it says, not just that the process started.
 
-    python3 -I scripts/drive.py            # the Family tab run
+    python3 -I scripts/drive.py            # every run
+    python3 -I scripts/drive.py relay      # only that one: family, migration, identity, invitation, relay
 
 Uses `tauri-driver` (cargo install tauri-driver) and the system's
 `WebKitWebDriver`; speaks the WebDriver protocol over HTTP, with no other
@@ -39,6 +40,7 @@ DRIVER_PORT = 4444
 NATIVE_PORT = 4445
 APP_PORT = 53318
 CLI = os.path.join(ROOT, "target/release/pombo")
+RELAY = os.path.join(ROOT, "target/release/pombo-relay")
 with open(os.path.join(ROOT, "net/src/data_dir.rs"), encoding="utf-8") as source:
     SET_ASIDE = re.search(r'pub const SET_ASIDE: &str = "([^"]+)";', source.read()).group(1)
 
@@ -185,7 +187,10 @@ class App:
         return self.js("return document.body.innerText")
 
     def wait_text(self, text, seconds=10):
-        return wait_for(lambda: text in self.text(), seconds, f"«{text}» on screen")
+        try:
+            return wait_for(lambda: text in self.text(), seconds, f"«{text}» on screen")
+        except AssertionError as e:
+            raise AssertionError(f"{e}; it shows:\n{self.text()}") from None
 
     def press(self, text, seconds=10):
         """Presses the enabled button whose text contains `text`.
@@ -260,6 +265,21 @@ def family_run():
         app.wait_text("changed the validity to 365 days")
         check(True, "changing the validity shows up in the log")
         check("the root appointed" in app.text(), "the log shows the founding")
+        if os.path.exists(RELAY):
+            code = re.search(r"--family ([0-9a-f]{64})", app.text()).group(1)
+            with Relay(os.path.join(app.data, "relay"), code) as relay:
+                app.type("Relay address", relay.address)
+                app.press("Check")
+                app.wait_text("Compare this number")
+                check(relay.number in app.text(), "the app shows the relay's number, to compare")
+                app.press("They match: use it")
+                app.wait_text(f"At {relay.address}.")
+                check(f"chose the relay at {relay.address}" in app.text(), "the family uses the relay, and the log says so")
+                wait_for(lambda: os.path.exists(os.path.join(relay.dir, "keys.json")), 30, "the app's key at the relay")
+                check(True, "the relay took the app's key: the app handed the family over")
+                app.press("Stop using it")
+                app.wait_text("None: a file only goes")
+                check(True, "the family stops using the relay")
         shutil.rmtree(app.data, ignore_errors=True)
 
     print("== a broken family.json stays visible")
@@ -271,10 +291,44 @@ def family_run():
         app.wait_text("Family needs attention")
         check(True, "the warning shows outside the tab")
         app.press("Family")
-        disabled = app.js("return [...document.querySelectorAll('button')]"
-                          ".find(b => b.textContent.includes('Create family'))?.disabled")
-        check(disabled is True, "it does not allow creating over it")
+        wait_for(lambda: "could not read" in app.text(), 10, "the reason in the Family tab")
+        enabled = app.js("return [...document.querySelectorAll('button')]"
+                         ".some(b => b.textContent.includes('Create family') && !b.disabled)")
+        check(enabled is False, "it does not allow creating over it")
     shutil.rmtree(data, ignore_errors=True)
+
+
+class Relay:
+    """A real `pombo-relay` on a free port. `stop` and `start` again keep the
+    port and the folder, like a relay whose computer restarted."""
+
+    def __init__(self, folder, code):
+        self.dir, self.code, self.port = folder, code, None
+
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, *_):
+        self.stop()
+
+    def start(self):
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", self.port or 0))
+            self.port = s.getsockname()[1]
+        self.address = f"127.0.0.1:{self.port}"
+        self.process = subprocess.Popen([RELAY, "--dir", self.dir, "--port", str(self.port), "--family", self.code],
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        for line in self.process.stdout:
+            if "Safety number: " in line:
+                self.number = line.split(": ")[1].strip()
+                return
+        raise AssertionError("the relay did not start")
+
+    def stop(self):
+        self.process.terminate()
+        self.process.wait(timeout=20)
 
 
 def family_in_cli(data):
@@ -385,10 +439,91 @@ def broken_identity_run():
         check(f.read() == broken, "the broken identity was left as it was")
 
 
+def relay_run():
+    """The app is a member and the admin, a `pombo`, is off: what the app sends
+    waits at the relay. With the relay off too, the card waits by itself."""
+    print("== send to a member that is off, through the family's relay")
+    if not (os.path.exists(CLI) and os.path.exists(RELAY)):
+        print(f"  ({CLI} or {RELAY} missing: run skipped)")
+        return
+    if not free(APP_PORT):
+        print(f"  (port {APP_PORT} is taken by another app: run skipped)")
+        return
+    admin = tempfile.mkdtemp(prefix="pombo-admin.", dir="/var/tmp")
+
+    def pombo(*args):
+        return subprocess.run([CLI, "--data", admin, *args], capture_output=True, text=True, timeout=60).stdout
+
+    def receiving():
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        return subprocess.Popen([CLI, "--data", admin, "receive", "--port", str(port)],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def send(app, path):
+        app.js("""const invoke = window.__TAURI_INTERNALS__.invoke;
+                  invoke('devices').then(all => invoke('send_file', { file: arguments[0], destination: all.find(d => d.away) }));""", path)
+
+    receiver = None
+    try:
+        family_in_cli(admin)
+        code = re.search(r"--family ([0-9a-f]{64})", pombo("family", "status")).group(1)
+        with Relay(os.path.join(admin, "relay"), code) as relay, App() as app:
+            pombo("family", "relay", relay.address, "--confirm", relay.number)
+            app.press("Settings")
+            number = wait_for(lambda: re.search(r"\d{5}(?: \d{5}){5}", app.text()), 10, "the app's number").group(0)
+            wait_for(lambda: listening(APP_PORT), 20, "the app's receiver")
+            pombo("family", "enroll", f"127.0.0.1:{APP_PORT}", "--confirm", number)
+            app.wait_text("invited this device to the family")
+            app.press("It matches: join")
+            app.wait_text("Admins", 20)
+            check(f"At {relay.address}." in app.text(), "the app learned the relay with the list")
+
+            keys = os.path.join(relay.dir, "keys.json")
+            receiver = receiving()
+            wait_for(lambda: os.path.exists(keys) and len(json.load(open(keys))) == 2, 40, "both keys at the relay")
+            receiver.terminate()
+            receiver.wait(timeout=20)
+
+            app.press("Devices")
+            app.wait_text("Away: what you send waits at the relay", 30)
+            check(True, "the admin, which is off, shows as away")
+            files = []
+            for name in ("first.bin", "second.bin"):
+                files.append(os.path.join(admin, name))
+                with open(files[-1], "wb") as f:
+                    f.write(os.urandom(700_000))
+            send(app, files[0])
+            app.wait_text("Kept at the relay: this device may be switched off", 40)
+            check("first.bin" in app.text(), "the file is kept at the relay, and the card says so")
+
+            relay.stop()
+            send(app, files[1])
+            app.wait_text("Neither the device nor the relay answers", 40)
+            check("Waiting" in app.text(), "with the relay off too, the card waits")
+            relay.start()
+            wait_for(lambda: app.text().count("Kept at the relay") == 2, 90, "the second file at the relay")
+            check(True, "the relay came back and the send went on by itself")
+            receiver = receiving()
+
+            def arrived(path):
+                there = os.path.join(admin, "received", os.path.basename(path))
+                return os.path.exists(there) and open(there, "rb").read() == open(path, "rb").read()
+            wait_for(lambda: all(map(arrived, files)), 60, "both files on the admin")
+            check(True, "the admin came back and collected both, byte for byte")
+            shutil.rmtree(app.data, ignore_errors=True)
+    finally:
+        if receiver:
+            receiver.terminate()
+        shutil.rmtree(admin, ignore_errors=True)
+
+
+RUNS = {"family": family_run, "migration": migration_run, "identity": broken_identity_run,
+        "invitation": invitation_run, "relay": relay_run}
+
 if __name__ == "__main__":
-    family_run()
-    migration_run()
-    broken_identity_run()
-    invitation_run()
+    for name in sys.argv[1:] or RUNS:
+        RUNS[name]()
     print("\nALL GOOD" if failures == 0 else f"\n{failures} checks failed")
     sys.exit(1 if failures else 0)

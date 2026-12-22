@@ -123,3 +123,20 @@ test("in random sequences, no card stays open after its end", () => {
     }
   }
 });
+
+test("a send with nobody to reach shows a card that waits, and the offer takes its place", () => {
+  const waiting: TransferEvent = { kind: "waiting", key: "s1", file: "film.mkv" };
+  const alone = run([waiting, waiting]);
+  assert.deepEqual(alone.list.map((t) => [t.status, t.file, t.outgoing]), [["waiting", "film.mkv", true]]);
+  const reached = run([waiting, offer("a", 0, "s1", true)]);
+  assert.deepEqual(reached.list.map((t) => [t.status, t.total]), [["running", 4]]);
+  const dropped = run([offer("a", 0, "s1", true), progress("s1"), waiting]);
+  assert.deepEqual([dropped.list[0].status, dropped.list[0].done], ["waiting", 2]);
+  const again = run([offer("a", 0, "s1", true), waiting, progress("s1")]);
+  assert.deepEqual([again.list[0].status, again.list[0].detail], ["running", undefined]);
+});
+
+test("between parts the card says to keep this device on", () => {
+  const { list } = run([offer("a"), { kind: "part_kept", key: "a", part: 1, parts: 2, done: 2, total: 4 }]);
+  assert.match(list[0].detail ?? "", /Part 1 of 2.*keep this device on/);
+});

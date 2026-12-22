@@ -48,7 +48,7 @@ struct Waits {
 struct Wait {
     key: String,
     sources: Vec<Box<dyn pombo_correio_net::Source>>,
-    address: std::net::SocketAddr,
+    destination: Neighbor,
     notice: ToInterface,
 }
 
@@ -94,17 +94,17 @@ impl Waits {
         reason: &Reason,
         me: &PublicIdentity,
         sources: Vec<Box<dyn pombo_correio_net::Source>>,
-        address: std::net::SocketAddr,
+        destination: Neighbor,
     ) -> ToInterface {
         let fingerprint = pombo_correio_net::trusted::fingerprint(reason.destination());
         let wait = self.per_destination.entry(fingerprint.clone()).or_insert_with(|| Wait {
             key: format!("espera-{fingerprint}"),
             sources: Vec::new(),
-            address,
+            destination: destination.clone(),
             notice: ToInterface::Reception(Reception::Starting),
         });
         wait.sources.extend(sources);
-        wait.address = address;
+        wait.destination = destination;
         wait.notice = reason.notice(&wait.key, me);
         wait.notice.clone()
     }
@@ -147,11 +147,15 @@ struct Me {
     notices: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 pub(crate) struct Neighbor {
     name: String,
     address: String,
     fingerprint: Option<String>,
+    #[serde(default)]
+    member: Option<String>,
+    #[serde(default)]
+    away: bool,
 }
 
 struct StartFailure(Option<String>);
@@ -171,9 +175,11 @@ fn identity(state: tauri::State<'_, State>) -> Me {
 }
 
 #[tauri::command]
-async fn devices(state: tauri::State<'_, State>) -> Result<Vec<Neighbor>, String> {
+async fn devices(state: tauri::State<'_, State>, family: tauri::State<'_, family::FamilyState>) -> Result<Vec<Neighbor>, String> {
     let fp = discovery::short_fingerprint(&state.me.public());
-    tokio::task::spawn_blocking(move || {
+    let family = family.family.clone();
+    let mine = state.me.public().fingerprint();
+    let found: Vec<Neighbor> = tokio::task::spawn_blocking(move || {
         discovery::search(std::time::Duration::from_secs(3), Some(&fp))
     })
         .await
@@ -184,10 +190,15 @@ async fn devices(state: tauri::State<'_, State>) -> Result<Vec<Neighbor>, String
                     name: d.name,
                     address: d.address.to_string(),
                     fingerprint: d.fingerprint,
+                    member: None,
+                    away: false,
                 })
                 .collect()
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let members = family.list().map_or_default(|list| list.members(&family.matured()));
+    let others = members.into_iter().filter(|(fingerprint, _)| *fingerprint != mine).collect();
+    Ok(with_the_members(found, others, family.relay().is_some()))
 }
 
 pub(crate) async fn address_of(app: &tauri::AppHandle, destination: &Neighbor) -> Result<std::net::SocketAddr, String> {
@@ -201,6 +212,43 @@ pub(crate) async fn address_of(app: &tauri::AppHandle, destination: &Neighbor) -
     )
     .await
     .map_err(|e| e.to_string())
+}
+
+async fn reachable(app: &tauri::AppHandle, destination: &Neighbor) -> Result<(), String> {
+    if at_the_relay(app, destination).is_some() {
+        return Ok(());
+    }
+    address_of(app, destination).await.map(|_| ())
+}
+
+fn at_the_relay(app: &tauri::AppHandle, destination: &Neighbor) -> Option<(pombo_correio_net::relayed::RelayAt, [u8; 32])> {
+    let to = <[u8; 32]>::try_from(hex::decode(destination.member.as_deref()?).ok()?).ok()?;
+    Some((app.state::<family::FamilyState>().family.relay()?, to))
+}
+
+async fn route_to(app: tauri::AppHandle, destination: Neighbor) -> send::Route {
+    send::Route { address: address_of(&app, &destination).await.ok(), relay: at_the_relay(&app, &destination) }
+}
+
+fn with_the_members(found: Vec<Neighbor>, members: Vec<([u8; 32], String)>, relay: bool) -> Vec<Neighbor> {
+    let mut members: Vec<(String, String)> = members.into_iter().map(|(fingerprint, name)| (hex::encode(fingerprint), name)).collect();
+    let mut all: Vec<Neighbor> = found
+        .into_iter()
+        .map(|n| {
+            let at = members.iter().position(|(full, _)| n.fingerprint.as_deref().is_some_and(|short| !short.is_empty() && full.starts_with(short)));
+            Neighbor { member: at.map(|i| members.remove(i).0), ..n }
+        })
+        .collect();
+    if relay {
+        all.extend(members.into_iter().map(|(full, name)| Neighbor {
+            name: displayable(&name),
+            address: String::new(),
+            fingerprint: Some(full[..16].to_string()),
+            member: Some(full),
+            away: true,
+        }));
+    }
+    all
 }
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -226,7 +274,7 @@ fn location_alert(no_permission: bool, names: &[String]) -> Option<String> {
 fn dispatch(
     app: &tauri::AppHandle,
     sources: Vec<Box<dyn pombo_correio_net::Source>>,
-    address: std::net::SocketAddr,
+    destination: Neighbor,
     confirm: Option<String>,
 ) {
     let me = app.state::<State>().me.clone();
@@ -252,7 +300,7 @@ fn dispatch(
             *seen.lock().unwrap() = Some(who.clone());
             destinations.verify(who, confirm.as_deref())
         };
-        let mut sent = false;
+        let mut sent = None;
         let mut queue = sources.into_iter();
         while let Some(source) = queue.next() {
             let cancel: Cancel = Default::default();
@@ -262,10 +310,19 @@ fn dispatch(
             let listener = state
                 .cancellables
                 .follow_send(cancel.clone(), send_listener(app.clone(), key.clone()));
-            let outgoing = send::send_source(
+            let last_address: Arc<std::sync::Mutex<Option<std::net::SocketAddr>>> = Default::default();
+            let find = || {
+                let (app, destination, last_address) = (app.clone(), destination.clone(), last_address.clone());
+                Box::pin(async move {
+                    let route = route_to(app, destination).await;
+                    *last_address.lock().unwrap() = route.address;
+                    route
+                }) as std::pin::Pin<Box<dyn Future<Output = send::Route> + Send>>
+            };
+            let outgoing = send::send_when_reachable(
                 &me,
                 source.as_ref(),
-                address,
+                &find,
                 listener.clone(),
                 cancel,
                 &metrics,
@@ -278,16 +335,20 @@ fn dispatch(
                 Err(e) if let Some(reason) = Reason::from(e.as_ref()) => {
                     let sources = std::iter::once(source).chain(queue).collect();
                     let state = app.state::<State>();
-                    let notice = state.waits.lock().unwrap().keep(&reason, &me.public(), sources, address);
+                    let notice = state.waits.lock().unwrap().keep(&reason, &me.public(), sources, destination);
                     let _ = app.emit(CHANNEL, notice);
                     return;
                 }
                 Err(e) => listener(Event::Failed { id: String::new(), error: e.to_string() }),
-                Ok(d) => sent |= *d == send::Outcome::Sent,
+                Ok(d) => {
+                    if *d == send::Outcome::Sent {
+                        sent = *last_address.lock().unwrap();
+                    }
+                }
             }
         }
         let who = seen.lock().unwrap().clone();
-        if sent && let Some(who) = who {
+        if let (Some(address), Some(who)) = (sent, who) {
             let state = app.state::<family::FamilyState>();
             if let Err(e) = exchange::exchange(&me, &state.family, &state.admin(), address, &who).await {
                 eprintln!("The family list exchange failed: {e:#}");
@@ -302,8 +363,8 @@ async fn send_file(
     file: std::path::PathBuf,
     destination: Neighbor,
 ) -> Result<(), String> {
-    let address = address_of(&app, &destination).await?;
-    dispatch(&app, vec![Box::new(pombo_correio_net::PathSource(file))], address, None);
+    reachable(&app, &destination).await?;
+    dispatch(&app, vec![Box::new(pombo_correio_net::PathSource(file))], destination, None);
     Ok(())
 }
 
@@ -321,10 +382,10 @@ fn all_pending(waits: &Waits, requests: &Requests) -> Vec<ToInterface> {
 #[tauri::command]
 fn resume_send(app: tauri::AppHandle, key: String, number: Option<String>) -> Result<(), String> {
     let wait = app.state::<State>().waits.lock().unwrap().take_out(&key);
-    let Some(Wait { sources, address, .. }) = wait else {
+    let Some(Wait { sources, destination, .. }) = wait else {
         return Err("this send is no longer waiting".into());
     };
-    dispatch(&app, sources, address, number);
+    dispatch(&app, sources, destination, number);
     Ok(())
 }
 
@@ -397,7 +458,7 @@ async fn send_android(app: tauri::AppHandle, destination: Neighbor) -> Result<()
     {
         use tauri_plugin_android_fs::AndroidFsExt;
 
-        let address = address_of(&app, &destination).await?;
+        reachable(&app, &destination).await?;
 
         let app_sel = app.clone();
         let choice = tokio::task::spawn_blocking(move || {
@@ -421,7 +482,7 @@ async fn send_android(app: tauri::AppHandle, destination: Neighbor) -> Result<()
             return Ok(());
         };
 
-        dispatch(&app, vec![Box::new(AndroidSource { app: app.clone(), uri, name })], address, None);
+        dispatch(&app, vec![Box::new(AndroidSource { app: app.clone(), uri, name })], destination, None);
         Ok(())
     }
 }
@@ -497,7 +558,7 @@ async fn send_shared(
         if !files.iter().all(|f| shareable(&f.uri)) {
             return Err("only files that another app shared are sent".into());
         }
-        let address = address_of(&app, &destination).await?;
+        reachable(&app, &destination).await?;
         let sources = files
             .into_iter()
             .map(|f| {
@@ -508,7 +569,7 @@ async fn send_shared(
                 }) as Box<dyn pombo_correio_net::Source>
             })
             .collect();
-        dispatch(&app, sources, address, None);
+        dispatch(&app, sources, destination, None);
         Ok(())
     }
 }
@@ -621,6 +682,9 @@ enum ToInterface {
     Received { key: String, path: String, can_open: bool },
 
     Sent { key: String },
+    ThroughRelay,
+    Waiting { key: String, file: String },
+    PartKept { key: String, part: u32, parts: u32, done: u32, total: u32 },
     Kept { key: String },
 
     Cancelled { key: String },
@@ -688,7 +752,9 @@ fn to_interface(e: Event, outgoing: Option<&str>) -> ToInterface {
         },
         Event::Sent { id } => ToInterface::Sent { key: key(&id) },
         Event::Kept { id } => ToInterface::Kept { key: key(&id) },
-        Event::PartKept { id, done, total, .. } => ToInterface::Progress { key: key(&id), done, total, bytes: 0, bytes_per_sec: 0.0 },
+        Event::PartKept { id, part, parts, done, total } => ToInterface::PartKept { key: key(&id), part, parts, done, total },
+        Event::ThroughRelay => ToInterface::ThroughRelay,
+        Event::Waiting { id, file } => ToInterface::Waiting { key: key(&id), file: displayable(&file) },
         Event::Cancelled { id } => ToInterface::Cancelled { key: key(&id) },
         Event::Failed { id, error } => ToInterface::Failed { key: key(&id), error },
         Event::Invitation(c) => ToInterface::Invitation { name: displayable(&c.from.label) },
@@ -848,7 +914,9 @@ pub fn run() {
             family::family_accept_invitation,
             family::family_reject_invitation,
             family::family_who_is,
-            family::family_enroll
+            family::family_enroll,
+            family::family_relay_who,
+            family::family_relay
         ])
         .run(tauri::generate_context!())
         .expect("the application did not start");
@@ -896,6 +964,9 @@ mod ipc_contract {
             ToInterface::Progress { key: s("k"), done: 1, total: 2, bytes: 3, bytes_per_sec: 4.5 },
             ToInterface::Received { key: s("k"), path: s("c"), can_open: false },
             ToInterface::Sent { key: s("k") },
+            ToInterface::ThroughRelay,
+            ToInterface::Waiting { key: s("k"), file: s("f") },
+            ToInterface::PartKept { key: s("k"), part: 1, parts: 3, done: 2, total: 6 },
             ToInterface::Kept { key: s("k") },
             ToInterface::Cancelled { key: s("k") },
             ToInterface::Failed { key: s("k"), error: s("e") },
@@ -906,7 +977,7 @@ mod ipc_contract {
             "ipc_transfer.fixture.ts",
             &[
                 ("me", "Me", json(Me { name: s("n"), safety_number: s("1"), notices: vec![s("a")] }).unwrap()),
-                ("neighbor", "Neighbor", json(Neighbor { name: s("n"), address: s("e"), fingerprint: Some(s("p")) }).unwrap()),
+                ("neighbor", "Neighbor", json(Neighbor { name: s("n"), address: s("e"), fingerprint: Some(s("p")), member: Some(s("m")), away: false }).unwrap()),
                 ("shared", "SharedItem", json(SharedItem { uri: s("content://x"), name: s("n") }).unwrap()),
                 ("starting", "Reception", json(Reception::Starting).unwrap()),
                 ("listening", "Reception", json(Reception::Listening { port: 1, announced: false }).unwrap()),
@@ -1061,8 +1132,8 @@ mod tests {
         names.iter().map(|n| Box::new(pombo_correio_net::PathSource(n.into())) as Box<dyn pombo_correio_net::Source>).collect()
     }
 
-    fn address() -> std::net::SocketAddr {
-        ([127, 0, 0, 1], 1).into()
+    fn somewhere() -> Neighbor {
+        Neighbor { name: "Tablet".into(), address: "127.0.0.1:1".into(), fingerprint: None, member: None, away: false }
     }
 
     #[test]
@@ -1102,19 +1173,19 @@ mod tests {
         let confirm = ToConfirm { who: tablet.clone(), changed: false };
         let mut waits = Waits::default();
 
-        let one = waits.keep(&Reason::Confirm(&confirm), &me, files(&["a"]), address());
-        let two = waits.keep(&Reason::Confirm(&confirm), &me, files(&["b", "c"]), address());
+        let one = waits.keep(&Reason::Confirm(&confirm), &me, files(&["a"]), somewhere());
+        let two = waits.keep(&Reason::Confirm(&confirm), &me, files(&["b", "c"]), somewhere());
         let key = |a: &ToInterface| serde_json::to_value(a).unwrap()["key"].as_str().unwrap().to_string();
         assert_eq!(key(&one), key(&two), "the same destination gave two cards");
         assert_eq!(waits.notices().count(), 1);
 
         let pc = ToConfirm { who: Identity::generate("PC").public(), changed: false };
-        let other = waits.keep(&Reason::Confirm(&pc), &me, files(&["d"]), address());
+        let other = waits.keep(&Reason::Confirm(&pc), &me, files(&["d"]), somewhere());
         assert_ne!(key(&other), key(&one));
         assert_eq!(waits.notices().count(), 2);
 
         let accept = NotYetAccepted { destination: tablet };
-        let three = waits.keep(&Reason::Acceptance(&accept), &me, Vec::new(), address());
+        let three = waits.keep(&Reason::Acceptance(&accept), &me, Vec::new(), somewhere());
         assert_eq!(key(&three), key(&one));
         assert_eq!(serde_json::to_value(&three).unwrap()["kind"], "awaiting_acceptance");
 
@@ -1186,7 +1257,7 @@ mod tests {
         let mut waits = Waits::default();
         let tablet = Identity::generate("Tablet").public();
         let reason = ToConfirm { who: tablet, changed: false };
-        drop(waits.keep(&Reason::Confirm(&reason), &me, files(&["a"]), address()));
+        drop(waits.keep(&Reason::Confirm(&reason), &me, files(&["a"]), somewhere()));
         let requests: Requests = Default::default();
         drop(of_receiver(&Default::default(), &requests, &Default::default(), request_of(&Identity::generate("PC").public())));
         let kinds: Vec<_> = all_pending(&waits, &requests)
@@ -1194,6 +1265,22 @@ mod tests {
             .map(|a| serde_json::to_value(a).unwrap()["kind"].as_str().unwrap().to_string())
             .collect();
         assert_eq!(kinds, ["to_confirm", "request"]);
+    }
+
+    #[test]
+    fn a_member_that_is_away_shows_only_when_the_family_has_a_relay() {
+        let (tablet, phone) = ([1u8; 32], [2u8; 32]);
+        let members = || vec![(tablet, "Tablet".to_string()), (phone, "Phone".to_string())];
+        let seen = |fingerprint: Option<String>| Neighbor {
+            name: "Tablet".into(), address: "192.168.1.9:53318".into(), fingerprint, member: None, away: false,
+        };
+        let here = || vec![seen(Some(hex::encode(tablet)[..16].into())), seen(None), seen(Some(String::new()))];
+        let without = with_the_members(here(), members(), false);
+        assert_eq!(without.iter().map(|n| n.member.clone()).collect::<Vec<_>>(), [Some(hex::encode(tablet)), None, None]);
+        let with = with_the_members(here(), members(), true);
+        assert_eq!(with.len(), 4, "a member that is here shows once");
+        let away = with.last().unwrap();
+        assert_eq!((away.name.as_str(), away.away, away.member.clone()), ("Phone", true, Some(hex::encode(phone))));
     }
 
     #[test]
