@@ -73,7 +73,10 @@ once at home; with the router closed or behind CGNAT the address is found and
 does not answer, and the file waits; a computer whose clock went back publishes
 a record older than the last, ignored until the clock is right; a relay whose
 folder was lost has another identity too, and the admin chooses it again.
-Proven on loopback with a list of ten nodes, never on the real one.
+Proven on loopback with a list of ten nodes, and on the real one from the
+home network (2026-12-22, `scripts/relay-remote.sh`): the relay on the
+Raspberry Pi moved to another port with nobody told, and two devices on the
+laptop found it in 2 and 3 s. Not yet from a phone on mobile data.
 The family's own domain is optional: the admin writes `relay.example.org:53912`
 instead of an address, and the signed list carries the name beside the address
 it had then. Every device looks the name up each time, together with the
@@ -388,7 +391,7 @@ First, what could sink the design, before building on it:
       of 900 random bytes kept by 12 of 12 nodes, found 3 times in 3 within a
       minute, in about 14 s each. From a phone's mobile data: the
       record published at home found 2 times in 2, and a new one kept by 12 of
-      12 and found. The relay and the devices do it by themselves since 2026-12-22, on loopback only. Missing: from the home and a phone with the real programs, how long a record lasts without renewal, and a
+      12 and found. The relay and the devices do it by themselves since 2026-12-22, proven from the home network. Missing: a phone on mobile data with the real programs, how long a record lasts without renewal, and a
       quicker lookup.
 - [ ] **The idle connection:** its battery cost over a whole night on Android,
       asleep, and whether the notice still arrives.
@@ -489,14 +492,16 @@ Then, in order:
       after closing: its card fails and says so (Android 14 emulator,
       2026-12-22, `scripts/android-relay.sh`). The terminal keeps
       nothing.
-- [ ] **Setting a relay up:** done by the family's admin (Family → Relay,
-      2026-12-22); missing: proven between machines. Lending
+- [x] **Setting a relay up:** done by the family's admin (Family → Relay,
+      2026-12-22); between machines the same day: the relay on the
+      Raspberry Pi, the devices on the laptop, 200 MiB kept in 16 s and
+      collected in 11 s over the home network. Lending
       it to a family one knows is starting it with their code too, with a space
       of its own (`each_family_has_a_space_of_its_own`); an invitation read
       once moved to S8b (owner, 2026-12-22).
 - [x] Builds for Linux amd64 and arm64 that run with nothing to install
       (2026-12-22, `scripts/relay-builds.sh`: one static file each; the ARM64
-      one started under emulation, not yet on the Raspberry Pi).
+      one runs on the Raspberry Pi 5).
 
 Checks that go with them: a TLA+ model of deposit, confirmation, cancellation
 and deadline (done before the code: [Relay.tla](../tla/README.md), it holds and

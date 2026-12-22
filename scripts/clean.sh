@@ -34,7 +34,7 @@ while IFS= read -r d; do
   if [[ $d =~ -([0-9]+)(-[0-9]+)?$ ]] && [ ! -e "/proc/${BASH_REMATCH[1]}" ]; then found+=("$d"); fi
 done < <(find "$TEMP" -maxdepth 1 -user "$(id -un)" -name 'pombo-*-[0-9]*')
 while IFS= read -r d; do found+=("$d"); done < <(find "$TEMP" -maxdepth 1 -type d -user "$(id -un)" -mmin +120 \
-  \( -name 'cargo-mutants-pombo-*.tmp' -o -regextype posix-extended -regex '.*/pombo-((tests|family|processes|power-cut|relay-build|android-relay|android-send|android|windows|network)\.[A-Za-z0-9]{6}|(app|admin|terminal|metrics)\.[A-Za-z0-9_]{8})' \))
+  \( -name 'cargo-mutants-pombo-*.tmp' -o -regextype posix-extended -regex '.*/pombo-((tests|family|processes|power-cut|relay-build|android-relay|android-send|android|windows|network|relay-remote)\.[A-Za-z0-9]{6}|(app|admin|terminal|metrics)\.[A-Za-z0-9_]{8})' \))
 
 mapfile -t going < <(printf '%s\n' "${found[@]}" | grep -vxFf <(echo "${busy:-none}") || true)
 printf '%s\n' "${found[@]}" | grep -xFf <(echo "${busy:-none}") | sed 's/^/in use, kept: /' || true
