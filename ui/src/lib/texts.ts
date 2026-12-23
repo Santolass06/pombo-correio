@@ -170,6 +170,7 @@ export const english = {
     yes: "Accept",
     accepted: "Accepted. Ask them to send again.",
   },
+  look: "See",
   waiting: {
     title: (name: string) => `Waiting for «${name}» to accept this device`,
     body:
@@ -221,6 +222,8 @@ export const english = {
         "Expired on this device: members are no longer accepted (revocations still apply). " +
         "It applies again when a new act from an admin arrives: an admin device only has to " +
         "open the app and exchange the list with this one.",
+      soon: (d: number) =>
+        `No admin device has been seen for a while, and the family stops working in ${d} ${d === 1 ? "day" : "days"}. Open the app on an admin's device; without one, the substitute or the root can help.`,
       neverExpires: "Does not expire.",
       neverWarning:
         "Without a validity, a device that never receives a revocation keeps accepting the revoked one: " +
@@ -256,7 +259,30 @@ export const english = {
       "A request takes effect after 48 h unless the admin named cancels it; that admin can cancel it at any " +
       "time. Against its will, only the root removes.",
     thisDevice: "this device",
-    requests: "Removal requests",
+    requests: "Requests",
+    promotion: (author: string, name: string) => `${author} is making ${name} an admin`,
+    naming: (author: string, name: string, days: number) =>
+      `${author} named ${name} the substitute, with ${days} days to wait`,
+    takingOver: (name: string) => `${name}, the substitute, asked to take over because the admins are gone`,
+    asksToLead: (name: string) => `${name} asks to be an admin.`,
+    leading: {
+      title: "If the admin is gone",
+      none: "There is no substitute. If the only admin device is lost, only the root on paper recovers the family.",
+      named: (name: string, days: number) =>
+        `${name} is the substitute. If it asks to take over, the admins have ${days} days to stop it.`,
+      mine: (days: number) =>
+        `This device is the substitute. If the admins are gone, ask to take over: it becomes admin in ${days} days unless one of them stops it.`,
+      days: "Days the substitute waits",
+      ask: "Ask to be an admin",
+      askNote: "An admin decides, and can make this device an admin or the substitute.",
+      promote: "Make admin (48 h)",
+      substitute: "Make substitute",
+      remove: "Have no substitute",
+      takeOver: "The admins are gone: take over",
+      handOver: "Hand over now",
+      handOverWithRoot: "Hand over now (with the root)",
+      stop: "Stop it",
+    },
     request: (author: string, name: string) => `${author} asked to remove ${name}`,
     hoursLeft: (h: number) => `applies in ${h} h, unless someone cancels`,
     alreadyValid: "already applies on this device",
@@ -353,6 +379,11 @@ export const english = {
       cancelRemoval: (q: string, a: string) => `${q} cancelled the request against ${a}`,
       membersSuspend: (q: string) => `${q} let members suspend devices`,
       onlyAdminsSuspend: (q: string) => `${q} left suspending devices to admins`,
+      promote: (q: string, a: string) => `${q} is making ${a} an admin`,
+      substitute: (q: string, a: string) => `${q} named ${a} the substitute`,
+      noSubstitute: (q: string) => `${q} left the family without a substitute`,
+      takeOver: (a: string) => `${a}, the substitute, asked to take over`,
+      handOver: (q: string, a: string) => `${q} handed over to ${a}, the substitute`,
       unknown: (q: string) => `${q} signed an act this version does not know`,
     },
   },

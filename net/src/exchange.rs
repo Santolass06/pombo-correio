@@ -62,7 +62,7 @@ pub(crate) fn verify_invitation(
     }
     let list = read_list(delivered, None).ok_or(Rejection::InvalidSignature)?;
     let now = crate::family::clock();
-    let by_its_dates = list.newcomers().into_iter().filter(|(_, when)| now >= when.saturating_add(crate::family::REMOVAL_WAIT.as_secs())).map(|(d, _)| d).collect();
+    let by_its_dates = list.waits().into_iter().filter(|w| now >= w.when.saturating_add(w.seconds)).map(|w| w.id).collect();
     let member = |who: &PublicIdentity| matches!(list.membership(&who.fingerprint(), &by_its_dates), Membership::Member { .. });
     if !member(me) || !member(&delivered.from) {
         return Err(Rejection::InvalidSignature);
@@ -342,9 +342,17 @@ pub async fn exchange_with_seen(
 pub async fn exchange_periodically(me: Identity, family: Arc<Family>, admin_path: std::path::PathBuf) {
     let mut clock = tokio::time::interval_at(tokio::time::Instant::now() + FIRST_EXCHANGE, EXCHANGE_INTERVAL);
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut changes = family.changes();
     loop {
-        clock.tick().await;
+        next_round(&mut clock, &mut changes).await;
         exchange_on_network(&me, &family, &admin_path).await;
+    }
+}
+
+async fn next_round(clock: &mut tokio::time::Interval, changes: &mut tokio::sync::watch::Receiver<()>) {
+    tokio::select! {
+        _ = clock.tick() => {}
+        Ok(()) = changes.changed() => {}
     }
 }
 
@@ -375,6 +383,23 @@ mod tests {
     fn enroll(f: &Family, d: &Path, who: &PublicIdentity) {
         let key = f.my_key(&d.join("admin-key")).unwrap();
         f.sign(&key, Action::Enroll { fingerprint: who.fingerprint(), name: who.label.clone() }).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_change_in_the_list_goes_out_without_waiting_for_the_next_round() {
+        let d = dir("rounds");
+        let (a, fa) = admin(&d);
+        let far = tokio::time::Instant::now() + EXCHANGE_INTERVAL;
+        let mut clock = tokio::time::interval_at(far, EXCHANGE_INTERVAL);
+        let mut changes = fa.changes();
+        let phone = Identity::generate("Phone").public();
+        enroll(&fa, &d, &phone);
+        next_round(&mut clock, &mut changes).await;
+        fa.suspend(&a, phone.fingerprint()).unwrap();
+        next_round(&mut clock, &mut changes).await;
+        assert!(tokio::time::Instant::now() < far, "a suspension waited for the next round");
+        clock.reset_immediately();
+        next_round(&mut clock, &mut changes).await;
     }
 
     #[test]

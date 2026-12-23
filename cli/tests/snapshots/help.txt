@@ -73,9 +73,14 @@ Commands:
   root             Checks the root, from paper (typed in) or from a file, and can save it in another encrypted file
   appoint          Appoints this device as admin, with the root (from paper, typed in, or from a file). Used to replace a lost admin device
   remove           Removes an admin. With this device's key it is a request, which applies 48 h after each device sees it unless the admin named cancels it; with the root it applies at once
-  cancel           Cancels the requests to remove this device as admin. With the root, the requests against NAME
+  cancel           Cancels the requests to remove this device as admin. With NAME, stops NAME from becoming an admin or the substitute. With the root, the requests to remove NAME
   revoke           Revokes a member, for good (a lost device, or one of someone who left)
   approve          Approves a device that a member let in: it stays even if that member is revoked, and its first 48 h have no limits
+  ask              Asks for this device to be an admin, or the substitute. An admin answers with `promote` or `substitute`
+  promote          Makes a device that asked an admin, 48 h after each device sees it. Any admin can stop it with `cancel NAME`
+  substitute       Names who becomes admin if every admin is gone: a device that asked with `ask`, or «none»
+  take-over        On the substitute's device: asks to become admin because the admins are gone. It applies after the days they chose, unless an admin stops it
+  hand-over        Makes the substitute an admin at once, from another admin's device or with the root
   suspend          Suspends a member until someone lifts it (a device that is lost, or behaving oddly). Any member may, 48 h after entering, unless an admin turned that off
   lift             Lifts a suspension: this device's own, or any from an admin's device or with the root
   members-suspend  Lets members suspend devices, or leaves that to admins only
@@ -138,7 +143,7 @@ Options:
   -h, --help         Print help
 
 ==== pombo family cancel
-Cancels the requests to remove this device as admin. With the root, the requests against NAME
+Cancels the requests to remove this device as admin. With NAME, stops NAME from becoming an admin or the substitute. With the root, the requests to remove NAME
 
 Usage: pombo family cancel [OPTIONS] [NAME]
 
@@ -173,6 +178,60 @@ Arguments:
 
 Options:
       --data <DATA>  Folder with the identity and the received files
+  -h, --help         Print help
+
+==== pombo family ask
+Asks for this device to be an admin, or the substitute. An admin answers with `promote` or `substitute`
+
+Usage: pombo family ask [OPTIONS]
+
+Options:
+      --data <DATA>  Folder with the identity and the received files
+  -h, --help         Print help
+
+==== pombo family promote
+Makes a device that asked an admin, 48 h after each device sees it. Any admin can stop it with `cancel NAME`
+
+Usage: pombo family promote [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  The member's name, or the start of the fingerprint
+
+Options:
+      --data <DATA>  Folder with the identity and the received files
+  -h, --help         Print help
+
+==== pombo family substitute
+Names who becomes admin if every admin is gone: a device that asked with `ask`, or «none»
+
+Usage: pombo family substitute [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  The member's name, or the start of the fingerprint, or «none»
+
+Options:
+      --data <DATA>  Folder with the identity and the received files
+      --days <DAYS>  How long everyone has to object once it asks to take over: 2 to 30 [default: 7]
+  -h, --help         Print help
+
+==== pombo family take-over
+On the substitute's device: asks to become admin because the admins are gone. It applies after the days they chose, unless an admin stops it
+
+Usage: pombo family take-over [OPTIONS]
+
+Options:
+      --data <DATA>  Folder with the identity and the received files
+  -h, --help         Print help
+
+==== pombo family hand-over
+Makes the substitute an admin at once, from another admin's device or with the root
+
+Usage: pombo family hand-over [OPTIONS]
+
+Options:
+      --data <DATA>  Folder with the identity and the received files
+      --root         Signs with the root (from paper, typed in)
+      --file <FILE>  Signs with the root, read from this encrypted file
   -h, --help         Print help
 
 ==== pombo family suspend

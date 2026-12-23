@@ -19,9 +19,13 @@ pub const MAX_ENTRIES: usize = 3000;
 pub const VALIDITIES: [u32; 3] = [30, 90, 365];
 pub const DEFAULT_VALIDITY: u32 = 90;
 pub const MAX_NAME: usize = 120;
+const THIS_ONE_IS_SUSPENDED: &str = "this device is suspended: whoever suspended it, an admin or the root can lift that";
 pub const MAX_SAID: usize = 64;
 const LAST_ORDER_OF_A_DEVICE: u64 = 1 << 32;
 pub const MAX_BROUGHT: usize = 8;
+pub const DAYS_TO_WAIT: std::ops::RangeInclusive<u32> = 2..=30;
+pub const DAYS_BY_DEFAULT: u32 = 7;
+pub const TWO_DAYS: u64 = 48 * 60 * 60;
 const MAX_STANDING: usize = 24 << 10;
 
 fn cut(name: &mut String) {
@@ -37,12 +41,14 @@ impl Action {
             | Action::Enroll { name, .. }
             | Action::Revoke { name, .. }
             | Action::Remove { name, .. }
-            | Action::RequestRemoval { name, .. } => cut(name),
+            | Action::RequestRemoval { name, .. }
+            | Action::Promote { name, .. }
+            | Action::Substitute { who: Some(Named { name, .. }), .. } => cut(name),
             Action::Relay { relay: Some(place) } => {
                 cut(&mut place.address);
                 place.domain = place.domain.take().filter(|d| is_domain(d));
             }
-            Action::Validity { .. } | Action::CancelRemoval { .. } | Action::Relay { relay: None } | Action::Presence | Action::MembersSuspend { .. } | Action::Unknown => {}
+            Action::Validity { .. } | Action::CancelRemoval { .. } | Action::Relay { relay: None } | Action::Presence | Action::MembersSuspend { .. } | Action::Substitute { who: None, .. } | Action::TakeOver { .. } | Action::HandOver { .. } | Action::Unknown => {}
             Action::Standing(s) => s.brings.iter_mut().for_each(|n| cut(&mut n.name)),
         }
     }
@@ -173,6 +179,22 @@ pub enum Action {
     Presence,
     MembersSuspend { on: bool },
     Standing(Box<Standing>),
+    Promote {
+        #[serde(with = "b64")]
+        admin: Key,
+        name: String,
+        #[serde(with = "b64")]
+        device: Fingerprint,
+    },
+    Substitute { who: Option<Named>, days: u32 },
+    TakeOver {
+        #[serde(with = "b64")]
+        naming: EntryId,
+    },
+    HandOver {
+        #[serde(with = "b64")]
+        naming: EntryId,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -186,6 +208,24 @@ pub struct Standing {
     pub lifts: Vec<Mark>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub brings: Vec<Newcomer>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "b64_optional")]
+    pub asks: Option<Key>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Named {
+    #[serde(with = "b64")]
+    pub admin: Key,
+    pub name: String,
+    #[serde(with = "b64")]
+    pub device: Fingerprint,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Substitute {
+    pub naming: EntryId,
+    pub who: Named,
+    pub days: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,6 +246,10 @@ pub struct Roll {
 impl Roll {
     fn has(&self, device: &Fingerprint) -> bool {
         self.enrolled.contains_key(device) || self.brought.contains_key(device)
+    }
+
+    pub fn name(&self, device: &Fingerprint) -> Option<&str> {
+        self.enrolled.get(device).or_else(|| self.brought.get(device).map(|(name, _)| name)).map(String::as_str)
     }
 
     pub fn full(&self, device: &Fingerprint) -> bool {
@@ -323,6 +367,28 @@ fn device_behind(author: &HybridPublic, standing: &Standing) -> Option<Fingerpri
     Some(fingerprint_of(author, standing.encrypting.as_ref()?))
 }
 
+fn those_who_may_sign<'a>(root: &Key, acts: impl Iterator<Item = (&'a Key, &'a Action)>) -> BTreeSet<Key> {
+    let mut appointed = BTreeSet::new();
+    let mut named: Vec<(&Key, Key)> = Vec::new();
+    for (author, action) in acts {
+        match action {
+            Action::Appoint { admin, .. } if author == root => {
+                appointed.insert(*admin);
+            }
+            Action::Promote { admin, .. } | Action::Substitute { who: Some(Named { admin, .. }), .. } => named.push((author, *admin)),
+            _ => {}
+        }
+    }
+    loop {
+        let before = appointed.len();
+        let by_those: Vec<Key> = named.iter().filter(|(by, _)| appointed.contains(*by)).map(|(_, k)| *k).collect();
+        appointed.extend(by_those);
+        if appointed.len() == before {
+            return appointed;
+        }
+    }
+}
+
 fn with_those_they_brought(mut known: BTreeSet<Fingerprint>, said: &[(Fingerprint, &Standing)]) -> BTreeSet<Fingerprint> {
     loop {
         let before = known.len();
@@ -349,24 +415,43 @@ fn may(root: &Key, appointed: &BTreeSet<Key>, e: &Admission) -> bool {
     match &e.action {
         Action::Standing(_) => false,
         Action::Appoint { .. } | Action::Remove { .. } => e.author == *root,
-        Action::Enroll { .. } | Action::Revoke { .. } | Action::RequestRemoval { .. } | Action::Relay { .. } | Action::Presence | Action::MembersSuspend { .. } => {
+        Action::Enroll { .. } | Action::Revoke { .. } | Action::RequestRemoval { .. } | Action::Relay { .. } | Action::Presence | Action::MembersSuspend { .. } | Action::Promote { .. } | Action::TakeOver { .. } => {
             appointed.contains(&e.author)
         }
         Action::Validity { days } => appointed.contains(&e.author) && days.is_none_or(|d| VALIDITIES.contains(&d)),
-        Action::CancelRemoval { .. } | Action::Unknown => e.author == *root || appointed.contains(&e.author),
+        Action::Substitute { who, days } => appointed.contains(&e.author) && (who.is_none() || DAYS_TO_WAIT.contains(days)),
+        Action::CancelRemoval { .. } | Action::HandOver { .. } | Action::Unknown => e.author == *root || appointed.contains(&e.author),
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
     pub id: EntryId,
+    pub asked: Asked,
     pub author: Key,
     pub admin: Key,
     pub name: String,
     pub cancelled: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    Removal,
+    Promotion,
+    Naming { days: u32 },
+    TakingOver,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wait {
+    pub id: EntryId,
+    pub when: u64,
+    pub seconds: u64,
+}
+
 struct View {
+    substitute: Option<Substitute>,
+    cancelled: BTreeSet<EntryId>,
     admins: Vec<(Key, String)>,
     removed: BTreeMap<Key, BTreeSet<EntryId>>,
     standby: Vec<(Key, String)>,
@@ -524,17 +609,13 @@ impl List {
                 _ => discarded += 1,
             }
         }
-        let appointed: BTreeSet<Key> = read
-            .iter()
-            .filter_map(|(entry, e)| match e.action {
-                Action::Appoint { admin, .. }
-                    if e.author == root && (!signatures || verify(&keys[&root], entry).is_ok()) =>
-                {
-                    Some(admin)
-                }
-                _ => None,
-            })
-            .collect();
+        let appointed = those_who_may_sign(
+            &root,
+            read.iter()
+                .filter(|(_, e)| matches!(e.action, Action::Appoint { .. } | Action::Promote { .. } | Action::Substitute { .. }))
+                .filter(|(entry, _)| !signatures || verify(&keys[&entry.author], entry).is_ok())
+                .map(|(_, e)| (&e.author, &e.action)),
+        );
         let enrolled: BTreeSet<Fingerprint> = read
             .iter()
             .filter_map(|(entry, e)| match e.action {
@@ -657,13 +738,7 @@ impl List {
     }
 
     fn appointed(&self) -> BTreeSet<Key> {
-        self.entries
-            .values()
-            .filter_map(|(_, e)| match e.action {
-                Action::Appoint { admin, .. } if e.author == self.root => Some(admin),
-                _ => None,
-            })
-            .collect()
+        those_who_may_sign(&self.root, self.entries.values().map(|(_, e)| (&e.author, &e.action)))
     }
 
     fn devices_known(&self) -> BTreeSet<Fingerprint> {
@@ -707,8 +782,20 @@ impl List {
             .collect()
     }
 
+    fn cancelling(&self) -> BTreeMap<EntryId, BTreeSet<Key>> {
+        let mut by: BTreeMap<EntryId, BTreeSet<Key>> = BTreeMap::new();
+        for (_, e) in self.entries.values() {
+            if let Action::CancelRemoval { request } = e.action {
+                by.entry(request).or_default().insert(e.author);
+            }
+        }
+        by
+    }
+
     fn view(&self, matured: &Matured) -> View {
-        let cancellations = self.cancellations();
+        let mut cancellations = self.cancellations();
+        let cancelling = self.cancelling();
+        let mut substitute: Option<Substitute> = None;
         let mut active_ones: Vec<(Key, String)> = Vec::new();
         let mut removed: BTreeMap<Key, BTreeSet<EntryId>> = BTreeMap::new();
         let mut forever: BTreeSet<Key> = BTreeSet::new();
@@ -717,7 +804,37 @@ impl List {
             |active_ones: &[(Key, String)], k: &Key| active_ones.iter().take(MAX_ADMINS).any(|(a, _)| a == k);
         for (id, e) in self.in_order() {
             let active = |active_ones: &[(Key, String)], k: &Key| active_ones.iter().any(|(a, _)| a == k);
+            if matches!(e.action, Action::Promote { .. } | Action::Substitute { .. } | Action::TakeOver { .. })
+                && cancelling.get(id).is_some_and(|by| by.iter().any(|k| *k == self.root || in_office(&active_ones, k)))
+            {
+                cancellations.insert(*id);
+                continue;
+            }
             match &e.action {
+                Action::Promote { admin, name, .. } if matured.contains(id) && in_office(&active_ones, &e.author) => {
+                    if !forever.contains(admin) && !active(&active_ones, admin) {
+                        active_ones.push((*admin, name.clone()));
+                    }
+                }
+                Action::Substitute { who: None, .. } if in_office(&active_ones, &e.author) => substitute = None,
+                Action::Substitute { who: Some(who), days } if matured.contains(id) && in_office(&active_ones, &e.author) => {
+                    substitute = Some(Substitute { naming: *id, who: who.clone(), days: *days });
+                }
+                Action::TakeOver { naming } | Action::HandOver { naming } => {
+                    let named = substitute.as_ref().filter(|s| s.naming == *naming).map(|s| &s.who);
+                    let who = match e.action {
+                        Action::TakeOver { .. } => named.filter(|who| who.admin == e.author && matured.contains(id)),
+                        _ if e.author == self.root => self.named_in(naming).filter(|_| !cancellations.contains(naming)),
+                        _ => named.filter(|_| in_office(&active_ones, &e.author)),
+                    };
+                    if let Some(who) = who
+                        && !forever.contains(&who.admin)
+                        && !in_office(&active_ones, &who.admin)
+                    {
+                        active_ones.retain(|(a, _)| *a != who.admin);
+                        active_ones.insert(0, (who.admin, who.name.clone()));
+                    }
+                }
                 Action::Appoint { admin, name, .. } if e.author == self.root => {
                     if !forever.contains(admin) && !active(&active_ones, admin) {
                         active_ones.push((*admin, name.clone()));
@@ -754,6 +871,8 @@ impl List {
         let standby = active_ones.split_off(active_ones.len().min(MAX_ADMINS));
         removed.retain(|k, _| !active_ones.iter().any(|(a, _)| a == k));
         View {
+            substitute,
+            cancelled: cancellations,
             admins: active_ones,
             standby,
             removed,
@@ -823,10 +942,6 @@ impl List {
         }
     }
 
-    pub fn newcomers(&self) -> Vec<(Fingerprint, u64)> {
-        self.standings().flat_map(|(_, s)| s.brings.iter().map(|n| (n.device, n.when))).collect()
-    }
-
     fn enrolled(&self, matured: &Matured, revoked: &BTreeSet<Fingerprint>) -> BTreeMap<Fingerprint, String> {
         let view = self.view(matured);
         self.count(&view)
@@ -877,12 +992,12 @@ impl List {
         let author = by.map_or(self.root, |d| *d.verifying.hash());
         let everyone = self.suspended(matured);
         if by.is_some_and(|d| everyone.iter().any(|s| s.suspension.device == d.fingerprint())) {
-            return Err("this device is suspended: whoever suspended it, an admin or the root can lift that");
+            return Err(THIS_ONE_IS_SUSPENDED);
         }
         let members = self.members(matured);
         let still_said: BTreeSet<Mark> = self.standings().flat_map(|(_, s)| s.suspends.iter().map(|x| x.mark)).collect();
         let mut standing =
-            self.standing_of(&author).cloned().unwrap_or(Standing { encrypting: None, suspends: Vec::new(), lifts: Vec::new(), brings: Vec::new() });
+            self.standing_of(&author).cloned().unwrap_or(Standing { encrypting: None, suspends: Vec::new(), lifts: Vec::new(), brings: Vec::new(), asks: None });
         let settled = self.settled_by_an_admin();
         standing.brings.retain(|n| !settled.contains(&n.device));
         standing.encrypting = by.map(|d| d.encrypting.clone());
@@ -1014,20 +1129,113 @@ impl List {
             .flatten()
     }
 
-    pub fn requests(&self) -> Vec<Request> {
-        let cancellations = self.cancellations();
+    pub fn requests(&self, matured: &Matured) -> Vec<Request> {
+        let cancelled = self.view(matured).cancelled;
         self.in_order()
             .into_iter()
-            .filter_map(|(id, e)| match &e.action {
-                Action::RequestRemoval { admin, name, .. } => Some(Request {
-                    id: *id,
-                    author: e.author,
-                    admin: *admin,
-                    name: name.clone(),
-                    cancelled: cancellations.contains(id),
-                }),
-                _ => None,
+            .filter_map(|(id, e)| {
+                let (asked, admin, name) = match &e.action {
+                    Action::RequestRemoval { admin, name, .. } => (Asked::Removal, *admin, name),
+                    Action::Promote { admin, name, .. } => (Asked::Promotion, *admin, name),
+                    Action::Substitute { who: Some(who), days } => (Asked::Naming { days: *days }, who.admin, &who.name),
+                    Action::TakeOver { naming } => (Asked::TakingOver, e.author, &self.named_in(naming)?.name),
+                    _ => return None,
+                };
+                Some(Request { id: *id, asked, author: e.author, admin, name: name.clone(), cancelled: cancelled.contains(id) })
             })
+            .collect()
+    }
+
+    pub fn waits(&self) -> Vec<Wait> {
+        let acts = self.entries.iter().filter_map(|(id, (_, e))| {
+            let seconds = match &e.action {
+                Action::RequestRemoval { .. } | Action::Promote { .. } | Action::Substitute { who: Some(_), .. } => TWO_DAYS,
+                Action::TakeOver { naming } => u64::from(self.days_in(naming)?) * (TWO_DAYS / 2),
+                _ => return None,
+            };
+            Some(Wait { id: *id, when: e.when, seconds })
+        });
+        let newcomers = self.standings().flat_map(|(_, s)| s.brings.iter().map(|n| Wait { id: n.device, when: n.when, seconds: TWO_DAYS }));
+        acts.chain(newcomers).collect()
+    }
+
+    fn named_in(&self, naming: &EntryId) -> Option<&Named> {
+        match &self.entries.get(naming)?.1.action {
+            Action::Substitute { who, .. } => who.as_ref(),
+            _ => None,
+        }
+    }
+
+    fn days_in(&self, naming: &EntryId) -> Option<u32> {
+        match self.entries.get(naming)?.1.action {
+            Action::Substitute { days, .. } => Some(days),
+            _ => None,
+        }
+    }
+
+    pub fn leadership(&self) -> Transport {
+        let entries: Vec<Entry> = self
+            .entries
+            .values()
+            .filter(|(_, e)| {
+                matches!(
+                    e.action,
+                    Action::Appoint { .. }
+                        | Action::Remove { .. }
+                        | Action::RequestRemoval { .. }
+                        | Action::CancelRemoval { .. }
+                        | Action::Promote { .. }
+                        | Action::Substitute { .. }
+                        | Action::TakeOver { .. }
+                        | Action::HandOver { .. }
+                )
+            })
+            .map(|(entry, _)| entry.clone())
+            .collect();
+        let authors: BTreeSet<Key> = entries.iter().map(|e| e.author).collect();
+        let keys = self.keys.iter().filter(|(k, _)| authors.contains(*k)).map(|(_, key)| key.clone()).collect();
+        Transport { root: self.root_key.clone(), keys, entries }
+    }
+
+    pub fn only_leadership(&self) -> bool {
+        self.leadership().entries.len() == self.len()
+    }
+
+    pub fn may_come_to_lead(&self, key: &Key, matured: &Matured) -> bool {
+        self.requests(matured).iter().any(|r| r.asked != Asked::Removal && r.admin == *key && !r.cancelled)
+            && !self.removed_for_good(key)
+    }
+
+    pub fn removed_for_good(&self, key: &Key) -> bool {
+        self.entries.values().any(|(_, e)| e.author == self.root && matches!(&e.action, Action::Remove { admin, .. } if admin == key))
+    }
+
+    pub fn substitute(&self, matured: &Matured) -> Option<Substitute> {
+        self.view(matured).substitute
+    }
+
+    pub fn asking(&self, by: &PublicIdentity, key: Key, matured: &Matured) -> std::result::Result<Action, &'static str> {
+        let mut standing = self.standing_to_change(Some(by), matured)?;
+        if !self.roll(matured).full(&by.fingerprint()) {
+            return Err("a device asks to be an admin only after 48 hours in the family, or once an admin approves it");
+        }
+        if standing.asks == Some(key) {
+            return Err("this device already asked to be an admin");
+        }
+        standing.asks = Some(key);
+        Ok(Action::Standing(Box::new(standing)))
+    }
+
+    pub fn asks(&self, matured: &Matured) -> Vec<Named> {
+        let (roll, view) = (self.roll(matured), self.view(matured));
+        let suspended = self.suspended(matured);
+        let settled = |k: &Key| {
+            view.admins.iter().chain(&view.standby).any(|(a, _)| a == k) || view.substitute.as_ref().is_some_and(|s| s.who.admin == *k)
+        };
+        self.standings()
+            .filter_map(|(by, s)| Some((by?, s.asks?)))
+            .filter(|(d, key)| roll.full(d) && !settled(key) && !suspended.iter().any(|s| s.suspension.device == *d))
+            .filter_map(|(device, admin)| Some(Named { admin, name: roll.name(&device)?.into(), device }))
             .collect()
     }
 
@@ -1081,6 +1289,14 @@ impl List {
                 } if a == admin && e.author == self.root => Some(*i),
                 _ => None,
             })
+            .or_else(|| {
+                self.in_order().into_iter().find_map(|(_, e)| match &e.action {
+                    Action::Promote { admin: a, device, .. } | Action::Substitute { who: Some(Named { admin: a, device, .. }), .. } if a == admin => {
+                        Some(*device)
+                    }
+                    _ => None,
+                })
+            })
     }
 
     pub fn last_presence(&self, admin: &Key) -> Option<u64> {
@@ -1095,19 +1311,34 @@ impl List {
         self.entries.iter().filter(|(_, (_, e))| e.author == *author).map(|(id, _)| *id).collect()
     }
 
+    fn why_not_name(&self, view: &View, admin: &Key, device: &Fingerprint, matured: &Matured) -> Option<&'static str> {
+        if view.admins.iter().any(|(a, _)| a == admin) {
+            Some("already an admin")
+        } else if self.removed_for_good(admin) {
+            Some("that key was removed for good; use another")
+        } else if !matches!(self.membership(device, matured), Membership::Member { .. }) {
+            Some("that device is not a member of this family")
+        } else {
+            None
+        }
+    }
+
     pub fn why_not(&self, author: &Key, action: &Action, matured: &Matured) -> Option<&'static str> {
         let view = self.view(matured);
         let active = |k: &Key| view.admins.iter().any(|(a, _)| a == k);
         let root = *author == self.root;
-        if !root && !active(author) && !matches!(action, Action::CancelRemoval { .. } | Action::Standing(_)) {
+        if !root && !active(author) && !matches!(action, Action::CancelRemoval { .. } | Action::TakeOver { .. } | Action::Standing(_)) {
             return Some("the signer is not an admin of this family");
+        }
+        if !root && !matches!(action, Action::Standing(_)) && self.device_of(author).is_some_and(|d| self.membership(&d, matured) == Membership::Suspended) {
+            return Some(THIS_ONE_IS_SUSPENDED);
         }
         let last = view.admins.len() == 1;
         match action {
             Action::Appoint { admin, .. } => {
                 if active(admin) {
                     Some("already an admin")
-                } else if self.entries.values().any(|(_, e)| e.author == self.root && matches!(&e.action, Action::Remove { admin: a, .. } if a == admin)) {
+                } else if self.removed_for_good(admin) {
                     Some("that key was removed for good; use another")
                 } else if view.admins.len() >= MAX_ADMINS {
                     Some("there are already three admins")
@@ -1122,17 +1353,18 @@ impl List {
                 } else if last {
                     Some("this is the last admin: appoint another first")
                 } else if matches!(action, Action::RequestRemoval { .. })
-                    && self.requests().iter().any(|p| p.admin == *admin && !p.cancelled && !matured.contains(&p.id))
+                    && self.requests(matured).iter().any(|p| p.asked == Asked::Removal && p.admin == *admin && !p.cancelled && !matured.contains(&p.id))
                 {
                     Some("there is already a request to remove that admin")
                 } else {
                     None
                 }
             }
-            Action::CancelRemoval { request } => match self.requests().into_iter().find(|p| p.id == *request) {
+            Action::CancelRemoval { request } => match self.requests(matured).into_iter().find(|p| p.id == *request) {
                 None => Some("there is no such request"),
                 Some(p) if p.cancelled => Some("that request was already cancelled"),
-                Some(p) if !root && p.admin != *author => Some("only the admin named or the root cancels a request"),
+                Some(p) if p.asked != Asked::Removal && !root && !active(author) => Some("only an admin or the root cancels that"),
+                Some(p) if p.asked == Asked::Removal && !root && p.admin != *author => Some("only the admin named or the root cancels a request"),
                 Some(_) => None,
             },
             Action::Enroll { .. } | Action::Revoke { .. } | Action::Validity { .. } | Action::Relay { .. } | Action::Presence | Action::MembersSuspend { .. } if root => {
@@ -1145,6 +1377,36 @@ impl List {
             }
             Action::Validity { days: Some(d) } if !VALIDITIES.contains(d) => Some("the validity is 30, 90 or 365 days, or never"),
             Action::Validity { days } if *days == self.validity_days(matured) => Some("the validity is already that"),
+            Action::Promote { .. } | Action::Substitute { .. } | Action::TakeOver { .. } if root => Some("the root only appoints and removes admins"),
+            Action::Promote { admin, device, .. } => self.why_not_name(&view, admin, device, matured).or_else(|| {
+                let open = |p: &Request| p.asked == Asked::Promotion && p.admin == *admin && !p.cancelled && !matured.contains(&p.id);
+                if view.admins.len() >= MAX_ADMINS {
+                    Some("there are already three admins")
+                } else {
+                    self.requests(matured).iter().any(open).then_some("that device is already on its way to being an admin")
+                }
+            }),
+            Action::Substitute { who: Some(_), days } if !DAYS_TO_WAIT.contains(days) => Some("a substitute waits from 2 to 30 days"),
+            Action::Substitute { who: Some(who), days } => self.why_not_name(&view, &who.admin, &who.device, matured).or_else(|| {
+                let same = |p: &Request| p.asked == (Asked::Naming { days: *days }) && p.admin == who.admin && !p.cancelled && !matured.contains(&p.id);
+                let already = view.substitute.as_ref().is_some_and(|s| s.who.admin == who.admin && s.days == *days);
+                (already || self.requests(matured).iter().any(same)).then_some("that device is already the substitute, or on its way to being it")
+            }),
+            Action::Substitute { who: None, .. } if view.substitute.is_none() => Some("the family has no substitute"),
+            Action::TakeOver { naming } => match &view.substitute {
+                _ if active(author) => Some("already an admin"),
+                Some(s) if s.naming == *naming && s.who.admin == *author => {
+                    let open = |p: &Request| p.asked == Asked::TakingOver && p.author == *author && !p.cancelled && !matured.contains(&p.id);
+                    self.requests(matured).iter().any(open).then_some("this device already asked to take over")
+                }
+                _ => Some("this device is not the family's substitute"),
+            },
+            Action::HandOver { naming } => match self.named_in(naming) {
+                Some(who) if active(&who.admin) => Some("already an admin"),
+                Some(_) if root && !view.cancelled.contains(naming) => None,
+                Some(_) if view.substitute.as_ref().is_some_and(|s| s.naming == *naming) => None,
+                _ => Some("the family has no substitute"),
+            },
             Action::MembersSuspend { on } if *on == self.members_suspend(matured) => Some("members suspending is already that way"),
             Action::Relay { relay: Some(place) } if place.socket().is_none() => Some("a relay's address is like 192.168.1.5:53912"),
             Action::Relay { relay: Some(RelayPlace { domain: Some(d), .. }) } if !is_domain(d) => Some("a relay's domain is like relay.example.org:53912"),
@@ -1963,7 +2225,7 @@ mod tests {
         l.sign(&f.rui, Action::CancelRemoval { request }, 5).unwrap();
         assert_eq!(admins(&l, &done).len(), 2);
         assert!(matches!(l.membership(&[5; 32], &done), Membership::Member { .. }));
-        assert!(l.requests()[0].cancelled);
+        assert!(l.requests(&NOTHING)[0].cancelled);
     }
 
     #[test]
@@ -2392,7 +2654,7 @@ mod tests {
         let new = Identity::generate("New");
         bring(&mut f.list, &phone, &new, &m).unwrap();
         assert!(is_member(&f.list, &new, &m) && f.list.vouches_for(&new.public().fingerprint(), &m));
-        assert_eq!(f.list.newcomers(), [(new.public().fingerprint(), 8)]);
+        assert_eq!(f.list.waits(), [Wait { id: new.public().fingerprint(), when: 8, seconds: TWO_DAYS }]);
         assert!(suspend(&mut f.list, &new, &tablet, &m).unwrap_err().contains("48 hours"));
         assert!(bring(&mut f.list, &new, &Identity::generate("Another"), &m).unwrap_err().contains("48 hours"));
         assert!(bring(&mut f.list, &phone, &new, &m).unwrap_err().contains("already a member"));
@@ -2448,7 +2710,7 @@ mod tests {
         bring(&mut f.list, &phone, &new, &m).unwrap();
         let later: Matured = m.iter().copied().chain([new.public().fingerprint()]).collect();
         suspend(&mut f.list, &new, &tablet, &later).unwrap();
-        let unsaid = Standing { encrypting: Some(phone.public().encrypting), suspends: Vec::new(), lifts: Vec::new(), brings: Vec::new() };
+        let unsaid = Standing { encrypting: Some(phone.public().encrypting), suspends: Vec::new(), lifts: Vec::new(), brings: Vec::new(), asks: None };
         f.list.sign(&FamilyKey::of_device(&phone), Action::Standing(Box::new(unsaid)), 9).unwrap();
         assert_eq!(f.list.len(), before.len() + 1);
         assert_eq!(List::import(f.list.export(), Rigor::All).unwrap(), f.list);
@@ -2520,7 +2782,7 @@ mod tests {
         assert!(lift(&mut f.list, &tablet, &tablet, &m).is_err(), "it lifted its own without the PIN");
         let mark = f.list.suspended(&m)[0].suspension.mark;
         let lifts = |who: &Identity| {
-            Action::Standing(Box::new(Standing { encrypting: Some(who.public().encrypting), suspends: Vec::new(), lifts: vec![mark], brings: Vec::new() }))
+            Action::Standing(Box::new(Standing { encrypting: Some(who.public().encrypting), suspends: Vec::new(), lifts: vec![mark], brings: Vec::new(), asks: None }))
         };
         f.list.sign(&FamilyKey::of_device(&phone), lifts(&phone), 9).unwrap();
         assert!(is_suspended(&f.list, &tablet, &m), "a member lifted what an admin suspended");
@@ -2590,7 +2852,7 @@ mod tests {
 
     fn forged(f: &Family, by: &Identity, order: u64, said: usize, padding: usize) -> Transport {
         let suspends = (0..said).map(|_| Suspension { device: [1; 32], mark: crate::crypto::random_bytes(), when: 1 }).collect();
-        let action = Action::Standing(Box::new(Standing { encrypting: Some(by.public().encrypting), suspends, lifts: Vec::new(), brings: Vec::new() }));
+        let action = Action::Standing(Box::new(Standing { encrypting: Some(by.public().encrypting), suspends, lifts: Vec::new(), brings: Vec::new(), asks: None }));
         let body = serde_json::to_string(&Body { family: f.list.root(), order, when: 9, action }).unwrap() + &" ".repeat(padding);
         let key = FamilyKey::of_device(by);
         let mut t = f.list.export();
@@ -2613,6 +2875,182 @@ mod tests {
         assert_eq!(List::import_counting(t, Rigor::WhatCounts).unwrap(), (f.list, 1), "and the rest of the list stays");
     }
 
+    struct Succession {
+        s: Suspending,
+        phones: FamilyKey,
+        naming: EntryId,
+    }
+
+    fn named(key: &FamilyKey, who: &Identity) -> Named {
+        Named { admin: key.public(), name: who.label(), device: who.public().fingerprint() }
+    }
+
+    fn promote(key: &FamilyKey, who: &Identity) -> Action {
+        Action::Promote { admin: key.public(), name: who.label(), device: who.public().fingerprint() }
+    }
+
+    fn succession() -> Succession {
+        let mut s = suspending();
+        let phones = FamilyKey::generate();
+        let naming = Action::Substitute { who: Some(named(&phones, &s.phone)), days: 7 };
+        let naming = s.f.list.sign(&s.f.ana, naming, 20).unwrap().id();
+        Succession { s, phones, naming }
+    }
+
+    fn after(ids: &[EntryId]) -> Matured {
+        ids.iter().copied().collect()
+    }
+
+    #[test]
+    fn a_device_asks_with_its_own_key_and_an_admin_makes_it_one_after_the_wait() {
+        let Suspending { mut f, phone, tablet, .. } = suspending();
+        let key = FamilyKey::generate();
+        let act = f.list.asking(&phone.public(), key.public(), &NOTHING).unwrap();
+        f.list.sign(&FamilyKey::of_device(&phone), act, 10).unwrap();
+        assert_eq!(f.list.asks(&NOTHING), [named(&key, &phone)]);
+        assert!(f.list.asking(&phone.public(), key.public(), &NOTHING).unwrap_err().contains("already asked"));
+        assert_eq!(f.list.why_not(&f.ana.public(), &promote(&key, &phone), &NOTHING), None);
+        let promotion = f.list.sign(&f.ana, promote(&key, &phone), 11).unwrap().id();
+        assert!(!f.list.admins(&NOTHING).contains_key(&key.public()), "it took effect at once");
+        assert_eq!(f.list.waits(), [Wait { id: promotion, when: 11, seconds: TWO_DAYS }]);
+        let m = after(&[promotion]);
+        assert!(f.list.admins(&m).contains_key(&key.public()));
+        assert_eq!(f.list.device_of(&key.public()), Some(phone.public().fingerprint()));
+        assert!(f.list.asks(&m).is_empty());
+        f.list.sign(&key, enroll(8), 12).unwrap();
+        assert!(f.list.members(&m).contains_key(&[8; 32]));
+        assert!(!f.list.members(&NOTHING).contains_key(&[8; 32]), "where it is not an admin yet, what it signs does not count");
+        assert!(f.list.why_not(&f.ana.public(), &promote(&FamilyKey::generate(), &tablet), &m).unwrap().contains("three admins"));
+        assert_eq!(List::import(f.list.export(), Rigor::All).unwrap(), f.list);
+    }
+
+    #[test]
+    fn only_a_member_that_is_not_suspended_is_promoted_and_only_by_an_admin() {
+        let Suspending { mut f, anas, phone, .. } = suspending();
+        let key = FamilyKey::generate();
+        let why = |l: &List, by: &FamilyKey, who: &Identity| l.why_not(&by.public(), &promote(&key, who), &NOTHING);
+        assert!(why(&f.list, &f.root, &phone).is_some() && why(&f.list, &key, &phone).is_some());
+        assert!(why(&f.list, &f.ana, &Identity::generate("Stranger")).unwrap().contains("not a member"));
+        suspend(&mut f.list, &anas, &phone, &NOTHING).unwrap();
+        assert!(why(&f.list, &f.ana, &phone).unwrap().contains("not a member"));
+        assert!(f.list.asking(&phone.public(), key.public(), &NOTHING).unwrap_err().contains("suspended"));
+        assert!(f.list.sign(&key, promote(&key, &phone), 12).is_err(), "it promoted itself");
+    }
+
+    #[test]
+    fn any_admin_cancels_a_promotion_and_whoever_is_still_waiting_does_not() {
+        let Suspending { mut f, phone, tablet, .. } = suspending();
+        let (one, other) = (FamilyKey::generate(), FamilyKey::generate());
+        let first = f.list.sign(&f.ana, promote(&one, &phone), 11).unwrap().id();
+        f.list.sign(&f.ana, Action::Remove { admin: one.public(), name: "x".into(), keep: Vec::new() }, 12).unwrap_err();
+        let second = f.list.sign(&f.ana, promote(&other, &tablet), 12).unwrap().id();
+        assert!(f.list.why_not(&f.rui.public(), &promote(&other, &tablet), &NOTHING).unwrap().contains("on its way"));
+        let cancel = |request| Action::CancelRemoval { request };
+        assert!(f.list.why_not(&one.public(), &cancel(second), &NOTHING).unwrap().contains("only an admin"));
+        f.list.sign(&one, cancel(second), 13).unwrap();
+        let m = after(&[first, second]);
+        let without_the_first = after(&[second]);
+        assert!(f.list.admins(&without_the_first).contains_key(&other.public()), "one still waiting cancelled another");
+        f.list.sign(&f.rui, cancel(first), 14).unwrap();
+        assert!(!f.list.admins(&m).contains_key(&one.public()), "another admin could not stop it");
+        assert!(f.list.requests(&m).iter().any(|r| r.id == first && r.cancelled));
+        assert!(f.list.admins(&m).contains_key(&other.public()), "one cancelled from the start had cancelled another");
+    }
+
+    #[test]
+    fn the_substitute_takes_over_after_the_chosen_days_and_an_admin_stops_it() {
+        let Succession { s: Suspending { mut f, .. }, phones, naming } = succession();
+        let take_over = || Action::TakeOver { naming };
+        assert!(f.list.why_not(&phones.public(), &take_over(), &NOTHING).is_some(), "the naming itself has not counted yet");
+        let named = after(&[naming]);
+        assert_eq!(f.list.substitute(&named).unwrap().days, 7);
+        assert_eq!(f.list.why_not(&phones.public(), &take_over(), &named), None);
+        assert!(f.list.why_not(&f.rui.public(), &take_over(), &named).is_some(), "an admin took the substitute's place");
+        let request = f.list.sign(&phones, take_over(), 30).unwrap().id();
+        assert!(f.list.waits().contains(&Wait { id: request, when: 30, seconds: 7 * TWO_DAYS / 2 }));
+        assert!(f.list.why_not(&phones.public(), &take_over(), &named).unwrap().contains("already asked"));
+        assert!(!f.list.admins(&named).contains_key(&phones.public()));
+        let waited = after(&[naming, request]);
+        assert!(f.list.admins(&waited).contains_key(&phones.public()));
+        assert!(!f.list.admins(&after(&[request])).contains_key(&phones.public()), "it took over where its naming still waits");
+        f.list.sign(&f.rui, Action::CancelRemoval { request }, 31).unwrap();
+        assert!(!f.list.admins(&waited).contains_key(&phones.public()), "an admin showed up and did not stop it");
+        assert_eq!(f.list.why_not(&phones.public(), &take_over(), &waited), None, "it may ask again another day");
+    }
+
+    #[test]
+    fn a_naming_that_still_waits_or_was_cancelled_hands_nothing_over() {
+        let Succession { s: Suspending { mut f, .. }, phones, naming } = succession();
+        let hand_over = Action::HandOver { naming };
+        assert!(f.list.why_not(&f.ana.public(), &hand_over, &NOTHING).is_some());
+        let mut thief = f.list.clone();
+        thief.sign(&f.ana, hand_over.clone(), 21).unwrap();
+        assert!(!thief.admins(&NOTHING).contains_key(&phones.public()), "a stolen admin device went round the 48 hours");
+        let named = after(&[naming]);
+        assert!(thief.admins(&named).contains_key(&phones.public()));
+        f.list.sign(&f.rui, Action::CancelRemoval { request: naming }, 21).unwrap();
+        assert_eq!(f.list.substitute(&named), None);
+        f.list.sign(&f.ana, hand_over.clone(), 22).unwrap();
+        f.list.sign(&f.root, hand_over, 23).unwrap();
+        assert!(!f.list.admins(&named).contains_key(&phones.public()), "a cancelled naming handed over");
+    }
+
+    #[test]
+    fn the_root_hands_over_at_once_and_another_admin_once_the_naming_counts() {
+        let Succession { s: Suspending { mut f, .. }, phones, naming } = succession();
+        let hand_over = Action::HandOver { naming };
+        assert_eq!(f.list.why_not(&f.root.public(), &hand_over, &NOTHING), None);
+        let mut by_rui = f.list.clone();
+        f.list.sign(&f.root, hand_over.clone(), 21).unwrap();
+        assert!(f.list.admins(&NOTHING).contains_key(&phones.public()));
+        assert_eq!(f.list.why_not(&f.root.public(), &hand_over, &NOTHING), Some("already an admin"));
+        by_rui.sign(&f.rui, hand_over, 21).unwrap();
+        assert!(by_rui.admins(&after(&[naming])).contains_key(&phones.public()));
+    }
+
+    #[test]
+    fn a_later_naming_replaces_the_substitute_and_the_family_may_have_none() {
+        let Succession { s: Suspending { mut f, tablet, .. }, phones, naming } = succession();
+        let tablets = FamilyKey::generate();
+        let next = Action::Substitute { who: Some(named(&tablets, &tablet)), days: 30 };
+        assert_eq!(f.list.why_not(&f.rui.public(), &next, &after(&[naming])), None);
+        let next = f.list.sign(&f.rui, next, 22).unwrap().id();
+        assert_eq!(f.list.substitute(&after(&[naming])).unwrap().who.admin, phones.public(), "the new one has not counted yet");
+        let both = after(&[naming, next]);
+        assert_eq!(f.list.substitute(&both).unwrap().who.admin, tablets.public());
+        assert!(f.list.why_not(&phones.public(), &Action::TakeOver { naming }, &both).is_some(), "the replaced one took over");
+        f.list.sign(&f.ana, Action::Substitute { who: None, days: 7 }, 23).unwrap();
+        assert_eq!(f.list.substitute(&both), None);
+        let wait = |days| Action::Substitute { who: Some(named(&tablets, &tablet)), days };
+        for days in [1, 31] {
+            assert!(f.list.why_not(&f.ana.public(), &wait(days), &both).unwrap().contains("from 2 to 30"));
+            assert!(f.list.sign(&f.ana, wait(days), 24).is_err(), "{days} days were accepted");
+        }
+    }
+
+    #[test]
+    fn a_substitute_that_takes_over_from_three_admins_is_in_office_and_not_waiting_behind_them() {
+        let Succession { s: Suspending { mut f, .. }, phones, naming } = succession();
+        let third = Action::Appoint { admin: FamilyKey::generate().public(), name: "Third".into(), device: None };
+        f.list.sign(&f.root, third, 21).unwrap();
+        assert_eq!(f.list.admins(&NOTHING).len(), MAX_ADMINS);
+        f.list.sign(&f.root, Action::HandOver { naming }, 22).unwrap();
+        assert!(f.list.admins(&NOTHING).contains_key(&phones.public()));
+        assert_eq!((f.list.admins(&NOTHING).len(), f.list.standby(&NOTHING).len()), (MAX_ADMINS, 1));
+    }
+
+    #[test]
+    fn a_key_the_root_removed_for_good_comes_back_neither_promoted_nor_as_substitute() {
+        let Succession { s: Suspending { mut f, phone, .. }, phones, naming } = succession();
+        f.list.sign(&f.root, Action::HandOver { naming }, 21).unwrap();
+        f.list.sign(&f.root, Action::Remove { admin: phones.public(), name: "Phone".into(), keep: Vec::new() }, 22).unwrap();
+        assert!(f.list.why_not(&f.ana.public(), &promote(&phones, &phone), &NOTHING).unwrap().contains("for good"));
+        let promotion = f.list.sign(&f.ana, promote(&phones, &phone), 23).unwrap().id();
+        let request = f.list.sign(&phones, Action::TakeOver { naming }, 24).unwrap().id();
+        f.list.sign(&f.ana, Action::HandOver { naming }, 25).unwrap();
+        assert!(!f.list.admins(&after(&[naming, promotion, request])).contains_key(&phones.public()));
+    }
+
     fn sorted<T: Ord>(mut v: Vec<T>) -> Vec<T> {
         v.sort();
         v.dedup();
@@ -2633,7 +3071,7 @@ mod tests {
 
     fn a_standing(who: &Identity, lifts: u64) -> Action {
         let lifts = (0..lifts).map(|_| crate::crypto::random_bytes()).collect();
-        Action::Standing(Box::new(Standing { encrypting: Some(who.public().encrypting), suspends: Vec::new(), lifts, brings: Vec::new() }))
+        Action::Standing(Box::new(Standing { encrypting: Some(who.public().encrypting), suspends: Vec::new(), lifts, brings: Vec::new(), asks: None }))
     }
 
     #[test]

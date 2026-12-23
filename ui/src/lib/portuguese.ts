@@ -169,6 +169,7 @@ export const portuguese: Catalogue = {
     yes: "Aceitar",
     accepted: "Aceite. Pede para enviarem outra vez.",
   },
+  look: "Ver",
   waiting: {
     title: (name: string) => `À espera de que «${name}» aceite este aparelho`,
     body: "Ainda nada foi enviado. Do outro lado aparece um pedido com este número, que deve ser igual:",
@@ -219,6 +220,8 @@ export const portuguese: Catalogue = {
         "Expirou neste aparelho: os membros deixaram de ser aceites (as revogações continuam a valer). " +
         "Volta a valer quando chegar um ato novo de um administrador: basta que um aparelho administrador " +
         "abra a app e troque a lista com este.",
+      soon: (d: number) =>
+        `Há algum tempo que nenhum aparelho administrador aparece, e a família deixa de funcionar daqui a ${d} ${d === 1 ? "dia" : "dias"}. Abre a app num aparelho administrador; sem nenhum, o substituto ou a raiz podem ajudar.`,
       neverExpires: "Não expira.",
       neverWarning:
         "Sem validade, um aparelho que nunca receba uma revogação continua a aceitar o revogado: " +
@@ -254,7 +257,30 @@ export const portuguese: Catalogue = {
       "Um pedido tem efeito ao fim de 48 h, a não ser que o administrador visado o cancele, o que pode fazer a " +
       "qualquer momento. Contra a vontade dele, só a raiz remove.",
     thisDevice: "este aparelho",
-    requests: "Pedidos de remoção",
+    requests: "Pedidos",
+    promotion: (author: string, name: string) => `${author} está a tornar ${name} administrador`,
+    naming: (author: string, name: string, days: number) =>
+      `${author} escolheu ${name} para substituto, com ${days} dias de espera`,
+    takingOver: (name: string) => `${name}, o substituto, pediu para assumir porque os administradores desapareceram`,
+    asksToLead: (name: string) => `${name} pede para ser administrador.`,
+    leading: {
+      title: "Se o administrador desaparecer",
+      none: "Não há substituto. Se o único aparelho administrador se perder, só a raiz em papel recupera a família.",
+      named: (name: string, days: number) =>
+        `${name} é o substituto. Se pedir para assumir, os administradores têm ${days} dias para o impedir.`,
+      mine: (days: number) =>
+        `Este aparelho é o substituto. Se os administradores desapareceram, pede para assumir: fica administrador daqui a ${days} dias, se nenhum deles o impedir.`,
+      days: "Dias que o substituto espera",
+      ask: "Pedir para ser administrador",
+      askNote: "Um administrador decide, e pode tornar este aparelho administrador ou substituto.",
+      promote: "Tornar administrador (48 h)",
+      substitute: "Tornar substituto",
+      remove: "Ficar sem substituto",
+      takeOver: "Os administradores desapareceram: assumir",
+      handOver: "Passar já",
+      handOverWithRoot: "Passar já (com a raiz)",
+      stop: "Impedir",
+    },
     request: (author: string, name: string) => `${author} pediu para remover ${name}`,
     hoursLeft: (h: number) => `tem efeito daqui a ${h} h, se ninguém cancelar`,
     alreadyValid: "já tem efeito neste aparelho",
@@ -340,6 +366,11 @@ export const portuguese: Catalogue = {
       appoint: (q: string, a: string) => `${q} nomeou ${a} administrador`,
       enroll: (q: string, a: string) => `${q} inscreveu ${a}`,
       revoke: (q: string, a: string) => `${q} revogou ${a}`,
+      promote: (q: string, a: string) => `${q} está a tornar ${a} administrador`,
+      substitute: (q: string, a: string) => `${q} escolheu ${a} para substituto`,
+      noSubstitute: (q: string) => `${q} deixou a família sem substituto`,
+      takeOver: (a: string) => `${a}, o substituto, pediu para assumir`,
+      handOver: (q: string, a: string) => `${q} passou a família a ${a}, o substituto`,
       membersSuspend: (q: string) => `${q} deixou os membros suspenderem aparelhos`,
       onlyAdminsSuspend: (q: string) => `${q} reservou aos administradores suspender aparelhos`,
       validity: (q: string, d: string) => `${q} mudou a validade para ${d} dias`,
@@ -489,6 +520,16 @@ export const sentences: Record<string, string> = {
   "that request was already cancelled": "esse pedido já foi cancelado",
   "only the admin named or the root cancels a request": "só o administrador visado ou a raiz cancelam um pedido",
   "the root only appoints and removes admins": "a raiz só nomeia e remove administradores",
+  "a device asks to be an admin only after 48 hours in the family, or once an admin approves it":
+    "um aparelho só pede para ser administrador depois de 48 horas na família, ou quando um administrador o aprovar",
+  "this device already asked to be an admin": "este aparelho já pediu para ser administrador",
+  "only an admin or the root cancels that": "só um administrador ou a raiz cancela isso",
+  "that device is already on its way to being an admin": "esse aparelho já está a caminho de ser administrador",
+  "a substitute waits from 2 to 30 days": "um substituto espera entre 2 e 30 dias",
+  "that device is already the substitute, or on its way to being it": "esse aparelho já é o substituto, ou está a caminho de o ser",
+  "the family has no substitute": "a família não tem substituto",
+  "this device already asked to take over": "este aparelho já pediu para assumir",
+  "this device is not the family's substitute": "este aparelho não é o substituto da família",
   "a device suspended by the family tried to send": "um aparelho suspenso pela família tentou enviar",
   "this device is suspended by the destination's family: whoever suspended it or an admin can lift that":
     "este aparelho está suspenso pela família do destino: quem o suspendeu ou um administrador pode levantar isso",

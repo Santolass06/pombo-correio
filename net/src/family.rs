@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use pombo_correio_core::{
-    family::{Action, Key, FamilyKey, Matured, EntryId, Fingerprint, List, Membership, Rigor, Transport},
+    family::{Action, Asked, Key, FamilyKey, Matured, EntryId, Fingerprint, List, Membership, Rigor, Transport},
     root,
     identity::PublicIdentity,
 };
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 const DAY: u64 = 24 * 60 * 60;
 pub(crate) const LIST_LIMIT: u64 = 16 << 20;
 const SAVE_SEEN: u64 = 60 * 60;
-pub const REMOVAL_WAIT: Duration = Duration::from_secs(48 * 60 * 60);
+pub const REMOVAL_WAIT: Duration = Duration::from_secs(pombo_correio_core::family::TWO_DAYS);
 
 pub const PRESENCE_INTERVAL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
@@ -244,7 +244,7 @@ impl State {
 
     fn see_requests(&mut self, now: u64) {
         let Some(list) = &self.list else { return };
-        let waiting: BTreeSet<EntryId> = list.requests().into_iter().map(|p| p.id).chain(list.newcomers().into_iter().map(|(d, _)| d)).collect();
+        let waiting: BTreeSet<EntryId> = list.waits().into_iter().map(|w| w.id).collect();
         self.seen_requests.retain(|id, _| waiting.contains(id));
         for id in waiting {
             self.seen_requests.entry(id).or_insert(now);
@@ -260,8 +260,8 @@ impl State {
     }
 
     fn matured(&self, now: u64) -> Matured {
-        let wait = REMOVAL_WAIT.as_secs();
-        self.seen_requests.iter().filter(|(_, seen)| now >= seen.saturating_add(wait)).map(|(id, _)| *id).collect()
+        let waits = self.list.iter().flat_map(List::waits);
+        waits.filter(|w| self.seen_requests.get(&w.id).is_some_and(|seen| now >= seen.saturating_add(w.seconds))).map(|w| w.id).collect()
     }
 
     fn now(&mut self, system: u64) -> u64 {
@@ -341,7 +341,7 @@ impl Family {
         }
     }
 
-    pub(crate) fn changes(&self) -> tokio::sync::watch::Receiver<()> {
+    pub fn changes(&self) -> tokio::sync::watch::Receiver<()> {
         self.changes.subscribe()
     }
 
@@ -523,7 +523,7 @@ impl Family {
                 .context("could not pin the family root")?;
         }
         let now = state.now(system);
-        let already_there = list.newcomers().into_iter().map(|(device, when)| (device, when.min(now))).collect();
+        let already_there = list.waits().into_iter().map(|w| (w.id, w.when.min(now))).collect();
         let mut new = State { list: Some(list), renewed: now, seen_requests: already_there, ..state.clone() };
         new.see_requests(now);
         self.exchange(&mut state, new)
@@ -755,7 +755,8 @@ impl Family {
         let mut state = self.state();
         let now = state.now(clock());
         let seen = *state.seen_requests.get(id)?;
-        let end = seen.saturating_add(REMOVAL_WAIT.as_secs());
+        let wait = state.list.as_ref()?.waits().into_iter().find(|w| w.id == *id)?;
+        let end = seen.saturating_add(wait.seconds);
         Some(Duration::from_secs(end.saturating_sub(now)))
     }
 
@@ -763,7 +764,8 @@ impl Family {
         let list = self.list()?;
         let key = load_admin_key(admin_path, &list.root())?;
         let matured = self.matured();
-        if !list.admins(&matured).contains_key(&key.public()) {
+        let leads = list.admins(&matured).contains_key(&key.public());
+        if !leads && !list.requests(&matured).iter().any(|r| r.asked == Asked::TakingOver && r.author == key.public() && !r.cancelled) {
             return None;
         }
         let number = crate::relayed::roster_number(&list, &matured);
@@ -1149,7 +1151,7 @@ mod tests {
         assert!(admin_of(&f, T0 + wait - 1));
         assert!(!admin_of(&f, T0 + wait));
         assert_eq!(f.membership_at(&m.tablet, T0 + wait), Membership::Outsider);
-        let request = f.list().unwrap().requests()[0].id;
+        let request = f.list().unwrap().requests(&Matured::new())[0].id;
         f.sign_at(&m.admin, Action::CancelRemoval { request }, T0 + wait).unwrap();
         assert!(admin_of(&f, T0 + wait + 1));
         assert!(matches!(f.membership_at(&m.tablet, T0 + wait + 1), Membership::Member { .. }));
@@ -1187,7 +1189,7 @@ mod tests {
             .unwrap();
         f.state.lock().unwrap().now(T0 + 100 * DAY);
         f.merge(&list).unwrap();
-        let id = list.requests()[0].id;
+        let id = list.requests(&Matured::new())[0].id;
         assert!(f.missing(&id).unwrap() > REMOVAL_WAIT.checked_sub(Duration::from_secs(60)).unwrap());
     }
 
@@ -1401,7 +1403,7 @@ mod tests {
             .unwrap();
         let f = Family::load(path.clone());
         f.follow_at(m.list, T0).unwrap();
-        let request = f.list().unwrap().requests()[0].id;
+        let request = f.list().unwrap().requests(&Matured::new())[0].id;
 
         let mut g: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         g["seen_requests"] = serde_json::json!({ hex::encode(request): 0 });
@@ -1838,5 +1840,146 @@ mod tests {
         state.seen_requests.insert([7; 32], 1);
         state.see_requests(2);
         assert!(state.seen_requests.is_empty(), "a member could fill the file with newcomers that come and go");
+    }
+
+    struct WithPhone {
+        dir: PathBuf,
+        laptop: Identity,
+        phone: Identity,
+        family: Family,
+        phones: Family,
+    }
+
+    impl WithPhone {
+        fn new(name: &str) -> Self {
+            let dir = dir(name);
+            std::fs::create_dir_all(dir.join("phone")).unwrap();
+            let (laptop, phone) = (Identity::generate("Laptop"), Identity::generate("Phone"));
+            let (family, phones) = (Family::load(dir.join(FAMILY_FILE)), Family::load(dir.join("phone").join(FAMILY_FILE)));
+            family.create(Founding::new(&laptop.public()).unwrap(), &dir.join(ADMIN_KEY_FILE)).unwrap();
+            let me = family.my_key(&dir.join(ADMIN_KEY_FILE)).unwrap();
+            family.sign(&me, Action::Enroll { fingerprint: phone.public().fingerprint(), name: "Phone".into() }).unwrap();
+            phones.follow(family.list().unwrap()).unwrap();
+            Self { dir, laptop, phone, family, phones }
+        }
+
+        fn at_laptop(&self) -> PathBuf {
+            self.dir.join(ADMIN_KEY_FILE)
+        }
+
+        fn at_phone(&self) -> PathBuf {
+            self.dir.join("phone").join(ADMIN_KEY_FILE)
+        }
+
+        fn meet(&self) {
+            self.family.merge(&self.phones.list().unwrap()).unwrap();
+            self.phones.merge(&self.family.list().unwrap()).unwrap();
+        }
+
+        fn days_pass(&self, days: u64) {
+            for f in [&self.family, &self.phones] {
+                let mut state = f.state();
+                let now = state.now(clock());
+                state.now(now + days * DAY);
+            }
+        }
+
+        fn laptops(&self) -> crate::panel::Panel {
+            self.family.panel(&self.at_laptop(), &self.laptop.public()).unwrap()
+        }
+
+        fn phones(&self) -> crate::panel::Panel {
+            self.phones.panel(&self.at_phone(), &self.phone.public()).unwrap()
+        }
+    }
+
+    impl Drop for WithPhone {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[test]
+    fn a_phone_asks_an_admin_says_yes_and_after_two_days_it_is_one() {
+        let h = WithPhone::new("promote");
+        let device = h.phone.public().fingerprint();
+        assert!(h.family.promote(&device, &h.at_laptop()).is_err(), "it had not asked");
+        assert!(h.phones().i_may_ask && !h.laptops().i_may_ask);
+        h.phones.ask_to_be_admin(&h.phone, &h.at_phone()).unwrap();
+        assert!(!h.phones().i_may_ask);
+        h.meet();
+        assert_eq!(h.laptops().asks[0].name, "Phone");
+        h.family.promote(&device, &h.at_laptop()).unwrap();
+        h.meet();
+        for panel in [h.laptops(), h.phones()] {
+            let r = &panel.requests[0];
+            assert_eq!((r.asked, r.name.as_str(), r.hours_left), (crate::panel::AskedView::Promotion, "Phone", Some(48)));
+        }
+        assert!(h.laptops().requests[0].can_stop && !h.phones().requests[0].can_stop);
+        h.days_pass(1);
+        assert!(!h.phones().i_administer);
+        h.days_pass(1);
+        assert!(h.phones().i_administer && h.phones().requests.is_empty());
+        assert_eq!(h.laptops().admins.len(), 2);
+        assert!(h.phones.suspend(&h.phone, h.laptop.public().fingerprint()).is_ok());
+    }
+
+    #[test]
+    fn the_substitute_takes_over_when_no_admin_shows_up_and_does_not_when_one_does() {
+        let h = WithPhone::new("substitute");
+        let device = h.phone.public().fingerprint();
+        h.phones.ask_to_be_admin(&h.phone, &h.at_phone()).unwrap();
+        h.meet();
+        assert!(h.family.name_substitute(Some((device, 1)), &h.at_laptop()).unwrap_err().to_string().contains("from 2 to 30"));
+        h.family.name_substitute(Some((device, 7)), &h.at_laptop()).unwrap();
+        h.meet();
+        assert!(h.phones.take_over(&h.at_phone()).is_err() && h.family.hand_over(None, &h.at_laptop()).is_err());
+        h.days_pass(2);
+        assert_eq!(h.laptops().substitute, Some(crate::panel::SubstituteView { name: "Phone".into(), days: 7, this_one: false }));
+        assert!(h.phones().i_may_take_over);
+        h.phones.take_over(&h.at_phone()).unwrap();
+        assert!(!h.phones().i_may_take_over);
+        assert_eq!(h.phones().requests[0].hours_left, Some(7 * 24));
+        h.meet();
+        h.family.stop_by_name("Phone", &h.at_laptop()).unwrap();
+        h.meet();
+        h.days_pass(8);
+        assert!(!h.phones().i_administer, "the admin showed up and it took over");
+        h.phones.take_over(&h.at_phone()).unwrap();
+        h.meet();
+        h.days_pass(6);
+        assert!(!h.phones().i_administer);
+        h.days_pass(1);
+        assert!(h.phones().i_administer && h.laptops().admins.iter().any(|a| a.name == "Phone"));
+    }
+
+    #[test]
+    fn a_suspended_admin_device_stops_nothing_and_an_admin_hands_over_at_once() {
+        let h = WithPhone::new("hand-over");
+        let device = h.phone.public().fingerprint();
+        h.phones.ask_to_be_admin(&h.phone, &h.at_phone()).unwrap();
+        h.meet();
+        h.family.name_substitute(Some((device, 30)), &h.at_laptop()).unwrap();
+        h.meet();
+        h.days_pass(2);
+        h.phones.take_over(&h.at_phone()).unwrap();
+        h.phones.suspend(&h.phone, h.laptop.public().fingerprint()).unwrap();
+        h.meet();
+        assert!(h.family.stop_by_name("Phone", &h.at_laptop()).unwrap_err().to_string().contains("suspended"));
+        h.phones.lift(&h.phone, h.laptop.public().fingerprint()).unwrap();
+        h.meet();
+        h.family.hand_over(None, &h.at_laptop()).unwrap();
+        assert!(h.laptops().admins.iter().any(|a| a.name == "Phone"));
+    }
+
+    #[test]
+    fn the_family_says_it_will_expire_three_weeks_before() {
+        let h = WithPhone::new("expires-soon");
+        h.days_pass(68);
+        assert!(!h.phones().expires_soon);
+        h.days_pass(1);
+        assert!(h.phones().expires_soon && !h.phones().expired);
+        h.days_pass(22);
+        assert!(h.phones().expired && !h.phones().expires_soon);
     }
 }

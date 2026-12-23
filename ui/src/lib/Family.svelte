@@ -18,6 +18,12 @@
     familyRemove,
     familyRevoke,
     familyApprove,
+    familyAsk,
+    familyPromote,
+    familySubstitute,
+    familyTakeOver,
+    familyHandOver,
+    familyStop,
     familySuspend,
     familyLift,
     familyMembersSuspend,
@@ -32,7 +38,7 @@
     type FamilyView,
     type Neighbor,
   } from "./api";
-  import { dateOf, familyScreen, sentence, type FamilyStep } from "./family";
+  import { dateOf, familyScreen, planned, sentence, type FamilyStep } from "./family";
   import { said, texts } from "./texts";
 
   let {
@@ -68,6 +74,8 @@
   let revoking = $state<string | null>(null);
   let nameToRevoke = $state("");
   let leaving = $state(false);
+  let daysToWait = $state(7);
+  const waitIsFine = $derived(Number.isInteger(daysToWait) && daysToWait > 1 && daysToWait < 31);
 
   let enrolling = $state<{ destination: Neighbor; name: string; number: string } | null>(null);
 
@@ -413,6 +421,7 @@
         <div class="card-meta text-muted">
           {p.days_left === null ? t.validity.neverExpires : t.validity.remaining(p.days_left)}
         </div>
+        {#if p.expires_soon}<div class="card-meta" role="alert"><strong>{t.validity.soon(p.days_left ?? 0)}</strong></div>{/if}
       {/if}
       {#if p.validity === null}<div class="card-meta text-muted">{t.validity.neverWarning}</div>{/if}
       {#if screen === "unknown"}
@@ -509,21 +518,63 @@
       {/if}
     </div>
 
+    <div class="card elev-sm">
+      <div class="card-title">{t.leading.title}</div>
+      <div class="card-meta text-muted">
+        {!p.substitute ? t.leading.none : p.substitute.this_one ? t.leading.mine(p.substitute.days) : t.leading.named(p.substitute.name, p.substitute.days)}
+      </div>
+      {#if p.i_administer && p.asks.length > 0}
+        <label class="row" style="margin-top: var(--space-2)">
+          <span class="grow card-meta">{t.leading.days}</span>
+          <input class="input" type="number" min="2" max="30" bind:value={daysToWait} />
+        </label>
+        {#each p.asks as a (a.fingerprint)}
+          <div class="row" style="margin-top: var(--space-2)">
+            <span class="grow">{t.asksToLead(a.name)}</span>
+            <button class="btn btn-secondary" disabled={busy}
+              aria-label="{t.leading.promote}: {a.name}" onclick={() => act(() => familyPromote(a.fingerprint))}>{t.leading.promote}</button>
+            <button class="btn btn-secondary" disabled={busy || !waitIsFine}
+              aria-label="{t.leading.substitute}: {a.name}" onclick={() => act(() => familySubstitute(a.fingerprint, daysToWait))}>{t.leading.substitute}</button>
+          </div>
+        {/each}
+      {/if}
+      <div class="row" style="margin-top: var(--space-2)">
+        <span class="grow"></span>
+        {#if p.i_may_ask}
+          <button class="btn btn-secondary" disabled={busy} aria-describedby="ask-note" onclick={() => act(familyAsk)}>{t.leading.ask}</button>
+        {/if}
+        {#if p.i_may_take_over}
+          <button class="btn btn-secondary" disabled={busy} onclick={() => act(familyTakeOver)}>{t.leading.takeOver}</button>
+        {/if}
+        {#if p.substitute && p.i_administer && !p.substitute.this_one}
+          <button class="btn btn-ghost" disabled={busy} onclick={() => act(() => familySubstitute(null, 7))}>{t.leading.remove}</button>
+          <button class="btn btn-ghost" disabled={busy} onclick={() => act(() => familyHandOver(null))}>{t.leading.handOver}</button>
+        {:else if p.substitute && !p.i_administer}
+          <button class="btn btn-ghost" disabled={busy}
+            onclick={() => withRoot(t.leading.handOverWithRoot, (r) => familyHandOver(r))}>{t.leading.handOverWithRoot}</button>
+        {/if}
+      </div>
+      {#if p.i_may_ask}<div id="ask-note" class="card-meta text-muted">{t.leading.askNote}</div>{/if}
+    </div>
+
     {#if p.requests.length > 0}
       <div class="card elev-sm">
         <div class="card-title">{t.requests}</div>
-        <div class="card-meta text-muted">{t.onlyRootRemoves}</div>
+        {#if p.requests.some((x) => x.asked === "removal")}<div class="card-meta text-muted">{t.onlyRootRemoves}</div>{/if}
         {#each p.requests as x (x.id)}
           <div class="row" style="margin-top: var(--space-2)">
             <span class="grow">
-              {t.request(x.author, x.name)}:
+              {planned(x, t)}:
               <span class="text-muted">{x.cancelled ? t.cancelled : x.not_applicable ? t.noLongerApplies : x.hours_left !== null ? t.hoursLeft(x.hours_left) : t.alreadyValid}</span>
             </span>
             {#if x.against_me}
               <button class="btn btn-primary" disabled={busy} onclick={() => act(() => familyCancel(null, null))}>
                 {t.actions.cancel}
               </button>
-            {:else if !x.cancelled && !x.not_applicable}
+            {:else if x.can_stop}
+              <button class="btn btn-primary" disabled={busy}
+                aria-label="{t.leading.stop}: {planned(x, t)}" onclick={() => act(() => familyStop(x.id))}>{t.leading.stop}</button>
+            {:else if x.asked === "removal" && !x.cancelled && !x.not_applicable}
               <button class="btn btn-ghost" disabled={busy}
                 aria-label="{t.actions.cancelWithRoot} {x.name}" onclick={() => withRoot(x.name, (r) => familyCancel(x.target_admin, r))}>{t.actions.cancelWithRoot}</button>
             {/if}

@@ -25,6 +25,7 @@
     familyView,
     settings,
     type Answer,
+    type FamilyView,
     type Me,
     type Event,
     type SettingsView,
@@ -34,6 +35,7 @@
   import Family from "./lib/Family.svelte";
   import Settings from "./lib/Settings.svelte";
   import Setup from "./lib/Setup.svelte";
+  import { news } from "./lib/family";
   import { every } from "./lib/timing";
   import { merge, type Reception } from "./lib/reception";
   import { said, speak, texts, type Language } from "./lib/texts";
@@ -50,6 +52,7 @@
   let transfers = $state<Transfer[]>([]);
   let tab = $state<Tab>("network");
   let familyProblem = $state<string | null>(null);
+  let familyNews = $state<string[]>([]);
   let familyPanel = $state<ReturnType<typeof Family> | undefined>();
   let theme = $state<"auto" | "light" | "dark">("auto");
   let notice = $state("");
@@ -89,7 +92,7 @@
       me = await identity();
       if (me.notices.length) alert = me.notices.map(said).join(" ");
       const family = await familyView();
-      familyProblem = family.problem;
+      heed(family);
       if (family.panel && tab === "network") tab = "family";
       search();
       checkShare();
@@ -112,8 +115,20 @@
     };
   });
 
+  function heed(family: FamilyView) {
+    familyProblem = family.problem;
+    familyNews = news(family, texts.family);
+  }
+
+  async function familyChanged() {
+    if (familyPanel) await familyPanel.refresh();
+    else heed(await familyView());
+  }
+
   function onReturn() {
-    if (document.visibilityState === "visible") checkShare();
+    if (document.visibilityState !== "visible") return;
+    checkShare();
+    void familyChanged();
   }
 
   async function checkShare() {
@@ -137,6 +152,11 @@
     if (e.kind === "invitation") {
       tab = "family";
       familyPanel?.refresh();
+      return;
+    }
+
+    if (e.kind === "family") {
+      void familyChanged();
       return;
     }
 
@@ -327,6 +347,13 @@
     <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
       <strong>{texts.notReceiving}</strong>
       <div class="card-meta text-muted">{said(reception.error)}</div>
+    </div>
+  {/if}
+
+  {#if familyNews.length > 0 && tab !== "family"}
+    <div class="card elev-sm row" role="status" style="margin-bottom: var(--space-4)">
+      <span class="grow">{#each familyNews as line (line)}<span style="display: block">{line}</span>{/each}</span>
+      <button class="btn btn-ghost" aria-label="{texts.look}: {texts.tabs.family}" onclick={() => (tab = "family")}>{texts.look}</button>
     </div>
   {/if}
 
@@ -531,7 +558,7 @@
       {@render devicesOf(relatives)}
       <h2>{texts.tabs.family}</h2>
     {/if}
-    <Family bind:this={familyPanel} onChange={(v) => (familyProblem = v.problem)} {neighbors} />
+    <Family bind:this={familyPanel} onChange={heed} {neighbors} />
 
   {:else}
     <h2 style="margin-top:0">{texts.tabs.settings}</h2>

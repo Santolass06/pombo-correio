@@ -19,13 +19,22 @@ export const view: FamilyView = {
         "this_one": true
       }
     ],
+    "asks": [
+      {
+        "fingerprint": "0",
+        "name": "x"
+      }
+    ],
     "code_for_relay": "0",
     "days_left": 90,
     "expired": false,
+    "expires_soon": false,
     "family": "0",
     "i_administer": true,
+    "i_may_ask": false,
     "i_may_let_in": true,
     "i_may_suspend": true,
+    "i_may_take_over": false,
     "log": [
       {
         "action": "enroll",
@@ -45,16 +54,37 @@ export const view: FamilyView = {
       {
         "admin_of": "Me",
         "fingerprint": "0",
-        "let_in_by": null,
+        "let_in_by": "x",
         "name": "Me",
-        "suspended": null,
+        "suspended": {
+          "by": [
+            null,
+            "x"
+          ],
+          "can_lift": true,
+          "since": 1
+        },
         "this_one": true
       }
     ],
     "members_suspend": true,
     "members_total": 1,
     "relay": null,
-    "requests": [],
+    "requests": [
+      {
+        "against_me": false,
+        "asked": "taking_over",
+        "author": "x",
+        "can_stop": true,
+        "cancelled": false,
+        "days": null,
+        "hours_left": 1,
+        "id": "0",
+        "name": "x",
+        "not_applicable": false,
+        "target_admin": "0"
+      }
+    ],
     "revoked": [
       {
         "admin_of": "Me",
@@ -73,6 +103,11 @@ export const view: FamilyView = {
         "this_one": true
       }
     ],
+    "substitute": {
+      "days": 7,
+      "name": "x",
+      "this_one": false
+    },
     "unknown": false,
     "validity": 90
   },

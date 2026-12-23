@@ -534,24 +534,90 @@ def invitation_run():
         shutil.rmtree(admin, ignore_errors=True)
 
 
+def joined_cli(admin, name, port):
+    """A `pombo` in a folder of its own that joined the family of `admin`."""
+    data = tempfile.mkdtemp(prefix=f"pombo-{name}.", dir="/var/tmp")
+    receiving = subprocess.Popen([CLI, "--data", data, "receive", "--port", str(port), "--join", number_of(admin)],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        wait_for(lambda: listening(port), 20, "the other device")
+        r = subprocess.run([CLI, "--data", admin, "family", "enroll", f"127.0.0.1:{port}", "--confirm", number_of(data)],
+                           capture_output=True, text=True, timeout=60)
+        check("invitation was delivered" in r.stdout, f"{name} was enrolled")
+        wait_for(lambda: os.path.exists(os.path.join(data, "family-root")), 20, f"{name} in the family")
+    finally:
+        receiving.terminate()
+        receiving.wait()
+    return data
+
+
+def number_of(data):
+    return subprocess.run([CLI, "--data", data, "identity"], capture_output=True, text=True).stdout.split(": ")[-1].strip()
+
+
+def substitute_run():
+    """A `pombo` asks to be an admin; the app hears of it in the exchange that
+    follows a send, says so on every tab, names it the substitute, stops it and
+    then makes it an admin. The 48 h themselves are covered by tests."""
+    print("== an admin, a substitute, and stopping it")
+    if not free(APP_PORT):
+        print(f"  (port {APP_PORT} is taken by another app: run skipped)")
+        return
+    data = tempfile.mkdtemp(prefix="pombo-app.", dir="/var/tmp")
+    phone = None
+    try:
+        mine = os.path.join(data, "pt.pombo.correio")
+        os.makedirs(mine)
+        family_in_cli(mine)
+        phone = joined_cli(mine, "phone", 53977)
+        with App(data) as app:
+            app.press("Settings")
+            wait_for(lambda: listening(APP_PORT), 20, "the app's receiver")
+            asked = subprocess.run([CLI, "--data", phone, "family", "ask"], capture_output=True, text=True)
+            check("Asked." in asked.stdout, "the phone asked to be an admin")
+            file = os.path.join(phone, "note.txt")
+            with open(file, "w") as f:
+                f.write("hello")
+            sending = subprocess.Popen([CLI, "--data", phone, "send", file, f"127.0.0.1:{APP_PORT}", "--confirm", number_of(mine)],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                app.wait_text("wants to send", 20)
+                app.press("Yes")
+                check(sending.wait(timeout=60) == 0, "the phone sent a file, and the lists were exchanged")
+            finally:
+                sending.kill()
+                sending.wait()
+            app.press("Settings")
+            app.wait_text("asks to be an admin.", 20)
+            check(True, "the app says so outside the Family tab")
+            app.press("Family")
+            app.wait_text("There is no substitute")
+            app.js("document.querySelector('button[aria-label^=\"Make substitute\"]').click(); return true;")
+            app.wait_text("the substitute, with 7 days to wait")
+            app.audit("a substitute on its way")
+            app.screenshot("substitute")
+            app.js("document.querySelector('button[aria-label^=\"Stop it\"]').click(); return true;")
+            wait_for(lambda: "with 7 days to wait" not in app.text(), 10, "the naming stopped")
+            check(True, "the admin stopped it")
+            app.js("document.querySelector('button[aria-label^=\"Make admin\"]').click(); return true;")
+            app.wait_text("applies in 48 h, unless someone cancels")
+            check("is making" in app.text(), "promoting waits 48 h, and the log says who did it")
+    finally:
+        for folder in filter(None, (data, phone)):
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 def suspended_run():
     """The app's device founds a family and enrolls a `pombo`; on screen it is
     suspended, shows since when and by whom, and lifted again."""
     print("== suspend a member and lift it")
     data = tempfile.mkdtemp(prefix="pombo-app.", dir="/var/tmp")
-    tablet = tempfile.mkdtemp(prefix="pombo-tablet.", dir="/var/tmp")
-    receiving = None
+    tablet = None
     try:
         mine = os.path.join(data, "pt.pombo.correio")
         os.makedirs(mine)
         family_in_cli(mine)
-        number = lambda d: subprocess.run([CLI, "--data", d, "identity"], capture_output=True, text=True).stdout.split(": ")[-1].strip()
-        receiving = subprocess.Popen([CLI, "--data", tablet, "receive", "--port", "53977", "--join", number(mine)],
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        wait_for(lambda: listening(53977), 20, "the other device")
-        r = subprocess.run([CLI, "--data", mine, "family", "enroll", "127.0.0.1:53977", "--confirm", number(tablet)],
-                           capture_output=True, text=True, timeout=60)
-        check("invitation was delivered" in r.stdout, "the other device was enrolled")
+        tablet = joined_cli(mine, "tablet", 53977)
         with App(data) as app:
             app.press("Family")
             app.wait_text("Any member can suspend a device")
@@ -568,10 +634,7 @@ def suspended_run():
             app.wait_text("left suspending devices to admins")
             check(True, "the admin leaves suspending to admins, and the log says so")
     finally:
-        if receiving:
-            receiving.terminate()
-            receiving.wait()
-        for folder in (data, tablet):
+        for folder in filter(None, (data, tablet)):
             shutil.rmtree(folder, ignore_errors=True)
 
 
@@ -999,7 +1062,7 @@ def language_run():
 
 
 RUNS = {"asking": asking_run, "choices": choices_run, "family": family_run, "migration": migration_run, "identity": broken_identity_run,
-        "invitation": invitation_run, "suspended": suspended_run, "relay": relay_run, "language": language_run, "setup": setup_run}
+        "invitation": invitation_run, "suspended": suspended_run, "substitute": substitute_run, "relay": relay_run, "language": language_run, "setup": setup_run}
 
 if __name__ == "__main__":
     try:

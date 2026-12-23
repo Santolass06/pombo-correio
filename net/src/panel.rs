@@ -1,8 +1,8 @@
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use anyhow::{Context, Result, bail};
 use pombo_correio_core::{
-    family::{Action, Key, FamilyKey, Fingerprint, List, Membership, RelayPlace},
+    family::{Action, Asked, Key, FamilyKey, Fingerprint, List, Membership, Named, RelayPlace},
     identity::{Identity, PublicIdentity},
     root,
 };
@@ -23,6 +23,9 @@ pub struct AdminView {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct RequestView {
     pub id: String,
+    pub asked: AskedView,
+    pub days: Option<u32>,
+    pub can_stop: bool,
     pub author: String,
     pub target_admin: String,
     pub name: String,
@@ -30,6 +33,28 @@ pub struct RequestView {
     pub not_applicable: bool,
     pub hours_left: Option<u64>,
     pub against_me: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AskedView {
+    Removal,
+    Promotion,
+    Naming,
+    TakingOver,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct SubstituteView {
+    pub name: String,
+    pub days: u32,
+    pub this_one: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct AskerView {
+    pub fingerprint: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -74,6 +99,11 @@ pub struct Panel {
     pub admins: Vec<AdminView>,
     pub standby: Vec<AdminView>,
     pub requests: Vec<RequestView>,
+    pub substitute: Option<SubstituteView>,
+    pub asks: Vec<AskerView>,
+    pub i_may_ask: bool,
+    pub i_may_take_over: bool,
+    pub expires_soon: bool,
     pub members: Vec<Device>,
     pub members_total: usize,
     pub revoked: Vec<Device>,
@@ -88,6 +118,7 @@ pub struct Panel {
 }
 
 const DAY: u64 = 24 * 60 * 60;
+const EXPIRES_SOON: Duration = Duration::from_secs(21 * DAY);
 
 pub const LOG_LINES: usize = 200;
 
@@ -124,6 +155,10 @@ pub enum LogAction {
     Presence,
     MembersSuspend,
     Standing,
+    Promote,
+    Substitute,
+    TakeOver,
+    HandOver,
     Unknown,
 }
 
@@ -140,6 +175,10 @@ fn action_name(action: &Action) -> LogAction {
         Action::Presence => LogAction::Presence,
         Action::MembersSuspend { .. } => LogAction::MembersSuspend,
         Action::Standing(_) => LogAction::Standing,
+        Action::Promote { .. } => LogAction::Promote,
+        Action::Substitute { .. } => LogAction::Substitute,
+        Action::TakeOver { .. } => LogAction::TakeOver,
+        Action::HandOver { .. } => LogAction::HandOver,
         Action::Unknown => LogAction::Unknown,
     }
 }
@@ -170,13 +209,16 @@ impl Family {
         let seen = |(k, name): (Key, String)| AdminView { key: hex::encode(k), name: displayable(&name), this_one: Some(k) == mine };
         let admins: Vec<AdminView> = in_office.clone().into_iter().map(seen).collect();
         let standby = list.standby(&matured).into_iter().map(seen).collect();
-        let all_requests = list.requests();
+        let all_requests = list.requests(&matured);
+        let i_administer = mine.is_some_and(|k| in_office.contains_key(&k));
         let requests = all_requests
             .iter()
+            .filter(|p| p.asked == Asked::Removal || !(p.cancelled || matured.contains(&p.id) || in_office.contains_key(&p.admin)))
             .map(|p| {
                 let has_matured = matured.contains(&p.id);
                 let target_in_office = in_office.contains_key(&p.admin);
-                let not_applicable = !p.cancelled
+                let not_applicable = p.asked == Asked::Removal
+                    && !p.cancelled
                     && if has_matured {
                         target_in_office
                     } else {
@@ -185,13 +227,21 @@ impl Family {
                 let missing = if p.cancelled || not_applicable { None } else { self.missing(&p.id).filter(|f| !f.is_zero()) };
                 RequestView {
                     id: hex::encode(p.id),
+                    asked: match p.asked {
+                        Asked::Removal => AskedView::Removal,
+                        Asked::Promotion => AskedView::Promotion,
+                        Asked::Naming { .. } => AskedView::Naming,
+                        Asked::TakingOver => AskedView::TakingOver,
+                    },
+                    days: if let Asked::Naming { days } = p.asked { Some(days) } else { None },
+                    can_stop: p.asked != Asked::Removal && i_administer,
                     author: name_of(&p.author),
                     target_admin: hex::encode(p.admin),
                     name: displayable(&p.name),
                     cancelled: p.cancelled,
                     not_applicable,
                     hours_left: missing.map(|f| f.as_secs().div_ceil(3600)),
-                    against_me: !p.cancelled && !not_applicable && Some(p.admin) == mine,
+                    against_me: p.asked == Asked::Removal && !p.cancelled && !not_applicable && Some(p.admin) == mine,
                 }
             })
             .collect();
@@ -257,7 +307,11 @@ impl Family {
                     | Action::Enroll { name, .. }
                     | Action::Revoke { name, .. }
                     | Action::Remove { name, .. }
-                    | Action::RequestRemoval { name, .. } => displayable(name),
+                    | Action::RequestRemoval { name, .. }
+                    | Action::Promote { name, .. }
+                    | Action::Substitute { who: Some(Named { name, .. }), .. } => displayable(name),
+                    Action::Substitute { who: None, .. } => "none".into(),
+                    Action::TakeOver { naming } | Action::HandOver { naming } => request_name.get(naming).cloned().unwrap_or_default(),
                     Action::Validity { days } => days.map_or_else(|| "never".into(), |d| d.to_string()),
                     Action::Relay { relay } => relay.as_ref().map_or_else(|| "none".into(), |place| displayable(place.shown())),
                     Action::CancelRemoval { request } => request_name.get(request).cloned().unwrap_or_default(),
@@ -268,6 +322,11 @@ impl Family {
             })
             .collect();
         let remaining = self.remaining();
+        let substitute = list.substitute(&matured);
+        let i_am_the_substitute = substitute.as_ref().is_some_and(|s| Some(s.who.admin) == mine);
+        let i_asked = list.standing_of(me.verifying.hash()).is_some_and(|s| s.asks.is_some() && s.asks == mine);
+        let coming = mine.is_some_and(|k| list.may_come_to_lead(&k, &matured));
+        let already_asked = |asked| all_requests.iter().any(|r| r.asked == asked && Some(r.author) == mine && !r.cancelled);
         Some(Panel {
             family: hex::encode(&list.root()[..8]),
             days_left: remaining.map(|r| r.as_secs().div_ceil(DAY)),
@@ -278,7 +337,12 @@ impl Family {
                 address: displayable(place.shown()),
                 safety_number: pombo_correio_core::identity::safety_number_of(&place.fingerprint),
             }),
-            i_administer: admins.iter().any(|a| a.this_one),
+            i_administer,
+            substitute: substitute.map(|s| SubstituteView { name: displayable(&s.who.name), days: s.days, this_one: i_am_the_substitute }),
+            asks: list.asks(&matured).into_iter().map(|a| AskerView { fingerprint: hex::encode(a.device), name: displayable(&a.name) }).collect(),
+            i_may_ask: !i_administer && !i_am_suspended && roll.full(&this_one) && !(i_asked || coming),
+            i_may_take_over: i_am_the_substitute && !i_administer && !i_am_suspended && !already_asked(Asked::TakingOver),
+            expires_soon: !self.expired() && remaining.is_some_and(|r| r <= EXPIRES_SOON),
             i_may_suspend: !i_am_suspended && list.may_suspend(&this_one, &matured),
             i_may_let_in: !i_am_suspended && roll.full(&this_one),
             members_suspend: list.members_suspend(&matured),
@@ -389,11 +453,87 @@ impl Family {
                 (me, k)
             }
         };
-        let open_ones: Vec<_> = list.requests().into_iter().filter(|p| !p.cancelled && p.admin == target_admin).collect();
+        let open_ones: Vec<_> =
+            list.requests(&self.matured()).into_iter().filter(|p| p.asked == Asked::Removal && !p.cancelled && p.admin == target_admin).collect();
         for p in &open_ones {
             self.sign(&key, Action::CancelRemoval { request: p.id })?;
         }
         Ok(open_ones.len())
+    }
+
+    pub fn open_plans(&self) -> Vec<pombo_correio_core::family::Request> {
+        let matured = self.matured();
+        let requests = self.list().map_or_default(|l| l.requests(&matured));
+        requests.into_iter().filter(|r| r.asked != Asked::Removal && !r.cancelled && !matured.contains(&r.id)).collect()
+    }
+
+    pub fn stop(&self, request: &Key, admin_path: &Path) -> Result<()> {
+        self.sign(&self.key_of_admin(admin_path)?, Action::CancelRemoval { request: *request })
+    }
+
+    pub fn stop_by_name(&self, name: &str, admin_path: &Path) -> Result<()> {
+        let open: Vec<(String, String)> = self.open_plans().iter().map(|r| (hex::encode(r.id), displayable(&r.name))).collect();
+        self.stop(&from_hex(&choose(open.iter().map(|(i, n)| (i.as_str(), n.as_str())), name, "request for")?), admin_path)
+    }
+
+    pub fn ask_to_be_admin(&self, me: &Identity, admin_path: &Path) -> Result<()> {
+        let list = self.list().context("this device is not in any family")?;
+        let matured = self.matured();
+        let kept = self.my_key(admin_path);
+        if kept.as_ref().is_some_and(|k| list.admins(&matured).contains_key(&k.public())) {
+            bail!("this device is already an admin");
+        }
+        let kept = kept.filter(|k| !list.removed_for_good(&k.public()));
+        let new = kept.is_none();
+        let key = kept.unwrap_or_else(FamilyKey::generate);
+        let act = list.asking(&me.public(), key.public(), &matured).map_err(anyhow::Error::msg)?;
+        if new {
+            save_admin_key(admin_path, &list.root(), &key)?;
+        }
+        self.sign(&FamilyKey::of_device(me), act)
+    }
+
+    fn who_asked(&self, device: &Fingerprint) -> Result<Named> {
+        let list = self.list().context("this device is not in any family")?;
+        let matured = self.matured();
+        let named = list.substitute(&matured).map(|s| s.who);
+        list.asks(&matured).into_iter().chain(named).find(|a| a.device == *device).context("that device has not asked to be an admin")
+    }
+
+    pub fn promote(&self, device: &Fingerprint, admin_path: &Path) -> Result<()> {
+        let Named { admin, name, device } = self.who_asked(device)?;
+        self.sign(&self.key_of_admin(admin_path)?, Action::Promote { admin, name, device })
+    }
+
+    pub fn name_substitute(&self, chosen: Option<(Fingerprint, u32)>, admin_path: &Path) -> Result<()> {
+        let action = match chosen {
+            Some((device, days)) => Action::Substitute { who: Some(self.who_asked(&device)?), days },
+            None => Action::Substitute { who: None, days: pombo_correio_core::family::DAYS_BY_DEFAULT },
+        };
+        self.sign(&self.key_of_admin(admin_path)?, action)
+    }
+
+    pub fn take_over(&self, admin_path: &Path) -> Result<()> {
+        let list = self.list().context("this device is not in any family")?;
+        let (Some(key), Some(s)) = (self.my_key(admin_path), list.substitute(&self.matured())) else {
+            bail!("this device is not the family's substitute")
+        };
+        self.sign(&key, Action::TakeOver { naming: s.naming })
+    }
+
+    pub fn hand_over(&self, root: Option<&FamilyKey>, admin_path: &Path) -> Result<()> {
+        let list = self.list().context("this device is not in any family")?;
+        let matured = self.matured();
+        let on_its_way = |r: &pombo_correio_core::family::Request| matches!(r.asked, Asked::Naming { .. }) && !r.cancelled;
+        let naming = match (list.substitute(&matured), root) {
+            (Some(s), _) => s.naming,
+            (None, Some(_)) => list.requests(&matured).into_iter().rev().find(on_its_way).context("the family has no substitute")?.id,
+            (None, None) => bail!("the family has no substitute"),
+        };
+        match root {
+            Some(root) => self.sign(root, Action::HandOver { naming }),
+            None => self.sign(&self.key_of_admin(admin_path)?, Action::HandOver { naming }),
+        }
     }
 
     pub fn revoke(&self, fingerprint: &Fingerprint, admin_path: &Path) -> Result<()> {
@@ -417,7 +557,7 @@ impl Family {
         let members: Vec<(String, String)> =
             list.members(&self.matured()).into_iter().map(|(i, n)| (hex::encode(i), displayable(&n))).collect();
         let fingerprint = choose(members.iter().map(|(i, n)| (i.as_str(), n.as_str())), name, "member")?;
-        Ok(hex::decode(fingerprint).ok().and_then(|v| v.try_into().ok()).expect("hexadecimal from the list"))
+        Ok(from_hex(&fingerprint))
     }
 
     pub fn approve(&self, device: Fingerprint, admin_path: &Path) -> Result<()> {
@@ -463,6 +603,10 @@ impl Family {
         });
         self.sign(&me, Action::Relay { relay })
     }
+}
+
+fn from_hex(text: &str) -> Key {
+    hex::decode(text).ok().and_then(|v| v.try_into().ok()).expect("hexadecimal from the list")
 }
 
 pub fn choose<'a>(candidates: impl Iterator<Item = (&'a str, &'a str)>, name: &str, what: &str) -> Result<String> {

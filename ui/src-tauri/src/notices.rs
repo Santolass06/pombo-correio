@@ -9,6 +9,7 @@ enum Kind {
     WantsToSend,
     Arrived,
     Over,
+    Family,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -29,6 +30,10 @@ pub(crate) fn notice_of(e: &Event) -> Option<Notice> {
         Event::AskEnded { id } => notice(id.clone(), Kind::Over, "", ""),
         _ => None,
     }
+}
+
+pub(crate) fn may_lead(request: &str, name: &str) -> Notice {
+    Notice { tag: request.into(), kind: Kind::Family, from: displayable(name), file: String::new() }
 }
 
 pub(crate) struct Notices {
@@ -77,6 +82,8 @@ mod tests {
         std::fs::create_dir_all(dir.join("notices")).unwrap();
         notices.show(&one);
         assert!(std::fs::read_to_string(dir.join("notices/a1.json")).unwrap().contains(r#""kind":"over""#));
+        notices.show(&may_lead("c3", "Phone"));
+        assert_eq!(std::fs::read_to_string(dir.join("notices/c3.json")).unwrap(), r#"{"kind":"family","from":"Phone","file":""}"#);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

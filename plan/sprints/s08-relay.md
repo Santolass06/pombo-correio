@@ -632,12 +632,12 @@ update first; Android's updates were in S12, after it (moved here on
       it too once the PIN exists (S10); the rule already accepts it.
 - [x] **Entering with no admin near:** a member compares the number on both
       screens and says yes. An admin's approval lifts the 48 h limits.
-- [ ] **Promoting an admin:** takes 48 h, with a notice to all.
-- [ ] **The substitute:** at once when the admin declares themselves lost, with
+- [x] **Promoting an admin:** takes 48 h, with a notice to all.
+- [x] **The substitute:** at once when the admin declares themselves lost, with
       another admin device or the root; otherwise 48 h to 30 days, 7 by
       default. Everyone is told, the admin stops it by showing up, and a
       suspended device cannot.
-- [ ] **A warning before the family expires** for going 90 days without an
+- [x] **A warning before the family expires** for going 90 days without an
       admin.
 - [ ] **A loss drill with people who are not technical**, from beginning to
       end: a phone replaced, an admin with the root but no device, another

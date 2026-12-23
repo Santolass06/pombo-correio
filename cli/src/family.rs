@@ -6,7 +6,7 @@ use std::{
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use pombo_correio_core::{
-    family::{FamilyKey, VALIDITIES},
+    family::{DAYS_BY_DEFAULT, FamilyKey, VALIDITIES},
     identity::Identity,
     root,
 };
@@ -15,7 +15,7 @@ use pombo_correio_net::{
     data_dir::DataDir,
     family::{Family, Founding, save_encrypted_root},
     displayable,
-    panel::{LogAction, LogLine, Panel, read_root_file},
+    panel::{AskedView, LogAction, LogLine, Panel, read_root_file},
     exchange::{self, InviteOutcome},
 };
 use zeroize::Zeroizing;
@@ -48,7 +48,7 @@ pub enum FamilyAction {
         #[arg(long = "file", value_name = "FILE", help = "Signs with the root, read from this encrypted file")]
         file: Option<PathBuf>,
     },
-    #[command(name = "cancel", about = "Cancels the requests to remove this device as admin. With the root, the requests against NAME")]
+    #[command(name = "cancel", about = "Cancels the requests to remove this device as admin. With NAME, stops NAME from becoming an admin or the substitute. With the root, the requests to remove NAME")]
     Cancel {
         #[arg(value_name = "NAME")]
         name: Option<String>,
@@ -66,6 +66,29 @@ pub enum FamilyAction {
     Approve {
         #[arg(value_name = "NAME", help = "The member's name, or the start of the fingerprint")]
         name: String,
+    },
+    #[command(name = "ask", about = "Asks for this device to be an admin, or the substitute. An admin answers with `promote` or `substitute`")]
+    Ask,
+    #[command(name = "promote", about = "Makes a device that asked an admin, 48 h after each device sees it. Any admin can stop it with `cancel NAME`")]
+    Promote {
+        #[arg(value_name = "NAME", help = "The member's name, or the start of the fingerprint")]
+        name: String,
+    },
+    #[command(name = "substitute", about = "Names who becomes admin if every admin is gone: a device that asked with `ask`, or «none»")]
+    Substitute {
+        #[arg(value_name = "NAME", help = "The member's name, or the start of the fingerprint, or «none»")]
+        name: String,
+        #[arg(long = "days", value_name = "DAYS", default_value_t = DAYS_BY_DEFAULT, help = "How long everyone has to object once it asks to take over: 2 to 30")]
+        days: u32,
+    },
+    #[command(name = "take-over", about = "On the substitute's device: asks to become admin because the admins are gone. It applies after the days they chose, unless an admin stops it")]
+    TakeOver,
+    #[command(name = "hand-over", about = "Makes the substitute an admin at once, from another admin's device or with the root")]
+    HandOver {
+        #[arg(long = "root", help = "Signs with the root (from paper, typed in)")]
+        root: bool,
+        #[arg(long = "file", value_name = "FILE", help = "Signs with the root, read from this encrypted file")]
+        file: Option<PathBuf>,
     },
     #[command(name = "suspend", about = "Suspends a member until someone lifts it (a device that is lost, or behaving oddly). Any member may, 48 h after entering, unless an admin turned that off")]
     Suspend {
@@ -142,6 +165,28 @@ pub async fn run(
         FamilyAction::Approve { name } => {
             family.approve(family.member_named(&name)?, &DataDir::new(data_dir).admin_key())?;
             println!("Approved. The others learn it when they receive the list.");
+            Ok(())
+        }
+        FamilyAction::Ask => {
+            family.ask_to_be_admin(me, &DataDir::new(data_dir).admin_key())?;
+            println!("Asked. An admin sees it when they receive the list, and answers: pombo family promote, or substitute.");
+            Ok(())
+        }
+        FamilyAction::Promote { name } => {
+            family.promote(&family.member_named(&name)?, &DataDir::new(data_dir).admin_key())?;
+            println!("It becomes an admin 48 h after each device sees this, unless an admin stops it.");
+            Ok(())
+        }
+        FamilyAction::Substitute { name, days } => substitute(data_dir, family, &name, days),
+        FamilyAction::TakeOver => {
+            family.take_over(&DataDir::new(data_dir).admin_key())?;
+            println!("Asked. Everyone is told, and an admin who is around can stop it.");
+            Ok(())
+        }
+        FamilyAction::HandOver { root, file } => {
+            let root = (root || file.is_some()).then(|| read_root(family, file.as_deref())).transpose()?;
+            family.hand_over(root.as_ref(), &DataDir::new(data_dir).admin_key())?;
+            println!("The substitute is now an admin. The others learn it when they receive the list.");
             Ok(())
         }
         FamilyAction::Suspend { name } => suspend(me, family, &name),
@@ -418,7 +463,11 @@ fn cancel(me: &Identity, data_dir: &Path, family: &Family, name: Option<&str>, r
             let target_admin = choose(open_ones().map(|x| (x.target_admin.as_str(), x.name.as_str())), name, "request against")?;
             (from_hex(&target_admin), Some(read_root(family, file)?))
         }
-        None if name.is_some() => bail!("only the requests against this device are cancelled; for another, use --root"),
+        None if name.is_some() => {
+            family.stop_by_name(name.unwrap_or_default(), &DataDir::new(data_dir).admin_key())?;
+            println!("Stopped. The others learn it when they receive the list.");
+            return Ok(());
+        }
         None => ([0; 32], None),
     };
     match family.cancel_requests(&target_admin, root.as_ref(), &DataDir::new(data_dir).admin_key())? {
@@ -432,6 +481,13 @@ fn revoke(me: &Identity, data_dir: &Path, family: &Family, name: &str) -> Result
     panel(me, data_dir, family)?;
     family.revoke_by_name(name, &DataDir::new(data_dir).admin_key())?;
     println!("Revoked, for good. The others learn it when they receive the list.");
+    Ok(())
+}
+
+fn substitute(data_dir: &Path, family: &Family, name: &str, days: u32) -> Result<()> {
+    let chosen = if name == "none" { None } else { Some((family.member_named(name)?, days)) };
+    family.name_substitute(chosen, &DataDir::new(data_dir).admin_key())?;
+    println!("{}", if chosen.is_some() { "Named. It counts 48 h after each device sees this, unless an admin stops it." } else { "The family has no substitute." });
     Ok(())
 }
 
@@ -527,6 +583,11 @@ fn sentence(l: &LogLine) -> String {
         LogAction::Remove => format!("{who} removed {target} as admin"),
         LogAction::RequestRemoval => format!("{who} asked to remove {target}"),
         LogAction::CancelRemoval => format!("{who} cancelled the request against {target}"),
+        LogAction::Promote => format!("{who} is making {target} an admin"),
+        LogAction::Substitute if target == "none" => format!("{who} left the family without a substitute"),
+        LogAction::Substitute => format!("{who} named {target} the substitute"),
+        LogAction::TakeOver => format!("{target}, the substitute, asked to take over"),
+        LogAction::HandOver => format!("{who} handed over to {target}, the substitute"),
         LogAction::MembersSuspend if target == "on" => format!("{who} let members suspend devices"),
         LogAction::MembersSuspend => format!("{who} left suspending devices to admins"),
         LogAction::Presence | LogAction::Standing | LogAction::Unknown => format!("{who} signed an act this version does not know"),
@@ -565,6 +626,9 @@ fn state(me: &Identity, data_dir: &Path, family: &Family) -> Result<()> {
         Some(1) => println!("  The list is valid for 1 more day."),
         Some(d) => println!("  The list is valid for {d} more days."),
     }
+    if p.expires_soon {
+        println!("  Warning: no admin device has been seen for a while. If this goes on, the family stops working: open the app on an admin's device, or use the substitute or the root.");
+    }
     println!("  Admins:");
     for a in &p.admins {
         let this_one = if a.this_one { "  (this device)" } else { "" };
@@ -583,10 +647,24 @@ fn state(me: &Identity, data_dir: &Path, family: &Family) -> Result<()> {
             (_, _, Some(h)) => format!("applies in {h} h, unless someone cancels"),
             (_, _, None) => "already applies on this device".into(),
         };
-        println!("  Request by {} to remove {}: {status}.", x.author, x.name);
+        match x.asked {
+            AskedView::Removal => println!("  Request by {} to remove {}: {status}.", x.author, x.name),
+            AskedView::Promotion => println!("  {} is making {} an admin: {status}.", x.author, x.name),
+            AskedView::Naming => println!("  {} named {} the substitute, with {} days to wait: {status}.", x.author, x.name, x.days.unwrap_or_default()),
+            AskedView::TakingOver => println!("  {}, the substitute, asked to take over because the admins are gone: {status}.", x.name),
+        }
+        if x.can_stop {
+            println!("    To stop it: pombo family cancel {:?}", x.name);
+        }
         if x.against_me {
             println!("    It is against this device. To cancel it: pombo family cancel");
         }
+    }
+    if let Some(s) = &p.substitute {
+        println!("  Substitute: {}{}. If it asks to take over, the admins have {} days to stop it.", s.name, if s.this_one { " (this device)" } else { "" }, s.days);
+    }
+    for a in &p.asks {
+        println!("  {} asks to be an admin: pombo family promote, or substitute.", a.name);
     }
     println!("  Members:");
     for m in &p.members {

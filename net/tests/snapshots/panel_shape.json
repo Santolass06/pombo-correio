@@ -6,13 +6,17 @@
       "this_one": "bool"
     }
   ],
+  "asks": [],
   "code_for_relay": "string",
   "days_left": "number",
   "expired": "bool",
+  "expires_soon": "bool",
   "family": "string",
   "i_administer": "bool",
+  "i_may_ask": "bool",
   "i_may_let_in": "bool",
   "i_may_suspend": "bool",
+  "i_may_take_over": "bool",
   "log": [
     {
       "action": "string",
@@ -39,6 +43,7 @@
   "revoked": [],
   "revoked_total": "number",
   "standby": [],
+  "substitute": null,
   "unknown": "bool",
   "validity": "number"
 }

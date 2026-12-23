@@ -157,6 +157,9 @@ export const events: Event[] = [
     "name": "n"
   },
   {
+    "kind": "family"
+  },
+  {
     "kind": "alert",
     "text": "t"
   }

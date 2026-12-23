@@ -28,7 +28,7 @@ use pombo_correio_net::{
     protocol::{OFFER_LIMIT, Rejection},
     receive::{Rejected, rejection},
     relayed::{
-        Asked, Delivered, Deposit, DepositState, Deposited, HeldFamily, PublishedKey, ROUTE_DELIVERED, ROUTE_REFUSED, Refused, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
+        Asked, Delivered, Deposit, DepositState, Deposited, Handed, HeldFamily, PublishedKey, ROUTE_DELIVERED, ROUTE_REFUSED, Refused, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
         ROUTE_DEPOSITS, ROUTE_IDENTITY, ROUTE_KEY, ROUTE_KEY_OF, ROUTE_WAITING, Signed, Status, Waiting,
     },
 };
@@ -335,12 +335,17 @@ async fn hand_family(State(relay): State<Arc<Relay>>, Json(handed): Json<pombo_c
     let _one_at_a_time = relay.saving.lock().await;
     let held = relay.families.lock().unwrap().get(&root).cloned().flatten();
     let before = held.clone();
-    let after = tokio::task::spawn_blocking(move || HeldFamily::after(held.as_ref(), &handed))
+    let now = pombo_correio_net::keys::now();
+    let (after, how) = tokio::task::spawn_blocking(move || HeldFamily::after(held.as_ref(), &handed, now))
         .await
         .map_err(|_| rejection(Rejection::Internal))?
         .ok_or_else(|| rejection(Rejection::InvalidSignature))?;
+    let answer = match how {
+        Handed::Taken => StatusCode::NO_CONTENT,
+        Handed::NotYetAnAdmin => StatusCode::ACCEPTED,
+    };
     if before.as_ref() == Some(&after) {
-        return Ok(StatusCode::NO_CONTENT);
+        return Ok(answer);
     }
     let mut families = relay.families.lock().unwrap().clone();
     families.insert(root, Some(after));
@@ -353,7 +358,7 @@ async fn hand_family(State(relay): State<Arc<Relay>>, Json(handed): Json<pombo_c
     .await
     .map_err(|_| rejection(Rejection::Internal))?
     .map_err(|_| rejection(Rejection::NotSaved))?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(answer)
 }
 
 async fn certificate(

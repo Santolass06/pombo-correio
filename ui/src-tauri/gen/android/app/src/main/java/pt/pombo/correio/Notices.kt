@@ -42,16 +42,21 @@ class Notices(private val context: Context) {
         manager.createNotificationChannel(
             NotificationChannel("pombo_files", spoken.getString(R.string.files), NotificationManager.IMPORTANCE_HIGH)
         )
-        val title = if (notice.getString("kind") == "arrived") spoken.getString(R.string.arrived)
-        else spoken.getString(R.string.wants_to_send, notice.getString("from"))
+        val family = notice.getString("kind") == "family"
+        val title = when (notice.getString("kind")) {
+            "arrived" -> spoken.getString(R.string.arrived)
+            "family" -> spoken.getString(R.string.may_lead, notice.getString("from"))
+            else -> spoken.getString(R.string.wants_to_send, notice.getString("from"))
+        }
+        val text = if (family) spoken.getString(R.string.may_lead_text) else notice.getString("file")
         val open = PendingIntent.getActivity(
             context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
         manager.notify(tag, 1, Notification.Builder(context, "pombo_files")
             .setContentTitle(title)
-            .setContentText(notice.getString("file"))
-            .setStyle(Notification.BigTextStyle().bigText(notice.getString("file")))
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setSmallIcon(if (family) android.R.drawable.stat_notify_error else android.R.drawable.stat_sys_download_done)
             .setContentIntent(open)
             .setAutoCancel(true)
             .build())

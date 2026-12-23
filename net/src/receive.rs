@@ -1342,11 +1342,19 @@ async fn publish_key(state: &ServerState, http: &reqwest::Client, relay: &str, p
     }
 }
 
-async fn hand_family(state: &ServerState, http: &reqwest::Client, relay: &str, handed: &mut Option<u64>) {
+const HAND_AGAIN: Duration = Duration::from_secs(60 * 60);
+
+struct HandedOver {
+    number: u64,
+    again: Option<Instant>,
+}
+
+async fn hand_family(state: &ServerState, http: &reqwest::Client, relay: &str, handed: &mut Option<HandedOver>) {
     let Some(admin_key) = &state.destination.admin_key else { return };
-    let Some((number, family)) = state.family.at_relay(admin_key, *handed) else { return };
+    let Some((number, family)) = state.family.at_relay(admin_key, handed.as_ref().filter(|h| h.again.is_none_or(|at| Instant::now() < at)).map(|h| h.number)) else { return };
     match http.put(format!("{relay}{}", crate::relayed::ROUTE_FAMILY)).json(&family).send().await {
-        Ok(reply) if reply.status().is_success() => *handed = Some(number),
+        Ok(reply) if reply.status() == StatusCode::ACCEPTED => *handed = Some(HandedOver { number, again: Some(Instant::now() + HAND_AGAIN) }),
+        Ok(reply) if reply.status().is_success() => *handed = Some(HandedOver { number, again: None }),
         Ok(reply) => state.metrics.register_it("family_not_handed", serde_json::json!({ "status": reply.status().as_u16() })),
         Err(_) => {}
     }

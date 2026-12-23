@@ -65,6 +65,10 @@ Every named proof exists in the file given; `scripts/guards.py` checks it.
 | a finished card does not go back ([the states](statechart.md)) | Transfers tab | `ui/tests/statechart.test.ts` |
 | a lost device is suspended by any member of 48 h, and lifted by whoever did it, an admin or the root | Family, Members; `pombo family suspend`, `lift`, `members-suspend` | `a_suspended_device_neither_sends_nor_receives_until_it_is_lifted` in `net/tests/family.rs`; `suspended` in `scripts/drive.py` |
 | with no admin near, a member lets a device in after comparing the number; an admin approves it later | Family, Enroll a device; `pombo family enroll`, `approve` | `with_no_admin_near_a_member_lets_a_device_in_and_the_admin_learns_it_later` in `net/tests/invitation.rs` |
+| a device asks to be an admin; an admin makes it one, after 48 h in which any admin can stop it | Family, If the admin is gone; `pombo family ask`, `promote`, `cancel NAME` | `a_phone_asks_an_admin_says_yes_and_after_two_days_it_is_one` in `net/src/family.rs`; `substitute` in `scripts/drive.py` |
+| a substitute takes over when the admins are gone and none objects, or at once from another admin or the root | Family, If the admin is gone; `pombo family substitute`, `take-over`, `hand-over` | `the_substitute_takes_over_when_no_admin_shows_up_and_does_not_when_one_does` in `net/src/family.rs` |
+| the family warns three weeks before it expires for lack of an admin | a card on every tab; `pombo family status` | `the_family_says_it_will_expire_three_weeks_before` in `net/src/family.rs` |
+| a suspension or any other change in the list goes out at once to the devices around | nothing to do | `a_change_in_the_list_goes_out_without_waiting_for_the_next_round` in `net/src/exchange.rs` |
 | when two apps are too far apart to talk, the one to update is named | send, or search for a device | `the_side_that_is_behind_is_named_whichever_it_is` in `net/tests/compatibility.rs` |
 | a full disk at the destination is reported | send to a destination with no space | `full_disk_at_destination_exits_with_error_code` in `cli/tests/e2e.rs` |
 

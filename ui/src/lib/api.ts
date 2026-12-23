@@ -72,7 +72,8 @@ export type Event =
   | { kind: "cancelled"; key: string }
   | { kind: "failed"; key: string; error: string }
   | { kind: "alert"; text: string }
-  | { kind: "invitation"; name: string };
+  | { kind: "invitation"; name: string }
+  | { kind: "family" };
 
 export const identity = () => invoke<Me>("identity");
 export const startFailure = () => invoke<string | null>("start_failure");
@@ -184,6 +185,9 @@ export type RequestView = {
   not_applicable: boolean;
   hours_left: number | null;
   against_me: boolean;
+  asked: "removal" | "promotion" | "naming" | "taking_over";
+  days: number | null;
+  can_stop: boolean;
 };
 export type Device = {
   fingerprint: string;
@@ -206,6 +210,10 @@ export type LogLine = {
     | "request_removal"
     | "cancel_removal"
     | "members_suspend"
+    | "promote"
+    | "substitute"
+    | "take_over"
+    | "hand_over"
     | "unknown";
   target: string;
 };
@@ -219,6 +227,11 @@ export type Panel = {
   admins: AdminView[];
   standby: AdminView[];
   requests: RequestView[];
+  substitute: { name: string; days: number; this_one: boolean } | null;
+  asks: { fingerprint: string; name: string }[];
+  i_may_ask: boolean;
+  i_may_take_over: boolean;
+  expires_soon: boolean;
   members: Device[];
   members_total: number;
   revoked: Device[];
@@ -276,6 +289,16 @@ export const familyRevokeByName = (name: string) =>
   invoke<FamilyView>("family_revoke_by_name", { name });
 export const familyApprove = (fingerprint: string) =>
   invoke<FamilyView>("family_approve", { fingerprint });
+export const familyAsk = () => invoke<FamilyView>("family_ask");
+export const familyPromote = (fingerprint: string) =>
+  invoke<FamilyView>("family_promote", { fingerprint });
+export const familySubstitute = (fingerprint: string | null, days: number) =>
+  invoke<FamilyView>("family_substitute", { fingerprint, days });
+export const familyTakeOver = () => invoke<FamilyView>("family_take_over");
+export const familyHandOver = (root: Root | null) =>
+  invoke<FamilyView>("family_hand_over", { root });
+export const familyStop = (request: string) =>
+  invoke<FamilyView>("family_stop", { request });
 export const familySuspend = (fingerprint: string) =>
   invoke<FamilyView>("family_suspend", { fingerprint });
 export const familyLift = (fingerprint: string, root: Root | null) =>

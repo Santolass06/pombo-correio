@@ -16,7 +16,7 @@ use pombo_correio_net::{
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use zeroize::Zeroizing;
 
 use crate::{State, Neighbor, address_of};
@@ -403,6 +403,61 @@ pub(crate) async fn family_approve(app: AppHandle, fingerprint: String) -> Resul
     act(app, move |e| e.family.approve(key(&fingerprint)?, &e.admin())).await
 }
 
+fn not_told_yet(family: &Family, told: &mut std::collections::BTreeSet<[u8; 32]>) -> Vec<(String, String)> {
+    family.open_plans().into_iter().filter(|r| told.insert(r.id)).map(|r| (hex::encode(r.id), r.name)).collect()
+}
+
+pub(crate) async fn tell_what_changes(app: AppHandle, family: Arc<Family>, notices: crate::notices::Notices) {
+    let mut changes = family.changes();
+    let mut told = Default::default();
+    not_told_yet(&family, &mut told);
+    while changes.changed().await.is_ok() {
+        for (id, name) in not_told_yet(&family, &mut told) {
+            notices.show(&crate::notices::may_lead(&id, &name));
+        }
+        let _ = app.emit(crate::CHANNEL, crate::ToInterface::Family);
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn family_ask(app: AppHandle) -> Result<View, String> {
+    let me = app.state::<State>().me.clone();
+    act(app, move |e| e.family.ask_to_be_admin(&me, &e.admin())).await
+}
+
+#[tauri::command]
+pub(crate) async fn family_promote(app: AppHandle, fingerprint: String) -> Result<View, String> {
+    act(app, move |e| e.family.promote(&key(&fingerprint)?, &e.admin())).await
+}
+
+#[tauri::command]
+pub(crate) async fn family_substitute(app: AppHandle, fingerprint: Option<String>, days: u32) -> Result<View, String> {
+    act(app, move |e| {
+        let chosen = fingerprint.map(|f| anyhow::Ok((key(&f)?, days))).transpose()?;
+        e.family.name_substitute(chosen, &e.admin())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn family_take_over(app: AppHandle) -> Result<View, String> {
+    act(app, move |e| e.family.take_over(&e.admin())).await
+}
+
+#[tauri::command]
+pub(crate) async fn family_hand_over(app: AppHandle, root: Option<Root>) -> Result<View, String> {
+    act(app, move |e| {
+        let root = root.map(|r| e.root(r)).transpose()?;
+        e.family.hand_over(root.as_ref(), &e.admin())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn family_stop(app: AppHandle, request: String) -> Result<View, String> {
+    act(app, move |e| e.family.stop(&key(&request)?, &e.admin())).await
+}
+
 #[tauri::command]
 pub(crate) async fn family_suspend(app: AppHandle, fingerprint: String) -> Result<View, String> {
     let me = app.state::<State>().me.clone();
@@ -508,6 +563,7 @@ pub(crate) async fn family_relay(app: AppHandle, address: Option<String>, number
 #[cfg(test)]
 mod ipc_contract {
     use super::*;
+    use pombo_correio_net::panel;
     use serde_json::to_value as json;
 
     #[test]
@@ -521,6 +577,14 @@ mod ipc_contract {
         let mut panel = family.panel(&DataDir::new(&dir).admin_key(), &me.public()).unwrap();
         panel.revoked = panel.members.clone();
         panel.standby = panel.admins.clone();
+        panel.members[0].suspended = Some(panel::SuspendedView { by: vec![None, Some("x".into())], since: 1, can_lift: true });
+        panel.members[0].let_in_by = Some("x".into());
+        panel.substitute = Some(panel::SubstituteView { name: "x".into(), days: 7, this_one: false });
+        panel.asks = vec![panel::AskerView { fingerprint: "0".into(), name: "x".into() }];
+        panel.requests = vec![panel::RequestView {
+            id: "0".into(), asked: panel::AskedView::TakingOver, days: None, can_stop: true, author: "x".into(), target_admin: "0".into(),
+            name: "x".into(), cancelled: false, not_applicable: false, hours_left: Some(1), against_me: false,
+        }];
         let s = |t: &str| t.to_string();
         let invitation = InvitationView {
             fingerprint: s("p"), name: s("n"), safety_number: s("1"), admin: Some(s("a")), family: s("f"), updated: 1,

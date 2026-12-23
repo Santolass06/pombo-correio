@@ -830,6 +830,7 @@ enum ToInterface {
     Failed { key: String, error: String },
 
     Invitation { name: String },
+    Family,
 
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     Alert { text: String },
@@ -992,6 +993,7 @@ pub fn run() {
             let _ = family.presence(&dirs.admin_key());
             app.manage(family::FamilyState::new(family.clone(), data_dir.clone(), invitations));
             let receiver_family = family.clone();
+            tauri::async_runtime::spawn(family::tell_what_changes(app.handle().clone(), family.clone(), notices::Notices::beside(&data_dir)));
             tauri::async_runtime::spawn(pombo_correio_net::exchange::exchange_periodically(
                 me.clone(),
                 family.clone(),
@@ -1086,6 +1088,12 @@ pub fn run() {
             family::family_cancel,
             family::family_revoke,
             family::family_approve,
+            family::family_ask,
+            family::family_promote,
+            family::family_substitute,
+            family::family_take_over,
+            family::family_hand_over,
+            family::family_stop,
             family::family_suspend,
             family::family_lift,
             family::family_members_suspend,
@@ -1182,6 +1190,7 @@ mod ipc_contract {
             ToInterface::Cancelled { key: s("k") },
             ToInterface::Failed { key: s("k"), error: s("e") },
             ToInterface::Invitation { name: s("n") },
+            ToInterface::Family,
             ToInterface::Alert { text: s("t") },
         ];
         check_ts_fixture(
