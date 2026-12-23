@@ -69,6 +69,9 @@ pub fn not_enough_space(file: &str, missing: u64) -> String {
     format!("not enough space for «{file}»: free {mb} MB more and ask for it again")
 }
 
+pub const THEY_ARE_OLDER: &str = "that device has an older version of the app: update it there";
+pub const THIS_ONE_IS_OLDER: &str = "this device has an older version of the app than that one: update it here";
+
 pub const KEY_NOT_PROVEN: &str = "the destination did not prove its encryption key: nothing was sent";
 
 pub const RELAY_DOES_NOT_KNOW_THE_FAMILY: &str = "the relay does not know that device's family: an admin's device has to reach the relay once";

@@ -226,7 +226,7 @@ pub async fn exchange(
             }
             return Ok(0);
         }
-        404 | 400 | 415 | 422 | 426 => bail!("{}", crate::texts::for_sender(Rejection::DifferentVersion)),
+        404 | 400 | 415 | 422 | 426 => bail!("{}", crate::which_is_older(reply.url()).await),
         _ => return Ok(0),
     }
     let theirs: EncryptedList = crate::json_within(reply, DELIVERY_LIMIT).await?;

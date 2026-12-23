@@ -30,7 +30,7 @@ use crate::{
     protocol::{Acceptance, OFFER_LIMIT, Offer, Rejection, RejectionBody, VERSION, route_for},
     settings::SettingsFile,
     asks::{Asks, Said, Through, Verdict},
-    protocol::{ROUTE_ANSWER, ROUTE_CANCEL, ROUTE_CHUNKS, ROUTE_EXCHANGE, ROUTE_IDENTITY, ROUTE_INVITATION, ROUTE_KEY, ROUTE_TRANSFER},
+    protocol::{ROUTE_ANSWER, ROUTE_CANCEL, ROUTE_CHUNKS, ROUTE_EXCHANGE, ROUTE_IDENTITY, ROUTE_INVITATION, ROUTE_KEY, ROUTE_TRANSFER, ROUTE_VERSIONS, SPOKEN},
     texts,
 };
 
@@ -1637,6 +1637,7 @@ pub async fn serve_with_deadlines(
     let _until_it_stops = StopsWithIt(ends);
     let limited = || axum::middleware::from_fn_with_state(state.clone(), per_address);
     let app = Router::new()
+        .route(ROUTE_VERSIONS, get(|| async { Json(SPOKEN) }))
         .route(ROUTE_IDENTITY, get(identity))
         .route(ROUTE_KEY, get(newest_key))
         .route(ROUTE_TRANSFER, post(propose).layer(DefaultBodyLimit::max(OFFER_LIMIT)).layer(limited()))

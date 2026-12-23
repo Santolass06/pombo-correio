@@ -259,6 +259,14 @@ fn failed(e: &Event) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_app_says_which_versions_it_speaks() {
+    use pombo_correio_net::protocol::{ROUTE_VERSIONS, SPOKEN, Versions};
+    let r = Receiver::new("versions").await;
+    let said: Versions = reqwest::get(format!("http://127.0.0.1:{}{ROUTE_VERSIONS}", r.port)).await.unwrap().json().await.unwrap();
+    assert_eq!(said, SPOKEN);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn partial_with_another_files_content_does_not_contaminate() {
     let r = Receiver::new("foreign").await;
     let d = data(2 * CHUNK + 100, 20);

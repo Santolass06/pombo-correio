@@ -230,6 +230,21 @@ pub(crate) async fn json_within<T: serde::de::DeserializeOwned>(reply: reqwest::
     Ok(serde_json::from_slice(&body_within(reply, limit).await?)?)
 }
 
+pub(crate) async fn which_is_older(asked: &reqwest::Url) -> &'static str {
+    use protocol::{Behind, ROUTE_VERSIONS, Rejection, SPOKEN, Versions};
+    let undecided = texts::for_sender(Rejection::DifferentVersion);
+    let Ok(url) = asked.join(ROUTE_VERSIONS) else { return undecided };
+    let Ok(reply) = reqwest::Client::new().get(url).timeout(NOTICE_DEADLINE).send().await else { return undecided };
+    if reply.status() == reqwest::StatusCode::NOT_FOUND {
+        return texts::THEY_ARE_OLDER;
+    }
+    match json_within::<Versions>(reply, ANSWER_LIMIT).await.map(|theirs| SPOKEN.behind(theirs)) {
+        Ok(Behind::Them) => texts::THEY_ARE_OLDER,
+        Ok(Behind::Us) => texts::THIS_ONE_IS_OLDER,
+        Ok(Behind::Neither) | Err(_) => undecided,
+    }
+}
+
 pub(crate) async fn read_identity(
     request: reqwest::RequestBuilder,
     unreachable: &'static str,
@@ -237,7 +252,7 @@ pub(crate) async fn read_identity(
     use anyhow::Context;
     let reply = request.send().await.context(unreachable)?;
     if reply.status() == reqwest::StatusCode::NOT_FOUND {
-        anyhow::bail!("{}", texts::for_sender(protocol::Rejection::DifferentVersion));
+        anyhow::bail!("{}", which_is_older(reply.url()).await);
     }
     json_within(reply, ANSWER_LIMIT).await.map_err(|e| unless_cut(e, "that device did not answer like a Pombo-Correio"))
 }
@@ -248,7 +263,7 @@ pub(crate) async fn read_daily_key(
 ) -> anyhow::Result<pombo_correio_core::xwing::XWingPublic> {
     let reply = request.send().await.map_err(|e| anyhow::anyhow!(send::friendly(&e)))?;
     if reply.status() == reqwest::StatusCode::NOT_FOUND {
-        anyhow::bail!("{}", texts::for_sender(protocol::Rejection::DifferentVersion));
+        anyhow::bail!("{}", which_is_older(reply.url()).await);
     }
     let signed: pombo_correio_core::keyring::SignedKey =
         json_within(reply, ANSWER_LIMIT).await.map_err(|e| unless_cut(e, texts::KEY_NOT_PROVEN))?;

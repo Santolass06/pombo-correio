@@ -610,7 +610,11 @@ update first; Android's updates were in S12, after it (moved here on
 - [ ] **Two versions at once:** from the first real install, a device speaks
       its protocol and the one before it, and says plainly when the other
       side is older or newer. Until then a change of protocol means
-      reinstalling every device once, as in S7d.
+      reinstalling every device once, as in S7d. Done (2026-12-23): each app
+      says at `/versions`, a route that never changes, which versions it
+      speaks, and the side that is behind is named. Nothing older than 7 was
+      installed outside the tests, so there is no earlier one to speak yet:
+      the build fails if a version 8 forgets 7.
 
 ## S8.4: the family without its admin
 

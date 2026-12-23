@@ -8,6 +8,36 @@ use serde::{Deserialize, Serialize};
 
 pub const VERSION: u32 = 7;
 
+const FIRST_INSTALLED: u32 = 7;
+pub const SPOKEN: Versions = Versions { oldest: FIRST_INSTALLED, newest: VERSION };
+const _: () = assert!(VERSION == FIRST_INSTALLED || SPOKEN.oldest < VERSION, "a new protocol still speaks the one before it: people do not update every device at once");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Versions {
+    pub oldest: u32,
+    pub newest: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Behind {
+    Neither,
+    Them,
+    Us,
+}
+
+impl Versions {
+    pub fn behind(self, theirs: Self) -> Behind {
+        if theirs.newest < self.oldest {
+            Behind::Them
+        } else if self.newest < theirs.oldest {
+            Behind::Us
+        } else {
+            Behind::Neither
+        }
+    }
+}
+
+pub const ROUTE_VERSIONS: &str = "/versions";
 pub const ROUTE_IDENTITY: &str = "/v7/identity";
 pub const ROUTE_KEY: &str = "/v7/key";
 pub const ROUTE_TRANSFER: &str = "/transfer";

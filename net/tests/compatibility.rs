@@ -171,7 +171,7 @@ async fn another_version_404_says_so() {
     );
     tokio::spawn(async move { axum::serve(listener, older).await });
 
-    let expected = pombo_correio_net::texts::for_sender(pombo_correio_net::protocol::Rejection::DifferentVersion);
+    let expected = pombo_correio_net::texts::THEY_ARE_OLDER;
     let err = pombo_correio_net::exchange::identity_at(address).await.unwrap_err();
     assert_eq!(format!("{err:#}"), expected);
 
@@ -193,6 +193,22 @@ async fn another_version_404_says_so() {
     .unwrap_err();
     assert_eq!(format!("{err:#}"), expected);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_side_that_is_behind_is_named_whichever_it_is() {
+    use pombo_correio_net::{protocol::{ROUTE_VERSIONS, Rejection, SPOKEN, Versions}, texts};
+    let asked = |theirs: Versions| async move {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = axum::Router::new().route(ROUTE_VERSIONS, axum::routing::get(move || async move { axum::Json(theirs) }));
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        format!("{:#}", pombo_correio_net::exchange::identity_at(address).await.unwrap_err())
+    };
+    assert_eq!(asked(Versions { oldest: SPOKEN.newest + 1, newest: SPOKEN.newest + 2 }).await, texts::THIS_ONE_IS_OLDER);
+    assert_eq!(asked(Versions { oldest: 1, newest: SPOKEN.oldest - 1 }).await, texts::THEY_ARE_OLDER);
+    assert_eq!(asked(Versions { oldest: SPOKEN.oldest - 1, newest: SPOKEN.oldest }).await, texts::for_sender(Rejection::DifferentVersion));
+    assert_eq!(asked(Versions { oldest: SPOKEN.newest, newest: SPOKEN.newest + 1 }).await, texts::for_sender(Rejection::DifferentVersion));
 }
 
 #[tokio::test(flavor = "multi_thread")]

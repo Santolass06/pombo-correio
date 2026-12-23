@@ -385,6 +385,8 @@ export const sentences: Record<string, string> = {
   "the other device did not want this file": "o outro aparelho não quis este ficheiro",
   "the destination refused for a reason this version does not know: update the app": "o destino recusou por uma razão que esta versão não conhece: atualiza a app",
   "not enough space for «{}»: free {} MB more and ask for it again": "não há espaço para «{}»: liberta mais {} MB e pede-o outra vez",
+  "that device has an older version of the app: update it there": "esse aparelho tem uma versão mais antiga da app: atualiza-a lá",
+  "this device has an older version of the app than that one: update it here": "este aparelho tem uma versão da app mais antiga do que a do outro: atualiza-a aqui",
   "the destination did not prove its encryption key: nothing was sent": "o destino não provou a sua chave de cifra: nada foi enviado",
   "the relay does not know that device's family: an admin's device has to reach the relay once": "o relay não conhece a família desse aparelho: um aparelho administrador tem de chegar ao relay uma vez",
   "the relay has no room for this file now: send it again when what waits there was collected": "o relay não tem espaço para este ficheiro agora: envia outra vez quando o que lá espera for recolhido",
