@@ -224,6 +224,17 @@ impl Manifest {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_time_a_file_was_changed_survives_to_the_second_and_a_time_before_1970_is_dropped() {
+        let when = std::time::UNIX_EPOCH + std::time::Duration::from_millis(86_400_500);
+        let m = Manifest::from_reader("a", 1, &b"x"[..]).unwrap();
+        assert_eq!(m.modified_at(), None);
+        let m = m.with_modified(Some(when));
+        assert_eq!(m.modified_at(), Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(86_400)));
+        let before = std::time::UNIX_EPOCH - std::time::Duration::from_secs(1);
+        assert_eq!(m.with_modified(Some(before)).modified_at(), None);
+    }
+
+    #[test]
     fn a_manifest_with_chunks_of_no_bytes_is_refused_without_dividing_by_zero() {
         let mut m = Manifest::from_bytes("x", &[1u8; 10]);
         m.chunk_size = 0;

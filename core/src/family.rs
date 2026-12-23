@@ -861,6 +861,10 @@ mod tests {
             assert!(!is_domain(bad), "{bad}");
         }
         assert!(!is_domain(&format!("{}:1", "a".repeat(300))));
+        let mut place = RelayPlace { fingerprint: [1; 32], address: "192.0.2.1:1".into(), domain: None };
+        assert_eq!(place.shown(), "192.0.2.1:1");
+        place.domain = Some("relay.example.org:1".into());
+        assert_eq!(place.shown(), "relay.example.org:1");
         let f = family();
         let mut l = f.list;
         let named = |domain: &str| Action::Relay {

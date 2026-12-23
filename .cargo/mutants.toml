@@ -36,7 +36,9 @@
 #   its address outside. announce::address_on_the_network returning None, and keep_published doing
 #   nothing: a test machine may have no network. scripts/relay-remote.sh proves the three, since
 #   the devices find the relay by what it published there.
+# - chunk::most_chunks, > with >=: an equal count replaces itself.
 exclude_re = [
+  "replace > with >= in most_chunks",
   "replace address_on_the_network -> Option<IpAddr> with None",
   "replace (!= with ==|\\+ with [-*]) in Announcement::publish_once",
   "replace Announcement::keep_published with \\(\\)",
