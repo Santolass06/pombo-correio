@@ -14,7 +14,7 @@ recompression, no conversion.
 - Sends and receives over the **local network**, device to device, with no server
   in between. Devices find each other on their own (mDNS).
 - Encrypts each file's content, name and declared size.
-- Verifies every 1 MiB block (BLAKE3) and **resumes** interrupted transfers: just
+- Verifies every block (BLAKE3) and **resumes** interrupted transfers: just
   send the file again.
 - Cancels from either side, keeping what has already arrived.
 - Does not duplicate a file that is already there; a different file with the same
@@ -23,12 +23,22 @@ recompression, no conversion.
   safety number: the sender confirms the destination, and the receiver accepts
   the sender the first time it tries. Before that acceptance, the receiver does
   see the name and size of the file being offered, so it knows what is asked.
+- **Asks before receiving**, except from the devices you choose, and asks again
+  before a large file on mobile data.
+- Joins your devices in a **family**: a list signed by its admins, so members do
+  not accept each other one by one, a lost device is suspended by any member or
+  revoked for good by an admin, and a root on paper recovers it. An admin can
+  promote another, or name a substitute for the day no admin is left.
+- Sends to a device that is **off or away** through a **relay** you run yourself
+  (`pombo-relay`, on a computer at home that is always on). It keeps the file
+  sealed until it is collected, and holds no key.
 - Comes as a **graphical app** and a **command-line tool** (`pombo`), sharing the
   same transfer logic.
 
-There is no dedicated path outside the local network yet: it only works if both
-sides can already reach each other (over a VPN, for instance), by typing the
-address in the command-line tool.
+Away from home, devices find the relay by its domain or by BitTorrent's public
+list, where its address is published encrypted for the family. It needs a port
+open in the router. That path is proven inside the home network only, not yet
+from mobile data.
 
 ## Platforms
 
@@ -39,17 +49,21 @@ tests is not enough. The details of each trial, with dates, are in
 | System | Status |
 |---|---|
 | Linux x86-64 | validated |
-| Linux ARM64 | automated tests only |
-| Windows 11 | command line validated, including the latest fixes; the window was validated before them, and sending from it to Linux is unverified |
-| Android 8 or later | validated on 16; 11 and 14 on emulators only (on 11, with the stock WebView, it receives but the window stays blank); other versions untried |
+| Linux ARM64 | the relay, on a Raspberry Pi 5; the app never tried |
+| Windows 11 | an earlier version was validated; the current protocol was not tried there yet |
+| Android 8 or later | an earlier version validated on 16; the current one on 14, on an emulator only (on 11, with the stock WebView, it receives but the window stays blank); other versions untried |
 | macOS | automated tests only; **never tried on a real device** |
 | iPhone and iPad | nothing yet (planned as a web app) |
 
 ## Security
 
 Content is encrypted (XChaCha20-Poly1305, with a new key for each offer, sealed
-to the destination's key) and the manifest is signed by the sender (Ed25519).
-What is **not** protected yet:
+to a key the destination renews every day). Keys are exchanged with X-Wing
+(X25519 and ML-KEM-768) and signatures are ML-DSA-65 with Ed25519, so what is
+recorded today should not open to a quantum computer later. The libraries were
+not all audited, and neither was this project. What is defended, by which test,
+and what is not, is in [plan/threat-model.md](plan/threat-model.md). What is
+**not** protected yet:
 
 - **The destination is only as safe as the comparison.** The first time you send
   to a device, nothing leaves until you confirm that its safety number matches
@@ -59,10 +73,12 @@ What is **not** protected yet:
   device posing as another one gets the file.
 - **Acceptance is only as safe as the comparison.** A device that has not been
   accepted is refused and the receiver is asked; if they accept without
-  comparing the number, a device posing as another one can send files. There is
-  no member list yet, so a stolen device cannot be revoked other than by hand.
-- Transport is plain HTTP. Someone watching the network sees device names, public
-  keys and the amount of data transferred.
+  comparing the number, a device posing as another one can send files. Outside
+  a family, a stolen device cannot be revoked other than by hand.
+- Between two devices, transport is plain HTTP with the content sealed inside.
+  Someone watching the network sees device names, public keys and the amount of
+  data transferred. The link to the relay is TLS, and the relay sees sizes,
+  times and which device collects.
 - Cancellation notices are signed by the device that cancels and checked against
   the other side of that transfer, so a third device cannot stop it. A version
   from before signed notices is not understood: the other side only sees the
@@ -70,7 +86,7 @@ What is **not** protected yet:
 - Each device's private key is stored in an unencrypted file (on Linux and macOS,
   readable only by its owner).
 
-Do not expose the port to the internet. To report a vulnerability, see
+Do not expose a device's port to the internet; only the relay's is meant for it. To report a vulnerability, see
 [SECURITY.md](SECURITY.md).
 
 ## Getting started
@@ -93,8 +109,9 @@ npm run app:build
 ```
 
 Open it on both devices, on the same network, pick the destination from the list
-and then the file to send. It only receives while it is open. Received files go to
-the `received` folder inside the app's data directory
+and then the file to send. It only receives while it is open. Received files go
+to the Downloads folder, or to one you choose in Settings. The command-line tool
+keeps them in the `received` folder of its data directory
 ([where that is](RUNNING.md#where-data-is-stored)).
 
 ### Command line
@@ -124,11 +141,12 @@ To build, sign and install it, see
 - The app asks for access to "photos and videos". Without it Android **strips the
   location** from the photos and videos you send; the app sends them anyway and
   warns you.
-- Received files stay in the app's private folder, and the app cannot open or
-  export them yet. **Uninstalling deletes them.**
+- Received files go to Downloads, or to a folder you choose, and stay there if
+  you uninstall the app.
 - Sharing from another app to Pombo-Correio also sends, several files at once if
   needed.
-- It receives in the background until the app is closed. If the manufacturer
+- It receives in the background, with a notice, until the app is swiped away; a
+  setting keeps it receiving after that too. If the manufacturer
   restricts it to save battery, it stops receiving.
 - It needs an up-to-date Android System WebView (Chrome 85 or later); with an
   older one the window stays blank.
@@ -141,16 +159,10 @@ software may block the program, which is not signed yet.
 
 ## Roadmap
 
-In the order set out in [plan/roadmap.md](plan/roadmap.md): trust between devices, a
-self-hosted relay so it works away from home, sending by link or QR code to
-people without the app (iPhone included), remote help tools and, last, visual
-polish. Of trust, local acceptance already works (each side compares the other's
-safety number); the family managed by administrators who enrol and revoke
-devices has its signed list and checks in place, and a family can be created
-from the command line (`pombo family create`), with its root key on paper or in
-a password-encrypted file, and its administrators managed there; lists do not
-travel between devices yet, and enrolling other devices does not exist yet. The rest
-does not exist yet.
+In the order set out in [plan/roadmap.md](plan/roadmap.md): what everyday use
+asks for, sending by link or QR code to people without the app (iPhone
+included), remote help tools and, last, visual polish. Signed updates for the
+computers and the Android store are designed or planned and not done.
 
 ## Code
 
@@ -166,8 +178,10 @@ the reasons live in names, tests, lint messages and `plan/`.
 |---|---|
 | `core/` | pure Rust: protocol, identity, encryption and blocks |
 | `net/` | discovery, sending and receiving |
+| `relay/` | `pombo-relay`, which keeps sealed files for a device that is away |
 | `cli/` | the `pombo` command-line tool |
 | `ui/` | the app: Tauri 2 and Svelte 5; the bridge to the network code is in `ui/src-tauri/` |
+| `proofs/` | Lean proofs of the pure logic, each tied to the code by a test |
 | `scripts/` | tests and trials between devices |
 | `design/` | interface mock-up |
 

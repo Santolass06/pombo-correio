@@ -20,6 +20,5 @@ There are no releases yet. Only the latest commit on `main` receives fixes.
 ## Known limitations
 
 The gaps listed under [Security](README.md#security) in the README are already
-known, including that there is no way yet to revoke a device other than by
-hand. A report is still welcome if
+known, and [the threat model](plan/threat-model.md) lists what is not defended. A report is still welcome if
 you found that one of them reaches further than described there.
