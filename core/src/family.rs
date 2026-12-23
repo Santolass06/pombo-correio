@@ -3081,6 +3081,130 @@ mod tests {
         assert!(!f.list.admins(&after(&[naming, promotion, request])).contains_key(&phones.public()));
     }
 
+    #[test]
+    fn two_devices_suspend_the_same_one_and_each_keeps_what_it_said() {
+        let Suspending { mut f, anas, phone, tablet, old_enough: m } = suspending();
+        suspend(&mut f.list, &phone, &tablet, &m).unwrap();
+        assert!(f.list.standing_of(anas.public().verifying.hash()).is_none(), "one device got what another said");
+        suspend(&mut f.list, &anas, &tablet, &m).unwrap();
+        assert_eq!(f.list.suspended(&m).len(), 2);
+        suspend(&mut f.list, &phone, &anas, &m).unwrap();
+        let by_phone = f.list.standing_of(phone.public().verifying.hash()).unwrap();
+        assert_eq!(by_phone.suspends.len(), 2, "a second suspension dropped the first");
+    }
+
+    #[test]
+    fn a_device_lifts_as_many_suspensions_as_fit_in_its_act() {
+        let Suspending { mut f, anas, tablet, old_enough: m, .. } = suspending();
+        for _ in 0..MAX_SAID {
+            let one_more = Identity::generate("One more");
+            f.list.sign(&f.rui, enroll_of(&one_more), 6).unwrap();
+            suspend(&mut f.list, &one_more, &tablet, &m).unwrap();
+        }
+        let mut lifted = f.list.clone();
+        lift(&mut lifted, &anas, &tablet, &m).unwrap();
+        assert!(!is_suspended(&lifted, &tablet, &m));
+        let last = Identity::generate("Last");
+        f.list.sign(&f.rui, enroll_of(&last), 6).unwrap();
+        suspend(&mut f.list, &last, &tablet, &m).unwrap();
+        assert!(lift(&mut f.list, &anas, &tablet, &m).unwrap_err().contains("too many"));
+    }
+
+    #[test]
+    fn a_suspended_admin_device_signs_nothing_and_the_root_still_does() {
+        let Suspending { mut f, phone, anas, old_enough: m, .. } = suspending();
+        suspend(&mut f.list, &phone, &anas, &m).unwrap();
+        assert_eq!(f.list.why_not(&f.ana.public(), &enroll(8), &m), Some(THIS_ONE_IS_SUSPENDED));
+        assert_eq!(f.list.why_not(&f.rui.public(), &enroll(8), &m), None);
+        assert_eq!(f.list.why_not(&f.root.public(), &Action::Remove { admin: f.ana.public(), name: "A".into(), keep: Vec::new() }, &m), None);
+    }
+
+    #[test]
+    fn a_request_against_one_admin_does_not_stand_in_the_way_of_another() {
+        let Suspending { mut f, .. } = suspending();
+        let remove = |admin: &FamilyKey| Action::RequestRemoval { admin: admin.public(), name: "x".into(), keep: Vec::new() };
+        f.list.sign(&f.ana, remove(&f.rui), 11).unwrap();
+        assert!(f.list.why_not(&f.ana.public(), &remove(&f.rui), &NOTHING).unwrap().contains("already a request"));
+        assert_eq!(f.list.why_not(&f.rui.public(), &remove(&f.ana), &NOTHING), None);
+    }
+
+    #[test]
+    fn admins_and_the_root_cancel_a_promotion_and_it_no_longer_leads_to_the_family() {
+        let Suspending { mut f, phone, tablet, .. } = suspending();
+        let (one, other) = (FamilyKey::generate(), FamilyKey::generate());
+        let promotion = f.list.sign(&f.ana, promote(&one, &phone), 11).unwrap().id();
+        assert_eq!(f.list.why_not(&f.rui.public(), &promote(&other, &tablet), &NOTHING), None, "one on its way blocked another");
+        assert!(f.list.may_come_to_lead(&one.public(), &NOTHING) && !f.list.may_come_to_lead(&other.public(), &NOTHING));
+        f.list.sign(&f.ana, promote(&other, &tablet), 12).unwrap();
+        assert_eq!(f.list.device_of(&other.public()), Some(tablet.public().fingerprint()), "the device of the first one promoted");
+        let cancel = Action::CancelRemoval { request: promotion };
+        assert_eq!(f.list.why_not(&f.rui.public(), &cancel, &NOTHING), None);
+        assert_eq!(f.list.why_not(&f.root.public(), &cancel, &NOTHING), None);
+        f.list.sign(&f.rui, cancel, 13).unwrap();
+        assert!(!f.list.may_come_to_lead(&one.public(), &NOTHING));
+        assert_eq!(f.list.why_not(&f.ana.public(), &promote(&one, &phone), &NOTHING), None, "a cancelled one could not be tried again");
+        let removal = Action::RequestRemoval { admin: f.rui.public(), name: "R".into(), keep: Vec::new() };
+        f.list.sign(&f.ana, removal, 14).unwrap();
+        assert!(!f.list.may_come_to_lead(&f.rui.public(), &NOTHING), "who is being removed is on its way to leading");
+        f.list.sign(&f.root, Action::Appoint { admin: one.public(), name: "x".into(), device: None }, 15).unwrap();
+        f.list.sign(&f.root, Action::Remove { admin: other.public(), name: "x".into(), keep: Vec::new() }, 16).unwrap();
+        assert!(!f.list.may_come_to_lead(&other.public(), &NOTHING), "removed for good and still on its way");
+    }
+
+    #[test]
+    fn a_naming_shows_as_a_request_and_is_not_repeated() {
+        let Succession { s: Suspending { mut f, phone, tablet, .. }, phones, naming } = succession();
+        let (names, counts) = (|l: &List, days, m: &Matured| l.why_not(&f.rui.public(), &Action::Substitute { who: Some(named(&phones, &phone)), days }, m), after(&[naming]));
+        let shown = &f.list.requests(&NOTHING)[0];
+        assert_eq!((shown.asked, shown.admin, shown.cancelled), (Asked::Naming { days: 7 }, phones.public(), false));
+        assert!(names(&f.list, 7, &NOTHING).unwrap().contains("on its way"));
+        assert!(names(&f.list, 7, &counts).unwrap().contains("already the substitute"));
+        assert_eq!((names(&f.list, 9, &NOTHING), names(&f.list, 9, &counts)), (None, None), "the days could not be changed");
+        let tablets = Action::Substitute { who: Some(named(&FamilyKey::generate(), &tablet)), days: 7 };
+        assert_eq!((f.list.why_not(&f.rui.public(), &tablets, &NOTHING), f.list.why_not(&f.rui.public(), &tablets, &counts)), (None, None));
+        let none = Action::Substitute { who: None, days: 7 };
+        assert_eq!(f.list.why_not(&f.rui.public(), &none, &NOTHING), Some("the family has no substitute"));
+        assert_eq!(f.list.why_not(&f.rui.public(), &none, &counts), None);
+        let mut cancelled = f.list.clone();
+        cancelled.sign(&f.rui, Action::CancelRemoval { request: naming }, 21).unwrap();
+        assert_eq!(names(&cancelled, 7, &NOTHING), None, "a cancelled naming could not be made again");
+        let promoted = FamilyKey::generate();
+        f.list.sign(&f.ana, promote(&promoted, &tablet), 22).unwrap();
+        f.list.sign(&promoted, none, 23).unwrap();
+        assert!(f.list.substitute(&counts).is_some(), "one who is not an admin yet took the substitute away");
+    }
+
+    #[test]
+    fn only_those_who_ask_and_are_not_suspended_nor_chosen_already_show_as_asking() {
+        let Succession { s: Suspending { mut f, anas, phone, tablet, .. }, phones, naming } = succession();
+        let tablets = FamilyKey::generate();
+        for (who, key) in [(&phone, &phones), (&tablet, &tablets)] {
+            let act = f.list.asking(&who.public(), key.public(), &NOTHING).unwrap();
+            f.list.sign(&FamilyKey::of_device(who), act, 21).unwrap();
+        }
+        assert_eq!(f.list.asks(&NOTHING).len(), 2);
+        assert_eq!(f.list.asks(&after(&[naming])), [named(&tablets, &tablet)], "the substitute still asks");
+        suspend(&mut f.list, &anas, &tablet, &NOTHING).unwrap();
+        assert_eq!(f.list.asks(&NOTHING), [named(&phones, &phone)], "a suspended one still asks");
+    }
+
+    #[test]
+    fn what_leads_the_family_travels_alone_and_says_so() {
+        let Succession { s: Suspending { f, .. }, phones, .. } = succession();
+        assert!(!f.list.only_leadership());
+        let alone = List::import(f.list.leadership(), Rigor::All).unwrap();
+        assert!(alone.only_leadership() && alone.may_come_to_lead(&phones.public(), &NOTHING));
+        assert_eq!(alone.admins(&NOTHING), f.list.admins(&NOTHING));
+    }
+
+    #[test]
+    fn members_suspending_is_only_changed_to_something_else() {
+        let Suspending { f, old_enough: m, .. } = suspending();
+        let change = |on| f.list.why_not(&f.ana.public(), &Action::MembersSuspend { on }, &m);
+        assert_eq!(change(false), None);
+        assert!(change(true).is_some());
+    }
+
     fn sorted<T: Ord>(mut v: Vec<T>) -> Vec<T> {
         v.sort();
         v.dedup();

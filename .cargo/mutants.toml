@@ -3,6 +3,8 @@
 # - TransferKey::drop and Keeper::drop: the key is wiped from memory, which only unsafe code could read back.
 # - the root-author guards in List::appointed and List::view: every act in a List passed
 #   `may` on its way in (import, sign, merge), so only the root's Appoint and Remove exist.
+# - the author guard in List::settled_by_an_admin: the same, an Enroll or a Revoke in a List was
+#   signed by an appointed admin.
 # - Secret::drop in xwing.rs: wiped from memory, as TransferKey above.
 # - root::to_paper and from_paper, | with ^: the low five bits are zero after the shift.
 # - root::from_paper, n < 32 with <=: the 260 bits leave fewer than 8 after the 32nd byte.
@@ -51,6 +53,7 @@ exclude_re = [
   "replace == with != in derive",
   "replace >= with > in strong_enough",
   "replace / with \\* in effective",
+  "replace match guard appointed.contains\\(&e.author\\) with true in List::settled_by_an_admin",
   "replace match guard e.author == self.root with true in List::(appointed|view)",
   "replace <impl Drop for (TransferKey|Keeper)>::drop with \\(\\)",
   "replace sync_dir with \\(\\)",
