@@ -626,6 +626,15 @@ async fn a_relay_that_goes_away_halfway_is_said_once_and_waited_for() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_file_confirmed_before_it_was_whole_at_the_relay_is_not_a_failure() {
+    use pombo_correio_net::protocol::Rejection;
+    let status = |n| if n == 0 { says(DepositState::Open, 0) } else { says(DepositState::Delivered, 0) };
+    let went = deposit_with("confirmed-early", 1, Script { status, upload: Some(Rejection::Unknown), ..plain() }).await;
+    assert_eq!((went.failure(), went.uploads), (None, 1));
+    assert_eq!(went.outcome.unwrap(), Outcome::Kept);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_part_refused_or_never_collected_ends_the_send_with_that_reason() {
     use pombo_correio_net::protocol::Rejection;
     let then = |status: fn(usize) -> Told| Script { largest_deposit: 1, status, ..plain() };

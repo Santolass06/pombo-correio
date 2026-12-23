@@ -730,6 +730,9 @@ impl Leaving<'_> {
             if status.as_ref().is_ok_and(|s| s.state == crate::relayed::DepositState::Refused) {
                 return Ok(Uploaded::Ended(self.refused()));
             }
+            if status.as_ref().is_ok_and(|s| s.state == crate::relayed::DepositState::Delivered) {
+                return Ok(Uploaded::Kept);
+            }
             if status.is_ok()
                 && let Some(error) = refused.take()
             {
