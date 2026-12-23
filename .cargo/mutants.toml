@@ -38,12 +38,15 @@
 #   its address outside. announce::address_on_the_network returning None, and keep_published doing
 #   nothing: a test machine may have no network. scripts/relay-remote.sh proves the three, since
 #   the devices find the relay by what it published there.
+# - receive::save_without_replacing, the CrossesDevices guard with true: any other error comes back
+#   from the copy into the same folder, for the same cause, and the copy leaves nothing behind.
 # - chunk::most_chunks, > with >=: an equal count replaces itself.
 # - disk::free_space_on_windows: compiled only on Windows, where the relay's space test covers it.
 exclude_re = [
   "in free_space_on_windows",
   "replace free_space_on_windows",
   "replace > with >= in most_chunks",
+  "replace match guard e.kind\\(\\) == std::io::ErrorKind::CrossesDevices with true in save_without_replacing",
   "replace address_on_the_network -> Option<IpAddr> with None",
   "replace (!= with ==|\\+ with [-*]) in Announcement::publish_once",
   "replace Announcement::keep_published with \\(\\)",
