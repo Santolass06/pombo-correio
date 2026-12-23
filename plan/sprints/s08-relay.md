@@ -783,6 +783,11 @@ stops it ([TakeOver.tla](../tla/README.md)).
   Wi-Fi, 200 MiB kept in 29 s and collected in 9 s, found again by the public
   list after it moved), the whole Android run on the Android 14 emulator, every
   run of `scripts/drive.py` and `scripts/test.sh` on Linux.
+- The mutants of everything S8 changed in `core` (607, 2026-12-23): 65 escaped
+  the first run, most of them rules of S8.4 that only the network tests
+  watched. Each has a test in `core` now, except one that no test can tell
+  apart (`.cargo/mutants.toml`); run again, none escapes. `net` and `relay`
+  follow.
 - [ ] Validated between real machines on Android, Windows, macOS and Linux, one
       line each (rules 10 and 11). The iPhone comes in S9.
 - [ ] The validation debts, carried until paid (rule 11):
