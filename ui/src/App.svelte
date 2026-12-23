@@ -54,6 +54,7 @@
   let toConfirm = $state<Extract<Event, { kind: "to_confirm" }>[]>([]);
   let waiting = $state<Extract<Event, { kind: "awaiting_acceptance" }>[]>([]);
   let requests = $state<Extract<Event, { kind: "request" }>[]>([]);
+  let onMobileData = $state<Extract<Event, { kind: "on_mobile_data" }>[]>([]);
   let asked = $state<Extract<Event, { kind: "asked" }>[]>([]);
   let share = $state<SharedItem[]>([]);
 
@@ -144,6 +145,11 @@
       return;
     }
 
+    if (e.kind === "on_mobile_data") {
+      onMobileData = [...onMobileData.filter((x) => x.key !== e.key), e];
+      return;
+    }
+
     if (e.kind === "asked" || e.kind === "ask_ended") {
       const others = asked.filter((a) => a.id !== e.id);
       asked = e.kind === "asked" ? [...others, e] : others;
@@ -210,6 +216,7 @@
 
   async function tryAgain(key: string, yes: boolean) {
     waiting = waiting.filter((x) => x.key !== key);
+    onMobileData = onMobileData.filter((x) => x.key !== key);
     try {
       if (yes) await resumeSend(key, null);
       else await giveUpSend(key);
@@ -336,6 +343,18 @@
         <span class="grow"></span>
         <button class="btn btn-ghost" onclick={() => answer(p.fingerprint, false)}>{texts.request.no}</button>
         <button class="btn btn-primary" onclick={() => answer(p.fingerprint, true)}>{texts.request.yes}</button>
+      </div>
+    </div>
+  {/each}
+
+  {#each onMobileData as p (p.key)}
+    <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
+      <strong>{texts.mobileData.title(p.file, readableSize(p.size))}</strong>
+      <p class="text-muted" style="margin:var(--space-1) 0">{texts.mobileData.body(p.name)}</p>
+      <div class="row" style="margin-top: var(--space-3)">
+        <span class="grow"></span>
+        <button class="btn btn-ghost" onclick={() => tryAgain(p.key, false)}>{texts.mobileData.no}</button>
+        <button class="btn btn-primary" onclick={() => tryAgain(p.key, true)}>{texts.mobileData.yes}</button>
       </div>
     </div>
   {/each}

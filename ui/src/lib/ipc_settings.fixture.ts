@@ -1,7 +1,9 @@
-import type { SettingsView } from "./api";
+import type { SettingsView, Storage } from "./api";
 
 export const settings: SettingsView = {
+  "folder": null,
   "hidden": false,
+  "mobile_data": false,
   "people": [
     {
       "blocked": false,
@@ -21,4 +23,9 @@ export const settings: SettingsView = {
   "person": "",
   "shown_as": "laptop",
   "simple_mode": true
+};
+
+export const storage: Storage = {
+  "total": 2,
+  "unfinished": 1
 };

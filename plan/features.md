@@ -29,6 +29,9 @@ Every named proof exists in the file given; `scripts/guards.py` checks it.
 | a file waiting at the relay is asked about too, and a no deletes it there | the same card | `what_waits_at_the_relay_is_asked_about_and_a_no_reaches_the_sender_and_deletes_it` in `relay/tests/collecting.rs` |
 | the person's name beside the device's, at once on the network, and the family is told when it changes | Settings → Your name | `a_member_that_changed_its_name_is_told_once_with_the_name_it_had` in `net/src/trusted.rs` |
 | receive without asking, from chosen devices (the simple mode) | Settings → Receive without asking | `a_device_chosen_in_the_simple_mode_is_not_asked_about_from_then_on` in `ui/src-tauri/src/settings.rs` |
+| a file of 100 MB or more asks before using mobile data, sending and receiving | the «over mobile data?» card; Settings → Use mobile data without asking | `choices_run` in `scripts/drive.py` |
+| what arrives goes to Downloads, or to the folder chosen | Settings → Where files are kept | `what_arrives_goes_to_the_folder_chosen_or_else_to_the_usual_one` in `net/src/receive.rs` |
+| the space the app takes, and clearing files that stopped halfway | Settings → Space the app takes | `clearing_deletes_only_what_stopped_arriving_and_says_what_is_left` in `ui/src-tauri/src/settings.rs` |
 | block a device, even one of the family | Settings → Block a device | `a_blocked_device_does_not_pass_even_when_it_was_accepted` in `net/src/trusted.rs` |
 | hide from strangers on the network | Settings → Hide from strangers | `a_hidden_device_is_named_only_to_its_family_and_marked_anew_each_time` in `net/src/discovery.rs` |
 

@@ -93,8 +93,11 @@ impl Book {
 
 pub type NeverAsks = Arc<dyn Fn(&PublicIdentity) -> bool + Send + Sync>;
 
+pub type AsksForTheSize = Arc<dyn Fn(u64) -> bool + Send + Sync>;
+
 pub struct Asks {
     never_asks: NeverAsks,
+    for_the_size: AsksForTheSize,
     book: Mutex<Book>,
     changed: watch::Sender<()>,
 }
@@ -107,7 +110,11 @@ fn id_of(from: &PublicIdentity, manifest: &Manifest) -> String {
 
 impl Asks {
     pub fn unless(never_asks: NeverAsks) -> Arc<Self> {
-        Arc::new(Self { never_asks, book: Mutex::default(), changed: watch::channel(()).0 })
+        Self::unless_and_for_the_size(never_asks, Arc::new(|_| false))
+    }
+
+    pub fn unless_and_for_the_size(never_asks: NeverAsks, for_the_size: AsksForTheSize) -> Arc<Self> {
+        Arc::new(Self { never_asks, for_the_size, book: Mutex::default(), changed: watch::channel(()).0 })
     }
 
     pub fn nobody() -> Arc<Self> {
@@ -120,11 +127,12 @@ impl Asks {
 
     pub fn may_receive(&self, from: &PublicIdentity, manifest: &Manifest, session: &str, through: Through) -> Verdict {
         let now = Instant::now();
-        if (self.never_asks)(from) {
+        let large = (self.for_the_size)(manifest.size);
+        if !large && (self.never_asks)(from) {
             return Verdict::Go;
         }
         let mut book = self.book.lock().unwrap();
-        if book.for_a_while.get(&from.fingerprint()).is_some_and(|until| now < *until) {
+        if !large && book.for_a_while.get(&from.fingerprint()).is_some_and(|until| now < *until) {
             return Verdict::Go;
         }
         let id = id_of(from, manifest);
@@ -296,6 +304,17 @@ mod tests {
 
     fn with_a_stopped_clock(test: impl Future<Output = ()>) {
         tokio::runtime::Builder::new_current_thread().enable_time().start_paused(true).build().unwrap().block_on(test);
+    }
+
+    #[test]
+    fn a_large_file_on_mobile_data_is_asked_about_even_from_who_is_never_asked() {
+        let asks = Asks::unless_and_for_the_size(Arc::new(|_| true), Arc::new(|size| size >= 5));
+        let ana = pombo_correio_core::identity::Identity::generate("Ana").public();
+        let sent = |bytes: &[u8]| asks.may_receive(&ana, &Manifest::from_bytes("a", bytes), "s", Through::ThisNetwork);
+        assert!(matches!(sent(b"1234"), Verdict::Go));
+        let Verdict::Ask { new: Some(ask) } = sent(b"12345") else { panic!("it was not asked about") };
+        asks.answer(&ask.id, Answer::Yes);
+        assert!(matches!(sent(b"12345"), Verdict::Go), "a yes for that file was not enough");
     }
 
     #[test]

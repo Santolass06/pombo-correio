@@ -4,7 +4,7 @@ text, types into fields, reads what is on screen. Proves the interface loaded
 and does what it says, not just that the process started.
 
     python3 -I scripts/drive.py            # every run
-    python3 -I scripts/drive.py relay      # only that one: asking, family, migration, identity, invitation, relay
+    python3 -I scripts/drive.py relay      # only that one: asking, choices, family, migration, identity, invitation, relay
 
 Uses `tauri-driver` (cargo install tauri-driver) and the system's
 `WebKitWebDriver`; speaks the WebDriver protocol over HTTP, with no other
@@ -12,7 +12,7 @@ dependencies. First builds the app in debug **with the interface embedded**
 (`tauri build --debug`): the `tauri dev` one loaded the interface of whoever
 was on the Vite port, which could be another tree.
 Each session has its own data folder (XDG_DATA_HOME) in /var/tmp: the app's
-real data is never touched.
+real data is never touched, and what arrives goes to a Downloads folder in there.
 
 As a module, for other runs:
 
@@ -32,6 +32,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 
@@ -109,9 +110,12 @@ def on_workspace_1():
 class App:
     """A WebDriver session with the app, in a data folder of its own."""
 
+    made = set()
+
     def __init__(self, data=None, ready="Network"):
         self.data = data or tempfile.mkdtemp(prefix="pombo-app.", dir="/var/tmp")
         self.ready = ready
+        App.made.add(self.data)
         self.processes = []
 
     def __enter__(self):
@@ -133,7 +137,13 @@ class App:
         for port in (DRIVER_PORT, NATIVE_PORT):
             if not free(port):
                 raise SystemExit(f"port {port} is taken (another tauri-driver?)")
-        env = dict(os.environ, XDG_DATA_HOME=self.data)
+        config = os.path.join(self.data, "config")
+        self.downloads = os.path.join(self.data, "downloads")
+        for folder in (config, self.downloads):
+            os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(config, "user-dirs.dirs"), "w") as f:
+            f.write(f'XDG_DOWNLOAD_DIR="{self.downloads}"\n')
+        env = dict(os.environ, XDG_DATA_HOME=self.data, XDG_CONFIG_HOME=config)
         self.log = open(os.path.join(self.data, "driver.log"), "wb")
         self.processes.append(subprocess.Popen(
             [DRIVER, "--port", str(DRIVER_PORT), "--native-port", str(NATIVE_PORT)], env=env,
@@ -589,7 +599,7 @@ def asking_run():
 
     try:
         with App() as app:
-            received = os.path.join(app.data, "pt.pombo.correio", "received")
+            received = app.downloads
 
             def there(name):
                 path = os.path.join(received, name)
@@ -672,11 +682,91 @@ def asking_run():
         shutil.rmtree(other, ignore_errors=True)
 
 
-RUNS = {"asking": asking_run, "family": family_run, "migration": migration_run, "identity": broken_identity_run,
+def choices_run():
+    """Large files on mobile data (a file in the data folder says so, as the
+    phone does), the folder for what arrives, and the space the app takes."""
+    print("== mobile data, the folder and the space")
+    if not os.path.exists(CLI):
+        print(f"  ({CLI} missing: run skipped)")
+        return
+    if not free(APP_PORT):
+        print(f"  (port {APP_PORT} is taken by another app: run skipped)")
+        return
+    other = tempfile.mkdtemp(prefix="pombo-other.", dir="/var/tmp")
+    data = tempfile.mkdtemp(prefix="pombo-app.", dir="/var/tmp")
+    folder = os.path.join(data, "pt.pombo.correio")
+    old = os.path.join(folder, "received", "ab.partial")
+    os.makedirs(os.path.dirname(old))
+    with open(old, "wb") as f:
+        f.write(bytes(5_000_000))
+    os.utime(old, (time.time() - 3600,) * 2)
+    marker = os.path.join(folder, "on-mobile-data")
+    open(marker, "w").close()
+    receiver = subprocess.Popen([CLI, "--data", other, "receive", "--port", "0"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        port = next(m.group(1) for m in (re.search(r"port (\d+)", line) for line in receiver.stdout) if m)
+        threading.Thread(target=receiver.stdout.read, daemon=True).start()
+        big, small = (os.path.join(other, name) for name in ("big.bin", "small.bin"))
+        for path, size in ((big, 100_000_000), (small, 1000)):
+            with open(path, "wb") as f:
+                f.truncate(size)
+        with App(data) as app:
+            def send(path):
+                app.js("window.__TAURI_INTERNALS__.invoke('send_file', { file: arguments[0], destination: { name: 'Other', address: arguments[1], fingerprint: null } });",
+                       path, f"127.0.0.1:{port}")
+            send(big)
+            app.wait_text("Send «big.bin» (100 MB) over mobile data?")
+            app.screenshot("mobile")
+            check(True, "a file of 100 MB asks first on mobile data")
+            app.press("Do not send")
+            send(small)
+            app.wait_text("Nothing was sent yet. Compare")
+            check("over mobile data" not in app.text(), "a small file does not ask")
+            app.press("Do not send")
+            app.press("Settings")
+            app.switch("Use mobile data without asking")
+            send(big)
+            app.wait_text("Nothing was sent yet. Compare")
+            check("over mobile data" not in app.text(), "told not to ask, it does not")
+            app.press("Do not send")
+
+            app.wait_text("5.0 MB of that are files that stopped halfway")
+            app.press("Delete unfinished files")
+            app.wait_text("There is nothing to clear")
+            check(not os.path.exists(old), "the space of unfinished files is cleared")
+
+            chosen = os.path.join(other, "chosen")
+            os.makedirs(chosen)
+            app.js("window.__TAURI_INTERNALS__.invoke('choose_folder', { place: arguments[0] });", chosen)
+            app.press("Family")
+            app.press("Settings")
+            app.wait_text(f"In {chosen}.")
+            number = re.search(r"\d{5}(?: \d{5}){5}", app.text()).group(0)
+
+            def deliver():
+                return subprocess.Popen([CLI, "--data", other, "send", small, f"127.0.0.1:{APP_PORT}", "--confirm", number],
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            deliver().wait(timeout=60)
+            app.wait_text("Accept this device?")
+            app.press("Accept")
+            sending = deliver()
+            app.wait_text("wants to send you «small.bin» (1.0 kB)", 30)
+            app.press("Yes", exact=True)
+            check(sending.wait(timeout=60) == 0 and os.path.exists(os.path.join(chosen, "small.bin")), "what arrives goes to the chosen folder")
+        shutil.rmtree(data, ignore_errors=True)
+    finally:
+        receiver.terminate()
+        receiver.wait(timeout=20)
+        shutil.rmtree(other, ignore_errors=True)
+
+
+RUNS = {"asking": asking_run, "choices": choices_run, "family": family_run, "migration": migration_run, "identity": broken_identity_run,
         "invitation": invitation_run, "relay": relay_run}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or RUNS:
         RUNS[name]()
+    for folder in App.made:
+        shutil.rmtree(folder, ignore_errors=True)
     print("\nALL GOOD" if failures == 0 else f"\n{failures} checks failed")
     sys.exit(1 if failures else 0)

@@ -17,6 +17,14 @@ struct Delivered {
     id: String,
     uri: FsUri,
     name: String,
+    #[serde(default)]
+    folder: Option<String>,
+}
+
+impl Delivered {
+    fn shown(&self) -> PathBuf {
+        Path::new(self.folder.as_deref().unwrap_or("Downloads")).join(&self.name)
+    }
 }
 
 #[derive(Clone)]
@@ -36,9 +44,9 @@ impl Downloads {
     }
 
     pub(crate) fn find(&self, app: &AppHandle, id: &str) -> Option<Moved> {
-        let Delivered { uri, name, .. } = self.known(id)?;
-        let file = app.android_fs().open_file_readable(&uri).ok()?;
-        Some(Moved { path: shown(&name), file })
+        let delivered = self.known(id)?;
+        let file = app.android_fs().open_file_readable(&delivered.uri).ok()?;
+        Some(Moved { path: delivered.shown(), file })
     }
 
     fn deliver(&self, app: &AppHandle, id: &str, path: &Path) -> anyhow::Result<Delivered> {
@@ -48,8 +56,10 @@ impl Downloads {
         {
             return Ok(earlier.clone());
         }
-        let (uri, name) = copy_to_downloads(app, path)?;
-        let delivered = Delivered { id: id.into(), uri, name };
+        let chosen = app.state::<crate::State>().settings.now().folder;
+        let there = chosen.and_then(|folder| Some((copy_to_chosen(app, path, &folder).ok()?, Some(folder.name))));
+        let ((uri, name), folder) = there.map_or_else(|| copy_to_downloads(app, path).map(|at| (at, None)), Ok)?;
+        let delivered = Delivered { id: id.into(), uri, name, folder };
         deliveries.retain(|d| d.id != id);
         deliveries.push(delivered.clone());
         let excess = deliveries.len().saturating_sub(DELIVERIES_REMEMBERED);
@@ -66,16 +76,22 @@ impl Downloads {
     }
 }
 
-fn shown(name: &str) -> PathBuf {
-    Path::new("Downloads").join(name)
+fn copy_to_chosen(app: &AppHandle, path: &Path, folder: &pombo_correio_net::settings::Folder) -> anyhow::Result<(FsUri, String)> {
+    let folder: FsUri = serde_json::from_str(&folder.place)?;
+    let uri = app.android_fs().create_new_file(&folder, path.file_name().unwrap_or_default(), None)?;
+    fill(app, path, uri, false)
 }
 
 fn copy_to_downloads(app: &AppHandle, path: &Path) -> anyhow::Result<(FsUri, String)> {
+    let name = path.file_name().unwrap_or_default();
+    let uri = app.android_fs().public_storage().create_new_file_with_pending(None, PublicGeneralPurposeDir::Download, name, None)?;
+    fill(app, path, uri, true)
+}
+
+fn fill(app: &AppHandle, path: &Path, uri: FsUri, pending: bool) -> anyhow::Result<(FsUri, String)> {
     let afs = app.android_fs();
     let mut source = regular::open(path)?;
     let size = source.metadata()?.len();
-    let name = path.file_name().unwrap_or_default();
-    let uri = afs.public_storage().create_new_file_with_pending(None, PublicGeneralPurposeDir::Download, name, None)?;
     let mut fill = || -> anyhow::Result<String> {
         let mut target = afs.open_file_writable(&uri)?;
         let copied = std::io::copy(&mut source, &mut target)?;
@@ -85,7 +101,9 @@ fn copy_to_downloads(app: &AppHandle, path: &Path) -> anyhow::Result<(FsUri, Str
         }
         target.sync_all()?;
         drop(target);
-        afs.public_storage().set_pending(&uri, false)?;
+        if pending {
+            afs.public_storage().set_pending(&uri, false)?;
+        }
         Ok(afs.get_name(&uri)?)
     };
     match fill() {
@@ -103,7 +121,7 @@ pub(crate) fn hand_over(app: &AppHandle, id: String, path: PathBuf) {
         let key = format!("{RECEPTION_PREFIX}{id}");
         let downloads = app.state::<Downloads>().inner().clone();
         let (path, can_open) = match downloads.deliver(&app, &id, &path) {
-            Ok(Delivered { name, .. }) => (shown(&name).display().to_string(), true),
+            Ok(delivered) => (delivered.shown().display().to_string(), true),
             Err(e) => {
                 let _ = app.emit(CHANNEL, not_delivered(&e));
                 (path.display().to_string(), false)

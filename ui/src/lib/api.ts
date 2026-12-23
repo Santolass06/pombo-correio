@@ -60,6 +60,7 @@ export type Event =
     }
   | { kind: "received"; key: string; path: string; can_open: boolean }
   | { kind: "sent"; key: string }
+  | { kind: "on_mobile_data"; key: string; name: string; file: string; size: number }
   | { kind: "asked"; id: string; name: string; file: string; size: number }
   | { kind: "ask_ended"; id: string }
   | { kind: "awaiting_answer"; key: string; file: string }
@@ -123,17 +124,27 @@ export type SettingsView = {
   shown_as: string;
   simple_mode: boolean;
   hidden: boolean;
+  mobile_data: boolean;
+  folder: string | null;
   people: Person[];
 };
 export type Change =
   | { kind: "person"; name: string }
   | { kind: "simple_mode"; on: boolean }
   | { kind: "hidden"; on: boolean }
+  | { kind: "mobile_data"; on: boolean }
+  | { kind: "usual_folder" }
   | { kind: "without_asking"; fingerprint: string; on: boolean }
   | { kind: "blocked"; fingerprint: string; on: boolean };
 
 export const settings = () => invoke<SettingsView>("settings");
 export const changeSetting = (to: Change) => invoke<SettingsView>("change_setting", { to });
+
+export const chooseFolder = (place: string | null) => invoke<SettingsView>("choose_folder", { place });
+
+export type Storage = { total: number; unfinished: number };
+export const storage = () => invoke<Storage>("storage");
+export const clearUnfinished = () => invoke<Storage>("clear_unfinished");
 
 export const giveUpSend = (key: string) => invoke<void>("give_up_send", { key });
 

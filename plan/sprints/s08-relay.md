@@ -541,10 +541,10 @@ went to S8b, the app's lock to S10, and updates to S8.3 of their own.
       Accessibility comes with it, not in S16: large text, contrast, every
       control reachable by keyboard and by the screen reader, checked by an
       automated audit of each screen.
-- [ ] **Mobile data:** asks from 100 MB, unless told not to.
+- [x] **Mobile data:** asks from 100 MB, unless told not to.
 - [ ] **A folder per family**, the downloads folder by default; notices on by
       default; receiving with the app swiped away as an opt-in.
-- [ ] **The space the app takes**, shown in the app, with a way to clear it.
+- [x] **The space the app takes**, shown in the app, with a way to clear it.
 - [x] **Blocking a device** by its key, and hiding from strangers on the
       network.
 

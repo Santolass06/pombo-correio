@@ -118,6 +118,13 @@ impl Waits {
         wait.notice.clone()
     }
 
+    fn keep_for_wifi(&mut self, source: Box<dyn pombo_correio_net::Source>, size: u64, destination: Neighbor) -> ToInterface {
+        let key = send_key();
+        let notice = ToInterface::OnMobileData { key: key.clone(), name: displayable(&destination.name), file: displayable(&source.name()), size };
+        self.per_destination.insert(key.clone(), Wait { key, sources: vec![source], destination, notice: notice.clone() });
+        notice
+    }
+
     fn take_out(&mut self, key: &str) -> Option<Wait> {
         let fingerprint = self.per_destination.iter().find(|(_, e)| e.key == key)?.0.clone();
         self.per_destination.remove(&fingerprint)
@@ -276,11 +283,39 @@ fn location_alert(no_permission: bool, names: &[String]) -> Option<String> {
     })
 }
 
+fn size_of(source: &dyn pombo_correio_net::Source) -> u64 {
+    source.open().and_then(|f| f.metadata()).map_or(0, |m| m.len())
+}
+
+fn dispatch_or_ask(app: &tauri::AppHandle, sources: Vec<Box<dyn pombo_correio_net::Source>>, destination: Neighbor) {
+    let state = app.state::<State>();
+    let mut now = Vec::new();
+    for source in sources {
+        let size = size_of(source.as_ref());
+        if state.settings.asks_for_the_size(size) {
+            let notice = state.waits.lock().unwrap().keep_for_wifi(source, size, destination.clone());
+            let _ = app.emit(CHANNEL, notice);
+        } else {
+            now.push(source);
+        }
+    }
+    if !now.is_empty() {
+        dispatch(app, now, destination, None, Over::WifiIfLarge);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Over {
+    WifiIfLarge,
+    Anything,
+}
+
 fn dispatch(
     app: &tauri::AppHandle,
     sources: Vec<Box<dyn pombo_correio_net::Source>>,
     destination: Neighbor,
     confirm: Option<String>,
+    over: Over,
 ) {
     let app = app.clone();
 
@@ -303,12 +338,12 @@ fn dispatch(
             app.state::<State>().outbox.add(key, source.as_ref(), to, &destination.name);
         }
     }
-    send_in_turn(app, queue, destination, confirm);
+    send_in_turn(app, queue, destination, confirm, over);
 }
 
 type Queued = (String, Box<dyn pombo_correio_net::Source>);
 
-fn send_in_turn(app: tauri::AppHandle, queue: Vec<Queued>, destination: Neighbor, confirm: Option<String>) {
+fn send_in_turn(app: tauri::AppHandle, queue: Vec<Queued>, destination: Neighbor, confirm: Option<String>, over: Over) {
     let me = app.state::<State>().me.clone();
     let metrics = app.state::<State>().metrics.clone();
     let destinations = app.state::<State>().destinations.clone();
@@ -330,9 +365,13 @@ fn send_in_turn(app: tauri::AppHandle, queue: Vec<Queued>, destination: Neighbor
             let followed = state.outbox.follow(key.clone(), send_listener(app.clone(), key.clone()));
             let listener = state.cancellables.follow_send(cancel.clone(), followed);
             let last_address: Arc<std::sync::Mutex<Option<std::net::SocketAddr>>> = Default::default();
+            let size = size_of(source.as_ref());
             let find = || {
                 let (app, destination, last_address) = (app.clone(), destination.clone(), last_address.clone());
                 Box::pin(async move {
+                    if over == Over::WifiIfLarge && app.state::<State>().settings.asks_for_the_size(size) {
+                        return send::Route { address: None, relay: None };
+                    }
                     let route = route_to(app, destination).await;
                     *last_address.lock().unwrap() = route.address;
                     route
@@ -396,7 +435,9 @@ fn source_at(app: &tauri::AppHandle, outgoing: &Outgoing) -> Box<dyn pombo_corre
 #[cfg(target_os = "android")]
 fn keep_only_the_permissions_in_use(app: &tauri::AppHandle) {
     use tauri_plugin_android_fs::AndroidFsExt;
-    let in_use: Vec<String> = app.state::<State>().outbox.all().into_iter().map(|(_, o)| o.place).collect();
+    let state = app.state::<State>();
+    let folder = state.settings.now().folder.and_then(|f| serde_json::from_str::<tauri_plugin_android_fs::FsUri>(&f.place).ok());
+    let in_use: Vec<String> = state.outbox.all().into_iter().map(|(_, o)| o.place).chain(folder.map(|f| f.uri)).collect();
     let picker = app.android_fs().picker();
     for held in picker.get_all_persisted_uri_permissions().unwrap_or_default() {
         if !in_use.contains(&held.uri().uri) {
@@ -425,7 +466,7 @@ async fn look_at_what_was_left(app: tauri::AppHandle) {
             again.entry(outgoing.to).or_insert_with(|| (outgoing.name, Vec::new())).1.push((key, source));
         }
         for (to, (name, queue)) in again {
-            send_in_turn(app.clone(), queue, member_away(to, name), None);
+            send_in_turn(app.clone(), queue, member_away(to, name), None, Over::WifiIfLarge);
         }
     }
 }
@@ -437,7 +478,7 @@ async fn send_file(
     destination: Neighbor,
 ) -> Result<(), String> {
     reachable(&app, &destination).await?;
-    dispatch(&app, vec![Box::new(pombo_correio_net::PathSource(file))], destination, None);
+    dispatch_or_ask(&app, vec![Box::new(pombo_correio_net::PathSource(file))], destination);
     Ok(())
 }
 
@@ -471,7 +512,7 @@ fn resume_send(app: tauri::AppHandle, key: String, number: Option<String>) -> Re
     let Some(Wait { sources, destination, .. }) = wait else {
         return Err("this send is no longer waiting".into());
     };
-    dispatch(&app, sources, destination, number);
+    dispatch(&app, sources, destination, number, Over::Anything);
     Ok(())
 }
 
@@ -573,7 +614,7 @@ async fn send_android(app: tauri::AppHandle, destination: Neighbor) -> Result<()
             return Ok(());
         };
 
-        dispatch(&app, vec![Box::new(AndroidSource { app: app.clone(), uri, name })], destination, None);
+        dispatch_or_ask(&app, vec![Box::new(AndroidSource { app: app.clone(), uri, name })], destination);
         Ok(())
     }
 }
@@ -660,7 +701,7 @@ async fn send_shared(
                 }) as Box<dyn pombo_correio_net::Source>
             })
             .collect();
-        dispatch(&app, sources, destination, None);
+        dispatch_or_ask(&app, sources, destination);
         Ok(())
     }
 }
@@ -757,6 +798,7 @@ enum ToInterface {
         size: u64,
     },
 
+    OnMobileData { key: String, name: String, file: String, size: u64 },
     Asked { id: String, name: String, file: String, size: u64 },
     AskEnded { id: String },
     AwaitingAnswer { key: String, file: String },
@@ -912,7 +954,6 @@ pub fn run() {
             #[cfg(target_os = "android")]
             {
                 app.manage(downloads::Downloads::load(dirs.delivered()));
-                downloads::deliver_what_was_left(app.handle(), dirs.received());
             }
             let listener: pombo_correio_net::Listener = Arc::new(move |e| {
                 #[cfg(target_os = "android")]
@@ -927,7 +968,11 @@ pub fn run() {
             let (saved, window) = (reception.clone(), app.handle().clone());
             let receiver = me.clone();
             #[cfg(not(target_os = "android"))]
-            let destination = receive::Destination::from(dirs.received()).handing_the_family_with(dirs.admin_key());
+            let destination = match app.path().download_dir() {
+                Ok(downloads) if downloads.is_dir() => receive::Destination::from(dirs.received()).delivering_to(downloads),
+                _ => receive::Destination::from(dirs.received()),
+            }
+            .handing_the_family_with(dirs.admin_key());
             #[cfg(target_os = "android")]
             let destination = {
                 let app = app.handle().clone();
@@ -992,7 +1037,10 @@ pub fn run() {
                 asks,
             });
             #[cfg(target_os = "android")]
-            keep_only_the_permissions_in_use(app.handle());
+            {
+                keep_only_the_permissions_in_use(app.handle());
+                downloads::deliver_what_was_left(app.handle(), dirs.received());
+            }
             tauri::async_runtime::spawn(look_at_what_was_left(app.handle().clone()));
             Ok(())
         })
@@ -1016,6 +1064,9 @@ pub fn run() {
             settings::settings,
             settings::change_setting,
             settings::answer_ask,
+            settings::choose_folder,
+            settings::storage,
+            settings::clear_unfinished,
             family::family_view,
             family::family_repair,
             family::family_begin,
@@ -1081,6 +1132,7 @@ mod ipc_contract {
             ToInterface::ToConfirm { key: s("k"), name: s("n"), safety_number: s("1"), changed: false },
             ToInterface::AwaitingAcceptance { key: s("k"), name: s("n"), my_number: s("1") },
             ToInterface::Request { fingerprint: s("p"), name: s("n"), safety_number: s("1"), file: s("f"), size: 1 },
+            ToInterface::OnMobileData { key: s("k"), name: s("n"), file: s("f"), size: 1 },
             ToInterface::Asked { id: s("i"), name: s("n"), file: s("f"), size: 1 },
             ToInterface::AskEnded { id: s("i") },
             ToInterface::AwaitingAnswer { key: s("k"), file: s("f") },

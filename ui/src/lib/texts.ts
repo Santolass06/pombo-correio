@@ -1,7 +1,7 @@
 export const texts = {
   openReceived: "Open",
   transfer: {
-    waiting: "Neither the device nor the relay answers: it goes on by itself when one does.",
+    waiting: "Neither the device nor the relay answers, or the file is large and only mobile data is on: it goes by itself when that changes.",
     awaitingAnswer: "Waiting for them to say yes on the other device: then it goes by itself.",
     collected: "The other device collected it from the relay",
     partKept: (part: number, parts: number) =>
@@ -36,6 +36,12 @@ export const texts = {
     noneBody: "Open Pombo-Correio on another device, on the same network. It shows up here by itself.",
     family: "Send to the family",
   },
+  mobileData: {
+    title: (file: string, size: string) => `Send «${file}» (${size}) over mobile data?`,
+    body: (name: string) => `This device is not on Wi-Fi. Nothing was sent to «${name}» yet.`,
+    no: "Do not send",
+    yes: "Send anyway",
+  },
   settings: {
     name: {
       title: "Your name",
@@ -52,6 +58,24 @@ export const texts = {
     hidden: {
       title: "Hide from strangers",
       body: "On this network, only your family sees this device. To anyone else it has no name.",
+    },
+    mobile: {
+      title: "Use mobile data without asking",
+      body: "While this is off, a file of 100 MB or more asks first, when sending and when receiving.",
+    },
+    folder: {
+      title: "Where files are kept",
+      usual: "In the Downloads folder.",
+      chosen: (name: string) => `In ${name}. If it cannot be reached, the app keeps the file and says where.`,
+      choose: "Choose a folder",
+      reset: "Use Downloads",
+    },
+    storage: {
+      title: "Space the app takes",
+      total: (size: string) => `${size} on this device, without the files already in their folder.`,
+      unfinished: (size: string) => `${size} of that are files that stopped halfway. Without them, a file sent again starts from the beginning.`,
+      nothing: "There is nothing to clear.",
+      clear: "Delete unfinished files",
     },
     blocked: {
       title: "Block a device",

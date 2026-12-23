@@ -4,7 +4,9 @@ use pombo_correio_core::identity::Identity;
 use pombo_correio_net::{
     asks::{Answer, Asks},
     displayable,
-    settings::{Settings, SettingsFile},
+    data_dir::DataDir,
+    receive::unfinished_files,
+    settings::{Folder, Settings, SettingsFile},
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -26,7 +28,15 @@ pub(crate) struct SettingsView {
     shown_as: String,
     simple_mode: bool,
     hidden: bool,
+    mobile_data: bool,
+    folder: Option<String>,
     people: Vec<Person>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Storage {
+    total: u64,
+    unfinished: u64,
 }
 
 #[derive(Deserialize)]
@@ -35,6 +45,8 @@ pub(crate) enum Change {
     Person { name: String },
     SimpleMode { on: bool },
     Hidden { on: bool },
+    MobileData { on: bool },
+    UsualFolder,
     WithoutAsking { fingerprint: String, on: bool },
     Blocked { fingerprint: String, on: bool },
 }
@@ -54,7 +66,7 @@ fn view(settings: &Settings, device: &str, members: &BTreeMap<String, String>, a
             fingerprint,
         })
         .collect();
-    SettingsView { person: settings.person.clone(), shown_as: settings.label(device), simple_mode: settings.simple_mode, hidden: settings.hidden, people }
+    SettingsView { person: settings.person.clone(), shown_as: settings.label(device), simple_mode: settings.simple_mode, hidden: settings.hidden, mobile_data: settings.mobile_data, folder: settings.folder.as_ref().map(|f| f.name.clone()), people }
 }
 
 fn mark(list: &mut BTreeMap<String, String>, fingerprint: String, name: Option<String>, on: bool) -> Result<(), String> {
@@ -88,6 +100,14 @@ fn change(file: &SettingsFile, me: &Identity, device: &str, asks: &Asks, before:
                 s.hidden = on;
                 Ok(())
             }
+            Change::MobileData { on } => {
+                s.mobile_data = on;
+                Ok(())
+            }
+            Change::UsualFolder => {
+                s.folder = None;
+                Ok(())
+            }
             Change::WithoutAsking { fingerprint, on } => {
                 let name = name_of(&fingerprint);
                 mark(&mut s.without_asking, fingerprint, name, on)
@@ -114,8 +134,11 @@ fn change(file: &SettingsFile, me: &Identity, device: &str, asks: &Asks, before:
 }
 
 pub(crate) fn asks_unless_chosen(settings: &Arc<SettingsFile>) -> Arc<Asks> {
-    let settings = settings.clone();
-    Asks::unless(Arc::new(move |who| settings.now().receives_without_asking(&who.fingerprint())))
+    let (chosen, sizes) = (settings.clone(), settings.clone());
+    Asks::unless_and_for_the_size(
+        Arc::new(move |who| chosen.now().receives_without_asking(&who.fingerprint())),
+        Arc::new(move |size| sizes.asks_for_the_size(size)),
+    )
 }
 
 fn view_now(app: &AppHandle) -> SettingsView {
@@ -145,6 +168,73 @@ pub(crate) fn change_setting(app: AppHandle, to: Change) -> Result<SettingsView,
     Ok(view_now(&app))
 }
 
+#[cfg(not(target_os = "android"))]
+fn chosen_folder(_app: &AppHandle, place: Option<String>) -> Result<Option<Folder>, String> {
+    let Some(place) = place else { return Ok(None) };
+    let path = std::path::Path::new(&place);
+    let trial = path.join(format!(".pombo-{}", std::process::id()));
+    std::fs::write(&trial, b"").and_then(|()| std::fs::remove_file(&trial)).map_err(|e| format!("this folder cannot be written to: {e}"))?;
+    Ok(Some(Folder { name: path.display().to_string(), place }))
+}
+
+#[cfg(target_os = "android")]
+fn chosen_folder(app: &AppHandle, _place: Option<String>) -> Result<Option<Folder>, String> {
+    use tauri_plugin_android_fs::AndroidFsExt;
+    let afs = app.android_fs();
+    let Some(folder) = afs.picker().pick_dir(None, false).map_err(|e| e.to_string())? else { return Ok(None) };
+    afs.picker().persist_uri_permission(&folder).map_err(|e| e.to_string())?;
+    let name = afs.get_name(&folder).map_err(|e| e.to_string())?;
+    Ok(Some(Folder { place: serde_json::to_string(&folder).map_err(|e| e.to_string())?, name }))
+}
+
+#[tauri::command]
+pub(crate) async fn choose_folder(app: AppHandle, place: Option<String>) -> Result<SettingsView, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(folder) = chosen_folder(&app, place)? {
+            app.state::<State>().settings.change(|s| s.folder = Some(folder)).map_err(|e| format!("{e:#}"))?;
+        }
+        Ok(view_now(&app))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn size_of(folder: &std::path::Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(folder) else { return 0 };
+    entries
+        .flatten()
+        .filter_map(|e| Some((e.path(), e.metadata().ok()?)))
+        .map(|(path, m)| if m.is_dir() { size_of(&path) } else { m.len() })
+        .sum()
+}
+
+fn storage_of(data_dir: &std::path::Path, now: std::time::SystemTime) -> Storage {
+    let unfinished = unfinished_files(&DataDir::new(data_dir).received(), now);
+    Storage { total: size_of(data_dir), unfinished: unfinished.iter().map(|(_, size)| size).sum() }
+}
+
+fn clear(data_dir: &std::path::Path, now: std::time::SystemTime) -> Storage {
+    for (path, _) in unfinished_files(&DataDir::new(data_dir).received(), now) {
+        let _ = std::fs::remove_file(path);
+    }
+    storage_of(data_dir, now)
+}
+
+async fn in_the_data_dir(app: AppHandle, look: fn(&std::path::Path, std::time::SystemTime) -> Storage) -> Result<Storage, String> {
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || look(&data_dir, std::time::SystemTime::now())).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub(crate) async fn storage(app: AppHandle) -> Result<Storage, String> {
+    in_the_data_dir(app, storage_of).await
+}
+
+#[tauri::command]
+pub(crate) async fn clear_unfinished(app: AppHandle) -> Result<Storage, String> {
+    in_the_data_dir(app, clear).await
+}
+
 #[tauri::command]
 pub(crate) fn answer_ask(app: AppHandle, id: String, answer: Answer) -> Result<(), String> {
     app.state::<State>().asks.answer(&id, answer).then_some(()).ok_or_else(|| "this file is no longer waiting for an answer".into())
@@ -164,8 +254,11 @@ mod tests {
     fn settings_structures() {
         let shown = view(&Settings { simple_mode: true, ..Default::default() }, "laptop", &named("a", "Ana"), &named("b", "Rui"));
         assert_eq!(shown.people.iter().map(|p| (p.name.as_str(), p.member)).collect::<Vec<_>>(), [("Ana", true), ("Rui", false)]);
-        crate::check_ts_fixture("ipc_settings.fixture.ts", &[("settings", "SettingsView", serde_json::to_value(shown).unwrap())]);
-        for (kind, extra) in [("simple_mode", ""), ("hidden", ""), ("without_asking", r#","fingerprint":"a""#), ("blocked", r#","fingerprint":"a""#)] {
+        crate::check_ts_fixture("ipc_settings.fixture.ts", &[
+            ("settings", "SettingsView", serde_json::to_value(shown).unwrap()),
+            ("storage", "Storage", serde_json::to_value(Storage { total: 2, unfinished: 1 }).unwrap()),
+        ]);
+        for (kind, extra) in [("simple_mode", ""), ("hidden", ""), ("mobile_data", ""), ("without_asking", r#","fingerprint":"a""#), ("blocked", r#","fingerprint":"a""#)] {
             serde_json::from_str::<Change>(&format!(r#"{{"kind":"{kind}","on":true{extra}}}"#)).unwrap();
         }
     }
@@ -178,6 +271,21 @@ mod tests {
         assert_eq!((me.label().as_str(), shown().shown_as.as_str(), shown().person.as_str()), ("Ana · laptop", "Ana · laptop", "Ana"));
         change(&file, &me, "laptop", &Asks::nobody(), &shown(), Change::Person { name: String::new() }).unwrap();
         assert_eq!(me.label(), "laptop");
+    }
+
+    #[test]
+    fn clearing_deletes_only_what_stopped_arriving_and_says_what_is_left() {
+        let dir = std::env::temp_dir().join(format!("pombo-storage-{}", std::process::id()));
+        let received = DataDir::new(&dir).received();
+        std::fs::create_dir_all(&received).unwrap();
+        std::fs::write(received.join("a.partial"), [0; 700]).unwrap();
+        std::fs::write(received.join("whole.jpg"), [0; 200]).unwrap();
+        let now = std::time::SystemTime::now();
+        let seen = |s: Storage| (s.total, s.unfinished);
+        assert_eq!(seen(clear(&dir, now)), (900, 0), "a file still arriving was deleted");
+        let later = now + pombo_correio_net::receive::STILL_ARRIVING_WITHIN * 2;
+        assert_eq!((seen(storage_of(&dir, later)), seen(clear(&dir, later))), ((900, 700), (200, 0)));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

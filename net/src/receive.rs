@@ -116,11 +116,12 @@ pub struct Destination {
     public_list: crate::beacon::Bootstrap,
     asks: Arc<Asks>,
     settings: Arc<SettingsFile>,
+    deliver_to: Option<std::path::PathBuf>,
 }
 
 impl From<std::path::PathBuf> for Destination {
     fn from(folder: std::path::PathBuf) -> Self {
-        Self { folder, find_moved: None, free_space: crate::disk::free_space, relay: None, admin_key: None, public_list: None, asks: Asks::nobody(), settings: Arc::new(SettingsFile::in_memory(Default::default())) }
+        Self { folder, find_moved: None, free_space: crate::disk::free_space, relay: None, admin_key: None, public_list: None, asks: Asks::nobody(), settings: Arc::new(SettingsFile::in_memory(Default::default())), deliver_to: None }
     }
 }
 
@@ -141,6 +142,15 @@ impl Destination {
         Self { public_list: Some(nodes), ..self }
     }
 
+    pub fn delivering_to(self, folder: std::path::PathBuf) -> Self {
+        Self { deliver_to: Some(folder), ..self }
+    }
+
+    fn delivery(&self) -> std::path::PathBuf {
+        let Some(usual) = &self.deliver_to else { return self.folder.clone() };
+        self.settings.now().folder.map_or_else(|| usual.clone(), |chosen| chosen.place.into())
+    }
+
     pub fn obeying(self, settings: Arc<SettingsFile>) -> Self {
         Self { settings, ..self }
     }
@@ -157,12 +167,12 @@ impl Destination {
         let left = manifest.size.saturating_sub(u64::from(already) * u64::from(manifest.chunk_size));
         let copy_on_the_way = if self.find_moved.is_some() { manifest.size } else { 0 };
         let needed = left + copy_on_the_way + KEPT_FREE;
-        let free = (self.free_space)(&self.folder)?;
-        needed.checked_sub(free).filter(|&missing| missing > 0)
+        let missing = |folder: &std::path::Path, needed: u64| needed.checked_sub((self.free_space)(folder)?).filter(|&missing| missing > 0);
+        missing(&self.folder, needed).or_else(|| missing(&self.delivery(), manifest.size + KEPT_FREE).filter(|_| self.delivery() != self.folder))
     }
 
     fn already_has(&self, manifest: &Manifest) -> Option<std::path::PathBuf> {
-        already_here(&self.folder, manifest).or_else(|| {
+        already_here(&self.delivery(), manifest).or_else(|| already_here(&self.folder, manifest)).or_else(|| {
             let moved = self.find_moved.as_ref()?(&hex::encode(manifest.root))?;
             let whole = moved.file.metadata().is_ok_and(|m| m.len() == manifest.size)
                 && good_chunks(&moved.file, manifest).is_ok_and(|n| n == manifest.expected_chunks());
@@ -409,6 +419,19 @@ pub fn finished_files(received: &std::path::Path) -> Vec<std::path::PathBuf> {
     files
 }
 
+pub const STILL_ARRIVING_WITHIN: Duration = Duration::from_secs(10 * 60);
+
+pub fn unfinished_files(received: &std::path::Path, now: std::time::SystemTime) -> Vec<(std::path::PathBuf, u64)> {
+    let Ok(entries) = std::fs::read_dir(received) else { return Vec::new() };
+    entries
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(PARTIAL_SUFFIX))
+        .filter_map(|e| Some((e.path(), e.metadata().ok().filter(std::fs::Metadata::is_file)?)))
+        .filter(|(_, m)| m.modified().is_ok_and(|at| now.duration_since(at).is_ok_and(|quiet| quiet >= STILL_ARRIVING_WITHIN)))
+        .map(|(path, m)| (path, m.len()))
+        .collect()
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 fn acceptable_on_windows(name: &str) -> String {
     const FORBIDDEN_CHARS: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
@@ -607,6 +630,33 @@ fn save_without_replacing(
     partial.sync_all()?;
     drop(partial);
 
+    match publish_in(source_path, destination, manifest) {
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            let staged = destination.join(format!(".{}{PARTIAL_SUFFIX}", hex::encode(manifest.root)));
+            let saved = copy_beside(source_path, &staged, manifest).and_then(|()| publish_in(&staged, destination, manifest));
+            if saved.is_err() {
+                let _ = std::fs::remove_file(&staged);
+            } else {
+                std::fs::remove_file(source_path)?;
+            }
+            saved
+        }
+        saved => saved,
+    }
+}
+
+fn copy_beside(source_path: &std::path::Path, staged: &std::path::Path, manifest: &Manifest) -> std::io::Result<()> {
+    let _ = std::fs::remove_file(staged);
+    let mut source = pombo_correio_core::regular::open(source_path)?;
+    let mut copy = pombo_correio_core::regular::open_with(staged, std::fs::OpenOptions::new().write(true).create_new(true))?;
+    std::io::copy(&mut source, &mut copy)?;
+    if let Some(when) = manifest.modified_at() {
+        let _ = copy.set_modified(when);
+    }
+    copy.sync_all()
+}
+
+fn publish_in(source_path: &std::path::Path, destination: &std::path::Path, manifest: &Manifest) -> std::io::Result<std::path::PathBuf> {
     let name = safe_name(&manifest.name);
     for n in 0..10_000 {
         let target = destination.join(alternative_name(&name, n));
@@ -642,10 +692,11 @@ fn publish_at(source_path: &std::path::Path, target: &std::path::Path) -> std::i
 
 async fn publish(state: &ServerState, id: &str, manifest: &Manifest) -> Result<std::path::PathBuf> {
     let turn = state.publication.clone().lock_owned().await;
-    let (source_path, destination, manifest) = (partial(state, id), state.destination.folder.clone(), manifest.clone());
+    let (source_path, destination, manifest) = (partial(state, id), state.destination.clone(), manifest.clone());
     let path = tokio::task::spawn_blocking(move || {
         let _turn = turn;
-        save_without_replacing(&source_path, &destination, &manifest)
+        save_without_replacing(&source_path, &destination.delivery(), &manifest)
+            .or_else(|_| save_without_replacing(&source_path, &destination.folder, &manifest))
     })
     .await??;
     state.verified.lock().unwrap().remove(id);
@@ -1778,6 +1829,56 @@ mod tests {
         std::os::unix::fs::symlink(at("a.cpp"), at("link")).unwrap();
         assert_eq!(finished_files(&dir), [at("a.cpp"), at("b.jpg"), at("x.partial_")]);
         assert!(finished_files(&at("missing")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_on_another_disk_gets_the_file_whole_and_one_that_is_gone_leaves_it_with_the_app() {
+        let unique = format!("pombo-disks-{}", std::process::id());
+        let (here, there) = (std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target").join(&unique), std::path::Path::new("/dev/shm").join(&unique));
+        for folder in [&here, &there] {
+            let _ = std::fs::remove_dir_all(folder);
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let when = std::time::UNIX_EPOCH + Duration::from_secs(1_577_934_245);
+        let manifest = Manifest::from_bytes("a.txt", b"x").with_modified(Some(when));
+        std::fs::write(there.join("a.txt"), b"another").unwrap();
+        std::fs::write(here.join("p"), b"x").unwrap();
+        let saved = save_without_replacing(&here.join("p"), &there, &manifest).unwrap();
+        assert_eq!(saved, there.join("a (1).txt"));
+        assert_eq!((std::fs::read(&saved).unwrap(), std::fs::metadata(&saved).unwrap().modified().unwrap()), (b"x".to_vec(), when));
+        assert!(!here.join("p").exists() && std::fs::read_dir(&there).unwrap().count() == 2, "something was left behind");
+
+        std::fs::write(here.join("p"), b"x").unwrap();
+        assert!(save_without_replacing(&here.join("p"), &there.join("gone"), &manifest).is_err());
+        assert!(here.join("p").exists(), "the only copy was lost");
+        for folder in [&here, &there] {
+            std::fs::remove_dir_all(folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn what_arrives_goes_to_the_folder_chosen_or_else_to_the_usual_one() {
+        let settings = Arc::new(SettingsFile::in_memory(Default::default()));
+        let plain = Destination::from(std::path::PathBuf::from("/app")).obeying(settings.clone());
+        let usual = plain.clone().delivering_to("/downloads".into());
+        assert_eq!((plain.delivery(), usual.delivery()), ("/app".into(), "/downloads".into()));
+        settings.change(|s| s.folder = Some(crate::settings::Folder { place: "/chosen".into(), name: "chosen".into() })).unwrap();
+        assert_eq!((plain.delivery(), usual.delivery()), ("/app".into(), "/chosen".into()));
+    }
+
+    #[test]
+    fn only_what_stopped_arriving_a_while_ago_counts_as_unfinished() {
+        let dir = std::env::temp_dir().join(format!("pombo-unfinished-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("folder.partial")).unwrap();
+        for name in ["old.partial", "whole.jpg"] {
+            std::fs::write(dir.join(name), b"1234").unwrap();
+        }
+        let now = std::time::SystemTime::now();
+        assert!(unfinished_files(&dir, now).is_empty(), "a file still arriving would be deleted");
+        assert_eq!(unfinished_files(&dir, now + STILL_ARRIVING_WITHIN + Duration::from_secs(60)), [(dir.join("old.partial"), 4)]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

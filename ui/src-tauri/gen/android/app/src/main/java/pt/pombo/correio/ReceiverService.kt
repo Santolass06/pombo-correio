@@ -7,6 +7,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
@@ -24,6 +27,23 @@ class ReceiverService : Service() {
                 setReferenceCounted(false)
                 acquire()
             }
+        } catch (_: Throwable) {
+        }
+        (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).registerDefaultNetworkCallback(network)
+    }
+
+    private val network = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            noteMobileData(!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+        }
+
+        override fun onLost(network: Network) = noteMobileData(false)
+    }
+
+    private fun noteMobileData(on: Boolean) {
+        try {
+            val marker = java.io.File(applicationInfo.dataDir, "on-mobile-data")
+            if (on) marker.writeText("") else marker.delete()
         } catch (_: Throwable) {
         }
     }
@@ -55,6 +75,7 @@ class ReceiverService : Service() {
     }
 
     override fun onDestroy() {
+        (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(network)
         multicast?.let { if (it.isHeld) it.release() }
         multicast = null
         super.onDestroy()

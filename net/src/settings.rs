@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 pub const LARGEST_WITHOUT_ASKING_ON_MOBILE_DATA: u64 = 100_000_000;
 const LARGEST_FILE: u64 = 1 << 20;
+pub const ON_MOBILE_DATA: &str = "on-mobile-data";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -18,6 +19,12 @@ pub enum Language {
     System,
     English,
     Portuguese,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Folder {
+    pub place: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,7 +41,7 @@ pub struct Settings {
     pub mobile_data: bool,
     pub notices: bool,
     pub keep_receiving: bool,
-    pub folder: Option<PathBuf>,
+    pub folder: Option<Folder>,
 }
 
 impl Default for Settings {
@@ -100,6 +107,14 @@ impl SettingsFile {
 
     pub fn now(&self) -> Settings {
         self.now.lock().unwrap().clone()
+    }
+
+    pub fn on_mobile_data(&self) -> bool {
+        self.path.as_ref().is_some_and(|path| path.with_file_name(ON_MOBILE_DATA).exists())
+    }
+
+    pub fn asks_for_the_size(&self, size: u64) -> bool {
+        self.now().asks_before_sending(size, self.on_mobile_data())
     }
 
     pub fn changes(&self) -> tokio::sync::watch::Receiver<()> {
@@ -184,6 +199,16 @@ mod tests {
         assert!(s.asks_before_sending(limit, true) && !s.asks_before_sending(limit - 1, true) && !s.asks_before_sending(limit, false));
         s.mobile_data = true;
         assert!(!s.asks_before_sending(limit, true));
+    }
+
+    #[test]
+    fn the_phone_says_it_is_on_mobile_data_with_a_file_beside_the_settings() {
+        let folder = dir("mobile");
+        let (file, _) = SettingsFile::load(folder.join("settings.json"));
+        let large = LARGEST_WITHOUT_ASKING_ON_MOBILE_DATA;
+        assert!(!file.asks_for_the_size(large));
+        std::fs::write(folder.join(ON_MOBILE_DATA), "").unwrap();
+        assert!(file.asks_for_the_size(large) && !file.asks_for_the_size(large - 1));
     }
 
     #[test]

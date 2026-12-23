@@ -79,6 +79,13 @@ export const events: Event[] = [
   },
   {
     "file": "f",
+    "key": "k",
+    "kind": "on_mobile_data",
+    "name": "n",
+    "size": 1
+  },
+  {
+    "file": "f",
     "id": "i",
     "kind": "asked",
     "name": "n",

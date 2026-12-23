@@ -1,26 +1,58 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { changeSetting, settings, type Change, type SettingsView } from "./api";
+  import { open } from "@tauri-apps/plugin-dialog";
+  import {
+    changeSetting,
+    chooseFolder,
+    clearUnfinished,
+    isAndroid,
+    readableSize,
+    settings,
+    storage,
+    type Change,
+    type SettingsView,
+    type Storage,
+  } from "./api";
   import { texts } from "./texts";
 
   const t = texts.settings;
 
   let view = $state<SettingsView | null>(null);
+  let space = $state<Storage | null>(null);
   let error = $state("");
 
   onMount(() => {
-    settings().then((v) => (view = v)).catch((e) => (error = String(e)));
+    attempt(async () => {
+      view = await settings();
+      space = await storage();
+    });
   });
 
-  async function change(to: Change) {
+  async function attempt(f: () => Promise<void>) {
     error = "";
     try {
-      view = await changeSetting(to);
+      await f();
     } catch (e) {
       error = String(e);
       view = await settings();
     }
   }
+
+  const change = (to: Change) =>
+    attempt(async () => {
+      view = await changeSetting(to);
+    });
+
+  const pickFolder = () =>
+    attempt(async () => {
+      const place = isAndroid() ? null : await open({ directory: true });
+      if (isAndroid() || typeof place === "string") view = await chooseFolder(place);
+    });
+
+  const clear = () =>
+    attempt(async () => {
+      space = await clearUnfinished();
+    });
 </script>
 
 {#if error}
@@ -67,6 +99,44 @@
     </label>
     <p id="hidden-body" class="text-muted" style="margin:var(--space-1) 0">{t.hidden.body}</p>
   </div>
+
+  <div class="card elev-sm">
+    <label class="row">
+      <span class="card-title grow">{t.mobile.title}</span>
+      <input
+        type="checkbox" class="switch" checked={view.mobile_data} aria-describedby="mobile-body"
+        onchange={(e) => change({ kind: "mobile_data", on: e.currentTarget.checked })} />
+    </label>
+    <p id="mobile-body" class="text-muted" style="margin:var(--space-1) 0">{t.mobile.body}</p>
+  </div>
+
+  <div class="card elev-sm">
+    <div class="card-title">{t.folder.title}</div>
+    <p class="text-muted" style="margin:var(--space-1) 0">{view.folder ? t.folder.chosen(view.folder) : t.folder.usual}</p>
+    <div class="row">
+      <span class="grow"></span>
+      {#if view.folder}
+        <button class="btn btn-ghost" onclick={() => change({ kind: "usual_folder" })}>{t.folder.reset}</button>
+      {/if}
+      <button class="btn btn-secondary" onclick={pickFolder}>{t.folder.choose}</button>
+    </div>
+  </div>
+
+  {#if space}
+    <div class="card elev-sm">
+      <div class="card-title">{t.storage.title}</div>
+      <p class="text-muted" style="margin:var(--space-1) 0">{t.storage.total(readableSize(space.total))}</p>
+      <p class="text-muted" style="margin:var(--space-1) 0">
+        {space.unfinished ? t.storage.unfinished(readableSize(space.unfinished)) : t.storage.nothing}
+      </p>
+      {#if space.unfinished}
+        <div class="row">
+          <span class="grow"></span>
+          <button class="btn btn-secondary" onclick={clear}>{t.storage.clear}</button>
+        </div>
+      {/if}
+    </div>
+  {/if}
 
   <div class="card elev-sm">
     <div class="card-title">{t.blocked.title}</div>
