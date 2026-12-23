@@ -2499,6 +2499,34 @@ mod tests {
     }
 
     #[test]
+    fn what_a_device_says_is_refused_when_what_let_it_in_was_forged() {
+        let Suspending { f, phone, .. } = suspending();
+        let newcomer = Identity::generate("Newcomer");
+        let says = |who: &Identity, brings: Vec<Newcomer>| {
+            let action = Action::Standing(Box::new(Standing { encrypting: Some(who.public().encrypting), suspends: Vec::new(), lifts: Vec::new(), brings, asks: None }));
+            hand_made_entry(&FamilyKey::of_device(who), f.root.public(), 1, action)
+        };
+        let refused = |base: Entry, by: &FamilyKey| {
+            let mut t = f.list.export();
+            t.keys.extend([by.public_key().clone(), FamilyKey::of_device(&newcomer).public_key().clone()]);
+            t.entries.extend([base, says(&newcomer, Vec::new())]);
+            List::import_counting(t, Rigor::WhatCounts).unwrap().1
+        };
+        let damaged = |mut e: Entry| {
+            e.signature = e.signature.damaged();
+            e
+        };
+        let intruder = FamilyKey::generate();
+        let enrolled = |by: &FamilyKey| hand_made_entry(by, f.root.public(), 9, enroll_of(&newcomer));
+        let brought = || says(&phone, vec![Newcomer { device: newcomer.public().fingerprint(), name: "N".into(), when: 9 }]);
+        assert_eq!(refused(enrolled(&f.ana), &f.ana), 0);
+        assert_eq!(refused(damaged(enrolled(&f.ana)), &f.ana), 2, "enrolled with a damaged signature");
+        assert_eq!(refused(enrolled(&intruder), &intruder), 2, "enrolled by somebody who is no admin");
+        assert_eq!(refused(brought(), &FamilyKey::of_device(&phone)), 0);
+        assert_eq!(refused(damaged(brought()), &FamilyKey::of_device(&phone)), 2, "let in with a damaged signature");
+    }
+
+    #[test]
     fn a_key_nobody_used_is_dropped_and_keys_travel_once() {
         let mut f = family();
         f.list.sign(&f.ana, enroll(1), 1).unwrap();
