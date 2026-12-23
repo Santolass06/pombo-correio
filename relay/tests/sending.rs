@@ -620,7 +620,7 @@ async fn an_upload_the_relay_refuses_ends_there_with_its_reason() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_relay_that_goes_away_halfway_is_said_once_and_waited_for() {
-    let went = deposit_with("hangs-up", 1, Script { status: |n| if n < 2 { Told::HangsUp } else { says(DepositState::Open, 1) }, ..plain() }).await;
+    let went = deposit_with("hangs-up", 1, Script { status: |n| if n < 3 { Told::HangsUp } else { says(DepositState::Open, 1) }, ..plain() }).await;
     assert_eq!(went.outcome.unwrap(), Outcome::Kept);
     assert_eq!(went.seen.iter().filter(|e| matches!(e, Event::Waiting { .. })).count(), 1);
 }
