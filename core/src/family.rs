@@ -2869,7 +2869,9 @@ mod tests {
         assert!(taken(forged(&f, &phone, LAST_ORDER_OF_A_DEVICE, 1, 0)));
         assert!(!taken(forged(&f, &phone, LAST_ORDER_OF_A_DEVICE + 1, 1, 0)), "an order past the last");
         assert!(!taken(forged(&f, &phone, 1, MAX_SAID + 1, 0)), "more than fits");
-        assert!(!taken(forged(&f, &phone, 1, 1, MAX_STANDING)), "a padded act");
+        let room = MAX_STANDING - forged(&f, &phone, 1, 1, 0).entries.last().unwrap().body.len();
+        assert!(taken(forged(&f, &phone, 1, 1, room)), "an act at the limit was refused");
+        assert!(!taken(forged(&f, &phone, 1, 1, room + 1)), "a padded act");
         assert!(!taken(forged(&f, &Identity::generate("Stranger"), 1, 1, 0)), "a stranger");
         let t = forged(&f, &Identity::generate("Stranger"), 1, 1, 0);
         assert_eq!(List::import_counting(t, Rigor::WhatCounts).unwrap(), (f.list, 1), "and the rest of the list stays");
@@ -2912,7 +2914,7 @@ mod tests {
         assert_eq!(f.list.why_not(&f.ana.public(), &promote(&key, &phone), &NOTHING), None);
         let promotion = f.list.sign(&f.ana, promote(&key, &phone), 11).unwrap().id();
         assert!(!f.list.admins(&NOTHING).contains_key(&key.public()), "it took effect at once");
-        assert_eq!(f.list.waits(), [Wait { id: promotion, when: 11, seconds: TWO_DAYS }]);
+        assert_eq!(f.list.waits(), [Wait { id: promotion, when: 11, seconds: 172_800 }]);
         let m = after(&[promotion]);
         assert!(f.list.admins(&m).contains_key(&key.public()));
         assert_eq!(f.list.device_of(&key.public()), Some(phone.public().fingerprint()));

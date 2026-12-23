@@ -617,6 +617,51 @@ update first; Android's updates were in S12, after it (moved here on
       installed outside the tests, so there is no earlier one to speak yet:
       the build fails if a version 8 forgets 7.
 
+### Design: updates and notices on the desktop (2026-12-23, not started)
+
+Both wait for the owner: the two official Tauri plugins have to be downloaded
+(`tauri-plugin-updater`, `tauri-plugin-notification`), and the signing key of
+the updates is the owner's to create and keep.
+
+**Updates.** The app reads one small file, `latest.json`, from the releases of
+this repository, at most once a day and never on mobile data. A newer version
+shows as a card on every tab: what it is, "Install" and "Later". Installing
+without asking is a setting, off by default, and waits until no file is moving.
+
+| Moment | The person sees |
+|---|---|
+| there is a newer version | the card, with the version and what changed |
+| it says yes | the download, then the app opens again with the same identity |
+| the signature does not match | "this update is not ours: nothing was installed", and the old app goes on |
+| no internet | nothing; it looks again the next day |
+| installed by the system's package, not the AppImage (Linux) | the card says to update it the way it was installed |
+
+- The private key never enters the repository nor the CI's logs. Without it
+  nobody with an app installed can be updated again: it is kept as the paper
+  root is, in two places.
+- `latest.json` itself is not signed; the file it points to is. Whoever took
+  over the releases could offer an old signed version under a new number. So
+  the app installs only what says, inside what is signed, a version above its
+  own. Whether the plugin gives that away is the first thing to find out; if
+  not, the list of versions gets a signature of its own.
+- Looking for updates tells GitHub this computer's address. A setting turns it
+  off, and the quick setup says it.
+- `pombo` and `pombo-relay` do not update themselves: `/versions` already says
+  which side is behind.
+
+Pre-mortem: the update breaks starting: the app that was replaced is kept
+beside until the new one has started once. It is installed while a file
+arrives: it waits for the transfers. The key is lost: everybody installs by
+hand once, with the identity kept. The new version speaks protocol 8 and the
+others still 7: "Two versions at once" above.
+
+**Notices on the desktop.** The same three as on Android (somebody wants to
+send, a file arrived, somebody may come to lead the family), from the same
+`Notice` in `ui/src-tauri/src/notices.rs`, shown only while the window is not in
+front. The plugin has no buttons on the desktop, so a notice only brings the
+app to mind; the answer is given in the window. Its text is the one the window
+uses, in the language chosen there.
+
 ## S8.4: the family without its admin
 
 | Who | May |
@@ -734,6 +779,10 @@ stops it ([TakeOver.tla](../tla/README.md)).
 
 ## Closing
 
+- Done on 2026-12-23, final code: the relay on the Raspberry Pi (ARM64, home
+  Wi-Fi, 200 MiB kept in 29 s and collected in 9 s, found again by the public
+  list after it moved), the whole Android run on the Android 14 emulator, every
+  run of `scripts/drive.py` and `scripts/test.sh` on Linux.
 - [ ] Validated between real machines on Android, Windows, macOS and Linux, one
       line each (rules 10 and 11). The iPhone comes in S9.
 - [ ] The validation debts, carried until paid (rule 11):
