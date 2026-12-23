@@ -30,16 +30,53 @@ pub fn short_fingerprint(me: &PublicIdentity) -> String {
     hex::encode(me.fingerprint())[..16].to_string()
 }
 
-pub fn announce(me: &PublicIdentity, port: u16) -> Result<Announcement> {
-    let daemon = ServiceDaemon::new().context("could not start mDNS")?;
+const HIDDEN: char = '~';
+const SALT: usize = 16;
 
+fn hidden_mark(family: &[u8; 32], salt: &str, member: &[u8; 32]) -> String {
+    let mut said = salt.as_bytes().to_vec();
+    said.extend_from_slice(member);
+    let key = blake3::derive_key("pombo-correio 2026-12-23 hidden announcement", family);
+    format!("{HIDDEN}{salt}{}", hex::encode(&blake3::keyed_hash(&key, &said).as_bytes()[..8]))
+}
+
+fn member_behind<'a>(mark: &str, family: &[u8; 32], members: &'a [([u8; 32], String)]) -> Option<&'a ([u8; 32], String)> {
+    let salt = mark.strip_prefix(HIDDEN)?.get(..SALT)?;
+    members.iter().find(|(member, _)| hidden_mark(family, salt, member) == mark)
+}
+
+type Members = ([u8; 32], Vec<([u8; 32], String)>);
+
+fn seen_by_the_family(found: Vec<Discovered>, family: Option<&Members>, ignore: Option<&str>) -> Vec<Discovered> {
+    let known = |d: Discovered| match d.fingerprint.as_deref() {
+        Some(mark) if mark.starts_with(HIDDEN) => {
+            let (root, members) = family?;
+            let (member, name) = member_behind(mark, root, members)?;
+            Some(Discovered { name: name.clone(), fingerprint: Some(hex::encode(member)[..16].to_string()), ..d })
+        }
+        _ => Some(d),
+    };
+    found.into_iter().filter_map(known).filter(|d| !ignored(d.fingerprint.as_deref(), ignore)).collect()
+}
+
+pub fn announce_hidden(me: &PublicIdentity, family: &[u8; 32], port: u16) -> Result<Announcement> {
+    let salt = hex::encode(&crate::relayed::new_token()[..SALT / 2]);
+    register(&salt, hidden_mark(family, &salt, &me.fingerprint()), &salt, port)
+}
+
+pub fn announce(me: &PublicIdentity, port: u16) -> Result<Announcement> {
     let fp = short_fingerprint(me);
-    let host = format!("pombo-{fp}.local.");
+    register(&crate::device_name::limit_to(&me.label), fp.clone(), &fp, port)
+}
+
+fn register(name: &str, fp: String, host: &str, port: u16) -> Result<Announcement> {
+    let daemon = ServiceDaemon::new().context("could not start mDNS")?;
+    let host = format!("pombo-{host}.local.");
 
     let properties: HashMap<String, String> =
         HashMap::from([(FP_KEY.to_string(), fp)]);
 
-    let info = ServiceInfo::new(SERVICE, &crate::device_name::limit_to(&me.label), &host, "", port, properties)
+    let info = ServiceInfo::new(SERVICE, name, &host, "", port, properties)
         .context("invalid announcement data")?
         .enable_addr_auto();
 
@@ -68,7 +105,12 @@ fn choose_ip(addresses: impl Iterator<Item = std::net::IpAddr>) -> Option<std::n
 pub const SAME_NAME_GRACE: Duration = Duration::from_millis(250);
 
 pub fn search(deadline: Duration, ignore: Option<&str>) -> Result<Vec<Discovered>> {
-    browse(deadline, ignore, None)
+    Ok(seen_by_the_family(browse(deadline, ignore, None)?, None, ignore))
+}
+
+pub fn search_with(deadline: Duration, ignore: Option<&str>, family: &crate::family::Family) -> Result<Vec<Discovered>> {
+    let members = family.list().map(|list| (list.root(), list.members(&family.matured()).into_iter().collect()));
+    Ok(seen_by_the_family(browse(deadline, ignore, None)?, members.as_ref(), ignore))
 }
 
 fn candidates(addresses: &std::collections::BTreeSet<std::net::IpAddr>, port: u16) -> Vec<SocketAddr> {
@@ -335,6 +377,23 @@ mod tests {
 
     fn ips(l: &[&str]) -> Vec<IpAddr> {
         l.iter().map(|s| s.parse().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_hidden_device_is_named_only_to_its_family_and_marked_anew_each_time() {
+        let (root, other) = ([9u8; 32], [8u8; 32]);
+        let (ana, rui) = ([1u8; 32], [2u8; 32]);
+        let members = vec![(rui, "Rui".to_string()), (ana, "Ana".to_string())];
+        let mark = hidden_mark(&root, "0123456789abcdef", &ana);
+        assert_ne!(mark, hidden_mark(&root, "0123456789abcdee", &ana));
+        assert!(!mark.contains(&hex::encode(ana)[..16]));
+        let found = || vec![Discovered { name: "0123456789abcdef".into(), address: "192.0.2.1:1".parse().unwrap(), fingerprint: Some(mark.clone()) }];
+        let seen = seen_by_the_family(found(), Some(&(root, members.clone())), None);
+        assert_eq!((seen[0].name.as_str(), seen[0].fingerprint.as_deref()), ("Ana", Some(&hex::encode(ana)[..16])));
+        assert!(seen_by_the_family(found(), None, None).is_empty(), "a stranger sees it");
+        assert!(seen_by_the_family(found(), Some(&(other, members.clone())), None).is_empty(), "another family sees it");
+        assert!(seen_by_the_family(found(), Some(&(root, members)), Some(&hex::encode(ana)[..16])).is_empty(), "it lists itself");
+        assert_eq!(member_behind("~short", &root, &[]), None);
     }
 
     #[test]

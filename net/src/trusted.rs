@@ -6,13 +6,14 @@ use std::{
 use anyhow::Result;
 use pombo_correio_core::{family::Membership, identity::PublicIdentity};
 
-use crate::family::Family;
+use crate::{family::Family, settings::SettingsFile};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Admission {
     Acceptance { previous_name: Option<String> },
     NotYetAccepted,
     Revoked,
+    Blocked,
 }
 
 pub fn fingerprint(who: &PublicIdentity) -> String {
@@ -26,11 +27,15 @@ pub struct Trusted {
     map: Mutex<crate::disk::Log>,
     numbers: Mutex<Vec<String>>,
     family: Arc<Family>,
+    names: (Option<PathBuf>, Mutex<crate::disk::Log>),
+    settings: Arc<SettingsFile>,
 }
 
 impl Trusted {
     pub fn load(path: PathBuf) -> Self {
-        Self { path: Some(path), ..Self::in_memory() }
+        let names = path.with_file_name("names.json");
+        let seen = crate::disk::read_record_map(&names);
+        Self { path: Some(path), names: (Some(names), Mutex::new(seen)), ..Self::in_memory() }
     }
 
     pub fn in_memory() -> Self {
@@ -39,6 +44,8 @@ impl Trusted {
             map: Default::default(),
             numbers: Default::default(),
             family: Arc::new(Family::none()),
+            names: Default::default(),
+            settings: Arc::new(SettingsFile::in_memory(Default::default())),
         }
     }
 
@@ -46,11 +53,32 @@ impl Trusted {
         Self { family, ..self }
     }
 
+    pub fn with_settings(self, settings: Arc<SettingsFile>) -> Self {
+        Self { settings, ..self }
+    }
+
+    pub fn known(&self) -> std::collections::BTreeMap<String, String> {
+        self.map.lock().unwrap().iter().map(|(fingerprint, name)| (fingerprint.clone(), name.clone())).collect()
+    }
+
+    fn name_before(&self, who: &PublicIdentity) -> Option<String> {
+        let (path, names) = &self.names;
+        let (key, mut names) = (fingerprint(who), names.lock().unwrap());
+        let before = names.get(&key).filter(|name| **name != who.label).cloned();
+        if before.is_some() || !names.contains_key(&key) {
+            let _ = crate::disk::append(path.as_deref(), &mut names, key, who.label.clone());
+        }
+        before
+    }
+
     pub fn accept_number(&self, number: &str) {
         self.numbers.lock().unwrap().push(digits(number));
     }
 
     pub fn item(&self, who: &PublicIdentity) -> Result<Admission> {
+        if self.settings.now().blocks(&who.fingerprint()) {
+            return Ok(Admission::Blocked);
+        }
         let membership = self.family.membership(who);
         if membership == Membership::Revoked {
             return Ok(Admission::Revoked);
@@ -66,7 +94,7 @@ impl Trusted {
         }
         drop(map);
         if let Membership::Member { .. } = membership {
-            return Ok(Admission::Acceptance { previous_name: None });
+            return Ok(Admission::Acceptance { previous_name: self.name_before(who) });
         }
         let number = digits(&who.safety_number());
         if self.numbers.lock().unwrap().contains(&number) {
@@ -117,6 +145,34 @@ mod tests {
         let fresh = Trusted::load(path);
         assert!(matches!(fresh.item(&pc).unwrap(), Admission::Acceptance { .. }), "the terminal wrote over the app's");
         assert!(matches!(fresh.item(&tablet).unwrap(), Admission::Acceptance { .. }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_blocked_device_does_not_pass_even_when_it_was_accepted() {
+        let settings = Arc::new(SettingsFile::in_memory(Default::default()));
+        let a = Trusted::in_memory().with_settings(settings.clone());
+        let pc = Identity::generate("PC").public();
+        a.accept(&pc).unwrap();
+        assert_eq!(a.known(), [(fingerprint(&pc), "PC".to_string())].into());
+        settings.change(|s| drop(s.blocked.insert(fingerprint(&pc), "PC".into()))).unwrap();
+        assert_eq!(a.item(&pc).unwrap(), Admission::Blocked);
+        settings.change(|s| s.blocked.clear()).unwrap();
+        assert!(matches!(a.item(&pc).unwrap(), Admission::Acceptance { .. }));
+    }
+
+    #[test]
+    fn a_member_that_changed_its_name_is_told_once_with_the_name_it_had() {
+        let dir = std::env::temp_dir().join(format!("pombo-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = Trusted::load(dir.join("trusted.json"));
+        let mut ana = Identity::generate("Ana").public();
+        assert_eq!(a.name_before(&ana), None);
+        ana.label = "Ana M.".into();
+        let again = Trusted::load(dir.join("trusted.json"));
+        assert_eq!(again.name_before(&ana).as_deref(), Some("Ana"));
+        assert_eq!(again.name_before(&ana), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

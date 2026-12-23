@@ -256,8 +256,9 @@ pub async fn exchange_on_network(me: &Identity, family: &Arc<Family>, admin_path
         return 0;
     }
     let mine = crate::discovery::short_fingerprint(&me.public());
+    let searching = family.clone();
     let lookup = tokio::task::spawn_blocking(move || {
-        crate::discovery::search(Duration::from_secs(3), Some(&mine))
+        crate::discovery::search_with(Duration::from_secs(3), Some(&mine), &searching)
     });
     let Ok(Ok(seen_devices)) = lookup.await else {
         return 0;

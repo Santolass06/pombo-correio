@@ -45,6 +45,10 @@ impl DataDir {
         self.root.join("destinations.json")
     }
 
+    pub fn settings(&self) -> PathBuf {
+        self.root.join("settings.json")
+    }
+
     pub fn outbox(&self) -> PathBuf {
         self.root.join("outbox.json")
     }
@@ -227,6 +231,7 @@ mod tests {
     #[test]
     fn what_is_on_its_way_is_written_beside_the_identity() {
         assert_eq!(DataDir::new("/data").outbox(), Path::new("/data/outbox.json"));
+        assert_eq!(DataDir::new("/data").settings(), Path::new("/data/settings.json"));
     }
 
     #[test]

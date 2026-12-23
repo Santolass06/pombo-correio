@@ -3,6 +3,7 @@
 
 pub mod trusted;
 pub mod asks;
+pub mod settings;
 pub mod discovery;
 pub mod limit;
 pub mod destinations;

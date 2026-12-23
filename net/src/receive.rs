@@ -28,6 +28,7 @@ use crate::{
     protocol::{Cancellation, Side, sign_cancellation},
     registry::Warned,
     protocol::{Acceptance, OFFER_LIMIT, Offer, Rejection, RejectionBody, VERSION, route_for},
+    settings::SettingsFile,
     asks::{Asks, Said, Through, Verdict},
     protocol::{ROUTE_ANSWER, ROUTE_CANCEL, ROUTE_CHUNKS, ROUTE_EXCHANGE, ROUTE_IDENTITY, ROUTE_INVITATION, ROUTE_KEY, ROUTE_TRANSFER},
     texts,
@@ -114,11 +115,12 @@ pub struct Destination {
     admin_key: Option<std::path::PathBuf>,
     public_list: crate::beacon::Bootstrap,
     asks: Arc<Asks>,
+    settings: Arc<SettingsFile>,
 }
 
 impl From<std::path::PathBuf> for Destination {
     fn from(folder: std::path::PathBuf) -> Self {
-        Self { folder, find_moved: None, free_space: crate::disk::free_space, relay: None, admin_key: None, public_list: None, asks: Asks::nobody() }
+        Self { folder, find_moved: None, free_space: crate::disk::free_space, relay: None, admin_key: None, public_list: None, asks: Asks::nobody(), settings: Arc::new(SettingsFile::in_memory(Default::default())) }
     }
 }
 
@@ -137,6 +139,10 @@ impl Destination {
 
     pub fn looking_for_the_relay_from(self, nodes: Vec<String>) -> Self {
         Self { public_list: Some(nodes), ..self }
+    }
+
+    pub fn obeying(self, settings: Arc<SettingsFile>) -> Self {
+        Self { settings, ..self }
     }
 
     pub fn asking_first(self, asks: Arc<Asks>) -> Self {
@@ -647,7 +653,11 @@ async fn publish(state: &ServerState, id: &str, manifest: &Manifest) -> Result<s
 }
 
 async fn identity(State(e): State<Arc<ServerState>>) -> Json<pombo_correio_core::identity::PublicIdentity> {
-    Json(e.me.public())
+    let mut me = e.me.public();
+    if e.destination.settings.now().hidden {
+        me.label.clear();
+    }
+    Json(me)
 }
 
 async fn newest_key(State(e): State<Arc<ServerState>>) -> Json<pombo_correio_core::keyring::SignedKey> {
@@ -691,6 +701,7 @@ fn open_offer(state: &ServerState, offer: &Offer) -> Result<Unsealed, Rejected> 
             return Err(rejection(Rejection::NotYetAccepted));
         }
         Ok(Admission::Revoked) => return Err(rejection(Rejection::Revoked)),
+        Ok(Admission::Blocked) => return Err(rejection(Rejection::Declined)),
         Err(e) => {
             (state.listener)(Event::Failed { id: hex::encode(manifest.root), error: format!("{e:#}") });
             return Err(rejection(Rejection::Internal));
@@ -1206,7 +1217,10 @@ async fn collect_one(
     let (http, relay) = (&link.client, &link.base);
     use crate::relayed::{Delivered, ROUTE_DELIVERED, ROUTE_DEPOSIT_CHUNKS};
     let offer = waiting.deposit.offer.clone();
-    let unsealed = open_offer(state, &offer).map_err(refused)?;
+    let unsealed = match open_offer(state, &offer).map_err(refused) {
+        Err(e) if code_of(&e) == Rejection::Declined => return refuse_at_the_relay(state, link, &waiting.id, &offer).await,
+        opened => opened?,
+    };
     let id = hex::encode(unsealed.manifest.root);
     let first = waiting.deposit.first;
     let end = first.saturating_add(waiting.deposit.total().unwrap_or(0)).min(unsealed.manifest.expected_chunks());
@@ -1467,6 +1481,31 @@ async fn collect_from(
     }
 }
 
+async fn keep_announced(me: PublicIdentity, port: u16, settings: Arc<SettingsFile>, family: Arc<crate::family::Family>, listener: Listener) {
+    let (mut choices, mut families) = (settings.changes(), family.changes());
+    let mut now = None;
+    let mut _announcement = None;
+    loop {
+        choices.borrow_and_update();
+        families.borrow_and_update();
+        let hidden = settings.now().hidden.then(|| family.list().map(|list| list.root()));
+        if now != Some(hidden) {
+            now = Some(hidden);
+            _announcement = None;
+            _announcement = match hidden {
+                None => crate::discovery::announce(&me, port).ok(),
+                Some(Some(root)) => crate::discovery::announce_hidden(&me, &root, port).ok(),
+                Some(None) => None,
+            };
+            listener(Event::Listening { port, announced: hidden.is_none() && _announcement.is_some() });
+        }
+        tokio::select! {
+            changed = choices.changed() => if changed.is_err() { return },
+            changed = families.changed() => if changed.is_err() { return },
+        }
+    }
+}
+
 struct StopsWithIt(tokio::task::JoinHandle<()>);
 
 impl Drop for StopsWithIt {
@@ -1566,13 +1605,14 @@ pub async fn serve_with_deadlines(
         .with_context(|| format!("could not listen on port {port}: is it already in use?"))?;
     let real_port = tcp_listener.local_addr()?.port();
 
-    let announcement = crate::discovery::announce(&state.me.public(), real_port).ok();
-
-    listener(Event::Listening {
-        port: real_port,
-        announced: announcement.is_some(),
-    });
-    let _announcement = announcement;
+    let announcing = tokio::spawn(keep_announced(
+        state.me.public(),
+        real_port,
+        state.destination.settings.clone(),
+        state.family.clone(),
+        listener,
+    ));
+    let _until_it_stops = StopsWithIt(announcing);
 
     axum::serve(
         tcp_listener,

@@ -75,6 +75,20 @@ impl Held {
 struct Book {
     held: HashMap<String, Held>,
     for_a_while: HashMap<[u8; 32], Instant>,
+    ended: Vec<String>,
+}
+
+impl Book {
+    fn keep_only(&mut self, keep: impl Fn(&Held) -> bool) {
+        let ended = &mut self.ended;
+        self.held.retain(|id, held| {
+            let kept = keep(held);
+            if !kept && held.said == Said::Nothing {
+                ended.push(id.clone());
+            }
+            kept
+        });
+    }
 }
 
 pub type NeverAsks = Arc<dyn Fn(&PublicIdentity) -> bool + Send + Sync>;
@@ -148,11 +162,13 @@ impl Asks {
         if answer == Answer::YesForAWhile {
             book.for_a_while.insert(from, now + A_WHILE);
         }
-        for (this, held) in &mut book.held {
+        let Book { held, ended, .. } = &mut *book;
+        for (this, held) in held {
             let also = answer == Answer::YesForAWhile && held.said == Said::Nothing && held.ask.from.fingerprint() == from;
             if this == id || also {
                 held.said = if answer == Answer::No { Said::No } else { Said::Yes };
                 held.touched = now;
+                ended.push(this.clone());
             }
         }
         self.changed.send_replace(());
@@ -170,7 +186,7 @@ impl Asks {
     pub fn relay_holds_only(&self, sessions: &[&str]) {
         let mut book = self.book.lock().unwrap();
         let before = book.held.len();
-        book.held.retain(|_, h| h.said != Said::Nothing || h.through != Through::TheRelay || sessions.contains(&h.session.as_str()));
+        book.keep_only(|h| h.said != Said::Nothing || h.through != Through::TheRelay || sessions.contains(&h.session.as_str()));
         if book.held.len() != before {
             self.changed.send_replace(());
         }
@@ -196,15 +212,12 @@ impl Asks {
 
     pub(crate) async fn tell_what_ends(self: Arc<Self>, tell: impl Fn(String)) {
         let mut changes = self.changes();
-        let mut shown: Vec<String> = Vec::new();
         loop {
             changes.borrow_and_update();
-            let next = self.drop_what_ended();
-            let now: Vec<String> = self.pending().into_iter().map(|a| a.id).collect();
-            for gone in shown.iter().filter(|id| !now.contains(id)) {
-                tell(gone.clone());
+            let (ended, next) = self.drop_what_ended();
+            for id in ended {
+                tell(id);
             }
-            shown = now;
             let due = async {
                 match next {
                     Some(at) => tokio::time::sleep_until(at).await,
@@ -218,12 +231,12 @@ impl Asks {
         }
     }
 
-    fn drop_what_ended(&self) -> Option<Instant> {
+    fn drop_what_ended(&self) -> (Vec<String>, Option<Instant>) {
         let now = Instant::now();
         let mut book = self.book.lock().unwrap();
-        book.held.retain(|_, h| h.ends_at().is_none_or(|end| now < end));
+        book.keep_only(|h| h.ends_at().is_none_or(|end| now < end));
         book.for_a_while.retain(|_, until| now < *until);
-        book.held.values().filter_map(Held::ends_at).min()
+        (std::mem::take(&mut book.ended), book.held.values().filter_map(Held::ends_at).min())
     }
 }
 
@@ -340,7 +353,11 @@ mod tests {
             let ana = person("Ana");
             let ended: Arc<Mutex<Vec<String>>> = Arc::default();
             let tells = ended.clone();
+            let answered_before_anyone_told = asked(asks.may_receive(&ana, &file(b"quick"), "quick", Through::ThisNetwork));
+            asks.answer(&answered_before_anyone_told.id, Answer::Yes);
             tokio::spawn(asks.clone().tell_what_ends(move |id| tells.lock().unwrap().push(id)));
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert_eq!(std::mem::take(&mut *ended.lock().unwrap()), [answered_before_anyone_told.id]);
             let held = asked(asks.may_receive(&ana, &file(b"a"), "held", Through::ThisNetwork));
             let relay = asked(asks.may_receive(&ana, &file(b"b"), "relay", Through::TheRelay));
             let holding = tokio::spawn({
