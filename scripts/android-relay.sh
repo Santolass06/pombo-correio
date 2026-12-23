@@ -6,7 +6,8 @@ driven by `adb`. This computer is the relay and the admin; the app joins the
 family, sends to the admin while it is off, and collects at its next start
 what was sent to it while it was closed. Then the notices, receiving with the app
 swiped away, a notice when somebody may come to lead the family, and whether
-the app knows it is on mobile data.
+the app knows it is on mobile data. On an emulator, also a folder chosen in the
+system's own picker.
 
   scripts/android-relay.sh      # variables: BINARY, RELAY, PACKAGE, SERIAL,
                                 # HERE (this computer's address, as the device
@@ -41,10 +42,10 @@ HERE=${HERE:-$(ip -4 route get 192.0.2.1 | grep -oE 'src [0-9.]+' | cut -d' ' -f
 
 D=$(mktemp -d /var/tmp/pombo-android-relay.XXXXXX)
 background=() failures=0
-NAME=pombo-relay-test-$$.bin
+NAME=pombo-relay-test-$$.bin FOLDER=pombo-relay-test-$$
 cleanup() {
   [ ${#background[@]} -gt 0 ] && kill "${background[@]}" 2>/dev/null
-  "${ADB[@]}" shell "rm -f '/sdcard/Download/$NAME' '/sdcard/Download/shared-$NAME' '/sdcard/Download/asked-$NAME' '/sdcard/Download/swiped-$NAME' '/sdcard/Download/ask-$NAME' '/sdcard/Download/lead-$NAME'" >/dev/null 2>&1
+  "${ADB[@]}" shell "rm -f '/sdcard/Download/$NAME' '/sdcard/Download/shared-$NAME' '/sdcard/Download/asked-$NAME' '/sdcard/Download/swiped-$NAME' '/sdcard/Download/ask-$NAME' '/sdcard/Download/lead-$NAME'; rm -rf '/sdcard/Documents/$FOLDER'" >/dev/null 2>&1
   "${ADB[@]}" forward --remove "tcp:$APP" >/dev/null 2>&1
   "${ADB[@]}" forward --remove "tcp:$TOOLS" >/dev/null 2>&1
   rm -rf "$D"
@@ -149,7 +150,7 @@ swipe_away() { "${ADB[@]}" shell am stack remove "$("${ADB[@]}" shell am stack l
 "${ADB[@]}" shell am force-stop "$PACKAGE"
 until_true stopped
 start
-for f in asked ask lead swiped; do head -c 400000 /dev/urandom >"$D/$f-$NAME"; done
+for f in asked ask lead folder swiped; do head -c 400000 /dev/urandom >"$D/$f-$NAME"; done
 until_true shows Network
 leave
 until_true behind || fail "the app did not leave the screen"
@@ -171,6 +172,31 @@ until_true noticed 'may come to lead the family' && pass "a notice says who may 
 back
 until_true press Settings
 until_true shows 'an admin: applies in 4' && pass "and the app says so on every tab" || fail "the app says nothing: $(screen)"
+
+tap() {
+  local at
+  at=$("${ADB[@]}" exec-out uiautomator dump /dev/tty 2>/dev/null | python3 -I -c '
+import re, sys
+for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
+    if re.search(rf"\b(text|content-desc)=\"{re.escape(sys.argv[1])}\"", node, re.I) and "enabled=\"true\"" in node:
+        x, y, z, w = map(int, re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node).groups())
+        print((x + z) // 2, (y + w) // 2)
+        break' "$1")
+  [ -n "$at" ] && "${ADB[@]}" shell input tap $at
+}
+on_the_screen() { "${ADB[@]}" exec-out uiautomator dump /dev/tty 2>/dev/null | grep -oE '(text|content-desc)="[^"]+"' | tr '\n' ' '; }
+if "${ADB[@]}" get-serialno | grep -q '^emulator-'; then
+  "${ADB[@]}" shell mkdir -p "/sdcard/Documents/$FOLDER"
+  "${ADB[@]}" shell pm clear "$("${ADB[@]}" shell pm list packages | tr -d '\r' | sed -n 's/^package:\(.*\.documentsui\)$/\1/p' | head -n1)" >/dev/null
+  until_true press 'Choose a folder' || fail "no way to choose a folder: $(screen)"
+  { until_true tap Documents \
+    && until_true tap "$FOLDER" && until_true tap 'Use this folder' && until_true tap Allow; } || fail "the system's picker shows: $(on_the_screen)"
+  until_true shows "$FOLDER" && pass "a folder chosen in the system's own picker shows in the app" || fail "the folder was not taken: $(screen)"
+  in_the_folder() { [ "$("${ADB[@]}" shell "sha256sum '/sdcard/Documents/$FOLDER/folder-$NAME' 2>/dev/null" | cut -d' ' -f1)" = "$(sha256sum <"$D/folder-$NAME" | cut -d' ' -f1)" ]; }
+  pombo send "$D/folder-$NAME" "127.0.0.1:$APP" >"$D/send.log" 2>&1 && until_true in_the_folder && pass "and what arrives goes there, byte for byte" || fail "it did not arrive in the folder: $(tail -n3 "$D/send.log")"
+  until_true press Settings
+  until_true press "$(sed -n '/^    folder: {/,/^    }/s/.*reset: "\(.*\)".*/\1/p' "$ROOT/ui/src/lib/texts.ts")" || fail "no way back to the usual folder: $(screen)"
+fi
 
 setting() { [ "$(dom "(async () => { await window.__TAURI_INTERNALS__.invoke('change_setting', { to: { kind: '$1', on: $2 } }); return 'done'; })()")" = done ]; }
 speaks() { [ "$(dom "(async () => { await window.__TAURI_INTERNALS__.invoke('change_setting', { to: { kind: 'language', language: '$1' } }); return 'done'; })()")" = done ]; }
