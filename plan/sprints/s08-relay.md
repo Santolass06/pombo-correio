@@ -818,12 +818,16 @@ stops it ([TakeOver.tla](../tla/README.md)).
   each of the six targets, all clean.
 - [ ] Validated between real machines on Android, Windows, macOS and Linux, one
       line each (rules 10 and 11). The iPhone comes in S9.
+      - Windows 11 and Linux over the home Wi-Fi, in the terminal (2026-12-23,
+        `scripts/windows.sh`, the CI's `pombo.exe` of `dbb243a`): 200 MiB each
+        way at 28 and 31 MB/s, awkward names, a receiver and a sender killed
+        halfway and resumed, a corrupted partial, discovery both ways.
 - [ ] The validation debts, carried until paid (rule 11):
 
 | Platform | Debt | Paid by |
 |---|---|---|
 | macOS | S7 never validated between machines | the end of S8 |
-| Windows | S7's window never validated; protocol 7 never built there | the end of S8 |
+| Windows | the window, the notices and one update never seen there | the end of S8 |
 | Android | the relay and the battery night with the app on the tablet | the end of S8.1 |
 - [ ] What S7 still owes: the whole mutation run and real Windows and macOS.
 - [ ] Every proof and model passes, then the CI and the tag.
