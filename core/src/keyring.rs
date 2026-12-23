@@ -81,7 +81,7 @@ impl Keyring {
             added = true;
         }
         let successors: Vec<u64> = self.oldest_first.iter().skip(1).map(|h| h.published).chain([u64::MAX]).collect();
-        let mut kept = successors.iter().map(|&next| next == u64::MAX || now < next.saturating_add(KEPT_AFTER_THE_NEXT) || next > now);
+        let mut kept = successors.iter().map(|&next| next == u64::MAX || now < next.saturating_add(KEPT_AFTER_THE_NEXT));
         self.oldest_first.retain(|_| kept.next().unwrap_or(true));
         let excess = self.oldest_first.len().saturating_sub(MOST_HELD);
         self.oldest_first.drain(..excess);
@@ -234,6 +234,50 @@ mod tests {
             assert!(Keyring::from_bytes(&bad).is_err(), "byte {i} changed and it still read");
         }
         assert!(Keyring::from_bytes(&bytes[..bytes.len() - 1]).is_err());
+    }
+
+    #[test]
+    fn a_key_lives_a_day_and_is_kept_eight_more_after_the_next() {
+        assert_eq!((LIFETIME, KEPT_AFTER_THE_NEXT), (86_400, 691_200));
+        let mut ring = Keyring::empty();
+        ring.refresh(T0 + DAY);
+        assert!(!ring.refresh(T0), "a clock a day behind is not a broken one");
+        assert!(ring.refresh(T0 - 1));
+
+        let mut ring = Keyring::empty();
+        ring.refresh(T0);
+        ring.refresh(T0 + DAY);
+        assert!(ring.refresh(T0 + 9 * DAY), "one key in and one out is a change to save");
+        assert_eq!(ring.held().iter().map(|&(n, _)| n).collect::<Vec<_>>(), [1, 2]);
+    }
+
+    #[test]
+    fn a_key_is_found_by_its_hash_and_no_other_is() {
+        let mut ring = Keyring::empty();
+        ring.refresh(T0);
+        ring.refresh(T0 + DAY);
+        for held in &ring.oldest_first {
+            assert_eq!(ring.public_for(&held.secret.public().hash()).unwrap(), *held.secret.public());
+        }
+        assert!(ring.public_for(&[0; 32]).is_none());
+    }
+
+    #[test]
+    fn a_whole_file_of_another_kind_or_length_is_refused_and_a_full_one_reads() {
+        let file = |magic: &[u8], version: u8, keys: usize, extra: usize| {
+            let mut b = [magic, &[version]].concat();
+            b.extend(std::iter::repeat_n(7, keys * ENTRY + extra));
+            let check = checksum(&b);
+            [b, check.to_vec()].concat()
+        };
+        let held = |bytes: &[u8]| Keyring::from_bytes(bytes).ok().map(|r| r.held().len());
+        assert_eq!(held(&file(MAGIC, FILE_VERSION, 0, 0)), Some(0));
+        assert_eq!(held(&file(MAGIC, FILE_VERSION, MOST_HELD, 0)), Some(MOST_HELD));
+        assert_eq!(held(&file(MAGIC, FILE_VERSION, MOST_HELD + 1, 0)), None);
+        assert_eq!(held(&file(MAGIC, FILE_VERSION, 1, 1)), None);
+        assert_eq!(held(&file(MAGIC, FILE_VERSION + 1, 1, 0)), None);
+        assert_eq!(held(&file(b"POMBO-KEYZ", FILE_VERSION, 1, 0)), None);
+        assert_eq!((held(MAGIC), held(&[])), (None, None));
     }
 
     proptest! {
