@@ -63,6 +63,14 @@ export const texts = {
       title: "Use mobile data without asking",
       body: "While this is off, a file of 100 MB or more asks first, when sending and when receiving.",
     },
+    notices: {
+      title: "Notices",
+      body: "A notice when somebody wants to send a file, and when one arrives, while the app is not on the screen.",
+    },
+    keep: {
+      title: "Receive with the app closed",
+      body: "The app goes on receiving after you swipe it away. It uses a little more battery.",
+    },
     folder: {
       title: "Where files are kept",
       usual: "In the Downloads folder.",

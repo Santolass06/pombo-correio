@@ -15,6 +15,7 @@
   } from "./api";
   import { texts } from "./texts";
 
+  type Toggle = "hidden" | "mobile_data" | "notices" | "keep_receiving";
   const t = texts.settings;
 
   let view = $state<SettingsView | null>(null);
@@ -59,6 +60,18 @@
   <div class="card elev-sm" role="alert">{error}</div>
 {/if}
 
+{#snippet toggle(kind: Toggle, text: { title: string; body: string }, on: boolean)}
+  <div class="card elev-sm">
+    <label class="row">
+      <span class="card-title grow">{text.title}</span>
+      <input
+        type="checkbox" class="switch" checked={on} aria-describedby="{kind}-body"
+        onchange={(e) => change({ kind, on: e.currentTarget.checked })} />
+    </label>
+    <p id="{kind}-body" class="text-muted" style="margin:var(--space-1) 0">{text.body}</p>
+  </div>
+{/snippet}
+
 {#if view}
   <div class="card elev-sm">
     <label class="card-title" for="person">{t.name.title}</label>
@@ -90,25 +103,12 @@
     {/if}
   </div>
 
-  <div class="card elev-sm">
-    <label class="row">
-      <span class="card-title grow">{t.hidden.title}</span>
-      <input
-        type="checkbox" class="switch" checked={view.hidden} aria-describedby="hidden-body"
-        onchange={(e) => change({ kind: "hidden", on: e.currentTarget.checked })} />
-    </label>
-    <p id="hidden-body" class="text-muted" style="margin:var(--space-1) 0">{t.hidden.body}</p>
-  </div>
-
-  <div class="card elev-sm">
-    <label class="row">
-      <span class="card-title grow">{t.mobile.title}</span>
-      <input
-        type="checkbox" class="switch" checked={view.mobile_data} aria-describedby="mobile-body"
-        onchange={(e) => change({ kind: "mobile_data", on: e.currentTarget.checked })} />
-    </label>
-    <p id="mobile-body" class="text-muted" style="margin:var(--space-1) 0">{t.mobile.body}</p>
-  </div>
+  {@render toggle("hidden", t.hidden, view.hidden)}
+  {#if isAndroid()}
+    {@render toggle("notices", t.notices, view.notices)}
+    {@render toggle("keep_receiving", t.keep, view.keep_receiving)}
+  {/if}
+  {@render toggle("mobile_data", t.mobile, view.mobile_data)}
 
   <div class="card elev-sm">
     <div class="card-title">{t.folder.title}</div>

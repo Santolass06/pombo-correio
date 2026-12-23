@@ -4,7 +4,8 @@ if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
 The family's relay with the real Android app, on an emulator or a device
 driven by `adb`. This computer is the relay and the admin; the app joins the
 family, sends to the admin while it is off, and collects at its next start
-what was sent to it while it was closed.
+what was sent to it while it was closed. Then the notices, receiving with the app
+swiped away, and whether the app knows it is on mobile data.
 
   scripts/android-relay.sh      # variables: BINARY, RELAY, PACKAGE, SERIAL,
                                 # HERE (this computer's address, as the device
@@ -42,7 +43,7 @@ background=() failures=0
 NAME=pombo-relay-test-$$.bin
 cleanup() {
   [ ${#background[@]} -gt 0 ] && kill "${background[@]}" 2>/dev/null
-  "${ADB[@]}" shell "rm -f '/sdcard/Download/$NAME' '/sdcard/Download/shared-$NAME'" >/dev/null 2>&1
+  "${ADB[@]}" shell "rm -f '/sdcard/Download/$NAME' '/sdcard/Download/shared-$NAME' '/sdcard/Download/asked-$NAME' '/sdcard/Download/swiped-$NAME'" >/dev/null 2>&1
   "${ADB[@]}" forward --remove "tcp:$APP" >/dev/null 2>&1
   "${ADB[@]}" forward --remove "tcp:$TOOLS" >/dev/null 2>&1
   rm -rf "$D"
@@ -98,6 +99,8 @@ pombo family relay "$HERE:$PR" --confirm "$(sed -n 's/^ *Safety number: //p' "$D
 "${ADB[@]}" shell am force-stop "$PACKAGE"
 until_true stopped
 "${ADB[@]}" shell pm clear "$PACKAGE" >/dev/null
+"${ADB[@]}" shell pm grant "$PACKAGE" android.permission.ACCESS_MEDIA_LOCATION
+"${ADB[@]}" shell pm grant "$PACKAGE" android.permission.POST_NOTIFICATIONS 2>/dev/null
 start
 NUMBER=$(pombo family enroll "127.0.0.1:$APP" | grep -oE '[0-9]{5}( [0-9]{5}){5}' | head -n1)
 pombo family enroll "127.0.0.1:$APP" --confirm "$NUMBER" >"$D/enroll.log" 2>&1 && grep -q 'invitation was delivered' "$D/enroll.log" || { fail "the invitation was not delivered to «$NUMBER»: $(cat "$D/enroll.log")"; exit 1; }
@@ -124,19 +127,65 @@ echo "== a computer sends to the app while it is closed"
 head -c 3000000 /dev/urandom >"$D/$NAME"
 pombo send "$D/$NAME" "$NUMBER" >"$D/send.log" 2>&1 && grep -q 'kept at the relay' "$D/send.log" && pass "the app is closed: kept at the relay" || fail "not kept: $(tail -n3 "$D/send.log")"
 start
+until_true press "Yes, for ten minutes" && pass "the app opened and asked about what waited" || fail "it did not ask: $(screen)"
 delivered() { [ "$("${ADB[@]}" shell "sha256sum '/sdcard/Download/$NAME' 2>/dev/null" | cut -d' ' -f1)" = "$(sha256sum <"$D/$NAME" | cut -d' ' -f1)" ]; }
-until_true delivered && pass "the app opened and collected it into Downloads, byte for byte" || fail "it did not arrive on the device"
+until_true delivered && pass "after the yes it collected it into Downloads, byte for byte" || fail "it did not arrive on the device"
 until_true press Transfers && until_true shows 'The other device collected it from the relay' && pass "the app, closed since it sent, says the computer collected it" || fail "the app does not say it was collected: $(screen)"
 until_true nothing_left && pass "the relay deleted what was collected" || fail "the relay still holds sealed files"
+
+echo "== the app is not on the screen"
+behind() { [ "$(dom document.visibilityState)" = hidden ]; }
+leave() { "${ADB[@]}" shell input keyevent KEYCODE_HOME; }
+back() { "${ADB[@]}" shell am start -n "$PACKAGE/pt.pombo.correio.MainActivity" >/dev/null; }
+noticed() { "${ADB[@]}" shell dumpsys notification --noredact | grep -A60 "pkg=$PACKAGE" | grep -q "$1"; }
+unnoticed() { ! noticed "$1"; }
+answers() { curl -sf -m 2 -o /dev/null "http://127.0.0.1:$APP/v7/identity"; }
+silent() { ! answers; }
+whole() { [ "$("${ADB[@]}" shell "sha256sum '/sdcard/Download/$1' 2>/dev/null" | cut -d' ' -f1)" = "$(sha256sum <"$D/$1" | cut -d' ' -f1)" ]; }
+swipe_away() { "${ADB[@]}" shell am stack remove "$("${ADB[@]}" shell am stack list | grep "$PACKAGE/" | grep -oE 'taskId=[0-9]+' | head -n1 | cut -d= -f2)"; }
+"${ADB[@]}" shell am force-stop "$PACKAGE"
+until_true stopped
+start
+for f in asked swiped; do head -c 400000 /dev/urandom >"$D/$f-$NAME"; done
+until_true shows Network
+leave
+until_true behind || fail "the app did not leave the screen"
+pombo send "$D/asked-$NAME" "127.0.0.1:$APP" >"$D/send.log" 2>&1 & sending=$!; background+=("$sending")
+until_true noticed 'wants to send you a file' && pass "a notice says somebody wants to send a file" || fail "no notice: $(tail -n3 "$D/send.log")"
+back
+until_true press 'Yes, for ten minutes' || fail "the app does not ask: $(screen)"
+wait "$sending" && until_true whole "asked-$NAME" && pass "the yes given in the app lets it arrive" || fail "it did not arrive: $(tail -n3 "$D/send.log")"
+until_true unnoticed 'wants to send you a file' && pass "the notice goes once it is answered" || fail "the notice stayed"
+
+setting() { [ "$(dom "(async () => { await window.__TAURI_INTERNALS__.invoke('change_setting', { to: { kind: '$1', on: $2 } }); return 'done'; })()")" = done ]; }
+until_true setting keep_receiving true || fail "the setting was not accepted"
+swipe_away
+pombo send "$D/swiped-$NAME" "127.0.0.1:$APP" >"$D/send.log" 2>&1 && until_true whole "swiped-$NAME" && pass "swiped away, it still receives" || fail "swiped away it does not receive: $(tail -n3 "$D/send.log")"
+until_true noticed 'A file arrived' && pass "and a notice says the file arrived" || fail "no notice of the file"
+back
+one_page() { [ "$(curl -sf "http://127.0.0.1:$TOOLS/json" | python3 -I -c 'import json, sys; print(len(json.load(sys.stdin)))')" = 1 ]; }
+until_true shows Network && until_true one_page && pass "opened again, the same app is there, with one page" || { fail "it does not open again: $(screen)"; [ -n "${STOP_THERE:-}" ] && exit 1; }
+until_true setting keep_receiving false || fail "the setting was not accepted"
+swipe_away
+until_true silent && pass "told not to, it stops receiving when swiped away" || fail "it goes on receiving"
+start
+until_true shows Network && pass "and it opens again" || fail "it does not open again: $(screen)"
+
+if "${ADB[@]}" get-serialno | grep -q '^emulator-'; then
+  on_mobile_data() { "${ADB[@]}" shell "run-as $PACKAGE ls on-mobile-data" >/dev/null 2>&1; }
+  on_wifi() { ! on_mobile_data; }
+  "${ADB[@]}" shell svc wifi disable
+  until_true on_mobile_data && pass "without Wi-Fi the app knows it is on mobile data" || fail "the app does not know it is on mobile data"
+  "${ADB[@]}" shell svc wifi enable
+  until_true on_wifi && pass "and that Wi-Fi came back" || fail "the app still thinks it is on mobile data"
+fi
 
 echo "== a file another app shared waits, and the app is closed"
 kill "$relay"; wait "$relay" 2>/dev/null
 SHARED=shared-$NAME
-"${ADB[@]}" shell pm grant "$PACKAGE" android.permission.ACCESS_MEDIA_LOCATION
 "${ADB[@]}" push -q "$D/$NAME" "/sdcard/Download/$SHARED"
 "${ADB[@]}" shell content call --uri content://media --method scan_file --arg "/sdcard/Download/$SHARED" >/dev/null
-"${ADB[@]}" shell input keyevent KEYCODE_HOME
-behind() { [ "$(dom document.visibilityState)" = hidden ]; }
+leave
 until_true behind || fail "the app did not leave the screen"
 ID=$("${ADB[@]}" shell "content query --uri content://media/external/file --projection _id --where \"_display_name='$SHARED'\"" | grep -oE '_id=[0-9]+' | cut -d= -f2)
 "${ADB[@]}" shell am start -a android.intent.action.SEND -t application/octet-stream --grant-read-uri-permission \

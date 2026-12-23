@@ -6,7 +6,7 @@ use pombo_correio_net::{
     displayable,
     data_dir::DataDir,
     receive::unfinished_files,
-    settings::{Folder, Settings, SettingsFile},
+    settings::{Folder, KEEP_RECEIVING, Settings, SettingsFile},
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -29,6 +29,8 @@ pub(crate) struct SettingsView {
     simple_mode: bool,
     hidden: bool,
     mobile_data: bool,
+    notices: bool,
+    keep_receiving: bool,
     folder: Option<String>,
     people: Vec<Person>,
 }
@@ -46,6 +48,8 @@ pub(crate) enum Change {
     SimpleMode { on: bool },
     Hidden { on: bool },
     MobileData { on: bool },
+    Notices { on: bool },
+    KeepReceiving { on: bool },
     UsualFolder,
     WithoutAsking { fingerprint: String, on: bool },
     Blocked { fingerprint: String, on: bool },
@@ -66,7 +70,7 @@ fn view(settings: &Settings, device: &str, members: &BTreeMap<String, String>, a
             fingerprint,
         })
         .collect();
-    SettingsView { person: settings.person.clone(), shown_as: settings.label(device), simple_mode: settings.simple_mode, hidden: settings.hidden, mobile_data: settings.mobile_data, folder: settings.folder.as_ref().map(|f| f.name.clone()), people }
+    SettingsView { person: settings.person.clone(), shown_as: settings.label(device), simple_mode: settings.simple_mode, hidden: settings.hidden, mobile_data: settings.mobile_data, notices: settings.notices, keep_receiving: settings.keep_receiving, folder: settings.folder.as_ref().map(|f| f.name.clone()), people }
 }
 
 fn mark(list: &mut BTreeMap<String, String>, fingerprint: String, name: Option<String>, on: bool) -> Result<(), String> {
@@ -102,6 +106,14 @@ fn change(file: &SettingsFile, me: &Identity, device: &str, asks: &Asks, before:
             }
             Change::MobileData { on } => {
                 s.mobile_data = on;
+                Ok(())
+            }
+            Change::Notices { on } => {
+                s.notices = on;
+                Ok(())
+            }
+            Change::KeepReceiving { on } => {
+                s.keep_receiving = on;
                 Ok(())
             }
             Change::UsualFolder => {
@@ -149,6 +161,17 @@ fn view_now(app: &AppHandle) -> SettingsView {
     view(&state.settings.now(), &state.device, &members, &state.trusted.known())
 }
 
+fn mark_keep_receiving(data_dir: &std::path::Path, on: bool) -> std::io::Result<()> {
+    let marker = data_dir.join(KEEP_RECEIVING);
+    if on {
+        return std::fs::write(marker, "");
+    }
+    match std::fs::remove_file(marker) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 #[tauri::command]
 pub(crate) fn settings(app: AppHandle) -> SettingsView {
     view_now(&app)
@@ -162,6 +185,9 @@ pub(crate) fn change_setting(app: AppHandle, to: Change) -> Result<SettingsView,
         _ => None,
     };
     change(&state.settings, &state.me, &state.device, &state.asks, &view_now(&app), to)?;
+    if let Ok(data_dir) = app.path().app_data_dir() {
+        mark_keep_receiving(&data_dir, state.settings.now().keep_receiving).map_err(|e| e.to_string())?;
+    }
     if let Some(blocked) = blocked {
         state.requests.lock().unwrap().remove(&blocked);
     }
@@ -258,7 +284,7 @@ mod tests {
             ("settings", "SettingsView", serde_json::to_value(shown).unwrap()),
             ("storage", "Storage", serde_json::to_value(Storage { total: 2, unfinished: 1 }).unwrap()),
         ]);
-        for (kind, extra) in [("simple_mode", ""), ("hidden", ""), ("mobile_data", ""), ("without_asking", r#","fingerprint":"a""#), ("blocked", r#","fingerprint":"a""#)] {
+        for (kind, extra) in [("simple_mode", ""), ("hidden", ""), ("mobile_data", ""), ("notices", ""), ("keep_receiving", ""), ("without_asking", r#","fingerprint":"a""#), ("blocked", r#","fingerprint":"a""#)] {
             serde_json::from_str::<Change>(&format!(r#"{{"kind":"{kind}","on":true{extra}}}"#)).unwrap();
         }
     }

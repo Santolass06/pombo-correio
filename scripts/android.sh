@@ -27,6 +27,7 @@ Notes:
   - Evaluates JavaScript in the app's WebView (only the test variant allows it).
   - The first send is refused and the app asks; it is accepted only if the card
     shows the number this computer shows.
+  - The computer is then chosen for the simple mode, so each transfer needs no answer.
 HELP
   exit 0
 fi
@@ -121,6 +122,7 @@ SENDER_NUM=$("$BINARY" --data "$D/e" identity | sed -n 's/^Safety number: //p')
 "$BINARY" --data "$D/e" send "$0" "$IP:53318" --confirm "$CONFIRM" >"$D/send.log" 2>&1; rc=$?
 [ $rc = 4 ] && pass "refused until accepted (4)" || fail "a stranger's send exited with $rc"
 r=$(dom "(async()=>{ for(let i=0;i<20;i++){ const c=[...document.querySelectorAll('[role=alert]')].find(c=>c.innerText.includes('Accept this device')); if(c){ if(!c.innerText.includes('$SENDER_NUM')) return 'another number'; [...c.querySelectorAll('button')].find(b=>b.textContent.trim()==='Accept').click(); return 'accepted' } await new Promise(r=>setTimeout(r,500)) } return 'no request' })()")
+[ "$(dom "(async()=>{ const invoke=window.__TAURI_INTERNALS__.invoke; const s=await invoke('settings'); for (const p of s.people) await invoke('change_setting',{to:{kind:'without_asking',fingerprint:p.fingerprint,on:true}}); await invoke('change_setting',{to:{kind:'simple_mode',on:true}}); return 'chosen' })()")" = chosen ] || fail "the sender could not be chosen for the simple mode"
 [ "$r" = accepted ] && pass "the app showed the request with this computer's number, and it was accepted" || { fail "acceptance in the app: $r"; exit 1; }
 sleep 1
 LARGE=$((MIB * 1048576))

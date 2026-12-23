@@ -88,7 +88,7 @@
     document.addEventListener("visibilitychange", onReturn);
 
     const stopSearching = every(4000, () => {
-      if ((tab === "network" || tab === "family") && !searching) search(true);
+      if ((tab === "network" || tab === "family") && !searching && document.visibilityState === "visible") search(true);
     });
 
     return () => {

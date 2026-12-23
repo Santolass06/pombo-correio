@@ -125,6 +125,8 @@ export type SettingsView = {
   simple_mode: boolean;
   hidden: boolean;
   mobile_data: boolean;
+  notices: boolean;
+  keep_receiving: boolean;
   folder: string | null;
   people: Person[];
 };
@@ -133,6 +135,8 @@ export type Change =
   | { kind: "simple_mode"; on: boolean }
   | { kind: "hidden"; on: boolean }
   | { kind: "mobile_data"; on: boolean }
+  | { kind: "notices"; on: boolean }
+  | { kind: "keep_receiving"; on: boolean }
   | { kind: "usual_folder" }
   | { kind: "without_asking"; fingerprint: string; on: boolean }
   | { kind: "blocked"; fingerprint: string; on: boolean };

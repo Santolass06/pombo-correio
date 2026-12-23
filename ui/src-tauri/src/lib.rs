@@ -6,6 +6,7 @@ use std::sync::Arc;
 #[cfg(target_os = "android")]
 mod downloads;
 mod family;
+mod notices;
 mod settings;
 
 use pombo_correio_core::identity::{Identity, PublicIdentity};
@@ -955,7 +956,11 @@ pub fn run() {
             {
                 app.manage(downloads::Downloads::load(dirs.delivered()));
             }
+            let (noticed, choices) = (notices::Notices::beside(&data_dir), settings.clone());
             let listener: pombo_correio_net::Listener = Arc::new(move |e| {
+                if let Some(notice) = notices::notice_of(&e).filter(|_| choices.now().notices) {
+                    noticed.show(&notice);
+                }
                 #[cfg(target_os = "android")]
                 let e = match e {
                     Event::Received { id, path } => return downloads::hand_over(&window, id, path),
@@ -1090,8 +1095,34 @@ pub fn run() {
             family::family_relay_who,
             family::family_relay
         ])
-        .run(tauri::generate_context!())
-        .expect("the application did not start");
+        .build(tauri::generate_context!())
+        .expect("the application did not start")
+        .run(outlive_the_screen);
+}
+
+#[cfg(not(target_os = "android"))]
+fn outlive_the_screen(_app: &tauri::AppHandle, _event: tauri::RunEvent) {}
+
+#[cfg(target_os = "android")]
+fn open_again(app: &tauri::AppHandle, activity_id: i32) {
+    let Some(mut config) = app.config().app.windows.first().cloned() else { return };
+    config.label = format!("main-{activity_id}");
+    if let Err(e) = tauri::WebviewWindowBuilder::from_config(app, &config).and_then(|w| w.activity_id(activity_id).build()) {
+        eprintln!("The window did not open again: {e}");
+    }
+}
+
+#[cfg(target_os = "android")]
+fn outlive_the_screen(app: &tauri::AppHandle, event: tauri::RunEvent) {
+    match event {
+        tauri::RunEvent::ExitRequested { api, code: None, .. } => {
+            if app.try_state::<State>().is_some_and(|state| state.settings.now().keep_receiving) {
+                api.prevent_exit();
+            }
+        }
+        tauri::RunEvent::ActivityRequested { activity_id, .. } => open_again(app, activity_id),
+        _ => {}
+    }
 }
 
 #[cfg(test)]

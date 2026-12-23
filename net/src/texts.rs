@@ -90,6 +90,13 @@ pub const INVALID_ACCEPTANCE: &str =
     "the destination answered with an acceptance that does not match the file: nothing was sent";
 pub const STOPPED: &str = "the destination stopped responding: you can try sending again";
 
+pub const FILES: &str = "Files";
+pub const ARRIVED: &str = "A file arrived";
+
+pub fn wants_to_send(name: &str) -> String {
+    format!("«{name}» wants to send you a file")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

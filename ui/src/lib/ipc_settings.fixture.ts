@@ -3,7 +3,9 @@ import type { SettingsView, Storage } from "./api";
 export const settings: SettingsView = {
   "folder": null,
   "hidden": false,
+  "keep_receiving": false,
   "mobile_data": false,
+  "notices": true,
   "people": [
     {
       "blocked": false,

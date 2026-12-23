@@ -7,10 +7,15 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.IntentCompat
 
 class MainActivity : TauriActivity() {
+  companion object {
+    @Volatile var onScreen = false
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     saveShare(intent)
 
@@ -30,9 +35,11 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
 
-    if (noMediaLocation()) {
-      requestPermissions(arrayOf(Manifest.permission.ACCESS_MEDIA_LOCATION), 1)
-    }
+    val wanted = listOfNotNull(
+      Manifest.permission.ACCESS_MEDIA_LOCATION.takeIf { noMediaLocation() },
+      Manifest.permission.POST_NOTIFICATIONS.takeIf { noNotifications() }
+    )
+    if (wanted.isNotEmpty()) requestPermissions(wanted.toTypedArray(), 1)
 
     val service = Intent(this, ReceiverService::class.java)
     startForegroundService(service)
@@ -40,7 +47,25 @@ class MainActivity : TauriActivity() {
 
   override fun onResume() {
     super.onResume()
+    onScreen = true
     noteLocation()
+  }
+
+  private var page: WebView? = null
+
+  override fun onWebViewCreate(webView: WebView) {
+    page = webView
+  }
+
+  override fun onDestroy() {
+    super.onDestroy()
+    page?.destroy()
+    page = null
+  }
+
+  override fun onPause() {
+    onScreen = false
+    super.onPause()
   }
 
   override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
@@ -51,6 +76,10 @@ class MainActivity : TauriActivity() {
   private fun noMediaLocation(): Boolean =
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
       checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) != PackageManager.PERMISSION_GRANTED
+
+  private fun noNotifications(): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
 
   private fun noteLocation() {
     try {

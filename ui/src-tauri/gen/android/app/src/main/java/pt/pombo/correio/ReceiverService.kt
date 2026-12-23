@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.IBinder
 
 class ReceiverService : Service() {
+    private val notices by lazy { Notices(this) }
     private var multicast: WifiManager.MulticastLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -30,6 +31,7 @@ class ReceiverService : Service() {
         } catch (_: Throwable) {
         }
         (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).registerDefaultNetworkCallback(network)
+        notices.start()
     }
 
     private val network = object : ConnectivityManager.NetworkCallback() {
@@ -74,7 +76,12 @@ class ReceiverService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (!java.io.File(applicationInfo.dataDir, "keep-receiving").exists()) stopSelf()
+    }
+
     override fun onDestroy() {
+        notices.stop()
         (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(network)
         multicast?.let { if (it.isHeld) it.release() }
         multicast = null

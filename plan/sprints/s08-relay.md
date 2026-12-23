@@ -543,7 +543,10 @@ went to S8b, the app's lock to S10, and updates to S8.3 of their own.
       automated audit of each screen.
 - [x] **Mobile data:** asks from 100 MB, unless told not to.
 - [ ] **A folder per family**, the downloads folder by default; notices on by
-      default; receiving with the app swiped away as an opt-in.
+      default; receiving with the app swiped away as an opt-in. Done except:
+      notices on the desktop, and choosing the folder on a real Android (the
+      system's picker needs a real gesture). With one family there is one
+      folder; one for each comes with several families (S8b).
 - [x] **The space the app takes**, shown in the app, with a way to clear it.
 - [x] **Blocking a device** by its key, and hiding from strangers on the
       network.
