@@ -40,6 +40,32 @@ For real use, on **every** machine, from the repository root:
 in `Cargo.toml` optimises the cryptography dependencies even in debug to make it
 bearable, but it never matches the release build.
 
+### Publishing a version, so that apps update themselves
+
+Once, on the owner's machine, make the key that signs the updates. It asks for a
+password; keep the file and the password in two places, as the paper root is:
+without them no installed app can be updated again.
+
+```sh
+cd ui && npx tauri signer generate -w ~/pombo-updates.key
+```
+
+Put what it wrote to `~/pombo-updates.key.pub` in `plugins.updater.pubkey` of
+`ui/src-tauri/tauri.conf.json`. While that is empty, the app does not look for
+updates and shows nothing about them.
+
+For each version: raise `version` in `Cargo.toml` and in `tauri.conf.json`, run
+the CI, sign what it built, and run the command that the script prints.
+
+```sh
+gh workflow run tests --ref main
+gh run download RUN --pattern 'pombo-installer-*' --dir installers
+python3 -I scripts/release.py installers --key ~/pombo-updates.key --notes "What changed"
+```
+
+If a new version does not open on Linux, the one it replaced is beside it, with
+`.previous` at the end of its name.
+
 ### Why not `cargo build`
 
 `cargo build -p pombo-correio-app` compiles and runs, but opens a window saying

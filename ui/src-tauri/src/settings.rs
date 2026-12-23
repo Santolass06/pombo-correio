@@ -34,6 +34,8 @@ pub(crate) struct SettingsView {
     mobile_data: bool,
     notices: bool,
     keep_receiving: bool,
+    look_for_updates: bool,
+    install_updates: bool,
     folder: Option<String>,
     people: Vec<Person>,
 }
@@ -56,6 +58,8 @@ pub(crate) enum Change {
     MobileData { on: bool },
     Notices { on: bool },
     KeepReceiving { on: bool },
+    LookForUpdates { on: bool },
+    InstallUpdates { on: bool },
     UsualFolder,
     WithoutAsking { fingerprint: String, on: bool },
     Blocked { fingerprint: String, on: bool },
@@ -76,7 +80,7 @@ fn view(settings: &Settings, device: &str, members: &BTreeMap<String, String>, a
             fingerprint,
         })
         .collect();
-    SettingsView { set_up: settings.set_up, person: settings.person.clone(), shown_as: settings.label(device), language: settings.language, large_text: settings.large_text, simple_mode: settings.simple_mode, hidden: settings.hidden, mobile_data: settings.mobile_data, notices: settings.notices, keep_receiving: settings.keep_receiving, folder: settings.folder.as_ref().map(|f| f.name.clone()), people }
+    SettingsView { set_up: settings.set_up, person: settings.person.clone(), shown_as: settings.label(device), language: settings.language, large_text: settings.large_text, simple_mode: settings.simple_mode, hidden: settings.hidden, mobile_data: settings.mobile_data, notices: settings.notices, keep_receiving: settings.keep_receiving, look_for_updates: settings.look_for_updates, install_updates: settings.install_updates, folder: settings.folder.as_ref().map(|f| f.name.clone()), people }
 }
 
 fn mark(list: &mut BTreeMap<String, String>, fingerprint: String, name: Option<String>, on: bool) -> Result<(), String> {
@@ -128,6 +132,14 @@ fn change(file: &SettingsFile, me: &Identity, device: &str, asks: &Asks, before:
             }
             Change::Notices { on } => {
                 s.notices = on;
+                Ok(())
+            }
+            Change::LookForUpdates { on } => {
+                s.look_for_updates = on;
+                Ok(())
+            }
+            Change::InstallUpdates { on } => {
+                s.install_updates = on;
                 Ok(())
             }
             Change::KeepReceiving { on } => {
@@ -310,7 +322,7 @@ mod tests {
             ("settings", "SettingsView", serde_json::to_value(shown).unwrap()),
             ("storage", "Storage", serde_json::to_value(Storage { total: 2, unfinished: 1 }).unwrap()),
         ]);
-        for (kind, extra) in [("set_up", ""), ("large_text", ""), ("simple_mode", ""), ("hidden", ""), ("mobile_data", ""), ("notices", ""), ("keep_receiving", ""), ("without_asking", r#","fingerprint":"a""#), ("blocked", r#","fingerprint":"a""#)] {
+        for (kind, extra) in [("set_up", ""), ("large_text", ""), ("simple_mode", ""), ("hidden", ""), ("mobile_data", ""), ("notices", ""), ("keep_receiving", ""), ("look_for_updates", ""), ("install_updates", ""), ("without_asking", r#","fingerprint":"a""#), ("blocked", r#","fingerprint":"a""#)] {
             serde_json::from_str::<Change>(&format!(r#"{{"kind":"{kind}","on":true{extra}}}"#)).unwrap();
         }
     }

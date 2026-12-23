@@ -65,6 +65,7 @@ export type Event =
   | { kind: "on_mobile_data"; key: string; name: string; file: string; size: number }
   | { kind: "asked"; id: string; name: string; file: string; size: number }
   | { kind: "ask_ended"; id: string }
+  | { kind: "update" }
   | { kind: "notice"; about: About; from: string; file: string }
   | { kind: "awaiting_answer"; key: string; file: string }
   | { kind: "through_relay" }
@@ -134,6 +135,8 @@ export type SettingsView = {
   mobile_data: boolean;
   notices: boolean;
   keep_receiving: boolean;
+  look_for_updates: boolean;
+  install_updates: boolean;
   folder: string | null;
   people: Person[];
 };
@@ -147,6 +150,8 @@ export type Change =
   | { kind: "mobile_data"; on: boolean }
   | { kind: "notices"; on: boolean }
   | { kind: "keep_receiving"; on: boolean }
+  | { kind: "look_for_updates"; on: boolean }
+  | { kind: "install_updates"; on: boolean }
   | { kind: "usual_folder" }
   | { kind: "without_asking"; fingerprint: string; on: boolean }
   | { kind: "blocked"; fingerprint: string; on: boolean };
@@ -161,6 +166,13 @@ export const storage = () => invoke<Storage>("storage");
 export const clearUnfinished = () => invoke<Storage>("clear_unfinished");
 
 export const giveUpSend = (key: string) => invoke<void>("give_up_send", { key });
+
+export type Newer = { version: string; notes: string; installs: boolean; stage: "offered" | "downloading" | "waiting" };
+export type UpdatesView = { possible: boolean; newer: Newer | null };
+const updatesNow = () => invoke<UpdatesView>("updates");
+export const updates = async (): Promise<UpdatesView> => (isAndroid() ? { possible: false, newer: null } : updatesNow());
+export const installUpdate = () => invoke<void>("install_update");
+export const updateLater = () => invoke<void>("update_later");
 
 export const showNotice = (title: string, body: string) => invoke<void>("show_notice", { title, body });
 

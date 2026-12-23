@@ -19,7 +19,7 @@ jobs:
       matrix:
         machine: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       # Building the Tauri tree takes twenty minutes on the slowest runners.
@@ -34,7 +34,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev patchelf
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev patchelf xdg-utils file
       - run: rustup update --no-self-update stable && rustup default stable && rustup component add clippy
       - uses: taiki-e/install-action@v2
         with:
@@ -45,6 +45,15 @@ jobs:
       - run: scripts/test.sh --quick
       # No discovery: the CI runners do not guarantee multicast.
       - run: cargo build --release -p pombo-correio && NO_DISCOVERY=1 MIB=100 scripts/processes.sh
+      # The installers, not signed: the key never comes here (scripts/release.py).
+      - run: npx tauri build --bundles appimage
+        working-directory: ui
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pombo-installer-${{ matrix.machine }}
+          path: target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+          retention-days: 7
 
   windows-and-macos:
     strategy:
@@ -52,7 +61,7 @@ jobs:
       matrix:
         machine: [windows-latest, macos-latest]
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       # Building the Tauri tree takes twenty minutes on the slowest runners.
@@ -76,7 +85,7 @@ jobs:
       # The binaries, to try on real machines without installing Rust there.
       - if: runner.os == 'Windows'
         shell: bash
-        run: cargo build --release -p pombo-correio && (cd ui && npx tauri build --no-bundle)
+        run: cargo build --release -p pombo-correio && (cd ui && npx tauri build --bundles nsis)
       - if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
@@ -85,10 +94,38 @@ jobs:
             target/release/pombo.exe
             target/release/pombo-correio-app.exe
           retention-days: 7
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pombo-installer-windows
+          path: target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+      # One app for both kinds of Mac, signed by nobody ("-"): Apple's own
+      # signature needs a paid account.
+      - if: runner.os == 'macOS'
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
+          COPYFILE_DISABLE: 1
+        run: |
+          rustup target add x86_64-apple-darwin aarch64-apple-darwin
+          (cd ui && npx tauri build --target universal-apple-darwin --bundles app,dmg)
+          version=$(node -p 'require("./ui/src-tauri/tauri.conf.json").version')
+          cd target/universal-apple-darwin/release/bundle
+          tar -czf "Pombo-Correio_${version}_universal.app.tar.gz" -C macos Pombo-Correio.app
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pombo-installer-macos
+          path: |
+            target/universal-apple-darwin/release/bundle/*.app.tar.gz
+            target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 7
 
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       # Building the Tauri tree takes twenty minutes on the slowest runners.

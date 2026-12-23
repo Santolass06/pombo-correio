@@ -160,6 +160,9 @@ export const events: Event[] = [
     "kind": "family"
   },
   {
+    "kind": "update"
+  },
+  {
     "about": "wants_to_send",
     "file": "f",
     "from": "n",

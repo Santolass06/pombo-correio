@@ -1110,12 +1110,18 @@ def language_run():
 RUNS = {"asking": asking_run, "choices": choices_run, "family": family_run, "migration": migration_run, "identity": broken_identity_run,
         "invitation": invitation_run, "suspended": suspended_run, "substitute": substitute_run, "relay": relay_run, "language": language_run, "setup": setup_run}
 
-if __name__ == "__main__":
+
+def finish(runs):
+    """Runs them, deletes the data folders they made, and says how it went."""
     try:
-        for name in sys.argv[1:] or RUNS:
-            RUNS[name]()
+        for run in runs:
+            run()
     finally:
         for folder in App.made:
             shutil.rmtree(folder, ignore_errors=True)
     print("\nALL GOOD" if failures == 0 else f"\n{failures} checks failed")
     sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    finish([RUNS[name] for name in sys.argv[1:] or RUNS])

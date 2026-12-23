@@ -7,6 +7,8 @@ use std::sync::Arc;
 mod downloads;
 mod family;
 mod notices;
+#[cfg(desktop)]
+mod updates;
 mod settings;
 
 use pombo_correio_core::identity::{Identity, PublicIdentity};
@@ -489,7 +491,9 @@ fn pending(state: tauri::State<'_, State>, family: tauri::State<'_, family::Fami
 }
 
 #[tauri::command]
-fn screen_ready(state: tauri::State<'_, State>) {
+fn screen_ready(#[cfg_attr(not(desktop), allow(unused_variables))] app: tauri::AppHandle, state: tauri::State<'_, State>) {
+    #[cfg(desktop)]
+    updates::started(&app);
     state.screen_is_listening.notify_one();
 }
 
@@ -832,6 +836,8 @@ enum ToInterface {
     Invitation { name: String },
     Family,
     #[cfg_attr(not(desktop), allow(dead_code))]
+    Update,
+    #[cfg_attr(not(desktop), allow(dead_code))]
     Notice { about: notices::Kind, from: String, file: String },
 
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -924,11 +930,16 @@ fn device_name_of(data_dir: &std::path::Path) -> String {
     device_name::from_system()
 }
 
+#[allow(clippy::large_stack_frames, reason = "Tauri fills its context on a thread of its own, with 8 MiB of stack; how much it takes depends on the platform")]
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_android_fs::init());
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_notification::init());
+    let builder = builder.plugin(tauri_plugin_notification::init()).plugin(tauri_plugin_updater::Builder::new().build());
     builder
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
@@ -1052,6 +1063,11 @@ pub fn run() {
                 downloads::deliver_what_was_left(app.handle(), dirs.received());
             }
             tauri::async_runtime::spawn(look_at_what_was_left(app.handle().clone()));
+            #[cfg(desktop)]
+            {
+                app.manage(updates::Updates::beside(&data_dir));
+                tauri::async_runtime::spawn(updates::look_every_day(app.handle().clone(), app.state::<State>().settings.clone()));
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1072,6 +1088,12 @@ pub fn run() {
             accept_device,
             reject_device,
             notices::show_notice,
+            #[cfg(desktop)]
+            updates::updates,
+            #[cfg(desktop)]
+            updates::install_update,
+            #[cfg(desktop)]
+            updates::update_later,
             settings::settings,
             settings::change_setting,
             settings::answer_ask,
@@ -1111,7 +1133,7 @@ pub fn run() {
             family::family_relay_who,
             family::family_relay
         ])
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("the application did not start")
         .run(outlive_the_screen);
 }
@@ -1195,6 +1217,7 @@ mod ipc_contract {
             ToInterface::Failed { key: s("k"), error: s("e") },
             ToInterface::Invitation { name: s("n") },
             ToInterface::Family,
+            ToInterface::Update,
             ToInterface::Notice { about: notices::Kind::WantsToSend, from: s("n"), file: s("f") },
             ToInterface::Alert { text: s("t") },
         ];
@@ -1218,6 +1241,7 @@ mod ipc_contract {
         let rust = std::fs::read_to_string(dir.join("src/lib.rs")).unwrap()
             + &std::fs::read_to_string(dir.join("src/family.rs")).unwrap()
             + &std::fs::read_to_string(dir.join("src/notices.rs")).unwrap()
+            + &std::fs::read_to_string(dir.join("src/updates.rs")).unwrap()
             + &std::fs::read_to_string(dir.join("src/settings.rs")).unwrap();
         let ts = std::fs::read_to_string(dir.join("../src/lib/api.ts")).unwrap();
         let camel = |s: &str| {

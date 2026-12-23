@@ -548,9 +548,9 @@ went to S8b, the app's lock to S10, and updates to S8.3 of their own.
       a phone's width). Not covered: listening to it with a real screen reader,
       which is in the validation between machines.
 - [x] **Mobile data:** asks from 100 MB, unless told not to.
-- [ ] **A folder per family**, the downloads folder by default; notices on by
-      default; receiving with the app swiped away as an opt-in. Done except:
-      notices on the desktop. Choosing the folder in Android's own picker is
+- [x] **A folder per family**, the downloads folder by default; notices on by
+      default; receiving with the app swiped away as an opt-in. Done, notices
+      on the desktop included (2026-12-23). Choosing the folder in Android's own picker is
       proven by touches on the Android 14 emulator (`scripts/android-relay.sh`,
       2026-12-23), not yet on a phone. With one family there is one
       folder; one for each comes with several families (S8b).
@@ -605,7 +605,8 @@ update first; Android's updates were in S12, after it (moved here on
 
 - [ ] **Updates** on Windows, macOS and Linux: checks by itself, installs by
       itself only if asked, and only what carries our signature. The identity
-      survives.
+      survives. Written and proven on Linux (2026-12-23); missing: the
+      owner's key, and one update on a real Windows and a real Mac.
 - [ ] **Android:** through the store with the free Google account first, the
       verified one later (owner, 2026-12-14).
 - [x] **Two versions at once:** from the first real install, a device speaks
@@ -633,7 +634,7 @@ without asking is a setting, off by default, and waits until no file is moving.
 | there is a newer version | the card, with the version and what changed |
 | it says yes | the download, then the app opens again with the same identity |
 | the signature does not match | "this update is not ours: nothing was installed", and the old app goes on |
-| no internet | nothing; it looks again the next day |
+| no internet | nothing; it looks again within the hour |
 | installed by the system's package, not the AppImage (Linux) | the card says to update it the way it was installed |
 
 - The private key never enters the repository nor the CI's logs. Without it
@@ -641,19 +642,32 @@ without asking is a setting, off by default, and waits until no file is moving.
   root is, in two places.
 - `latest.json` itself is not signed; the file it points to is. Whoever took
   over the releases could offer an old signed version under a new number. So
-  the app installs only what says, inside what is signed, a version above its
-  own. Whether the plugin gives that away is the first thing to find out; if
-  not, the list of versions gets a signature of its own.
+  the app installs only what says, inside what is signed, the version that was
+  announced (the plugin's `requireSignedVersion`), and only above its own.
+- The CI builds the installers and signs nothing; `scripts/release.py` signs
+  them on the owner's machine and writes the list. The key never goes to
+  GitHub, not even as a secret.
 - Looking for updates tells GitHub this computer's address. A setting turns it
   off, and the quick setup says it.
 - `pombo` and `pombo-relay` do not update themselves: `/versions` already says
   which side is behind.
 
 Pre-mortem: the update breaks starting: the app that was replaced is kept
-beside until the new one has started once. It is installed while a file
+beside until the new one has started once (`.previous`, on Linux; on Windows
+and macOS the installer of the version before is on the releases page). It is installed while a file
 arrives: it waits for the transfers. The key is lost: everybody installs by
 hand once, with the identity kept. The new version speaks protocol 8 and the
 others still 7: "Two versions at once" above.
+
+Done on 2026-12-23, all but the owner's key: `plugins.updater.pubkey` is empty,
+and while it is the app does not look, and shows no setting about it. Proven on
+Linux with the real app, two versions and a key thrown away
+(`scripts/updates.py`): the card, "Later", the once a day, an update signed by
+somebody else, an old one under a new number, one that does not say its
+version, ours with the identity kept, and installing without asking. A computer
+does not know it is on mobile data, so there only the setting stops it. An
+update waits for the files that are moving, not for the ones waiting for
+somebody away. No internet is not a look: it tries again within the hour.
 
 **Notices on the desktop.** The same three as on Android (somebody wants to
 send, a file arrived, somebody may come to lead the family), from the same

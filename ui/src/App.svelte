@@ -25,6 +25,10 @@
     familyView,
     settings,
     showNotice,
+    updates,
+    installUpdate,
+    updateLater,
+    type Newer,
     type Answer,
     type FamilyView,
     type Me,
@@ -65,6 +69,7 @@
   let onMobileData = $state<Extract<Event, { kind: "on_mobile_data" }>[]>([]);
   let asked = $state<Extract<Event, { kind: "asked" }>[]>([]);
   let share = $state<SharedItem[]>([]);
+  let newer = $state<Newer | null>(null);
 
   let language = $state("");
   let setup = $state<SettingsView | null | undefined>();
@@ -91,6 +96,7 @@
       reception = merge(reception, now);
       for (const p of await pending()) handle(p, false);
       await screenReady();
+      newer = (await updates()).newer;
       me = await identity();
       if (me.notices.length) alert = me.notices.map(said).join(" ");
       const family = await familyView();
@@ -159,6 +165,11 @@
 
     if (e.kind === "family") {
       void familyChanged();
+      return;
+    }
+
+    if (e.kind === "update") {
+      void updates().then((u) => (newer = u.newer));
       return;
     }
 
@@ -287,6 +298,18 @@
     }
   }
 
+  async function update(now: boolean) {
+    try {
+      if (now) await installUpdate();
+      else {
+        await updateLater();
+        newer = null;
+      }
+    } catch (error) {
+      alert = String(error);
+    }
+  }
+
   async function openFile(key: string) {
     try {
       await openReceived(key);
@@ -376,6 +399,27 @@
     <div class="card elev-sm row" role="alert" style="margin-bottom: var(--space-4)">
       <span class="grow">{said(alert)}</span>
       <button class="btn btn-ghost" onclick={() => (alert = "")}>{texts.close}</button>
+    </div>
+  {/if}
+
+  {#if newer}
+    <div class="card elev-sm" role="status" style="margin-bottom: var(--space-4)">
+      <strong>{texts.update.title(newer.version)}</strong>
+      {#if newer.notes}<p class="text-muted" style="margin:var(--space-1) 0; white-space: pre-line">{newer.notes}</p>{/if}
+      {#if !newer.installs}
+        <p style="margin:var(--space-1) 0">{texts.update.bySystem}</p>
+      {:else if newer.stage !== "offered"}
+        <p style="margin:var(--space-1) 0">{texts.update[newer.stage]}</p>
+      {/if}
+      {#if newer.stage === "offered"}
+        <div class="row" style="margin-top: var(--space-3)">
+          <span class="grow"></span>
+          <button class="btn btn-ghost" onclick={() => update(false)}>{texts.update.later}</button>
+          {#if newer.installs}
+            <button class="btn btn-primary" onclick={() => update(true)}>{texts.update.install}</button>
+          {/if}
+        </div>
+      {/if}
     </div>
   {/if}
 

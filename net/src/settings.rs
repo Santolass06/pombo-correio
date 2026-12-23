@@ -44,6 +44,8 @@ pub struct Settings {
     pub mobile_data: bool,
     pub notices: bool,
     pub keep_receiving: bool,
+    pub look_for_updates: bool,
+    pub install_updates: bool,
     pub folder: Option<Folder>,
 }
 
@@ -61,6 +63,8 @@ impl Default for Settings {
             mobile_data: false,
             notices: true,
             keep_receiving: false,
+            look_for_updates: true,
+            install_updates: false,
             folder: None,
         }
     }

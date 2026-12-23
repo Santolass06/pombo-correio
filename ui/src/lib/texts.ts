@@ -58,6 +58,14 @@ export const english = {
     yesForAWhile: "Yes, for ten minutes",
     yes: "Yes",
   },
+  update: {
+    title: (version: string) => `Pombo-Correio ${version} is out`,
+    later: "Later",
+    install: "Install",
+    downloading: "Downloading...",
+    waiting: "It waits for the files that are moving, then the app closes and opens again.",
+    bySystem: "This app was put here by the system or by hand: update it the same way.",
+  },
   notice: {
     arrived: "A file arrived",
     wantsToSend: (name: string) => `«${name}» wants to send you a file`,
@@ -89,6 +97,7 @@ export const english = {
     folder: (name: string) => `What arrives goes to ${name}.`,
     mobile: "On mobile data, a file of 100 MB or more asks first.",
     notices: "A notice tells you when somebody wants to send a file, and when one arrives.",
+    updates: "Once a day it asks GitHub if there is a newer version, and GitHub sees the address of this computer.",
     seen: "Devices on the same network see the name of this one.",
     later: "Everything can be changed later in Settings.",
     use: "Use these",
@@ -142,6 +151,14 @@ export const english = {
     keep: {
       title: "Receive with the app closed",
       body: "The app goes on receiving after you swipe it away. It uses a little more battery.",
+    },
+    look: {
+      title: "Look for updates",
+      body: "Once a day it asks GitHub if there is a newer version. GitHub sees the address of this computer.",
+    },
+    install: {
+      title: "Install updates without asking",
+      body: "When no file is moving, the app closes and opens again.",
     },
     folder: {
       title: "Where files are kept",

@@ -9,6 +9,7 @@
     readableSize,
     settings,
     storage,
+    updates,
     type Change,
     type SettingsView,
     type Storage,
@@ -17,17 +18,19 @@
 
   let { onLook }: { onLook: (view: SettingsView) => void } = $props();
 
-  type Toggle = "large_text" | "hidden" | "mobile_data" | "notices" | "keep_receiving";
+  type Toggle = "large_text" | "hidden" | "mobile_data" | "notices" | "keep_receiving" | "look_for_updates" | "install_updates";
   const t = texts.settings;
 
   let view = $state<SettingsView | null>(null);
   let space = $state<Storage | null>(null);
   let error = $state("");
+  let updatable = $state(false);
 
   onMount(() => {
     attempt(async () => {
       view = await settings();
       space = await storage();
+      updatable = (await updates()).possible;
     });
   });
 
@@ -126,6 +129,12 @@
     {@render toggle("keep_receiving", t.keep, view.keep_receiving)}
   {/if}
   {@render toggle("mobile_data", t.mobile, view.mobile_data)}
+  {#if updatable}
+    {@render toggle("look_for_updates", t.look, view.look_for_updates)}
+    {#if view.look_for_updates}
+      {@render toggle("install_updates", t.install, view.install_updates)}
+    {/if}
+  {/if}
 
   <div class="card elev-sm">
     <div class="card-title">{t.folder.title}</div>

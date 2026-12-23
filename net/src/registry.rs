@@ -16,6 +16,7 @@ struct Registered {
     session: String,
     par: PublicIdentity,
     signal_value: Cancel,
+    still: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +59,7 @@ impl Cancellables {
             session: session.to_string(),
             par: par.clone(),
             signal_value: signal_value.clone(),
+            still: false,
         });
     }
 
@@ -86,6 +88,16 @@ impl Cancellables {
         seen
     }
 
+    pub fn moving(&self) -> bool {
+        self.0.lock().unwrap().running.iter().any(|i| !i.still)
+    }
+
+    fn mark(&self, signal_value: &Cancel, still: bool) {
+        for i in self.0.lock().unwrap().running.iter_mut().filter(|i| i.signal_value.same(signal_value)) {
+            i.still = still;
+        }
+    }
+
     pub fn cancel_reception(&self, id: &str) {
         for i in &self.0.lock().unwrap().running {
             if i.id == id && i.side == Side::Reception {
@@ -108,6 +120,8 @@ impl Cancellables {
                 Event::Sent { .. } | Event::Kept { .. } | Event::Cancelled { .. } | Event::Failed { .. } => {
                     log.remove(&signal_value);
                 }
+                Event::Waiting { .. } | Event::AwaitingAnswer { .. } => log.mark(&signal_value, true),
+                Event::Progress { .. } => log.mark(&signal_value, false),
                 _ => {}
             }
             listener(e);
@@ -202,7 +216,13 @@ mod tests {
                 total: 1,
             });
             assert_eq!(reg.0.lock().unwrap().running.len(), 1);
+            assert!(reg.moving());
+            follow(Event::Waiting { id: "a".into(), file: "f".into() });
+            assert!(!reg.moving(), "a send that waits for somebody away counted as moving");
+            follow(Event::Progress { id: "a".into(), done: 1, total: 2, bytes: 1, bytes_per_sec: 1.0 });
+            assert!(reg.moving());
             follow(end);
+            assert!(!reg.moving());
             assert!(reg.0.lock().unwrap().running.is_empty(), "a send that ended stayed registered");
         }
     }

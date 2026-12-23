@@ -3,9 +3,11 @@ import type { SettingsView, Storage } from "./api";
 export const settings: SettingsView = {
   "folder": null,
   "hidden": false,
+  "install_updates": false,
   "keep_receiving": false,
   "language": "system",
   "large_text": false,
+  "look_for_updates": true,
   "mobile_data": false,
   "notices": true,
   "people": [

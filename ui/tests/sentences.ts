@@ -12,6 +12,7 @@ const SPOKEN = [
   "ui/src-tauri/src/family.rs",
   "ui/src-tauri/src/settings.rs",
   "ui/src-tauri/src/downloads.rs",
+  "ui/src-tauri/src/updates.rs",
 ];
 const NOT_FOR_A_PERSON = [/^import type/, /^\\n/, /^pombo[- ]/, /base64url/, /^unreadable body/, /^only on Android$/, /^the application did not start$/];
 

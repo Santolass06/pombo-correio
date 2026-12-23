@@ -58,6 +58,14 @@ export const portuguese: Catalogue = {
     yesForAWhile: "Sim, durante dez minutos",
     yes: "Sim",
   },
+  update: {
+    title: (version: string) => `Saiu o Pombo-Correio ${version}`,
+    later: "Mais tarde",
+    install: "Instalar",
+    downloading: "A descarregar...",
+    waiting: "Espera pelos ficheiros a caminho; depois a app fecha e volta a abrir.",
+    bySystem: "Esta app foi posta aqui pelo sistema ou à mão: atualiza-a da mesma maneira.",
+  },
   notice: {
     arrived: "Chegou um ficheiro",
     wantsToSend: (name: string) => `«${name}» quer enviar-te um ficheiro`,
@@ -89,6 +97,7 @@ export const portuguese: Catalogue = {
     folder: (name: string) => `O que chega vai para ${name}.`,
     mobile: "Com dados móveis, um ficheiro de 100 MB ou mais pergunta primeiro.",
     notices: "Uma notificação avisa quando alguém quer enviar um ficheiro, e quando um chega.",
+    updates: "Uma vez por dia pergunta ao GitHub se há uma versão mais nova, e o GitHub vê o endereço deste computador.",
     seen: "Os aparelhos na mesma rede veem o nome deste.",
     later: "Podes mudar tudo mais tarde nas Definições.",
     use: "Usar assim",
@@ -142,6 +151,14 @@ export const portuguese: Catalogue = {
     keep: {
       title: "Receber com a app fechada",
       body: "A app continua a receber depois de a fechares. Gasta um pouco mais de bateria.",
+    },
+    look: {
+      title: "Procurar atualizações",
+      body: "Uma vez por dia pergunta ao GitHub se há uma versão mais nova. O GitHub vê o endereço deste computador.",
+    },
+    install: {
+      title: "Instalar atualizações sem perguntar",
+      body: "Quando nenhum ficheiro está a caminho, a app fecha e volta a abrir.",
     },
     folder: {
       title: "Onde ficam os ficheiros",
@@ -394,6 +411,8 @@ export const portuguese: Catalogue = {
 export const ownName = "Português";
 
 export const sentences: Record<string, string> = {
+  "this update is not ours: nothing was installed": "esta atualização não é nossa: nada foi instalado",
+  "the update was not installed: {}": "a atualização não foi instalada: {}",
   "the two apps are different versions: update the older one": "as duas apps são de versões diferentes: atualiza a mais antiga",
   "the offer's signature does not match": "a assinatura da oferta não confere",
   "the offer was not for this device": "a oferta não era para este aparelho",

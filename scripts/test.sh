@@ -84,6 +84,9 @@ step "guards: the pitfalls already paid for (plan/pitfalls.md)"
 python3 -I scripts/guards.py --self-test
 python3 -I scripts/guards.py
 
+step "releases: every system signed, only with the key the apps trust"
+python3 -I scripts/release.py --self-test
+
 step "plan: every link resolves"
 python3 -I plan/_tools/links.py . --skip target
 
@@ -114,6 +117,7 @@ if [ "${1:-}" != --quick ]; then
   if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && { command -v tauri-driver || [ -x ~/.cargo/bin/tauri-driver ]; } >/dev/null \
      && command -v WebKitWebDriver >/dev/null && command -v python3 >/dev/null; then
     python3 -I scripts/drive.py
+    python3 -I scripts/updates.py
   else
     echo "  SKIPPED: needs a display, tauri-driver, WebKitWebDriver and python3"
   fi

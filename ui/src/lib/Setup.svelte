@@ -1,15 +1,21 @@
 <script lang="ts">
-  import { changeSetting, type SettingsView } from "./api";
+  import { onMount } from "svelte";
+  import { changeSetting, updates, type SettingsView } from "./api";
   import { said, texts } from "./texts";
 
   let { view, onDone }: { view: SettingsView; onDone: (customise: boolean) => void } = $props();
 
   const t = texts.setup;
+  let updatable = $state(false);
+  onMount(async () => {
+    updatable = (await updates()).possible;
+  });
   const summary = $derived([
     t.asks,
     view.folder ? t.folder(view.folder) : t.downloads,
     t.mobile,
     t.notices,
+    ...(updatable ? [t.updates] : []),
     t.seen,
   ]);
   let name = $state("");
