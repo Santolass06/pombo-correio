@@ -11,7 +11,7 @@ fi
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 JAR=${TLA2TOOLS:-$HOME/.local/share/tla2tools/tla2tools.jar}
-EXPECTED_TO_FAIL="CancelAgree"
+EXPECTED_TO_FAIL="CancelAgree TakeOverAgree"
 JAVA=${JAVA:-$(ls -d "$HOME"/.local/share/mise/installs/java/*/bin/java 2>/dev/null | tail -1)}
 JAVA=${JAVA:-java}
 [ -f "$JAR" ] && "$JAVA" -version >/dev/null 2>&1 || { echo "  SKIPPED: needs java and $JAR"; exit 0; }

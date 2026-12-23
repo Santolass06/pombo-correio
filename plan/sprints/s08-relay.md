@@ -607,7 +607,7 @@ update first; Android's updates were in S12, after it (moved here on
       survives.
 - [ ] **Android:** through the store with the free Google account first, the
       verified one later (owner, 2026-12-14).
-- [ ] **Two versions at once:** from the first real install, a device speaks
+- [x] **Two versions at once:** from the first real install, a device speaks
       its protocol and the one before it, and says plainly when the other
       side is older or newer. Until then a change of protocol means
       reinstalling every device once, as in S7d. Done (2026-12-23): each app
@@ -643,7 +643,8 @@ update first; Android's updates were in S12, after it (moved here on
       end: a phone replaced, an admin with the root but no device, another
       admin present, and the admin gone with the paper. Each case says which
       path recovers it, and the substitute is kept only for what the paper
-      does not cover (the admin gone with it).
+      does not cover (the admin gone with it). The script is written
+      ([loss-drill.md](../loss-drill.md)); the people are missing.
 
 ### Design: suspending (2026-12-23)
 
@@ -725,7 +726,10 @@ days: for a while one of them already accepts the new admin and the other does
 not, as with removing.
 
 **Known limits:** the others trust the suspended app to have asked for its PIN;
-and somebody can still be talked into saying yes.
+and somebody can still be talked into saying yes. A stolen admin device can
+stop the substitute through a device that has not yet heard of its suspension:
+the substitute asks again once the suspension got around, and then nothing
+stops it ([TakeOver.tla](../tla/README.md)).
 
 ## Closing
 

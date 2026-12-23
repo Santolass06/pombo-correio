@@ -51,3 +51,30 @@ Checked to fail when broken (2026-12-16): answering the sender before the
 sync breaks `KeptMeansOnDisk`, and serving unsynced chunks breaks
 `CollectsOnlyWhatIsOnDisk`. With power lost without bound, nothing can end:
 TLC found it, hence the bound.
+
+## TakeOver.tla: the substitute takes over
+
+The substitute asks, an admin who is here stops it, the days pass on each
+device from when that device saw the request, and the lists go from one device
+to another in any order. At any moment the admin may be gone for good, or its
+device stolen: then a member suspends it, and whoever knows takes nothing more
+from it. It models `net/src/exchange.rs` (who may hand over a list) and the
+view of the family in `core/src/family.rs`.
+
+| Property | Says | Result |
+|---|---|---|
+| `LeadingStartsOnlyAfterTheDays` | nobody sees the substitute lead before its own count of the days ends | holds |
+| `StoppedMeansNotLeading` | a device that knows it was stopped does not follow the substitute, even when it learns it late | holds |
+| `AnAdminWhoIsHereKeepsTheFamily` | an admin who is here and stops it ends with the family, on every device | holds |
+| `WithTheAdminGoneTheSubstituteLeads` | with the admin gone, the substitute ends up leading on every device | holds |
+| `ASuspendedAdminStopsNothing` | once the others know of the suspension, the stolen device stops no request | holds |
+| `AllAgree` | two devices never disagree about who leads | **does not hold**, on purpose |
+
+The counterexample to `AllAgree` is two devices that saw the request on
+different days. It passes by itself, as `AnAdminWhoIsHereKeepsTheFamily` and
+`WithTheAdminGoneTheSubstituteLeads` show.
+
+Checked to fail when broken (2026-12-23): taking lists from a suspended device
+breaks `ASuspendedAdminStopsNothing`. The property starts only when the others
+know of the suspension, because before that a stolen device does stop a request
+through one that has not heard; the substitute then asks again.

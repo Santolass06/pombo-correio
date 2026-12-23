@@ -24,6 +24,7 @@ certificate, and a relay runs at home by default.
 | what already cost dearly | [pitfalls.md](pitfalls.md) |
 | features, how a person reaches them and what proves them | [features.md](features.md) |
 | requirements, architecture, risks | [architecture.md](architecture.md) |
+| what to do when a device, an admin or the paper is lost, and the drill | [loss-drill.md](loss-drill.md) |
 | the states the window shows, read by a test | [statechart.md](statechart.md) |
 | every standing decision and the evidence that holds it | [decisions.md](decisions.md) |
 | what is defended, by which check, and what is not | [threat-model.md](threat-model.md) |

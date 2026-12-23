@@ -98,6 +98,14 @@ destination has not accepted this device yet.
 ./target/release/pombo family validity 365                 # how long the list stays valid: 30, 90, 365 or never
 ./target/release/pombo family log                      # the family's log of actions
 ./target/release/pombo family repair                      # keep a copy of a damaged family.json and rewrite the valid part
+./target/release/pombo family suspend NAME                # a lost device stops sending and receiving; any member may
+./target/release/pombo family lift NAME                   # lift a suspension
+./target/release/pombo family approve NAME                # an administrator approves whoever a member let in
+./target/release/pombo family ask                         # ask for this device to administer, or to be the substitute
+./target/release/pombo family promote NAME                # make a device that asked an administrator, in 48 h
+./target/release/pombo family substitute NAME --days 7    # who leads if the administrators are gone; «none» for nobody
+./target/release/pombo family take-over                   # on the substitute: the administrators are gone
+./target/release/pombo family hand-over                   # to the substitute, at once; --root signs with the root
 ./target/release/pombo family leave                         # leave the family (family.json is kept beside, as family.json.left-…)
 ./target/release/pombo family enroll NAME --confirm "NUMBER"  # enrol a device and send it an invitation
 ./target/release/pombo receive --join "NUMBER"            # accept the invitation from the administrator with this number
@@ -129,7 +137,7 @@ encrypted to the receiving device's key, like a transfer; an invitation too.
 If the administrator never got the new device's "yes", the new device's next
 swap completes the enrolment. The app and
 `pombo receive` also swap with the members they see on the local network, 30 s
-after starting and then every 10 minutes (only announcements that carry a
+after starting, whenever their own list changes, and then every 10 minutes (only announcements that carry a
 member's fingerprint, at most 16 per round, 30 s per round). Only members swap; a revoked device
 gets nothing, and is told so. The list's validity restarts only when a
 new action from the root or an administrator arrives; administrator devices
@@ -138,7 +146,7 @@ so a family stays valid while an administrator device is used. `pombo family …
 can run while `pombo receive` or the app uses the same data folder: each one
 merges the other's changes from disk before writing.
 
-`criar` shows the family's root key as 14 groups of 5 characters, to write down
+`pombo family create` shows the family's root key as 14 groups of 5 characters, to write down
 on paper, then asks for two of them back before saving anything. The last
 letters are Reed-Solomon parity: a smudged group, or up to six wrong letters in
 a row, are put back when the code is typed in; more than that is refused, never
@@ -160,9 +168,16 @@ it, unless the administrator concerned cancels it, which they can do at any
 time (even later, and then they are back). The root removes an administrator
 at once and for good, which is the way to deal with a lost or stolen device.
 The last administrator can never be removed. Revocations made by an
-administrator always stand, even after that administrator is removed. Lists do not travel between
-devices yet, so for now these only change this device's copy; enrolling
-devices is not there yet either.
+administrator always stand, even after that administrator is removed.
+
+**When the administrator is not there.** Any member of 48 h or more suspends a
+lost device, and with no administrator near lets a new one in, with limits
+until an administrator approves it or 48 h pass. A device that wants to
+administer asks first; an administrator then promotes it (48 h, and any
+administrator can stop it) or names it the substitute. If every administrator
+is gone the substitute asks to take over, and leads after the days chosen
+unless one of them stops it. Which path fits which loss, and how to practise
+it: [plan/loss-drill.md](plan/loss-drill.md).
 
 Both sides need the same wire format version; otherwise the refusal tells you to
 update the older app.
