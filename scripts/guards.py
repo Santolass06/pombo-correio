@@ -291,11 +291,17 @@ INLINE_CODE = re.compile(r"`[^`]+`")
 PORTUGUESE_EXACT = re.compile(r"pedidos-juntando", re.I)
 
 
+CATALOGUES = ("ui/src/lib/portuguese.ts", "ui/src-tauri/gen/android/app/src/main/res/values-pt/strings.xml")
+
+
 def portuguese(path, text):
     """Everything in the repository is in English: code, tests, test data,
     texts the user reads, plan/ and the scripts. The old data folder names
     (identidade, familia, ...) stay, since they are read for compatibility;
-    in Markdown, a name of the time quoted as inline code is history, not prose."""
+    in Markdown, a name of the time quoted as inline code is history, not prose.
+    The two translation catalogues are the only place for Portuguese."""
+    if (os.path.relpath(path, ROOT) if os.path.isabs(path) else path) in CATALOGUES:
+        return []
     quoted = INLINE_CODE if path.endswith(".md") else OLD_SIGNING_NAMES
     return [
         f"{i}: Portuguese"
@@ -431,6 +437,8 @@ def self_test():
     assert not uncovered_members('members = ["core", "ui/src-tauri"]')
     assert decisions_cite_real_tests("held by `a_test_that_was_never_written_anywhere`")
     assert portuguese_commit("S7c: envelope X-Wing, identidade v4 e oferta assinada")
+    assert portuguese("ui/src/lib/texts.ts", 'no: "Não enviar"') and portuguese("x/ui/src/lib/portuguese.ts", 'no: "Não enviar"')
+    assert not any(portuguese(c, 'no: "Não enviar"') for c in CATALOGUES) and all(os.path.isfile(os.path.join(ROOT, c)) for c in CATALOGUES)
     assert portuguese("x.rs", 'let p = dir.join("origem.bin");') and portuguese("x.rs", 'dir("falhas-x")')
     assert portuguese("x.rs", '"devia ser recusado"') and portuguese("x.rs", '"o impostor passou"')
     assert portuguese("x.rs", 'Receiver::new("releitura")') and portuguese("x.rs", 'Receiver::new("fechada")')

@@ -23,6 +23,7 @@
     screenReady,
     readableSize,
     familyView,
+    settings,
     type Answer,
     type Me,
     type Event,
@@ -33,7 +34,7 @@
   import Settings from "./lib/Settings.svelte";
   import { every } from "./lib/timing";
   import { merge, type Reception } from "./lib/reception";
-  import { texts } from "./lib/texts";
+  import { said, speak, texts, type Language } from "./lib/texts";
   import { apply, open as stillOpen, type Transfer } from "./lib/transfers";
 
   type Tab = "family" | "network" | "transfers" | "settings";
@@ -58,6 +59,9 @@
   let asked = $state<Extract<Event, { kind: "asked" }>[]>([]);
   let share = $state<SharedItem[]>([]);
 
+  let language = $state("");
+  changeLanguage("system");
+
   const relatives = $derived(neighbors.filter((n) => n.member));
   const strangers = $derived(neighbors.filter((n) => !n.member));
   const inProgress = $derived(transfers.filter(stillOpen));
@@ -69,6 +73,7 @@
     (async () => {
       failedToStart = await startFailure();
       if (failedToStart) return;
+      changeLanguage((await settings()).language);
       const off = await onEvent(handle);
       if (!alive) return off();
       stop.fn = off;
@@ -77,7 +82,7 @@
       for (const p of await pending()) handle(p, false);
       await screenReady();
       me = await identity();
-      if (me.notices.length) alert = me.notices.join(" ");
+      if (me.notices.length) alert = me.notices.map(said).join(" ");
       const family = await familyView();
       familyProblem = family.problem;
       if (family.panel && tab === "network") tab = "family";
@@ -162,7 +167,7 @@
     }
 
     if (e.kind === "destination") {
-      notice = `Talking to ${e.name}`;
+      notice = texts.send.talkingTo(e.name);
       return;
     }
 
@@ -194,7 +199,7 @@
         await sendAndroid(destination);
         return;
       }
-      const chosen = await open({ multiple: false, title: "What do you want to send?" });
+      const chosen = await open({ multiple: false, title: texts.send.pick });
       if (typeof chosen !== "string") return;
       await sendFile(chosen, destination);
     } catch (error) {
@@ -254,6 +259,11 @@
     }
   }
 
+  function changeLanguage(chosen: Language) {
+    language = speak(chosen, navigator.language);
+    document.documentElement.lang = language;
+  }
+
   function throughput(t: Transfer): string {
     return t.speed > 0 ? `${readableSize(t.speed)}/s` : "";
   }
@@ -270,12 +280,13 @@
   }
 </script>
 
+{#key language}
 {#if failedToStart}
 <div class="app">
   <div class="card elev-sm" role="alert">
-    <strong>This device's identity cannot be read.</strong>
-    <p>{failedToStart}</p>
-    <p>Nothing was deleted and no new identity was made, because the safety number would change. Restore the identity file from a copy, or delete it to start again as a new device, then open the app again.</p>
+    <strong>{texts.identityUnreadable.title}</strong>
+    <p>{said(failedToStart)}</p>
+    <p>{texts.identityUnreadable.body}</p>
   </div>
 </div>
 {:else}
@@ -283,7 +294,7 @@
   <nav class="nav row">
     <strong class="nav-brand">Pombo-Correio</strong>
     <button class="btn btn-ghost" onclick={switchTheme}>
-      Theme: {theme === "auto" ? "automatic" : theme === "dark" ? "dark" : "light"}
+      {theme === "auto" ? texts.theme.automatic : theme === "dark" ? texts.theme.dark : texts.theme.light}
     </button>
   </nav>
 
@@ -297,22 +308,22 @@
 
   {#if reception.state === "failed"}
     <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
-      <strong>This device is not receiving.</strong>
-      <div class="card-meta text-muted">{reception.error}</div>
+      <strong>{texts.notReceiving}</strong>
+      <div class="card-meta text-muted">{said(reception.error)}</div>
     </div>
   {/if}
 
   {#if familyProblem && tab !== "family"}
     <div class="card elev-sm row" role="alert" style="margin-bottom: var(--space-4)">
-      <span class="grow"><strong>{texts.family.problem}:</strong> {familyProblem}</span>
+      <span class="grow"><strong>{texts.family.problem}:</strong> {said(familyProblem)}</span>
       <button class="btn btn-ghost" onclick={() => (tab = "family")}>{texts.tabs.family}</button>
     </div>
   {/if}
 
   {#if alert}
     <div class="card elev-sm row" role="alert" style="margin-bottom: var(--space-4)">
-      <span class="grow">{alert}</span>
-      <button class="btn btn-ghost" onclick={() => (alert = "")}>Close</button>
+      <span class="grow">{said(alert)}</span>
+      <button class="btn btn-ghost" onclick={() => (alert = "")}>{texts.close}</button>
     </div>
   {/if}
 
@@ -387,8 +398,8 @@
 
   {#if notice}
     <div class="card elev-sm row" style="margin-bottom: var(--space-4)">
-      <span class="grow">{notice}</span>
-      <button class="btn btn-ghost" onclick={() => (notice = "")}>Close</button>
+      <span class="grow">{said(notice)}</span>
+      <button class="btn btn-ghost" onclick={() => (notice = "")}>{texts.close}</button>
     </div>
   {/if}
 
@@ -396,11 +407,11 @@
     <div class="card elev-sm row" style="margin-bottom: var(--space-4)">
       <div class="grow">
         <div class="card-title truncate">
-          {share.length === 1 ? share[0].name : `${share.length} files`}
+          {share.length === 1 ? share[0].name : texts.send.files(share.length)}
         </div>
-        <div class="card-meta text-muted">Choose where to send.</div>
+        <div class="card-meta text-muted">{texts.send.where}</div>
       </div>
-      <button class="btn btn-ghost" onclick={() => (share = [])}>Cancel</button>
+      <button class="btn btn-ghost" onclick={() => (share = [])}>{texts.cancel}</button>
     </div>
   {/if}
 
@@ -413,7 +424,7 @@
             <div class="card-meta text-muted truncate">{v.away ? texts.away : v.address}</div>
           </div>
           <button class="btn btn-primary btn-block-mobile" onclick={() => sendTo(v)}>
-            {share.length > 0 ? "Send here" : "Send file"}
+            {share.length > 0 ? texts.send.here : texts.send.file}
           </button>
         </div>
       {/each}
@@ -424,7 +435,7 @@
     <div class="row" style="margin-bottom: var(--space-4)">
       <h2 class="grow" style="margin:0">{texts.nearby.title}</h2>
       <button class="btn btn-secondary" onclick={() => search()} disabled={searching}>
-        {searching ? "Searching..." : "Search"}
+        {searching ? texts.nearby.searching : texts.nearby.search}
       </button>
     </div>
 
@@ -440,8 +451,8 @@
   {:else if tab === "transfers"}
     {#if transfers.length === 0}
       <div class="card elev-sm empty">
-        <h3>Nothing happening</h3>
-        <p class="text-muted">Sends and receptions show up here.</p>
+        <h3>{texts.transfer.none}</h3>
+        <p class="text-muted">{texts.transfer.noneBody}</p>
       </div>
     {:else}
       <div class="list">
@@ -453,17 +464,7 @@
                 {#if t.size > 0}<div class="card-meta text-muted">{readableSize(t.size)}</div>{/if}
               </div>
               <span class="tag {t.status === 'running' || t.status === 'done' ? 'tag-accent' : 'tag-outline'}">
-                {t.status === "done"
-                  ? "Done"
-                  : t.status === "failed"
-                    ? "Failed"
-                    : t.status === "cancelled"
-                      ? "Cancelled"
-                      : t.status === "kept"
-                        ? "Kept"
-                        : t.status === "waiting"
-                          ? "Waiting"
-                        : "Running"}
+                {texts.transfer.status[t.status]}
               </span>
             </div>
 
@@ -473,22 +474,22 @@
               </div>
               <div class="row" style="margin-top: var(--space-2)">
                 <div class="card-meta text-muted grow">
-                  {percentage(t)}% · {t.done}/{t.total} chunks{throughput(t) ? ` · ${throughput(t)}` : ""}
+                  {percentage(t)}% · {texts.transfer.chunks(t.done, t.total)}{throughput(t) ? ` · ${throughput(t)}` : ""}
                 </div>
-                <button class="btn btn-ghost" onclick={() => cancel(t.key)}>Cancel</button>
+                <button class="btn btn-ghost" onclick={() => cancel(t.key)}>{texts.cancel}</button>
               </div>
             {/if}
 
             {#if t.status === "waiting"}
               <div class="row" style="margin-top: var(--space-2)">
                 <span class="grow"></span>
-                <button class="btn btn-ghost" onclick={() => cancel(t.key)}>Cancel</button>
+                <button class="btn btn-ghost" onclick={() => cancel(t.key)}>{texts.cancel}</button>
               </div>
             {/if}
 
             {#if t.detail}
               <div class="card-meta text-muted {t.status === 'done' ? 'truncate' : ''}" style="margin-top: var(--space-2)">
-                {t.detail}
+                {said(t.detail)}
               </div>
             {/if}
             {#if t.canOpen}
@@ -512,34 +513,35 @@
     <Family bind:this={familyPanel} onChange={(v) => (familyProblem = v.problem)} {neighbors} />
 
   {:else}
-    <h2 style="margin-top:0">Settings</h2>
+    <h2 style="margin-top:0">{texts.tabs.settings}</h2>
     <div class="list">
       <div class="card elev-sm">
-        <div class="card-title">Safety number</div>
+        <div class="card-title">{texts.settings.number.title}</div>
         <p class="text-muted" style="margin:var(--space-1) 0">
-          It confirms, on the phone, that they really are talking to you.
+          {texts.settings.number.body}
         </p>
         <div class="safety-number">{me?.safety_number ?? ""}</div>
       </div>
 
       <div class="card elev-sm">
-        <div class="card-title">Reception</div>
+        <div class="card-title">{texts.settings.reception.title}</div>
         <div class="card-meta text-muted">
           {#if reception.state === "listening"}
-            Listening on port {reception.port}.
+            {texts.settings.reception.listening(reception.port)}
             {reception.announced
-              ? "Visible on the local network."
-              : "Not announced on the network: the others have to type the address."}
+              ? texts.settings.reception.announced
+              : texts.settings.reception.notAnnounced}
           {:else if reception.state === "failed"}
-            Stopped: {reception.error}
+            {texts.settings.reception.stopped(said(reception.error))}
           {:else}
-            Starting...
+            {texts.settings.reception.starting}
           {/if}
         </div>
       </div>
 
-      <Settings />
+      <Settings onLanguage={changeLanguage} />
     </div>
   {/if}
 </div>
 {/if}
+{/key}

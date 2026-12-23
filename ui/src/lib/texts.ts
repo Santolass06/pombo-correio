@@ -1,6 +1,35 @@
-export const texts = {
+import { ownName, portuguese, sentences } from "./portuguese.ts";
+
+export const english = {
   openReceived: "Open",
+  close: "Close",
+  cancel: "Cancel",
+  theme: { automatic: "Theme: automatic", dark: "Theme: dark", light: "Theme: light" },
+  identityUnreadable: {
+    title: "This device's identity cannot be read.",
+    body:
+      "Nothing was deleted and no new identity was made, because the safety number would change. " +
+      "Restore the identity file from a copy, or delete it to start again as a new device, then open the app again.",
+  },
+  notReceiving: "This device is not receiving.",
+  send: {
+    pick: "What do you want to send?",
+    files: (n: number) => `${n} files`,
+    where: "Choose where to send.",
+    here: "Send here",
+    file: "Send file",
+    talkingTo: (name: string) => `Talking to ${name}`,
+  },
   transfer: {
+    none: "Nothing happening",
+    noneBody: "Sends and receptions show up here.",
+    status: {
+      running: "Running", waiting: "Waiting", kept: "Kept", done: "Done", cancelled: "Cancelled", failed: "Failed",
+    },
+    chunks: (done: number, total: number) => `${done}/${total} chunks`,
+    resumed: "Resumed: the earlier progress was kept",
+    renamed: (name: string) => `This device used to be called «${name}»`,
+    cancelled: "Cancelled: what already arrived is kept",
     waiting: "Neither the device nor the relay answers, or the file is large and only mobile data is on: it goes by itself when that changes.",
     awaitingAnswer: "Waiting for them to say yes on the other device: then it goes by itself.",
     collected: "The other device collected it from the relay",
@@ -32,6 +61,8 @@ export const texts = {
   tabs: { family: "Family", network: "Network", transfers: "Transfers", settings: "Settings" },
   nearby: {
     title: "On this network",
+    search: "Search",
+    searching: "Searching...",
     none: "No device waiting yet",
     noneBody: "Open Pombo-Correio on another device, on the same network. It shows up here by itself.",
     family: "Send to the family",
@@ -43,6 +74,22 @@ export const texts = {
     yes: "Send anyway",
   },
   settings: {
+    language: {
+      title: "Language",
+      system: "The system's",
+    },
+    number: {
+      title: "Safety number",
+      body: "It confirms, on the phone, that they really are talking to you.",
+    },
+    reception: {
+      title: "Reception",
+      listening: (port: number) => `Listening on port ${port}.`,
+      announced: "Visible on the local network.",
+      notAnnounced: "Not announced on the network: the others have to type the address.",
+      stopped: (why: string) => `Stopped: ${why}`,
+      starting: "Starting...",
+    },
     name: {
       title: "Your name",
       body: "Others see it beside the name of this device. Your family is told when it changes.",
@@ -272,3 +319,45 @@ export const texts = {
     },
   },
 };
+
+export type Catalogue = typeof english;
+export type Language = "system" | "english" | "portuguese";
+
+export const texts: Catalogue = { ...english };
+export const LANGUAGES: Language[] = ["system", "english", "portuguese"];
+
+let inPortuguese = false;
+
+export function speak(chosen: Language, system: string): "en" | "pt-PT" {
+  inPortuguese = chosen === "portuguese" || (chosen === "system" && /^pt\b/i.test(system));
+  Object.assign(texts, inPortuguese ? portuguese : english);
+  return inPortuguese ? "pt-PT" : "en";
+}
+
+export const languageName = (l: Language) =>
+  l === "system" ? texts.settings.language.system : l === "english" ? "English" : ownName;
+
+const PATTERNS = Object.entries(sentences)
+  .filter(([english]) => english.includes("{}"))
+  .sort(([a], [b]) => b.length - a.length)
+  .map(([english, said]) => {
+    const parts = english.split("{}").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    return { shape: new RegExp(`^${parts.join("([\\s\\S]+?)")}$`), said };
+  });
+
+export function said(sentence: string): string {
+  if (!inPortuguese) return sentence;
+  const whole = sentences[sentence];
+  if (whole) return whole;
+  for (let at = sentence.indexOf(": "); at > 0; at = sentence.indexOf(": ", at + 1)) {
+    const context = sentences[sentence.slice(0, at)];
+    if (context) return `${context}: ${said(sentence.slice(at + 2))}`;
+  }
+  for (const { shape, said: translated } of PATTERNS) {
+    const found = shape.exec(sentence);
+    if (!found) continue;
+    let next = 1;
+    return translated.replace(/\{\}/g, () => said(found[next++]));
+  }
+  return sentence;
+}

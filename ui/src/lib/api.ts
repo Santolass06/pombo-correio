@@ -1,3 +1,4 @@
+import type { Language } from "./texts";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Reception } from "./reception";
@@ -122,6 +123,7 @@ export type Person = {
 export type SettingsView = {
   person: string;
   shown_as: string;
+  language: Language;
   simple_mode: boolean;
   hidden: boolean;
   mobile_data: boolean;
@@ -132,6 +134,7 @@ export type SettingsView = {
 };
 export type Change =
   | { kind: "person"; name: string }
+  | { kind: "language"; language: Language }
   | { kind: "simple_mode"; on: boolean }
   | { kind: "hidden"; on: boolean }
   | { kind: "mobile_data"; on: boolean }

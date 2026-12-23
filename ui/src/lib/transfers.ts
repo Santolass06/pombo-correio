@@ -52,9 +52,9 @@ export function apply(
       speed: 0,
       detail:
         e.resume > 0
-          ? "Resumed: the earlier progress was kept"
+          ? texts.transfer.resumed
           : e.previous_name
-            ? `This device used to be called «${e.previous_name}»`
+            ? texts.transfer.renamed(e.previous_name)
             : undefined,
     };
     const repeatedItem = (t: Transfer) =>
@@ -93,7 +93,7 @@ export function apply(
       case "kept":
         return { ...t, status: "kept", done: t.total, detail: texts.transfer.kept };
       case "cancelled":
-        return { ...t, status: "cancelled", detail: "Cancelled: what already arrived is kept" };
+        return { ...t, status: "cancelled", detail: texts.transfer.cancelled };
       case "failed":
         return { ...t, status: "failed", detail: e.error };
     }

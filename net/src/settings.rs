@@ -12,6 +12,7 @@ pub const LARGEST_WITHOUT_ASKING_ON_MOBILE_DATA: u64 = 100_000_000;
 const LARGEST_FILE: u64 = 1 << 20;
 pub const ON_MOBILE_DATA: &str = "on-mobile-data";
 pub const KEEP_RECEIVING: &str = "keep-receiving";
+pub const SPOKEN_LANGUAGE: &str = "language";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

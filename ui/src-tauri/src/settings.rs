@@ -6,7 +6,7 @@ use pombo_correio_net::{
     displayable,
     data_dir::DataDir,
     receive::unfinished_files,
-    settings::{Folder, KEEP_RECEIVING, Settings, SettingsFile},
+    settings::{Folder, KEEP_RECEIVING, Language, SPOKEN_LANGUAGE, Settings, SettingsFile},
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -26,6 +26,7 @@ pub(crate) struct Person {
 pub(crate) struct SettingsView {
     person: String,
     shown_as: String,
+    language: Language,
     simple_mode: bool,
     hidden: bool,
     mobile_data: bool,
@@ -45,6 +46,7 @@ pub(crate) struct Storage {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Change {
     Person { name: String },
+    Language { language: Language },
     SimpleMode { on: bool },
     Hidden { on: bool },
     MobileData { on: bool },
@@ -70,7 +72,7 @@ fn view(settings: &Settings, device: &str, members: &BTreeMap<String, String>, a
             fingerprint,
         })
         .collect();
-    SettingsView { person: settings.person.clone(), shown_as: settings.label(device), simple_mode: settings.simple_mode, hidden: settings.hidden, mobile_data: settings.mobile_data, notices: settings.notices, keep_receiving: settings.keep_receiving, folder: settings.folder.as_ref().map(|f| f.name.clone()), people }
+    SettingsView { person: settings.person.clone(), shown_as: settings.label(device), language: settings.language, simple_mode: settings.simple_mode, hidden: settings.hidden, mobile_data: settings.mobile_data, notices: settings.notices, keep_receiving: settings.keep_receiving, folder: settings.folder.as_ref().map(|f| f.name.clone()), people }
 }
 
 fn mark(list: &mut BTreeMap<String, String>, fingerprint: String, name: Option<String>, on: bool) -> Result<(), String> {
@@ -94,6 +96,10 @@ fn change(file: &SettingsFile, me: &Identity, device: &str, asks: &Asks, before:
             Change::Person { name } => {
                 s.person = displayable(name.trim());
                 me.rename(s.label(device));
+                Ok(())
+            }
+            Change::Language { language } => {
+                s.language = language;
                 Ok(())
             }
             Change::SimpleMode { on } => {
@@ -161,15 +167,23 @@ fn view_now(app: &AppHandle) -> SettingsView {
     view(&state.settings.now(), &state.device, &members, &state.trusted.known())
 }
 
-fn mark_keep_receiving(data_dir: &std::path::Path, on: bool) -> std::io::Result<()> {
-    let marker = data_dir.join(KEEP_RECEIVING);
-    if on {
-        return std::fs::write(marker, "");
+fn leave_for_the_service(data_dir: &std::path::Path, settings: &Settings) -> std::io::Result<()> {
+    let language = match settings.language {
+        Language::System => None,
+        Language::English => Some("en"),
+        Language::Portuguese => Some("pt"),
+    };
+    for (name, said) in [(KEEP_RECEIVING, settings.keep_receiving.then_some("")), (SPOKEN_LANGUAGE, language)] {
+        let marker = data_dir.join(name);
+        match said {
+            Some(said) => std::fs::write(marker, said)?,
+            None => match std::fs::remove_file(marker) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            },
+        }
     }
-    match std::fs::remove_file(marker) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -186,7 +200,7 @@ pub(crate) fn change_setting(app: AppHandle, to: Change) -> Result<SettingsView,
     };
     change(&state.settings, &state.me, &state.device, &state.asks, &view_now(&app), to)?;
     if let Ok(data_dir) = app.path().app_data_dir() {
-        mark_keep_receiving(&data_dir, state.settings.now().keep_receiving).map_err(|e| e.to_string())?;
+        leave_for_the_service(&data_dir, &state.settings.now()).map_err(|e| e.to_string())?;
     }
     if let Some(blocked) = blocked {
         state.requests.lock().unwrap().remove(&blocked);
@@ -297,6 +311,20 @@ mod tests {
         assert_eq!((me.label().as_str(), shown().shown_as.as_str(), shown().person.as_str()), ("Ana · laptop", "Ana · laptop", "Ana"));
         change(&file, &me, "laptop", &Asks::nobody(), &shown(), Change::Person { name: String::new() }).unwrap();
         assert_eq!(me.label(), "laptop");
+    }
+
+    #[test]
+    fn the_service_is_told_only_what_was_chosen() {
+        let dir = std::env::temp_dir().join(format!("pombo-service-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let left = |s: Settings| {
+            leave_for_the_service(&dir, &s).unwrap();
+            (dir.join(KEEP_RECEIVING).exists(), std::fs::read_to_string(dir.join(SPOKEN_LANGUAGE)).ok())
+        };
+        assert_eq!(left(Settings { keep_receiving: true, language: Language::Portuguese, ..Default::default() }), (true, Some("pt".into())));
+        assert_eq!(left(Settings { language: Language::English, ..Default::default() }), (false, Some("en".into())));
+        assert_eq!(left(Settings::default()), (false, None));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

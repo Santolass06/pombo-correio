@@ -1,4 +1,9 @@
 <resources>
     <string name="app_name">"Pombo-Correio"</string>
     <string name="main_activity_title">"Pombo-Correio"</string>
+    <string name="files">Files</string>
+    <string name="arrived">A file arrived</string>
+    <string name="wants_to_send">«%1$s» wants to send you a file</string>
+    <string name="reception">Reception</string>
+    <string name="ready">Ready to receive files</string>
 </resources>

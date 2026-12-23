@@ -54,15 +54,14 @@ class ReceiverService : Service() {
         val channel = "pombo_reception"
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.deleteNotificationChannel("pombo_rececao")
-        if (nm.getNotificationChannel(channel) == null) {
-            nm.createNotificationChannel(
-                NotificationChannel(channel, "Reception", NotificationManager.IMPORTANCE_LOW)
-            )
-        }
+        val spoken = spoken()
+        nm.createNotificationChannel(
+            NotificationChannel(channel, spoken.getString(R.string.reception), NotificationManager.IMPORTANCE_LOW)
+        )
 
         val notification: Notification = Notification.Builder(this, channel)
             .setContentTitle("Pombo-Correio")
-            .setContentText("Ready to receive files")
+            .setContentText(spoken.getString(R.string.ready))
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setOngoing(true)
             .build()

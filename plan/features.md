@@ -34,6 +34,7 @@ Every named proof exists in the file given; `scripts/guards.py` checks it.
 | the space the app takes, and clearing files that stopped halfway | Settings → Space the app takes | `clearing_deletes_only_what_stopped_arriving_and_says_what_is_left` in `ui/src-tauri/src/settings.rs` |
 | a notice when somebody wants to send, and when a file arrived, while the app is not on the screen (Android) | nothing to do; Settings → Notices turns them off | `a_question_is_noticed_and_taken_down_when_it_ends_and_progress_is_not` in `ui/src-tauri/src/notices.rs`, and `scripts/android-relay.sh` |
 | receive with the app swiped away (Android) | Settings → Receive with the app closed | `scripts/android-relay.sh` |
+| the app in Portuguese or English, following the system or as chosen, notices included | nothing to do; Settings → Language | `ui/tests/language.test.ts`, `language_run` in `scripts/drive.py`, and `scripts/android-relay.sh` |
 | block a device, even one of the family | Settings → Block a device | `a_blocked_device_does_not_pass_even_when_it_was_accepted` in `net/src/trusted.rs` |
 | hide from strangers on the network | Settings → Hide from strangers | `a_hidden_device_is_named_only_to_its_family_and_marked_anew_each_time` in `net/src/discovery.rs` |
 

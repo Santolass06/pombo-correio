@@ -13,7 +13,9 @@
     type SettingsView,
     type Storage,
   } from "./api";
-  import { texts } from "./texts";
+  import { LANGUAGES, languageName, said, texts, type Language } from "./texts";
+
+  let { onLanguage }: { onLanguage: (chosen: Language) => void } = $props();
 
   type Toggle = "hidden" | "mobile_data" | "notices" | "keep_receiving";
   const t = texts.settings;
@@ -44,6 +46,12 @@
       view = await changeSetting(to);
     });
 
+  const changeLanguage = (language: Language) =>
+    attempt(async () => {
+      view = await changeSetting({ kind: "language", language });
+      onLanguage(view.language);
+    });
+
   const pickFolder = () =>
     attempt(async () => {
       const place = isAndroid() ? null : await open({ directory: true });
@@ -57,7 +65,7 @@
 </script>
 
 {#if error}
-  <div class="card elev-sm" role="alert">{error}</div>
+  <div class="card elev-sm" role="alert">{said(error)}</div>
 {/if}
 
 {#snippet toggle(kind: Toggle, text: { title: string; body: string }, on: boolean)}
@@ -73,6 +81,13 @@
 {/snippet}
 
 {#if view}
+  <div class="card elev-sm">
+    <label class="card-title" for="language">{t.language.title}</label>
+    <select id="language" class="input" value={view.language} onchange={(e) => changeLanguage(e.currentTarget.value as Language)}>
+      {#each LANGUAGES as l (l)}<option value={l}>{languageName(l)}</option>{/each}
+    </select>
+  </div>
+
   <div class="card elev-sm">
     <label class="card-title" for="person">{t.name.title}</label>
     <p id="person-body" class="text-muted" style="margin:var(--space-1) 0">{t.name.body}</p>

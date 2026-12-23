@@ -1,0 +1,7 @@
+<resources>
+    <string name="files">Ficheiros</string>
+    <string name="arrived">Chegou um ficheiro</string>
+    <string name="wants_to_send">«%1$s» quer enviar-te um ficheiro</string>
+    <string name="reception">Receção</string>
+    <string name="ready">Pronto a receber ficheiros</string>
+</resources>

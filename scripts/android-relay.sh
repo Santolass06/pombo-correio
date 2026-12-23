@@ -158,13 +158,18 @@ wait "$sending" && until_true whole "asked-$NAME" && pass "the yes given in the 
 until_true unnoticed 'wants to send you a file' && pass "the notice goes once it is answered" || fail "the notice stayed"
 
 setting() { [ "$(dom "(async () => { await window.__TAURI_INTERNALS__.invoke('change_setting', { to: { kind: '$1', on: $2 } }); return 'done'; })()")" = done ]; }
+speaks() { [ "$(dom "(async () => { await window.__TAURI_INTERNALS__.invoke('change_setting', { to: { kind: 'language', language: '$1' } }); return 'done'; })()")" = done ]; }
+ARRIVED=$(sed -n 's/.*name="arrived">\(.*\)<.*/\1/p' "$ROOT/ui/src-tauri/gen/android/app/src/main/res/values-pt/strings.xml")
+until_true speaks portuguese || fail "the language was not accepted"
 until_true setting keep_receiving true || fail "the setting was not accepted"
 swipe_away
 pombo send "$D/swiped-$NAME" "127.0.0.1:$APP" >"$D/send.log" 2>&1 && until_true whole "swiped-$NAME" && pass "swiped away, it still receives" || fail "swiped away it does not receive: $(tail -n3 "$D/send.log")"
-until_true noticed 'A file arrived' && pass "and a notice says the file arrived" || fail "no notice of the file"
+until_true noticed "$ARRIVED" && pass "and a notice says the file arrived, in the language chosen in the app" || fail "no notice of the file"
 back
+dom_ready() { [ "$(dom "document.querySelectorAll('[role=tab]').length")" = 4 ]; }
 one_page() { [ "$(curl -sf "http://127.0.0.1:$TOOLS/json" | python3 -I -c 'import json, sys; print(len(json.load(sys.stdin)))')" = 1 ]; }
-until_true shows Network && until_true one_page && pass "opened again, the same app is there, with one page" || { fail "it does not open again: $(screen)"; [ -n "${STOP_THERE:-}" ] && exit 1; }
+until_true dom_ready && until_true one_page && pass "opened again, the same app is there, with one page" || { fail "it does not open again: $(screen)"; [ -n "${STOP_THERE:-}" ] && exit 1; }
+until_true speaks english || fail "the language was not accepted"
 until_true setting keep_receiving false || fail "the setting was not accepted"
 swipe_away
 until_true silent && pass "told not to, it stops receiving when swiped away" || fail "it goes on receiving"

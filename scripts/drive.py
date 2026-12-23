@@ -4,7 +4,7 @@ text, types into fields, reads what is on screen. Proves the interface loaded
 and does what it says, not just that the process started.
 
     python3 -I scripts/drive.py            # every run
-    python3 -I scripts/drive.py relay      # only that one: asking, choices, family, migration, identity, invitation, relay
+    python3 -I scripts/drive.py relay      # only that one: asking, choices, family, migration, identity, invitation, relay, language
 
 Uses `tauri-driver` (cargo install tauri-driver) and the system's
 `WebKitWebDriver`; speaks the WebDriver protocol over HTTP, with no other
@@ -112,9 +112,10 @@ class App:
 
     made = set()
 
-    def __init__(self, data=None, ready="Network"):
+    def __init__(self, data=None, ready="Network", locale="en_US.UTF-8"):
         self.data = data or tempfile.mkdtemp(prefix="pombo-app.", dir="/var/tmp")
         self.ready = ready
+        self.locale = locale
         App.made.add(self.data)
         self.processes = []
 
@@ -143,7 +144,7 @@ class App:
             os.makedirs(folder, exist_ok=True)
         with open(os.path.join(config, "user-dirs.dirs"), "w") as f:
             f.write(f'XDG_DOWNLOAD_DIR="{self.downloads}"\n')
-        env = dict(os.environ, XDG_DATA_HOME=self.data, XDG_CONFIG_HOME=config)
+        env = dict(os.environ, XDG_DATA_HOME=self.data, XDG_CONFIG_HOME=config, LANG=self.locale, LC_ALL=self.locale, LANGUAGE="")
         self.log = open(os.path.join(self.data, "driver.log"), "wb")
         self.processes.append(subprocess.Popen(
             [DRIVER, "--port", str(DRIVER_PORT), "--native-port", str(NATIVE_PORT)], env=env,
@@ -246,6 +247,17 @@ class App:
                    XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
                    if (!c) return false; c.click(); return true;"""
         wait_for(lambda: self.js(click, xpath), seconds, xpath)
+
+    def choose(self, label, value, seconds=10):
+        """Chooses `value` in the list whose label is `label`."""
+        r = json.dumps(label, ensure_ascii=False)
+        pick = """const c = document.evaluate(arguments[0], document, null,
+                  XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+                  if (!c) return false;
+                  c.value = arguments[1];
+                  c.dispatchEvent(new Event('change', { bubbles: true }));
+                  return c.value === arguments[1];"""
+        wait_for(lambda: self.js(pick, f"//select[@id=//label[normalize-space(.)={r}]/@for]", value), seconds, label)
 
     def screenshot(self, name):
         """Saves the window in POMBO_SCREENSHOTS, when that folder is given."""
@@ -760,8 +772,42 @@ def choices_run():
         shutil.rmtree(other, ignore_errors=True)
 
 
+def language_run():
+    """The app speaks the system's language, another when told to, and
+    remembers it. The words come from the catalogue, the one place they are in."""
+    print("== language")
+    if "pt_PT.utf8" not in subprocess.run(["locale", "-a"], capture_output=True, text=True).stdout:
+        print("  (the pt_PT locale is not installed: run skipped)")
+        return
+    with open(os.path.join(ROOT, "ui/src/lib/portuguese.ts"), encoding="utf-8") as f:
+        catalogue = f.read()
+
+    def word(before, name):
+        return re.search(name + r': "([^"]+)"', catalogue[catalogue.index(before):]).group(1)
+    network, settings = word("  tabs:", "network"), word("  tabs:", "settings")
+    language, blocked = word("    language: {", "title"), word("    blocked: {", "title")
+    with App(ready=network, locale="pt_PT.UTF-8") as app:
+        app.press(settings)
+        app.wait_text(blocked)
+        app.screenshot("portuguese")
+        check(app.js("return document.documentElement.lang") == "pt-PT", "a system in Portuguese gets the app in Portuguese")
+        app.choose(language, "english")
+        app.wait_text("Block a device")
+        check(settings not in app.text() and app.js("return document.documentElement.lang") == "en", "told to, it changes at once to English")
+        data = app.data
+    with App(data, locale="pt_PT.UTF-8") as app:
+        app.press("Settings")
+        app.wait_text("Block a device")
+        check(True, "and stays so when it opens again")
+        app.choose("Language", "system")
+        app.wait_text(blocked)
+        check(True, "the system's language is one choice away")
+        answer = app.js("return window.__TAURI_INTERNALS__.invoke('answer_ask', { id: 'none', answer: 'no' }).catch(String)")
+        check("no longer waiting" in str(answer), "Rust answers in English, and only the screen translates")
+
+
 RUNS = {"asking": asking_run, "choices": choices_run, "family": family_run, "migration": migration_run, "identity": broken_identity_run,
-        "invitation": invitation_run, "relay": relay_run}
+        "invitation": invitation_run, "relay": relay_run, "language": language_run}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or RUNS:

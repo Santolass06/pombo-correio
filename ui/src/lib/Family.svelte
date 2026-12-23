@@ -29,7 +29,7 @@
     type Neighbor,
   } from "./api";
   import { dateOf, familyScreen, sentence, type FamilyStep } from "./family";
-  import { texts } from "./texts";
+  import { said, texts } from "./texts";
 
   let {
     onChange,
@@ -257,7 +257,7 @@
 {#if view?.problem}
   <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
     <strong>{t.problem}</strong>
-    <div class="card-meta text-muted">{view.problem}</div>
+    <div class="card-meta text-muted">{said(view.problem)}</div>
     {#if view.panel}
       <button class="btn btn-secondary" style="margin-top: var(--space-3)" disabled={busy} onclick={repair}>
         {t.repair}
@@ -268,15 +268,15 @@
 
 {#if error}
   <div class="card elev-sm row" role="alert" style="margin-bottom: var(--space-4)">
-    <span class="grow">{error}</span>
-    <button class="btn btn-ghost" onclick={() => (error = "")}>Close</button>
+    <span class="grow">{said(error)}</span>
+    <button class="btn btn-ghost" onclick={() => (error = "")}>{texts.close}</button>
   </div>
 {/if}
 
 {#if notice}
   <div class="card elev-sm row" role="alert" style="margin-bottom: var(--space-4)">
-    <span class="grow">{notice}</span>
-    <button class="btn btn-ghost" onclick={() => (notice = "")}>Close</button>
+    <span class="grow">{said(notice)}</span>
+    <button class="btn btn-ghost" onclick={() => (notice = "")}>{texts.close}</button>
   </div>
 {/if}
 
@@ -384,7 +384,7 @@
         <input
           id="new-password" class="input" type="password" autocomplete="new-password" placeholder={suggested}
           bind:value={password} oninput={rate} />
-        {#if weak}<p class="card-meta text-muted">{weak}</p>{/if}
+        {#if weak}<p class="card-meta text-muted">{said(weak)}</p>{/if}
         <label class="card-meta text-muted" for="password-again">{t.file.repeat}</label>
         <input id="password-again" class="input" type="password" autocomplete="new-password" bind:value={repeated} />
         {#if repeated && repeated !== chosenPassword}<p class="card-meta text-muted">{t.file.different}</p>{/if}

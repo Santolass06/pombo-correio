@@ -4,6 +4,7 @@ export const settings: SettingsView = {
   "folder": null,
   "hidden": false,
   "keep_receiving": false,
+  "language": "system",
   "mobile_data": false,
   "notices": true,
   "people": [

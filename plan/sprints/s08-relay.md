@@ -530,10 +530,12 @@ went to S8b, the app's lock to S10, and updates to S8.3 of their own.
 
 - [x] **Family and Network** as two separate places. The person's name with
       the device beside it; the family is told when a name changes.
-- [ ] **Portuguese**, following the system's language, changeable. The guard
+- [x] **Portuguese**, following the system's language, changeable. The guard
       that keeps the repository in English gets one narrow exception, the
-      translation catalogue, with a self-test that Portuguese anywhere else
-      still fails.
+      two translation catalogues (the app's, and the Android notices'), with a
+      self-test that Portuguese anywhere else still fails. Rust speaks English
+      and the screen translates; a test fails when a sentence in Rust has no
+      translation. The terminal stays in English.
 - [ ] **Quick setup:** one summary screen, "use these" or "customise".
       Nothing sensitive is turned on there.
 - [ ] **Asking before receiving**, also from the family, and the **simple

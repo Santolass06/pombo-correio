@@ -1,5 +1,7 @@
 package pt.pombo.correio
 
+import android.content.res.Configuration
+import java.util.Locale
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -30,25 +32,34 @@ class Notices(private val context: Context) {
             val notice = try { JSONObject(file.readText()) } catch (_: Throwable) { continue }
             file.delete()
             val tag = file.name.removeSuffix(".json")
-            if (notice.optBoolean("over")) manager.cancel(tag, 1)
+            if (notice.optString("kind") == "over") manager.cancel(tag, 1)
             else if (!MainActivity.onScreen) post(tag, notice)
         }
     }
 
     private fun post(tag: String, notice: JSONObject) {
+        val spoken = context.spoken()
         manager.createNotificationChannel(
-            NotificationChannel("pombo_files", notice.getString("channel"), NotificationManager.IMPORTANCE_HIGH)
+            NotificationChannel("pombo_files", spoken.getString(R.string.files), NotificationManager.IMPORTANCE_HIGH)
         )
+        val title = if (notice.getString("kind") == "arrived") spoken.getString(R.string.arrived)
+        else spoken.getString(R.string.wants_to_send, notice.getString("from"))
         val open = PendingIntent.getActivity(
             context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
         manager.notify(tag, 1, Notification.Builder(context, "pombo_files")
-            .setContentTitle(notice.getString("title"))
-            .setContentText(notice.getString("body"))
-            .setStyle(Notification.BigTextStyle().bigText(notice.getString("body")))
+            .setContentTitle(title)
+            .setContentText(notice.getString("file"))
+            .setStyle(Notification.BigTextStyle().bigText(notice.getString("file")))
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentIntent(open)
             .setAutoCancel(true)
             .build())
     }
+}
+
+fun Context.spoken(): Context {
+    val chosen = try { File(applicationInfo.dataDir, "language").readText().trim() } catch (_: Throwable) { return this }
+    val configuration = Configuration(resources.configuration).apply { setLocale(Locale.forLanguageTag(chosen)) }
+    return createConfigurationContext(configuration)
 }
