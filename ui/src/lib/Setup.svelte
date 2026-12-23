@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { changeSetting, isAndroid, type SettingsView } from "./api";
+  import { changeSetting, type SettingsView } from "./api";
   import { said, texts } from "./texts";
 
   let { view, onDone }: { view: SettingsView; onDone: (customise: boolean) => void } = $props();
@@ -9,7 +9,7 @@
     t.asks,
     view.folder ? t.folder(view.folder) : t.downloads,
     t.mobile,
-    ...(isAndroid() ? [t.notices] : []),
+    t.notices,
     t.seen,
   ]);
   let name = $state("");

@@ -58,6 +58,12 @@ export const portuguese: Catalogue = {
     yesForAWhile: "Sim, durante dez minutos",
     yes: "Sim",
   },
+  notice: {
+    arrived: "Chegou um ficheiro",
+    wantsToSend: (name: string) => `«${name}» quer enviar-te um ficheiro`,
+    mayLead: (name: string) => `«${name}» pode passar a liderar a família`,
+    mayLeadBody: "Abre a app para ver. Um administrador pode impedir.",
+  },
   tabs: { family: "Família", network: "Rede", transfers: "Transferências", settings: "Definições" },
   nearby: {
     title: "Nesta rede",
@@ -131,7 +137,7 @@ export const portuguese: Catalogue = {
     },
     notices: {
       title: "Notificações",
-      body: "Avisa quando alguém quer enviar um ficheiro, e quando um chega, se a app não estiver no ecrã.",
+      body: "Avisa quando alguém quer enviar um ficheiro, e quando um chega, se a app não estiver à frente.",
     },
     keep: {
       title: "Receber com a app fechada",

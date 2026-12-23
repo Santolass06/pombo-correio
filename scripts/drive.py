@@ -6,6 +6,9 @@ and does what it says, not just that the process started.
     python3 -I scripts/drive.py            # every run
     python3 -I scripts/drive.py relay      # only that one: asking, choices, family, migration, identity, invitation, relay, language, setup
 
+With POMBO_IN_FRONT=1 (Hyprland) the window takes the keyboard: only then are
+the focus frame, the screenshots and "no notice while in front" looked at.
+
 Uses `tauri-driver` (cargo install tauri-driver) and the system's
 `WebKitWebDriver`; speaks the WebDriver protocol over HTTP, with no other
 dependencies. First builds the app in debug **with the interface embedded**
@@ -145,7 +148,8 @@ class App:
             os.makedirs(folder, exist_ok=True)
         with open(os.path.join(config, "user-dirs.dirs"), "w") as f:
             f.write(f'XDG_DOWNLOAD_DIR="{self.downloads}"\n')
-        env = dict(os.environ, XDG_DATA_HOME=self.data, XDG_CONFIG_HOME=config, LANG=self.locale, LC_ALL=self.locale, LANGUAGE="")
+        address = self._own_bus()
+        env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address, XDG_DATA_HOME=self.data, XDG_CONFIG_HOME=config, LANG=self.locale, LC_ALL=self.locale, LANGUAGE="")
         self.log = open(os.path.join(self.data, "driver.log"), "wb")
         self.processes.append(subprocess.Popen(
             [DRIVER, "--port", str(DRIVER_PORT), "--native-port", str(NATIVE_PORT)], env=env,
@@ -154,7 +158,32 @@ class App:
         caps = {"capabilities": {"alwaysMatch": {"tauri:options": {"application": BINARY}}}}
         self.session = self._request("POST", "/session", caps)["sessionId"]
         wait_for(self._past_the_setup, 30, f"«{self.ready}» on screen")
+        self.come_to_front()
         return self
+
+    def _own_bus(self):
+        """A session bus of its own, without services: what the app notifies
+        is read here and never pops up on the desktop of who runs this."""
+        config = os.path.join(self.data, "bus.conf")
+        with open(config, "w") as f:
+            f.write('<busconfig><type>session</type><listen>unix:tmpdir=/var/tmp</listen>'
+                    '<policy context="default"><allow send_destination="*" eavesdrop="true"/>'
+                    '<allow eavesdrop="true"/><allow own="*"/></policy></busconfig>')
+        bus = subprocess.Popen(["dbus-daemon", f"--config-file={config}", "--nofork", "--print-address=1"],
+                               stdout=subprocess.PIPE, text=True, start_new_session=True)
+        self.processes.append(bus)
+        address = bus.stdout.readline().strip()
+        self.notified_log = os.path.join(self.data, "notified.log")
+        with open(self.notified_log, "wb") as log:
+            self.processes.append(subprocess.Popen(
+                ["dbus-monitor", "--address", address, "interface='org.freedesktop.Notifications',member='Notify'"],
+                stdout=log, stderr=subprocess.STDOUT, start_new_session=True))
+        return address
+
+    def notified(self):
+        """What the app asked the desktop to show, as `dbus-monitor` wrote it."""
+        with open(self.notified_log, encoding="utf-8", errors="replace") as f:
+            return f.read()
 
     def _past_the_setup(self):
         """A device that was never set up shows the summary first."""
@@ -200,6 +229,17 @@ class App:
     def js(self, script, *args):
         """Runs `script` (a function body) in the window and returns the result."""
         return self._s("/execute/sync", {"script": script, "args": list(args)})
+
+    def in_front(self):
+        """Whether the window has the keyboard. Without it WebKit draws neither
+        frames nor the focus, so there are no screenshots either."""
+        return self.js("return document.hasFocus()")
+
+    def come_to_front(self):
+        """Takes the keyboard, only when POMBO_IN_FRONT asks for it."""
+        if os.environ.get("POMBO_IN_FRONT"):
+            subprocess.run(["hyprctl", "dispatch", 'hl.dsp.focus({ window = "class:pombo-correio-app" })'], stdout=subprocess.DEVNULL)
+            wait_for(self.in_front, 10, "window in front")
 
     def text(self):
         """The window's visible text."""
@@ -274,7 +314,7 @@ class App:
     def screenshot(self, name):
         """Saves the window in POMBO_SCREENSHOTS, when that folder is given."""
         folder = os.environ.get("POMBO_SCREENSHOTS")
-        if folder:
+        if folder and self.in_front():
             self._s("/execute/async", {"script": "requestAnimationFrame(() => requestAnimationFrame(arguments[0]))", "args": []})
             with open(os.path.join(folder, name + ".png"), "wb") as f:
                 f.write(base64.b64decode(self._s("/screenshot", method="GET")))
@@ -822,14 +862,20 @@ def asking_run():
             first = send("first.bin")
             app.wait_text("wants to send you «first.bin» (300 kB)", 30)
             app.screenshot("asked")
+            if not app.in_front():
+                wait_for(lambda: "wants to send you a file" in app.notified() and "first.bin" in app.notified(), 10, "a notice of the question")
+                check(True, "away from the window, the desktop shows a notice")
             check(first.poll() is None and not os.path.exists(os.path.join(received, "first.bin")), "the app asks, and nothing arrived yet")
             app.press("No", exact=True)
             output = first.communicate(timeout=30)[0]
             check(first.returncode == 1 and "did not want this file" in output, "a no reaches the sender")
             check("first.bin»" not in app.text(), "the card goes")
 
+            app.come_to_front()
             second = send("second.bin")
             app.wait_text("wants to send you «second.bin»", 30)
+            if app.in_front():
+                check("second.bin" not in app.notified(), "with the window in front, there is no notice")
             app.press("Yes", exact=True)
             check(second.wait(timeout=60) == 0 and there("second.bin"), "a yes lets it arrive by itself, byte for byte")
 
@@ -873,7 +919,7 @@ def asking_run():
         with App(app.data) as again:
             again.press("Settings")
             again.wait_text("Unblock")
-            check(again.js("return [...document.querySelectorAll('input.switch')].filter(c => c.checked).length") == 1, "the choices survive closing the app")
+            check(again.js("return [...document.querySelectorAll('input.switch')].filter(c => c.checked && c.getAttribute('aria-describedby') !== 'notices-body').length") == 1, "the choices survive closing the app")
         shutil.rmtree(app.data, ignore_errors=True)
     finally:
         for p in sends:
@@ -1003,14 +1049,14 @@ def setup_run():
         app.audit("settings")
         app.js("document.activeElement.blur(); window.scrollTo(0, 0);")
         controls = app.js("return document.querySelectorAll('button:not(:disabled),input,select').length")
-        walked, unseen = [], []
+        walked, unseen, shown = [], [], app.in_front()
         for _ in range(controls):
             key("\ue004")
             where, outline, visible = focused()
             walked.append(where)
-            if outline == "none" or not visible:
+            if shown and (outline == "none" or not visible):
                 unseen.append(where)
-        check(walked == list(range(controls)) and not unseen, f"Tab goes through all {controls} controls in order and shows where it is" + (f": {walked} {unseen}" if walked != list(range(controls)) or unseen else ""))
+        check(walked == list(range(controls)) and not unseen, f"Tab goes through all {controls} controls in order" + (" and shows where it is" if shown else " (the window is not in front: where it is was not looked at)") + (f": {walked} {unseen}" if walked != list(range(controls)) or unseen else ""))
         size = "return parseFloat(getComputedStyle(document.querySelector('.card-title')).fontSize)"
         small = app.js(size)
         app.switch("Large text")

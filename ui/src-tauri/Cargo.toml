@@ -26,5 +26,8 @@ anyhow = "1.0.104"
 hex = "0.4.3"
 zeroize = "1.9.2"
 
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-notification = "2.8.1"
+
 [lints]
 workspace = true

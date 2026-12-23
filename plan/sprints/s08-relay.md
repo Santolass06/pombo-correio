@@ -617,11 +617,11 @@ update first; Android's updates were in S12, after it (moved here on
       installed outside the tests, so there is no earlier one to speak yet:
       the build fails if a version 8 forgets 7.
 
-### Design: updates and notices on the desktop (2026-12-23, not started)
+### Design: updates and notices on the desktop (2026-12-23)
 
-Both wait for the owner: the two official Tauri plugins have to be downloaded
-(`tauri-plugin-updater`, `tauri-plugin-notification`), and the signing key of
-the updates is the owner's to create and keep.
+Both use the official Tauri plugins (`tauri-plugin-updater`,
+`tauri-plugin-notification`). The signing key of the updates is the owner's to
+create and keep.
 
 **Updates.** The app reads one small file, `latest.json`, from the releases of
 this repository, at most once a day and never on mobile data. A newer version
@@ -661,6 +661,12 @@ send, a file arrived, somebody may come to lead the family), from the same
 front. The plugin has no buttons on the desktop, so a notice only brings the
 app to mind; the answer is given in the window. Its text is the one the window
 uses, in the language chosen there.
+
+Done on 2026-12-23. Rust says that there is something to tell and the window
+writes the sentence (`ui/src/lib/notice.ts`), the same as on Android: a test
+compares both. On Linux the text of a notice may carry markup, and the name of
+the file is the sender's to choose, so it is shown as plain text. Proven on
+Linux with the real app; on Windows and macOS only that it builds.
 
 ## S8.4: the family without its admin
 

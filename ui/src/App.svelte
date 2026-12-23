@@ -24,6 +24,7 @@
     readableSize,
     familyView,
     settings,
+    showNotice,
     type Answer,
     type FamilyView,
     type Me,
@@ -36,6 +37,7 @@
   import Settings from "./lib/Settings.svelte";
   import Setup from "./lib/Setup.svelte";
   import { news } from "./lib/family";
+  import { noticeText } from "./lib/notice";
   import { every } from "./lib/timing";
   import { merge, type Reception } from "./lib/reception";
   import { said, speak, texts, type Language } from "./lib/texts";
@@ -157,6 +159,12 @@
 
     if (e.kind === "family") {
       void familyChanged();
+      return;
+    }
+
+    if (e.kind === "notice") {
+      const [title, body] = noticeText(e, texts.notice);
+      void showNotice(title, body).catch((error) => console.warn(error));
       return;
     }
 

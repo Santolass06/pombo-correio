@@ -2,10 +2,13 @@ use std::path::PathBuf;
 
 use pombo_correio_net::{Event, displayable, trusted::fingerprint};
 use serde::Serialize;
+use tauri::AppHandle;
+#[cfg(desktop)]
+use tauri::{Emitter, Manager};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Kind {
+pub(crate) enum Kind {
     WantsToSend,
     Arrived,
     Over,
@@ -52,6 +55,41 @@ impl Notices {
             let _ = pombo_correio_core::regular::write_whole(&self.folder.join(format!("{}.json", notice.tag)), &bytes);
         }
     }
+
+    pub(crate) fn tell(&self, app: &AppHandle, notice: &Notice) {
+        self.show(notice);
+        #[cfg(desktop)]
+        if brings_the_app_to_mind(notice, app.webview_windows().values().any(|w| w.is_focused().unwrap_or(false))) {
+            let _ = app.emit(crate::CHANNEL, crate::ToInterface::Notice { about: notice.kind, from: notice.from.clone(), file: notice.file.clone() });
+        }
+        #[cfg(not(desktop))]
+        let _ = app;
+    }
+}
+
+#[cfg(desktop)]
+fn brings_the_app_to_mind(notice: &Notice, in_front: bool) -> bool {
+    !in_front && notice.kind != Kind::Over
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn without_markup(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+#[tauri::command]
+pub(crate) fn show_notice(app: AppHandle, title: String, body: String) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_notification::NotificationExt;
+        let body = if cfg!(target_os = "linux") { without_markup(&body) } else { body };
+        app.notification().builder().title(title).body(body).show().map_err(|e| e.to_string())
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, title, body);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -70,6 +108,19 @@ mod tests {
         let arrived = notice_of(&Event::Received { id: "b2".into(), path: "/downloads/photo.jpg".into() }).unwrap();
         assert_eq!((arrived.kind, arrived.file.as_str()), (Kind::Arrived, "photo.jpg"));
         assert_eq!(notice_of(&Event::Progress { id: "b2".into(), done: 1, total: 2, bytes: 1, bytes_per_sec: 1.0 }), None);
+    }
+
+    #[test]
+    fn the_desktop_is_told_only_away_from_the_window_and_never_that_a_question_is_over() {
+        let family = may_lead("c3", "Phone");
+        assert!(brings_the_app_to_mind(&family, false));
+        assert!(!brings_the_app_to_mind(&family, true));
+        assert!(!brings_the_app_to_mind(&notice_of(&Event::AskEnded { id: "a1".into() }).unwrap(), false));
+    }
+
+    #[test]
+    fn a_file_name_cannot_dress_up_as_a_link_in_a_notice() {
+        assert_eq!(without_markup(r#"<a href="x">R&D</a>.pdf"#), r#"&lt;a href="x"&gt;R&amp;D&lt;/a&gt;.pdf"#);
     }
 
     #[test]

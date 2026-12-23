@@ -27,6 +27,7 @@ export type TransferEvent = Exclude<
   | { kind: "request" }
   | { kind: "invitation" }
   | { kind: "family" }
+  | { kind: "notice" }
   | { kind: "through_relay" }
   | { kind: "asked" }
   | { kind: "on_mobile_data" }

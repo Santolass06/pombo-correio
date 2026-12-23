@@ -413,7 +413,7 @@ pub(crate) async fn tell_what_changes(app: AppHandle, family: Arc<Family>, notic
     not_told_yet(&family, &mut told);
     while changes.changed().await.is_ok() {
         for (id, name) in not_told_yet(&family, &mut told) {
-            notices.show(&crate::notices::may_lead(&id, &name));
+            notices.tell(&app, &crate::notices::may_lead(&id, &name));
         }
         let _ = app.emit(crate::CHANNEL, crate::ToInterface::Family);
     }

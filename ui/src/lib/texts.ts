@@ -58,6 +58,12 @@ export const english = {
     yesForAWhile: "Yes, for ten minutes",
     yes: "Yes",
   },
+  notice: {
+    arrived: "A file arrived",
+    wantsToSend: (name: string) => `«${name}» wants to send you a file`,
+    mayLead: (name: string) => `«${name}» may come to lead the family`,
+    mayLeadBody: "Open the app to see it. An admin can stop it.",
+  },
   tabs: { family: "Family", network: "Network", transfers: "Transfers", settings: "Settings" },
   nearby: {
     title: "On this network",
@@ -131,7 +137,7 @@ export const english = {
     },
     notices: {
       title: "Notices",
-      body: "A notice when somebody wants to send a file, and when one arrives, while the app is not on the screen.",
+      body: "A notice when somebody wants to send a file, and when one arrives, while the app is not in front.",
     },
     keep: {
       title: "Receive with the app closed",

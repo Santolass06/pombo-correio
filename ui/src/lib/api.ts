@@ -14,6 +14,7 @@ export type Neighbor = {
   away: boolean;
 };
 
+export type About = "wants_to_send" | "arrived" | "over" | "family";
 export type Event =
   | ({ kind: "reception" } & Reception)
   | {
@@ -64,6 +65,7 @@ export type Event =
   | { kind: "on_mobile_data"; key: string; name: string; file: string; size: number }
   | { kind: "asked"; id: string; name: string; file: string; size: number }
   | { kind: "ask_ended"; id: string }
+  | { kind: "notice"; about: About; from: string; file: string }
   | { kind: "awaiting_answer"; key: string; file: string }
   | { kind: "through_relay" }
   | { kind: "waiting"; key: string; file: string }
@@ -159,6 +161,8 @@ export const storage = () => invoke<Storage>("storage");
 export const clearUnfinished = () => invoke<Storage>("clear_unfinished");
 
 export const giveUpSend = (key: string) => invoke<void>("give_up_send", { key });
+
+export const showNotice = (title: string, body: string) => invoke<void>("show_notice", { title, body });
 
 export const onEvent = (f: (e: Event) => void) =>
   listen<Event>("pombo", (m) => f(m.payload));

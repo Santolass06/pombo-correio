@@ -121,8 +121,8 @@
 
   {@render toggle("large_text", t.large, view.large_text)}
   {@render toggle("hidden", t.hidden, view.hidden)}
+  {@render toggle("notices", t.notices, view.notices)}
   {#if isAndroid()}
-    {@render toggle("notices", t.notices, view.notices)}
     {@render toggle("keep_receiving", t.keep, view.keep_receiving)}
   {/if}
   {@render toggle("mobile_data", t.mobile, view.mobile_data)}

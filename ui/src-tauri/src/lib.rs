@@ -831,6 +831,8 @@ enum ToInterface {
 
     Invitation { name: String },
     Family,
+    #[cfg_attr(not(desktop), allow(dead_code))]
+    Notice { about: notices::Kind, from: String, file: String },
 
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     Alert { text: String },
@@ -924,9 +926,10 @@ fn device_name_of(data_dir: &std::path::Path) -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_android_fs::init())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_android_fs::init());
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_notification::init());
+    builder
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let dirs = DataDir::new(&data_dir);
@@ -960,7 +963,7 @@ pub fn run() {
             let (noticed, choices) = (notices::Notices::beside(&data_dir), settings.clone());
             let listener: pombo_correio_net::Listener = Arc::new(move |e| {
                 if let Some(notice) = notices::notice_of(&e).filter(|_| choices.now().notices) {
-                    noticed.show(&notice);
+                    noticed.tell(&window, &notice);
                 }
                 #[cfg(target_os = "android")]
                 let e = match e {
@@ -1068,6 +1071,7 @@ pub fn run() {
             give_up_send,
             accept_device,
             reject_device,
+            notices::show_notice,
             settings::settings,
             settings::change_setting,
             settings::answer_ask,
@@ -1191,6 +1195,7 @@ mod ipc_contract {
             ToInterface::Failed { key: s("k"), error: s("e") },
             ToInterface::Invitation { name: s("n") },
             ToInterface::Family,
+            ToInterface::Notice { about: notices::Kind::WantsToSend, from: s("n"), file: s("f") },
             ToInterface::Alert { text: s("t") },
         ];
         check_ts_fixture(
@@ -1212,6 +1217,7 @@ mod ipc_contract {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let rust = std::fs::read_to_string(dir.join("src/lib.rs")).unwrap()
             + &std::fs::read_to_string(dir.join("src/family.rs")).unwrap()
+            + &std::fs::read_to_string(dir.join("src/notices.rs")).unwrap()
             + &std::fs::read_to_string(dir.join("src/settings.rs")).unwrap();
         let ts = std::fs::read_to_string(dir.join("../src/lib/api.ts")).unwrap();
         let camel = |s: &str| {
