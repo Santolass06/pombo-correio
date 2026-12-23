@@ -191,6 +191,7 @@ export type Device = {
   this_one: boolean;
   admin_of: string | null;
   suspended: { by: (string | null)[]; since: number; can_lift: boolean } | null;
+  let_in_by: string | null;
 };
 export type LogLine = {
   when: number;
@@ -227,13 +228,14 @@ export type Panel = {
   log_total: number;
   i_administer: boolean;
   i_may_suspend: boolean;
+  i_may_let_in: boolean;
   members_suspend: boolean;
 };
 export type InvitationView = {
   fingerprint: string;
   name: string;
   safety_number: string;
-  admin: string;
+  admin: string | null;
   family: string;
   updated: number;
 };
@@ -272,6 +274,8 @@ export const familyRevoke = (fingerprint: string) =>
   invoke<FamilyView>("family_revoke", { fingerprint });
 export const familyRevokeByName = (name: string) =>
   invoke<FamilyView>("family_revoke_by_name", { name });
+export const familyApprove = (fingerprint: string) =>
+  invoke<FamilyView>("family_approve", { fingerprint });
 export const familySuspend = (fingerprint: string) =>
   invoke<FamilyView>("family_suspend", { fingerprint });
 export const familyLift = (fingerprint: string, root: Root | null) =>

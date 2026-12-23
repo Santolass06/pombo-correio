@@ -40,7 +40,7 @@ pub(crate) struct InvitationView {
     fingerprint: String,
     name: String,
     safety_number: String,
-    admin: String,
+    admin: Option<String>,
     family: String,
     updated: u64,
 }
@@ -399,6 +399,11 @@ pub(crate) async fn family_revoke_by_name(app: AppHandle, name: String) -> Resul
 }
 
 #[tauri::command]
+pub(crate) async fn family_approve(app: AppHandle, fingerprint: String) -> Result<View, String> {
+    act(app, move |e| e.family.approve(key(&fingerprint)?, &e.admin())).await
+}
+
+#[tauri::command]
 pub(crate) async fn family_suspend(app: AppHandle, fingerprint: String) -> Result<View, String> {
     let me = app.state::<State>().me.clone();
     act(app, move |e| e.family.suspend(&me, key(&fingerprint)?)).await
@@ -518,7 +523,7 @@ mod ipc_contract {
         panel.standby = panel.admins.clone();
         let s = |t: &str| t.to_string();
         let invitation = InvitationView {
-            fingerprint: s("p"), name: s("n"), safety_number: s("1"), admin: s("a"), family: s("f"), updated: 1,
+            fingerprint: s("p"), name: s("n"), safety_number: s("1"), admin: Some(s("a")), family: s("f"), updated: 1,
         };
         let view = View { problem: Some(s("p")), panel: Some(panel), invitations: vec![invitation] };
         let mut view = json(view).unwrap();

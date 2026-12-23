@@ -275,6 +275,8 @@ export const english = {
     revokedAdministers: (name: string, admin: string) =>
       `${name} was revoked but keeps the key of «${admin}»: remove it under Admins.`,
     revoked: "Revoked",
+    letInBy: (name: string) =>
+      `Let in by ${name}. Until an admin approves it, it stays only while ${name} does, and for its first 48 h it cannot suspend or let others in.`,
     suspended: "suspended",
     suspendedBy: (names: (string | null)[], since: string) =>
       `Suspended on ${since} by ${names.map((n) => n ?? "the root").join(", ")}: nothing is sent to it or received from it.`,
@@ -293,6 +295,7 @@ export const english = {
       cancelWithRoot: "Cancel (with the root)",
       revoke: "Revoke",
       revokeConfirm: (name: string) => `Revoke ${name} for good?`,
+      approve: "Approve",
       suspend: "Suspend",
       lift: "Lift the suspension",
       liftWithRoot: "Lift (with the root)",
@@ -306,6 +309,8 @@ export const english = {
       title: (name: string) => `${name} invited this device to the family`,
       from: (adminName: string, family: string, list: string) =>
         `Family ${family}, invitation from admin «${adminName}», list of ${list}.`,
+      fromMember: (family: string, list: string) =>
+        `Family ${family}, invitation from a member, list of ${list}. For 48 h this device has limits, unless an admin approves it.`,
       body: "Compare this number with the one that device shows. Only accept if it matches.",
       accept: "It matches: join",
       reject: "Refuse",
@@ -314,6 +319,8 @@ export const english = {
       title: "Enroll a device",
       body:
         "Choose the device. It must have the app open, and it gets an invitation to accept on its side.",
+      asMember:
+        "With no admin near, you can let a device of the family in. It has limits for 48 h, unless an admin approves it.",
       none: "No device in sight on the local network.",
       compare: (name: string) => `Compare this number with the one ${name} shows in Settings:`,
       equal: "It matches: enroll",

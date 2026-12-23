@@ -41,7 +41,7 @@ fn a_removed_admin_does_not_freshen_the_date() {
     let mut list = family.list().unwrap();
     list.sign(&k, Action::Presence, now() + 86_400).unwrap();
     assert_eq!(list.latest(&Default::default()), before, "a removed key's act freshened the date");
-    let invitation = exchange::Invitation { from: me.public(), admin: "k".into(), list };
+    let invitation = exchange::Invitation { from: me.public(), admin: Some("k".into()), list };
     assert_eq!(invitation.updated(), before);
     let _ = std::fs::remove_dir_all(&d);
 }

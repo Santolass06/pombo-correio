@@ -1,5 +1,7 @@
 use crate::protocol::Rejection;
 
+pub const NEWCOMERS_LET_NOBODY_IN: &str = "a device lets others in only after 48 hours in the family, or once an admin approves it";
+
 pub fn for_receiver(r: Rejection) -> &'static str {
     match r {
         Rejection::DifferentVersion => "the two apps are different versions: update the older one",

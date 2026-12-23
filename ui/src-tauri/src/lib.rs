@@ -1085,6 +1085,7 @@ pub fn run() {
             family::family_remove,
             family::family_cancel,
             family::family_revoke,
+            family::family_approve,
             family::family_suspend,
             family::family_lift,
             family::family_members_suspend,
@@ -1474,7 +1475,7 @@ mod tests {
         let invitations: family::Invitations = Default::default();
         let admin = Identity::generate("Admin").public();
         let list = pombo_correio_core::family::List::new(pombo_correio_core::family::FamilyKey::generate().public_key());
-        let invitation = pombo_correio_net::exchange::Invitation { from: admin, admin: "Admin".into(), list };
+        let invitation = pombo_correio_net::exchange::Invitation { from: admin, admin: Some("Admin".into()), list };
         assert!(family::keep_invitation(&invitations, invitation));
         let dir = std::env::temp_dir().join(format!("pombo-pending-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

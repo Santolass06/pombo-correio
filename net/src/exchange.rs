@@ -35,7 +35,7 @@ fn export(list: &List) -> Result<String> {
 #[derive(Debug, Clone)]
 pub struct Invitation {
     pub from: PublicIdentity,
-    pub admin: String,
+    pub admin: Option<String>,
     pub list: List,
 }
 
@@ -54,27 +54,32 @@ pub(crate) fn verify_invitation(
     family: &Family,
     delivered: &DeliveredList,
 ) -> Result<Invitation, Rejection> {
-    let key = delivered
-        .inviter_key(me)
-        .ok_or(Rejection::InvalidSignature)?;
+    if !delivered.verify(Purpose::Invitation, me) || (delivered.admin.is_some() && delivered.inviter_key(me).is_none()) {
+        return Err(Rejection::InvalidSignature);
+    }
     if family.list().is_some() || family.problem().is_some() {
         return Err(Rejection::AlreadyInFamily);
     }
     let list = read_list(delivered, None).ok_or(Rejection::InvalidSignature)?;
-    let none = Default::default();
-    let Some(admin) = list.admins(&none).remove(&key) else {
-        return Err(Rejection::InvalidSignature);
-    };
-    let member = |who: &PublicIdentity| matches!(list.membership(&who.fingerprint(), &none), Membership::Member { .. });
+    let now = crate::family::clock();
+    let by_its_dates = list.newcomers().into_iter().filter(|(_, when)| now >= when.saturating_add(crate::family::REMOVAL_WAIT.as_secs())).map(|(d, _)| d).collect();
+    let member = |who: &PublicIdentity| matches!(list.membership(&who.fingerprint(), &by_its_dates), Membership::Member { .. });
     if !member(me) || !member(&delivered.from) {
         return Err(Rejection::InvalidSignature);
     }
-    if list.device_of(&key).is_some_and(|device| device != delivered.from.fingerprint()) {
-        return Err(Rejection::InvalidSignature);
-    }
+    let admin = match delivered.inviter_key(me) {
+        None if !list.roll(&by_its_dates).full(&delivered.from.fingerprint()) => return Err(Rejection::InvalidSignature),
+        None => None,
+        Some(key) => {
+            if list.device_of(&key).is_some_and(|device| device != delivered.from.fingerprint()) {
+                return Err(Rejection::InvalidSignature);
+            }
+            Some(list.admins(&by_its_dates).remove(&key).ok_or(Rejection::InvalidSignature)?)
+        }
+    };
     Ok(Invitation {
         from: delivered.from.clone(),
-        admin: crate::displayable(&admin),
+        admin: admin.as_deref().map(crate::displayable),
         list,
     })
 }
@@ -143,27 +148,39 @@ pub async fn invite(
     let (f, admin, who, me_) = (family.clone(), admin_path.to_path_buf(), destination.clone(), me.clone());
     let (list, enrolled, body) = tokio::task::spawn_blocking(move || -> Result<_> {
         let mut list = f.list().context("this device is not in any family")?;
-        let key = f.my_key(&admin).context("this device has no admin key for this family")?;
+        let matured = f.matured();
+        let key = f.my_key(&admin).filter(|k| list.admins(&matured).contains_key(&k.public()));
+        if key.is_none() && !list.roll(&matured).full(&me_.public().fingerprint()) {
+            bail!("{}", crate::texts::NEWCOMERS_LET_NOBODY_IN);
+        }
         let mut enrolled = false;
-        match list.membership(&who.fingerprint(), &f.matured()) {
+        match list.membership(&who.fingerprint(), &matured) {
             Membership::Revoked => {
                 bail!("that device was revoked; to come back it needs another identity (reinstall the app)")
             }
             Membership::Suspended => bail!("that device is suspended: lift that before inviting it again"),
             Membership::Member { .. } => {}
             Membership::Outsider => {
-                let action = pombo_correio_core::family::Action::Enroll {
-                    fingerprint: who.fingerprint(),
-                    name: crate::displayable(&who.label),
-                };
-                if let Some(why) = list.why_not(&key.public(), &action, &f.matured()) {
-                    bail!("{why}");
+                let (name, now) = (crate::displayable(&who.label), crate::family::clock());
+                if let Some(key) = &key {
+                    let action = pombo_correio_core::family::Action::Enroll { fingerprint: who.fingerprint(), name };
+                    if let Some(why) = list.why_not(&key.public(), &action, &matured) {
+                        bail!("{why}");
+                    }
+                    list.sign(key, action, now)?;
+                } else {
+                    let act = list.bringing(&me_.public(), who.fingerprint(), &name, now, &matured).map_err(anyhow::Error::msg)?;
+                    list.sign(&pombo_correio_core::family::FamilyKey::of_device(&me_), act, now)?;
                 }
-                list.sign(&key, action, crate::family::clock())?;
                 enrolled = true;
             }
         }
-        let body = DeliveredList::invitation(&me_, &key, export(&list)?, &who).encrypt(&me_, &who);
+        let list_ = export(&list)?;
+        let body = match &key {
+            Some(key) => DeliveredList::invitation(&me_, key, list_, &who),
+            None => DeliveredList::sign(&me_, Purpose::Invitation, list_, &who),
+        }
+        .encrypt(&me_, &who);
         Ok((list, enrolled, body))
     })
     .await??;
@@ -453,12 +470,25 @@ mod tests {
         let good = DeliveredList::invitation(&a, &key, list(), &n.public());
         let invitation = verify_invitation(&n.public(), &Family::none(), &good).unwrap();
         assert_eq!(invitation.from, a.public());
-        assert_eq!(invitation.admin, "Laptop");
+        assert_eq!(invitation.admin.as_deref(), Some("Laptop"));
         assert_eq!(invitation.family().len(), 16);
-        let identity_only = DeliveredList::sign(&a, Purpose::Invitation, list(), &n.public());
+        let by_a_member = DeliveredList::sign(&a, Purpose::Invitation, list(), &n.public());
+        assert_eq!(verify_invitation(&n.public(), &Family::none(), &by_a_member).unwrap().admin, None);
+        let by_a_stranger = DeliveredList::sign(&Identity::generate("Stranger"), Purpose::Invitation, list(), &n.public());
         assert_eq!(
-            verify_invitation(&n.public(), &Family::none(), &identity_only).unwrap_err(),
+            verify_invitation(&n.public(), &Family::none(), &by_a_stranger).unwrap_err(),
             Rejection::InvalidSignature
+        );
+        let newcomer = Identity::generate("Newcomer");
+        let mut l = fa.list().unwrap();
+        let now = crate::family::clock();
+        let act = l.bringing(&a.public(), newcomer.public().fingerprint(), "Newcomer", now, &fa.matured()).unwrap();
+        l.sign(&pombo_correio_core::family::FamilyKey::of_device(&a), act, now).unwrap();
+        let by_a_newcomer = DeliveredList::sign(&newcomer, Purpose::Invitation, export(&l).unwrap(), &n.public());
+        assert_eq!(
+            verify_invitation(&n.public(), &Family::none(), &by_a_newcomer).unwrap_err(),
+            Rejection::InvalidSignature,
+            "a newcomer invited another"
         );
         let stranger = DeliveredList::invitation(
             &a,

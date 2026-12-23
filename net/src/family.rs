@@ -17,7 +17,6 @@ const DAY: u64 = 24 * 60 * 60;
 pub(crate) const LIST_LIMIT: u64 = 16 << 20;
 const SAVE_SEEN: u64 = 60 * 60;
 pub const REMOVAL_WAIT: Duration = Duration::from_secs(48 * 60 * 60);
-pub const NEWCOMER_WAIT: Duration = Duration::from_secs(48 * 60 * 60);
 
 pub const PRESENCE_INTERVAL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
@@ -245,8 +244,10 @@ impl State {
 
     fn see_requests(&mut self, now: u64) {
         let Some(list) = &self.list else { return };
-        for p in list.requests() {
-            self.seen_requests.entry(p.id).or_insert(now);
+        let waiting: BTreeSet<EntryId> = list.requests().into_iter().map(|p| p.id).chain(list.newcomers().into_iter().map(|(d, _)| d)).collect();
+        self.seen_requests.retain(|id, _| waiting.contains(id));
+        for id in waiting {
+            self.seen_requests.entry(id).or_insert(now);
         }
     }
 
@@ -260,9 +261,7 @@ impl State {
 
     fn matured(&self, now: u64) -> Matured {
         let wait = REMOVAL_WAIT.as_secs();
-        let requests = self.seen_requests.iter().filter(|(_, seen)| now >= seen.saturating_add(wait)).map(|(id, _)| *id);
-        let enrolled = self.list.iter().flat_map(List::enrollments);
-        requests.chain(enrolled.filter(|(_, when)| now >= when.saturating_add(NEWCOMER_WAIT.as_secs())).map(|(id, _)| id)).collect()
+        self.seen_requests.iter().filter(|(_, seen)| now >= seen.saturating_add(wait)).map(|(id, _)| *id).collect()
     }
 
     fn now(&mut self, system: u64) -> u64 {
@@ -325,10 +324,10 @@ struct Recognition {
 impl Family {
     pub fn load(path: PathBuf) -> Self {
         let mut state = read_from_disk(&path);
-        let before = state.seen_requests.len();
+        let before = state.seen_requests.clone();
         state.see_requests(state.max_seen.max(clock()));
         if state.problem.is_none()
-            && (state.seen_requests.len() > before || (!state.sealed_on_disk && state.list.is_some()))
+            && (state.seen_requests != before || (!state.sealed_on_disk && state.list.is_some()))
         {
             state = save_merging(&path, &state);
         }
@@ -524,7 +523,8 @@ impl Family {
                 .context("could not pin the family root")?;
         }
         let now = state.now(system);
-        let mut new = State { list: Some(list), renewed: now, ..state.clone() };
+        let already_there = list.newcomers().into_iter().map(|(device, when)| (device, when.min(now))).collect();
+        let mut new = State { list: Some(list), renewed: now, seen_requests: already_there, ..state.clone() };
         new.see_requests(now);
         self.exchange(&mut state, new)
     }
@@ -1813,13 +1813,30 @@ mod tests {
     }
 
     #[test]
-    fn a_member_is_a_newcomer_for_48_hours_from_when_the_admin_enrolled_it() {
+    fn a_newcomer_waits_48_hours_from_when_each_device_saw_it_and_itself_from_the_list() {
+        let mut m = setup();
+        let (phone, new) = (Identity::generate("Phone"), Identity::generate("New"));
+        m.list.sign(&m.admin, Action::Enroll { fingerprint: phone.public().fingerprint(), name: "Phone".into() }, T0).unwrap();
+        let elsewhere = Family::none();
+        elsewhere.follow_at(m.list.clone(), T0).unwrap();
+        let act = m.list.bringing(&phone.public(), new.public().fingerprint(), "New", T0, &Matured::new()).unwrap();
+        m.list.sign(&FamilyKey::of_device(&phone), act, T0).unwrap();
+        let (wait, late) = (REMOVAL_WAIT.as_secs(), T0 + 1000);
+        elsewhere.merge_at(&m.list, late).unwrap();
+        let its_own = Family::none();
+        its_own.follow_at(m.list.clone(), late).unwrap();
+        let full = |f: &Family, now: u64| f.list().unwrap().roll(&f.state().matured(now)).full(&new.public().fingerprint());
+        assert!(!full(&elsewhere, T0 + wait), "a date signed by a member shortened the wait");
+        assert!(full(&elsewhere, late + wait));
+        assert!(!full(&its_own, T0 + wait - 1) && full(&its_own, T0 + wait));
+    }
+
+    #[test]
+    fn what_is_no_longer_waited_for_is_forgotten() {
         let m = setup();
-        let app = m.list;
-        let (id, when) = app.enrollments()[0];
-        let state = State { list: Some(app), ..State::empty() };
-        let wait = NEWCOMER_WAIT.as_secs();
-        assert!(!state.matured(when + wait - 1).contains(&id));
-        assert!(state.matured(when + wait).contains(&id));
+        let mut state = State { list: Some(m.list), ..State::empty() };
+        state.seen_requests.insert([7; 32], 1);
+        state.see_requests(2);
+        assert!(state.seen_requests.is_empty(), "a member could fill the file with newcomers that come and go");
     }
 }

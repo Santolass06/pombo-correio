@@ -62,6 +62,11 @@ pub enum FamilyAction {
         #[arg(value_name = "NAME", help = "The member's name, or the start of the fingerprint")]
         name: String,
     },
+    #[command(name = "approve", about = "Approves a device that a member let in: it stays even if that member is revoked, and its first 48 h have no limits")]
+    Approve {
+        #[arg(value_name = "NAME", help = "The member's name, or the start of the fingerprint")]
+        name: String,
+    },
     #[command(name = "suspend", about = "Suspends a member until someone lifts it (a device that is lost, or behaving oddly). Any member may, 48 h after entering, unless an admin turned that off")]
     Suspend {
         #[arg(value_name = "NAME", help = "The member's name, or the start of the fingerprint")]
@@ -87,7 +92,7 @@ pub enum FamilyAction {
         #[arg(long = "confirm", value_name = "NUMBER", help = "The relay's safety number, after comparing it with the one `pombo-relay` shows")]
         confirm: Option<String>,
     },
-    #[command(name = "enroll", about = "Enrolls a device in the family and sends it the invitation. The other side must be running `pombo receive --join \"<this device's number>\"`")]
+    #[command(name = "enroll", about = "Enrolls a device in the family and sends it the invitation. A member may too, with no admin near: the device then has limits for 48 h. The other side must be running `pombo receive --join \"<this device's number>\"`")]
     Enroll {
         #[arg(value_name = "DESTINATION", help = "Name of the device on the local network, or an address (`192.168.1.50:53318`)")]
         destination: String,
@@ -134,6 +139,11 @@ pub async fn run(
             cancel(me, data_dir, family, name.as_deref(), (root || file.is_some()).then_some(WithRoot(file.as_deref())))
         }
         FamilyAction::Revoke { name } => revoke(me, data_dir, family, &name),
+        FamilyAction::Approve { name } => {
+            family.approve(family.member_named(&name)?, &DataDir::new(data_dir).admin_key())?;
+            println!("Approved. The others learn it when they receive the list.");
+            Ok(())
+        }
         FamilyAction::Suspend { name } => suspend(me, family, &name),
         FamilyAction::Lift { name, root, file } => lift(me, family, &name, (root || file.is_some()).then_some(WithRoot(file.as_deref()))),
         FamilyAction::MembersSuspend { on } => members_suspend(data_dir, family, &on),
@@ -586,6 +596,9 @@ fn state(me: &Identity, data_dir: &Path, family: &Family) -> Result<()> {
             .as_ref()
             .map_or_default(|a| format!("  (administers \"{a}\")"));
         println!("    {}{this_one}{admin_of}", m.name);
+        if let Some(by) = &m.let_in_by {
+            println!("      Let in by {by}. An admin has not approved it yet: pombo family approve.");
+        }
         if let Some(s) = &m.suspended {
             let by: Vec<&str> = s.by.iter().map(|b| b.as_deref().unwrap_or("the root")).collect();
             println!("      Suspended since {} by {}.", data(s.since), by.join(", "));

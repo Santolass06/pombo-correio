@@ -64,6 +64,7 @@ Every named proof exists in the file given; `scripts/guards.py` checks it.
 | progress reaches the end of the file | Transfers tab | `the_last_progress_covers_the_whole_file` in `net/tests/failures.rs` |
 | a finished card does not go back ([the states](statechart.md)) | Transfers tab | `ui/tests/statechart.test.ts` |
 | a lost device is suspended by any member of 48 h, and lifted by whoever did it, an admin or the root | Family, Members; `pombo family suspend`, `lift`, `members-suspend` | `a_suspended_device_neither_sends_nor_receives_until_it_is_lifted` in `net/tests/family.rs`; `suspended` in `scripts/drive.py` |
+| with no admin near, a member lets a device in after comparing the number; an admin approves it later | Family, Enroll a device; `pombo family enroll`, `approve` | `with_no_admin_near_a_member_lets_a_device_in_and_the_admin_learns_it_later` in `net/tests/invitation.rs` |
 | when two apps are too far apart to talk, the one to update is named | send, or search for a device | `the_side_that_is_behind_is_named_whichever_it_is` in `net/tests/compatibility.rs` |
 | a full disk at the destination is reported | send to a destination with no space | `full_disk_at_destination_exits_with_error_code` in `cli/tests/e2e.rs` |
 

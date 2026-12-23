@@ -39,6 +39,7 @@ pub struct Device {
     pub this_one: bool,
     pub admin_of: Option<String>,
     pub suspended: Option<SuspendedView>,
+    pub let_in_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -82,6 +83,7 @@ pub struct Panel {
     pub log_total: usize,
     pub i_administer: bool,
     pub i_may_suspend: bool,
+    pub i_may_let_in: bool,
     pub members_suspend: bool,
 }
 
@@ -201,6 +203,7 @@ impl Family {
             .filter_map(|(k, name)| Some((list.device_of(k)?, displayable(name))))
             .collect();
         let all_members = list.members(&matured);
+        let roll = list.roll(&matured);
         let suspended = list.suspended(&matured);
         let i_am_suspended = suspended.iter().any(|s| s.suspension.device == this_one);
         let from_an_admins_device = admin_of.contains_key(&this_one);
@@ -218,6 +221,7 @@ impl Family {
             this_one: *i == this_one,
             admin_of: admin_of.get(i).cloned(),
             suspended: suspended_view(i),
+            let_in_by: roll.brought.get(i).map(|(_, by)| all_members.get(by).map_or_default(|n| displayable(n))),
         };
         let members_total = all_members.len();
         let mut members: Vec<Device> = all_members
@@ -276,6 +280,7 @@ impl Family {
             }),
             i_administer: admins.iter().any(|a| a.this_one),
             i_may_suspend: !i_am_suspended && list.may_suspend(&this_one, &matured),
+            i_may_let_in: !i_am_suspended && roll.full(&this_one),
             members_suspend: list.members_suspend(&matured),
             admins,
             standby,
@@ -413,6 +418,12 @@ impl Family {
             list.members(&self.matured()).into_iter().map(|(i, n)| (hex::encode(i), displayable(&n))).collect();
         let fingerprint = choose(members.iter().map(|(i, n)| (i.as_str(), n.as_str())), name, "member")?;
         Ok(hex::decode(fingerprint).ok().and_then(|v| v.try_into().ok()).expect("hexadecimal from the list"))
+    }
+
+    pub fn approve(&self, device: Fingerprint, admin_path: &Path) -> Result<()> {
+        let list = self.list().context("this device is not in any family")?;
+        let (name, _) = list.roll(&self.matured()).brought.remove(&device).context("that device is not waiting for an admin")?;
+        self.sign(&self.key_of_admin(admin_path)?, Action::Enroll { fingerprint: device, name })
     }
 
     pub fn suspend(&self, me: &Identity, device: Fingerprint) -> Result<()> {
@@ -741,9 +752,7 @@ mod tests {
         }
         let device = tablet.public().fingerprint();
         let shown = |p: Panel| p.members.into_iter().find(|m| m.name == "Tablet").unwrap().suspended;
-        assert!(c.family.suspend(&laptop, device).unwrap_err().to_string().contains("48 hours"), "a newcomer suspended");
-        assert!(!c.family.panel(&c.admin(), &laptop.public()).unwrap().i_may_suspend);
-        assert!(c.panel().i_may_suspend, "an admin's device waits for nothing");
+        assert!(c.panel().i_may_suspend && c.panel().i_may_let_in);
         assert_eq!(shown(c.panel()), None);
         c.family.sign(&c.root, c.family.list().unwrap().suspending(None, device, 7, &c.family.matured()).unwrap()).unwrap();
         assert_eq!(c.family.membership(&tablet.public()), Membership::Suspended);
@@ -757,6 +766,25 @@ mod tests {
         let p = c.panel();
         assert!(!p.members_suspend);
         assert_eq!((p.log[0].action, p.log[0].target.as_str()), (LogAction::MembersSuspend, "off"));
+    }
+
+    #[test]
+    fn a_newcomer_shows_who_let_it_in_and_waits_until_an_admin_approves_it() {
+        let c = Home::new("let-in");
+        let (laptop, new) = (Identity::generate("Other laptop"), Identity::generate("New"));
+        let (me, device) = (c.family.my_key(&c.admin()).unwrap(), new.public().fingerprint());
+        c.family.sign(&me, Action::Enroll { fingerprint: laptop.public().fingerprint(), name: laptop.label() }).unwrap();
+        let act = c.family.list().unwrap().bringing(&laptop.public(), device, "New", 7, &c.family.matured()).unwrap();
+        c.family.sign(&FamilyKey::of_device(&laptop), act).unwrap();
+        let shown = || c.panel().members.into_iter().find(|m| m.name == "New").unwrap().let_in_by;
+        assert_eq!(shown().as_deref(), Some("Other laptop"));
+        let theirs = |d: &Identity| c.family.panel(&c.admin(), &d.public()).unwrap();
+        assert!(!theirs(&new).i_may_suspend && !theirs(&new).i_may_let_in && theirs(&laptop).i_may_let_in);
+        assert!(c.family.suspend(&new, laptop.public().fingerprint()).unwrap_err().to_string().contains("48 hours"));
+        c.family.approve(device, &c.admin()).unwrap();
+        assert_eq!(shown(), None);
+        assert!(theirs(&new).i_may_suspend && theirs(&new).i_may_let_in);
+        assert!(c.family.approve(device, &c.admin()).is_err());
     }
 
     #[test]

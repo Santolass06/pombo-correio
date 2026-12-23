@@ -194,10 +194,10 @@ fn terminal_listener() -> Listener {
         Event::Invitation(c) => {
             let number = c.from.safety_number();
             println!(
-                "\n  \"{}\" invited this device to family {} (admin \"{}\", list of {}).",
+                "\n  \"{}\" invited this device to family {} ({}, list of {}).",
                 displayable(&c.from.label),
                 c.family(),
-                c.admin,
+                invited_as(c.admin.as_deref()),
                 family::data(c.updated())
             );
             println!("  Compare this number with the one that device shows:");
@@ -207,16 +207,20 @@ fn terminal_listener() -> Listener {
     })
 }
 
+fn invited_as(admin: Option<&str>) -> String {
+    admin.map_or_else(|| "a member, with limits until an admin approves or 48 h pass".into(), |name| format!("admin \"{name}\""))
+}
+
 fn join_by_invitation(base: Listener, join: Option<String>, family: Arc<Family>) -> Listener {
     let Some(number) = join.map(|n| digits(&n)) else { return base };
     Arc::new(move |e| match &e {
         Event::Invitation(c) if digits(&c.from.safety_number()) == number => {
             match exchange::accept(&family, c.clone()) {
                 Ok(()) => println!(
-                    "\n  Joined family {} (invitation from \"{}\", admin \"{}\").",
+                    "\n  Joined family {} (invitation from \"{}\", {}).",
                     c.family(),
                     displayable(&c.from.label),
-                    c.admin
+                    invited_as(c.admin.as_deref())
                 ),
                 Err(err) => println!(
                     "\n  Did not join the family: {}",

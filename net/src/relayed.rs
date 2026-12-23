@@ -670,10 +670,10 @@ mod tests {
         use pombo_correio_core::family::{Action, FamilyKey};
         let (_, admins, mut list) = family_of(1);
         let (phone, tablet) = (Identity::generate("phone"), Identity::generate("tablet"));
-        let mut old_enough = pombo_correio_core::family::Matured::new();
+        let old_enough = pombo_correio_core::family::Matured::new();
         for d in [&phone, &tablet] {
             let enroll = Action::Enroll { fingerprint: d.public().fingerprint(), name: d.label() };
-            old_enough.insert(list.sign(&admins[0], enroll, 3).unwrap().id());
+            list.sign(&admins[0], enroll, 3).unwrap();
         }
         let target = tablet.public().fingerprint();
         let handed = |l: &pombo_correio_core::family::List| FamilyAtRelay::new(l, &old_enough, &admins[0], 5);

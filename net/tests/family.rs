@@ -54,14 +54,12 @@ impl Home {
     }
 
     fn suspend(&mut self, by: &Identity, whom: &PublicIdentity) {
-        let old_enough = self.list.enrollments().into_iter().map(|(id, _)| id).collect();
-        let act = self.list.suspending(Some(&by.public()), whom.fingerprint(), 1, &old_enough).unwrap();
+        let act = self.list.suspending(Some(&by.public()), whom.fingerprint(), 1, &Default::default()).unwrap();
         self.list.sign(&FamilyKey::of_device(by), act, 1).unwrap();
     }
 
     fn lift(&mut self, by: &Identity, whom: &PublicIdentity) {
-        let old_enough = self.list.enrollments().into_iter().map(|(id, _)| id).collect();
-        let act = self.list.lifting(Some(&by.public()), whom.fingerprint(), &old_enough).unwrap();
+        let act = self.list.lifting(Some(&by.public()), whom.fingerprint(), &Default::default()).unwrap();
         self.list.sign(&FamilyKey::of_device(by), act, 2).unwrap();
     }
 

@@ -206,6 +206,35 @@ async fn only_a_key_in_office_invites_through_its_device() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn with_no_admin_near_a_member_lets_a_device_in_and_the_admin_learns_it_later() {
+    let a = Device::new("a-away").await;
+    let relative = Device::new("relative").await;
+    let new = Device::new("new").await;
+    a.family.create(Founding::new(&a.me.public()).unwrap(), &a.admin()).unwrap();
+    exchange::invite(&a.me, &a.family, &a.admin(), relative.address, &relative.me.public()).await.unwrap();
+    exchange::accept(&relative.family, relative.invitations.lock().unwrap().pop().unwrap()).unwrap();
+
+    let who = new.me.public();
+    assert_eq!(exchange::invite(&relative.me, &relative.family, &relative.admin(), new.address, &who).await.unwrap(), InviteOutcome::Delivered);
+    let invitation = new.invitations.lock().unwrap().pop().expect("the invitation did not arrive");
+    assert_eq!(invitation.admin, None);
+    exchange::accept(&new.family, invitation).unwrap();
+    assert!(matches!(relative.family.membership(&who), Membership::Member { .. }));
+
+    let third = Device::new("third").await;
+    let error = exchange::invite(&new.me, &new.family, &new.admin(), third.address, &third.me.public()).await.unwrap_err();
+    assert!(error.to_string().contains("48 hours"), "{error:#}");
+    assert!(third.invitations.lock().unwrap().is_empty());
+
+    assert_eq!(a.family.membership(&who), Membership::Outsider);
+    exchange::exchange(&new.me, &new.family, &new.admin(), a.address, &a.me.public()).await.unwrap();
+    assert!(matches!(a.family.membership(&who), Membership::Member { .. }), "the admin's device did not learn of the newcomer from itself");
+    a.family.approve(who.fingerprint(), &a.admin()).unwrap();
+    exchange::exchange(&new.me, &new.family, &new.admin(), a.address, &a.me.public()).await.unwrap();
+    assert_eq!(exchange::invite(&new.me, &new.family, &new.admin(), third.address, &third.me.public()).await.unwrap(), InviteOutcome::Delivered);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_lost_202_closes_on_the_next_exchange() {
     let a = Device::new("a6").await;
     let n = Device::new("n6").await;
@@ -215,7 +244,7 @@ async fn a_lost_202_closes_on_the_next_exchange() {
     copy
         .sign(&key, Action::Enroll { fingerprint: n.me.public().fingerprint(), name: "n".into() }, 1)
         .unwrap();
-    exchange::accept(&n.family, Invitation { from: a.me.public(), admin: "a".into(), list: copy }).unwrap();
+    exchange::accept(&n.family, Invitation { from: a.me.public(), admin: Some("a".into()), list: copy }).unwrap();
     assert_eq!(a.family.membership(&n.me.public()), Membership::Outsider);
     exchange::exchange(&n.me, &n.family, &n.admin(), a.address, &a.me.public()).await.unwrap();
     assert!(matches!(a.family.membership(&n.me.public()), Membership::Member { .. }), "the exchange did not close the lost 202");

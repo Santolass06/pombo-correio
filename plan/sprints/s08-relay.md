@@ -630,7 +630,7 @@ update first; Android's updates were in S12, after it (moved here on
       admin or by the root. The admin may turn suspending off. Suspensions do
       not fill the list's 3000 acts. The device's own PIN or biometrics lift
       it too once the PIN exists (S10); the rule already accepts it.
-- [ ] **Entering with no admin near:** a member compares the number on both
+- [x] **Entering with no admin near:** a member compares the number on both
       screens and says yes. An admin's approval lifts the 48 h limits.
 - [ ] **Promoting an admin:** takes 48 h, with a notice to all.
 - [ ] **The substitute:** at once when the admin declares themselves lost, with
@@ -656,9 +656,9 @@ out the fingerprint that was enrolled and see it is the same device.
   a presence, so no member can fill the list. At most 64 of each.
 - **Its order is its own**, never the family's: otherwise a member could sign
   the highest number and freeze the order of what admins sign.
-- **It counts** while its author is a member: at once from an admin's device,
-  48 h after being enrolled from any other. The time is the one the admin
-  signed when enrolling.
+- **It counts** while its author is a member: at once if an admin enrolled it,
+  because that is an admin's approval (Q9), and 48 h later if a member let it
+  in.
 - **Each suspension has a random number**, and lifting names that number. A
   lift that arrives before the suspension still works, and never lifts a later
   one.
@@ -680,6 +680,49 @@ not learn of the suspension until it meets one that knows, as with revoking.
 
 These are new signed acts and older apps ignore them, so every device is
 updated first. Checks: the family's TLA+ model and Lean proof extended to them.
+
+### Design: entering, promoting and the substitute (2026-12-23)
+
+**Entering with no admin near.** The member says so in its own act
+(`Standing`), with the newcomer's fingerprint and name, at most 8 not yet
+approved.
+- It counts while whoever let it in is a member: revoking a stolen phone takes
+  out everything that phone let in. An admin's enrolment makes it permanent.
+- The 48 h count on each device from when it first saw the newcomer, not from
+  a date a member signed, which could be a lie. The newcomer itself takes the
+  dates of the list it was given, which it accepted by comparing the numbers.
+- A newcomer already 48 h old may let others in, so who is a member is worked
+  out step by step from the admins' enrolments.
+- A dishonest member that stops saying it let somebody in leaves that one's
+  act without a base: every device drops it when compacting, or the list would
+  look damaged when opened again.
+
+**Asking to be an admin.** The admin key is born on the device that will use
+it and never travels. So the device asks, in its own act, with the public key;
+an admin then makes it an admin or names it the substitute.
+
+**Promoting** is an act with that key. It takes 48 h from when each device saw
+it, as removing does; any admin or the root cancels it.
+
+**The substitute.** An admin names one, with the days to wait (2 to 30, 7 by
+default). A later naming replaces it. The naming itself takes 48 h to count
+and can be cancelled: otherwise a thief with an admin's phone would name his
+own device and hand over at once, going round the 48 h of promoting.
+- *With no admin:* the substitute asks to take over. It counts the chosen days
+  after each device saw it, and any admin cancels it by saying they are here.
+  The weekly presence does not count as being here: a lost phone still signs
+  it by itself.
+- *With another admin's device, or the root:* that one hands over, at once.
+- *A suspended device cannot stop it* because the others take nothing from it,
+  and its own app refuses to sign.
+
+Pre-mortem: the substitute asks while the admin is on holiday with the phone
+off: 7 days by default, and the admin chooses up to 30. The substitute is the
+thief: it was named by an admin, waits the days and everyone sees the notice.
+An admin cancels a promotion long after it took effect: the promoted one stops
+being an admin; the root settles it. Two devices see a request on different
+days: for a while one of them already accepts the new admin and the other does
+not, as with removing.
 
 **Known limits:** the others trust the suspended app to have asked for its PIN;
 and somebody can still be talked into saying yes.

@@ -24,6 +24,7 @@ export const view: FamilyView = {
     "expired": false,
     "family": "0",
     "i_administer": true,
+    "i_may_let_in": true,
     "i_may_suspend": true,
     "log": [
       {
@@ -44,6 +45,7 @@ export const view: FamilyView = {
       {
         "admin_of": "Me",
         "fingerprint": "0",
+        "let_in_by": null,
         "name": "Me",
         "suspended": null,
         "this_one": true
@@ -57,6 +59,7 @@ export const view: FamilyView = {
       {
         "admin_of": "Me",
         "fingerprint": "0",
+        "let_in_by": null,
         "name": "Me",
         "suspended": null,
         "this_one": true

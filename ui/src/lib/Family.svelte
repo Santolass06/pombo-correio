@@ -17,6 +17,7 @@
     familyRepair,
     familyRemove,
     familyRevoke,
+    familyApprove,
     familySuspend,
     familyLift,
     familyMembersSuspend,
@@ -323,7 +324,7 @@
   {#each view.invitations as c (c.fingerprint)}
     <div class="card elev-sm" style="margin-bottom: var(--space-4)">
       <div class="card-title">{t.invitation.title(c.name)}</div>
-      <p class="text-muted">{t.invitation.from(c.admin, c.family, dateOf(c.updated))}</p>
+      <p class="text-muted">{c.admin === null ? t.invitation.fromMember(c.family, dateOf(c.updated)) : t.invitation.from(c.admin, c.family, dateOf(c.updated))}</p>
       <p class="text-muted">{t.invitation.body}</p>
       <div class="safety-number">{c.safety_number}</div>
       <div class="row" style="margin-top: var(--space-3)">
@@ -539,6 +540,10 @@
             {#if m.this_one}<span class="tag tag-outline">{t.thisDevice}</span>{/if}
             {#if m.admin_of}<span class="tag tag-outline">{t.administers(m.admin_of)}</span>{/if}
             {#if m.suspended}<span class="tag tag-outline">{t.suspended}</span>{/if}</span>
+          {#if m.let_in_by !== null && p.i_administer}
+            <button class="btn btn-primary" disabled={busy}
+              aria-label="{t.actions.approve} {m.name}" onclick={() => act(() => familyApprove(m.fingerprint))}>{t.actions.approve}</button>
+          {/if}
           {#if m.suspended?.can_lift}
             <button class="btn btn-ghost" disabled={busy}
               aria-label="{t.actions.lift}: {m.name}" onclick={() => act(() => familyLift(m.fingerprint, null))}>{t.actions.lift}</button>
@@ -556,6 +561,9 @@
             </button>
           {/if}
         </div>
+        {#if m.let_in_by !== null}
+          <div class="card-meta text-muted">{t.letInBy(m.let_in_by)}</div>
+        {/if}
         {#if m.suspended}
           <div class="card-meta text-muted" role={m.this_one ? "alert" : undefined}>
             {t.suspendedBy(m.suspended.by, dateOf(m.suspended.since))}{#if m.this_one}{" "}{t.thisSuspended}{/if}
@@ -600,9 +608,10 @@
       {/if}
     </div>
 
-    {#if p.i_administer}
+    {#if p.i_may_let_in}
       <div class="card elev-sm">
         <div class="card-title">{t.enroll.title}</div>
+        {#if !p.i_administer}<p class="card-meta text-muted">{t.enroll.asMember}</p>{/if}
         {#if enrolling}
           <p class="text-muted">{t.enroll.compare(enrolling.name)}</p>
           <div class="safety-number">{enrolling.number}</div>
