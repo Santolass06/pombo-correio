@@ -5,6 +5,7 @@ export const settings: SettingsView = {
   "hidden": false,
   "keep_receiving": false,
   "language": "system",
+  "large_text": false,
   "mobile_data": false,
   "notices": true,
   "people": [
@@ -24,6 +25,7 @@ export const settings: SettingsView = {
     }
   ],
   "person": "",
+  "set_up": false,
   "shown_as": "laptop",
   "simple_mode": true
 };

@@ -284,10 +284,10 @@
   <div class="card elev-sm" style="margin-bottom: var(--space-4)">
     <div class="card-title">{t.root.title}: {needsRoot.title}</div>
     <div class="row" style="margin: var(--space-3) 0">
-      <button class="btn {source === 'paper' ? 'btn-secondary' : 'btn-ghost'}" onclick={() => (source = "paper")}>
+      <button class="btn {source === 'paper' ? 'btn-secondary' : 'btn-ghost'}" aria-pressed={source === "paper"} onclick={() => (source = "paper")}>
         {t.root.paper}
       </button>
-      <button class="btn {source === 'file' ? 'btn-secondary' : 'btn-ghost'}" onclick={() => (source = "file")}>
+      <button class="btn {source === 'file' ? 'btn-secondary' : 'btn-ghost'}" aria-pressed={source === "file"} onclick={() => (source = "file")}>
         {t.root.file}
       </button>
     </div>
@@ -334,7 +334,7 @@
   {/each}
   {#if screen === "no_family" || screen === "problem"}
     <div class="card elev-sm empty">
-      <h3>{t.noFamily.title}</h3>
+      <h2>{t.noFamily.title}</h2>
       <p class="text-muted">{t.noFamily.body}</p>
       <button class="btn btn-primary" onclick={begin} disabled={busy || !!view.problem}>
         {t.noFamily.create}
@@ -424,12 +424,12 @@
       {/if}
       <div class="card-meta text-muted">{t.others}</div>
       {#if p.i_administer}
-        <div class="row" style="margin-top: var(--space-3); flex-wrap: wrap">
+        <div class="row" style="margin-top: var(--space-3)">
           <span class="card-meta text-muted grow">{t.validity.title}</span>
           {#each VALIDITIES as d (d)}
             <button
               class="btn {p.validity === d ? 'btn-secondary' : 'btn-ghost'}"
-              disabled={busy || p.validity === d} onclick={() => act(() => familyValidity(d))}>
+              aria-pressed={p.validity === d} disabled={busy || p.validity === d} onclick={() => act(() => familyValidity(d))}>
               {t.validity.option(d)}
             </button>
           {/each}
@@ -475,16 +475,16 @@
     <div class="card elev-sm">
       <div class="card-title">{t.admins}</div>
       {#each p.admins as a (a.key)}
-        <div class="row" style="margin-top: var(--space-2); flex-wrap: wrap">
+        <div class="row" style="margin-top: var(--space-2)">
           <span class="grow truncate">{a.name} <code class="text-muted">{a.key.slice(0, 8)}</code>
             {#if a.this_one}<span class="tag tag-outline">{t.thisDevice}</span>{/if}</span>
           {#if !a.this_one && p.admins.length > 1}
             {#if p.i_administer}
-              <button class="btn btn-ghost" disabled={busy} onclick={() => act(() => familyRemove(a.key, null))}>
+              <button class="btn btn-ghost" disabled={busy} aria-label="{t.actions.requestRemoval} {a.name}" onclick={() => act(() => familyRemove(a.key, null))}>
                 {t.actions.requestRemoval}
               </button>
             {/if}
-            <button class="btn btn-ghost" disabled={busy}
+            <button class="btn btn-ghost" disabled={busy} aria-label="{t.actions.removeNow} {a.name}"
               onclick={() => withRoot(a.name, (r) => familyRemove(a.key, r))}>{t.actions.removeNow}</button>
           {/if}
         </div>
@@ -494,7 +494,7 @@
         {#each p.standby as a (a.key)}
           <div class="row" style="margin-top: var(--space-2)">
             <span class="grow truncate">{a.name} <code class="text-muted">{a.key.slice(0, 8)}</code></span>
-            <button class="btn btn-ghost" disabled={busy}
+            <button class="btn btn-ghost" disabled={busy} aria-label="{t.actions.removeNow} {a.name}"
               onclick={() => withRoot(a.name, (r) => familyRemove(a.key, r))}>{t.actions.removeNow}</button>
           </div>
         {/each}
@@ -510,7 +510,7 @@
         <div class="card-title">{t.requests}</div>
         <div class="card-meta text-muted">{t.onlyRootRemoves}</div>
         {#each p.requests as x (x.id)}
-          <div class="row" style="margin-top: var(--space-2); flex-wrap: wrap">
+          <div class="row" style="margin-top: var(--space-2)">
             <span class="grow">
               {t.request(x.author, x.name)}:
               <span class="text-muted">{x.cancelled ? t.cancelled : x.not_applicable ? t.noLongerApplies : x.hours_left !== null ? t.hoursLeft(x.hours_left) : t.alreadyValid}</span>
@@ -521,7 +521,7 @@
               </button>
             {:else if !x.cancelled && !x.not_applicable}
               <button class="btn btn-ghost" disabled={busy}
-                onclick={() => withRoot(x.name, (r) => familyCancel(x.target_admin, r))}>{t.actions.cancelWithRoot}</button>
+                aria-label="{t.actions.cancelWithRoot} {x.name}" onclick={() => withRoot(x.name, (r) => familyCancel(x.target_admin, r))}>{t.actions.cancelWithRoot}</button>
             {/if}
           </div>
         {/each}
@@ -537,7 +537,7 @@
             {#if m.admin_of}<span class="tag tag-outline">{t.administers(m.admin_of)}</span>{/if}</span>
           {#if p.i_administer && !m.this_one}
             <button class="btn {revoking === m.fingerprint ? 'btn-primary' : 'btn-ghost'}" disabled={busy}
-              onclick={() => revoke(m.fingerprint)}>
+              aria-label={revoking === m.fingerprint ? t.actions.revokeConfirm(m.name) : `${t.actions.revoke} ${m.name}`} onclick={() => revoke(m.fingerprint)}>
               {revoking === m.fingerprint ? t.actions.revokeConfirm(m.name) : t.actions.revoke}
             </button>
           {/if}
@@ -589,7 +589,7 @@
           {#each neighbors.filter((v) => !v.away) as v (v.address)}
             <div class="row" style="margin-top: var(--space-2)">
               <span class="grow truncate">{v.name}</span>
-              <button class="btn btn-ghost" disabled={busy} onclick={() => checkWhoIs(v)}>{t.enroll.title}</button>
+              <button class="btn btn-ghost" disabled={busy} aria-label="{t.enroll.title}: {v.name}" onclick={() => checkWhoIs(v)}>{t.enroll.title}</button>
             </div>
           {:else}
             <p class="card-meta text-muted">{t.enroll.none}</p>

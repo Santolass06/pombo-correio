@@ -73,7 +73,26 @@ export const portuguese: Catalogue = {
     no: "Não enviar",
     yes: "Enviar mesmo assim",
   },
+  setup: {
+    title: "Boas-vindas",
+    name: "Como te chamas? (opcional)",
+    nameBody: "Os outros veem o teu nome ao lado do nome deste aparelho.",
+    summary: "Vai funcionar assim:",
+    asks: "Cada ficheiro pergunta antes de chegar, mesmo que venha da família.",
+    downloads: "O que chega vai para a pasta Transferências.",
+    folder: (name: string) => `O que chega vai para ${name}.`,
+    mobile: "Com dados móveis, um ficheiro de 100 MB ou mais pergunta primeiro.",
+    notices: "Uma notificação avisa quando alguém quer enviar um ficheiro, e quando um chega.",
+    seen: "Os aparelhos na mesma rede veem o nome deste.",
+    later: "Podes mudar tudo mais tarde nas Definições.",
+    use: "Usar assim",
+    customise: "Personalizar",
+  },
   settings: {
+    large: {
+      title: "Texto grande",
+      body: "Aumenta tudo o que aparece na app.",
+    },
     language: {
       title: "Idioma",
       system: "O do sistema",

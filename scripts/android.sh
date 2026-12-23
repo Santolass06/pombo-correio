@@ -117,6 +117,7 @@ dom() {
       console.log(d.result.result.value ?? ""); ws.close(); };
   ' "$1"
 }
+dom "document.getElementById('use-these')?.click()" >/dev/null
 echo "== acceptance in the app"
 SENDER_NUM=$("$BINARY" --data "$D/e" identity | sed -n 's/^Safety number: //p')
 "$BINARY" --data "$D/e" send "$0" "$IP:53318" --confirm "$CONFIRM" >"$D/send.log" 2>&1; rc=$?

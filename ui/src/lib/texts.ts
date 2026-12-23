@@ -73,7 +73,26 @@ export const english = {
     no: "Do not send",
     yes: "Send anyway",
   },
+  setup: {
+    title: "Welcome",
+    name: "What is your name? (optional)",
+    nameBody: "Others see it beside the name of this device.",
+    summary: "This is how it will work:",
+    asks: "Every file is asked about before it arrives, even from your family.",
+    downloads: "What arrives goes to the Downloads folder.",
+    folder: (name: string) => `What arrives goes to ${name}.`,
+    mobile: "On mobile data, a file of 100 MB or more asks first.",
+    notices: "A notice tells you when somebody wants to send a file, and when one arrives.",
+    seen: "Devices on the same network see the name of this one.",
+    later: "Everything can be changed later in Settings.",
+    use: "Use these",
+    customise: "Customise",
+  },
   settings: {
+    large: {
+      title: "Large text",
+      body: "Makes everything in the app bigger.",
+    },
     language: {
       title: "Language",
       system: "The system's",

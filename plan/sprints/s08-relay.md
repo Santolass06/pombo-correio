@@ -536,13 +536,17 @@ went to S8b, the app's lock to S10, and updates to S8.3 of their own.
       self-test that Portuguese anywhere else still fails. Rust speaks English
       and the screen translates; a test fails when a sentence in Rust has no
       translation. The terminal stays in English.
-- [ ] **Quick setup:** one summary screen, "use these" or "customise".
-      Nothing sensitive is turned on there.
-- [ ] **Asking before receiving**, also from the family, and the **simple
+- [x] **Quick setup:** one summary screen, "use these" or "customise".
+      Nothing sensitive is turned on there. The offer to set a PIN comes with
+      the PIN (S10).
+- [x] **Asking before receiving**, also from the family, and the **simple
       mode**: from devices chosen on the spot, turned on at the device only.
       Accessibility comes with it, not in S16: large text, contrast, every
       control reachable by keyboard and by the screen reader, checked by an
-      automated audit of each screen.
+      automated audit of each screen (`App.audit` in `scripts/drive.py`: contrast
+      in both themes, names, sizes, headings, nothing cut with text at 200% on
+      a phone's width). Not covered: listening to it with a real screen reader,
+      which is in the validation between machines.
 - [x] **Mobile data:** asks from 100 MB, unless told not to.
 - [ ] **A folder per family**, the downloads folder by default; notices on by
       default; receiving with the app swiped away as an opt-in. Done except:

@@ -15,9 +15,9 @@
   } from "./api";
   import { LANGUAGES, languageName, said, texts, type Language } from "./texts";
 
-  let { onLanguage }: { onLanguage: (chosen: Language) => void } = $props();
+  let { onLook }: { onLook: (view: SettingsView) => void } = $props();
 
-  type Toggle = "hidden" | "mobile_data" | "notices" | "keep_receiving";
+  type Toggle = "large_text" | "hidden" | "mobile_data" | "notices" | "keep_receiving";
   const t = texts.settings;
 
   let view = $state<SettingsView | null>(null);
@@ -44,12 +44,13 @@
   const change = (to: Change) =>
     attempt(async () => {
       view = await changeSetting(to);
+      if (to.kind === "large_text") onLook(view);
     });
 
   const changeLanguage = (language: Language) =>
     attempt(async () => {
       view = await changeSetting({ kind: "language", language });
-      onLanguage(view.language);
+      onLook(view);
     });
 
   const pickFolder = () =>
@@ -118,6 +119,7 @@
     {/if}
   </div>
 
+  {@render toggle("large_text", t.large, view.large_text)}
   {@render toggle("hidden", t.hidden, view.hidden)}
   {#if isAndroid()}
     {@render toggle("notices", t.notices, view.notices)}

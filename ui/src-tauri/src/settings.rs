@@ -24,9 +24,11 @@ pub(crate) struct Person {
 
 #[derive(Serialize)]
 pub(crate) struct SettingsView {
+    set_up: bool,
     person: String,
     shown_as: String,
     language: Language,
+    large_text: bool,
     simple_mode: bool,
     hidden: bool,
     mobile_data: bool,
@@ -45,8 +47,10 @@ pub(crate) struct Storage {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Change {
+    SetUp,
     Person { name: String },
     Language { language: Language },
+    LargeText { on: bool },
     SimpleMode { on: bool },
     Hidden { on: bool },
     MobileData { on: bool },
@@ -72,7 +76,7 @@ fn view(settings: &Settings, device: &str, members: &BTreeMap<String, String>, a
             fingerprint,
         })
         .collect();
-    SettingsView { person: settings.person.clone(), shown_as: settings.label(device), language: settings.language, simple_mode: settings.simple_mode, hidden: settings.hidden, mobile_data: settings.mobile_data, notices: settings.notices, keep_receiving: settings.keep_receiving, folder: settings.folder.as_ref().map(|f| f.name.clone()), people }
+    SettingsView { set_up: settings.set_up, person: settings.person.clone(), shown_as: settings.label(device), language: settings.language, large_text: settings.large_text, simple_mode: settings.simple_mode, hidden: settings.hidden, mobile_data: settings.mobile_data, notices: settings.notices, keep_receiving: settings.keep_receiving, folder: settings.folder.as_ref().map(|f| f.name.clone()), people }
 }
 
 fn mark(list: &mut BTreeMap<String, String>, fingerprint: String, name: Option<String>, on: bool) -> Result<(), String> {
@@ -96,6 +100,14 @@ fn change(file: &SettingsFile, me: &Identity, device: &str, asks: &Asks, before:
             Change::Person { name } => {
                 s.person = displayable(name.trim());
                 me.rename(s.label(device));
+                Ok(())
+            }
+            Change::SetUp => {
+                s.set_up = true;
+                Ok(())
+            }
+            Change::LargeText { on } => {
+                s.large_text = on;
                 Ok(())
             }
             Change::Language { language } => {
@@ -298,7 +310,7 @@ mod tests {
             ("settings", "SettingsView", serde_json::to_value(shown).unwrap()),
             ("storage", "Storage", serde_json::to_value(Storage { total: 2, unfinished: 1 }).unwrap()),
         ]);
-        for (kind, extra) in [("simple_mode", ""), ("hidden", ""), ("mobile_data", ""), ("notices", ""), ("keep_receiving", ""), ("without_asking", r#","fingerprint":"a""#), ("blocked", r#","fingerprint":"a""#)] {
+        for (kind, extra) in [("set_up", ""), ("large_text", ""), ("simple_mode", ""), ("hidden", ""), ("mobile_data", ""), ("notices", ""), ("keep_receiving", ""), ("without_asking", r#","fingerprint":"a""#), ("blocked", r#","fingerprint":"a""#)] {
             serde_json::from_str::<Change>(&format!(r#"{{"kind":"{kind}","on":true{extra}}}"#)).unwrap();
         }
     }
@@ -325,6 +337,15 @@ mod tests {
         assert_eq!(left(Settings { language: Language::English, ..Default::default() }), (false, Some("en".into())));
         assert_eq!(left(Settings::default()), (false, None));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn being_set_up_turns_on_nothing_else() {
+        let (file, me) = (SettingsFile::in_memory(Settings::default()), Identity::generate("laptop"));
+        let shown = view(&file.now(), "laptop", &BTreeMap::new(), &BTreeMap::new());
+        assert!(!shown.set_up);
+        change(&file, &me, "laptop", &Asks::nobody(), &shown, Change::SetUp).unwrap();
+        assert_eq!(file.now(), Settings { set_up: true, ..Default::default() });
     }
 
     #[test]

@@ -176,7 +176,7 @@ box = lambda n: tuple(map(int, re.findall(r"\d+", n.get("bounds"))))
 address = [box(n) for n in nodes if n.get("text") == sys.argv[2]]
 if address:
     below = [box(n) for n in nodes
-             if n.get("text") == "Send file" and box(n)[3] >= address[0][1]]
+             if (n.get("text") or "").startswith("Send file") and box(n)[3] >= address[0][1]]
     if below:
         a, b, c, d = min(below, key=lambda x: abs(x[1] - address[0][1]))
         print((a + c) // 2, (b + d) // 2)
@@ -212,6 +212,7 @@ open_app() {
   "$ADB" shell am start -n "$PACKAGE/pt.pombo.correio.MainActivity" >/dev/null 2>&1
   sleep 3
   close_request
+  dom "document.getElementById('use-these')?.click()" >/dev/null
 }
 wait_destination() {
   [ "$(dom "(async()=>{ ${BUTTON}'Network').click(); for(let i=0;i<15;i++){ if(document.body.innerText.includes('$HERE:$PORT')) return 'yes'; ${BUTTON}'Search')?.click(); await new Promise(r=>setTimeout(r,2000)) } return 'no' })()")" = yes ]

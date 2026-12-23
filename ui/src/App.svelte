@@ -27,11 +27,13 @@
     type Answer,
     type Me,
     type Event,
+    type SettingsView,
     type SharedItem,
     type Neighbor,
   } from "./lib/api";
   import Family from "./lib/Family.svelte";
   import Settings from "./lib/Settings.svelte";
+  import Setup from "./lib/Setup.svelte";
   import { every } from "./lib/timing";
   import { merge, type Reception } from "./lib/reception";
   import { said, speak, texts, type Language } from "./lib/texts";
@@ -60,7 +62,8 @@
   let share = $state<SharedItem[]>([]);
 
   let language = $state("");
-  changeLanguage("system");
+  let setup = $state<SettingsView | null | undefined>();
+  look({ language: "system", large_text: false });
 
   const relatives = $derived(neighbors.filter((n) => n.member));
   const strangers = $derived(neighbors.filter((n) => !n.member));
@@ -73,7 +76,9 @@
     (async () => {
       failedToStart = await startFailure();
       if (failedToStart) return;
-      changeLanguage((await settings()).language);
+      const chosen = await settings();
+      look(chosen);
+      setup = chosen.set_up ? null : chosen;
       const off = await onEvent(handle);
       if (!alive) return off();
       stop.fn = off;
@@ -88,7 +93,10 @@
       if (family.panel && tab === "network") tab = "family";
       search();
       checkShare();
-    })().catch((error) => (notice = String(error)));
+    })().catch((error) => {
+      notice = String(error);
+      setup ??= null;
+    });
 
     document.addEventListener("visibilitychange", onReturn);
 
@@ -259,9 +267,15 @@
     }
   }
 
-  function changeLanguage(chosen: Language) {
-    language = speak(chosen, navigator.language);
+  function look(chosen: { language: Language; large_text: boolean }) {
+    language = speak(chosen.language, navigator.language);
     document.documentElement.lang = language;
+    document.documentElement.classList.toggle("large", chosen.large_text);
+  }
+
+  function setUp(customise: boolean) {
+    setup = null;
+    if (customise) tab = "settings";
   }
 
   function throughput(t: Transfer): string {
@@ -291,21 +305,24 @@
 </div>
 {:else}
 <div class="app">
-  <nav class="nav row">
-    <strong class="nav-brand">Pombo-Correio</strong>
+  <header class="nav row">
+    <h1 class="nav-brand">Pombo-Correio</h1>
     <button class="btn btn-ghost" onclick={switchTheme}>
       {theme === "auto" ? texts.theme.automatic : theme === "dark" ? texts.theme.dark : texts.theme.light}
     </button>
-  </nav>
+  </header>
 
-  <div class="tabs seg" role="tablist">
+  {#if setup === null}
+  <nav class="tabs seg" aria-label="Pombo-Correio">
     {#each TABS as name (name)}
-      <button class="seg-opt btn" role="tab" aria-selected={tab === name} onclick={() => (tab = name)}>
+      <button class="seg-opt btn" aria-current={tab === name ? "page" : undefined} onclick={() => (tab = name)}>
         {texts.tabs[name]}{name === "transfers" && inProgress.length ? ` (${inProgress.length})` : ""}
       </button>
     {/each}
-  </div>
+  </nav>
+  {/if}
 
+  <main>
   {#if reception.state === "failed"}
     <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
       <strong>{texts.notReceiving}</strong>
@@ -423,7 +440,7 @@
             <div class="card-title truncate">{v.name}</div>
             <div class="card-meta text-muted truncate">{v.away ? texts.away : v.address}</div>
           </div>
-          <button class="btn btn-primary btn-block-mobile" onclick={() => sendTo(v)}>
+          <button class="btn btn-primary btn-block-mobile" aria-label="{share.length > 0 ? texts.send.here : texts.send.file} · {v.name}" onclick={() => sendTo(v)}>
             {share.length > 0 ? texts.send.here : texts.send.file}
           </button>
         </div>
@@ -431,7 +448,11 @@
     </div>
   {/snippet}
 
-  {#if tab === "network"}
+  {#if setup}
+    <Setup view={setup} onDone={setUp} />
+  {:else if setup === undefined}
+    <p class="text-muted" role="status">{texts.settings.reception.starting}</p>
+  {:else if tab === "network"}
     <div class="row" style="margin-bottom: var(--space-4)">
       <h2 class="grow" style="margin:0">{texts.nearby.title}</h2>
       <button class="btn btn-secondary" onclick={() => search()} disabled={searching}>
@@ -441,7 +462,7 @@
 
     {#if strangers.length === 0}
       <div class="card elev-sm empty">
-        <h3>{texts.nearby.none}</h3>
+        <h2>{texts.nearby.none}</h2>
         <p class="text-muted">{texts.nearby.noneBody}</p>
       </div>
     {:else}
@@ -451,7 +472,7 @@
   {:else if tab === "transfers"}
     {#if transfers.length === 0}
       <div class="card elev-sm empty">
-        <h3>{texts.transfer.none}</h3>
+        <h2>{texts.transfer.none}</h2>
         <p class="text-muted">{texts.transfer.noneBody}</p>
       </div>
     {:else}
@@ -469,21 +490,21 @@
             </div>
 
             {#if t.status === "running"}
-              <div class="bar" style="margin-top: var(--space-3)">
+              <div class="bar" role="progressbar" aria-label={t.file} aria-valuenow={percentage(t)} style="margin-top: var(--space-3)">
                 <div style="width: {percentage(t)}%"></div>
               </div>
               <div class="row" style="margin-top: var(--space-2)">
                 <div class="card-meta text-muted grow">
                   {percentage(t)}% · {texts.transfer.chunks(t.done, t.total)}{throughput(t) ? ` · ${throughput(t)}` : ""}
                 </div>
-                <button class="btn btn-ghost" onclick={() => cancel(t.key)}>{texts.cancel}</button>
+                <button class="btn btn-ghost" aria-label="{texts.cancel} {t.file}" onclick={() => cancel(t.key)}>{texts.cancel}</button>
               </div>
             {/if}
 
             {#if t.status === "waiting"}
               <div class="row" style="margin-top: var(--space-2)">
                 <span class="grow"></span>
-                <button class="btn btn-ghost" onclick={() => cancel(t.key)}>{texts.cancel}</button>
+                <button class="btn btn-ghost" aria-label="{texts.cancel} {t.file}" onclick={() => cancel(t.key)}>{texts.cancel}</button>
               </div>
             {/if}
 
@@ -539,9 +560,10 @@
         </div>
       </div>
 
-      <Settings onLanguage={changeLanguage} />
+      <Settings onLook={look} />
     </div>
   {/if}
+  </main>
 </div>
 {/if}
 {/key}

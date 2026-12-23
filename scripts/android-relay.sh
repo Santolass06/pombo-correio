@@ -81,9 +81,11 @@ listening() {
   running || "${ADB[@]}" shell am start -n "$PACKAGE/pt.pombo.correio.MainActivity" >/dev/null
   return 1
 }
+set_up() { [ "$(dom "document.querySelectorAll('nav button').length")" = 4 ] || { press "Use these"; false; }; }
 start() {
   "${ADB[@]}" forward "tcp:$APP" tcp:53318 >/dev/null
   until_true listening || { echo "the app did not start listening"; exit 2; }
+  until_true set_up || { echo "the app did not get past the setup"; exit 2; }
 }
 receive() { "$BINARY" --data "$D/admin" receive --port "$PA" >"$D/admin.log" 2>&1 & pid=$!; background+=("$pid"); }
 both_keys() { [ "$(python3 -I -c 'import json, sys; print(len(json.load(open(sys.argv[1]))))' "$D/relay/keys.json" 2>/dev/null)" = 2 ]; }
@@ -166,9 +168,8 @@ swipe_away
 pombo send "$D/swiped-$NAME" "127.0.0.1:$APP" >"$D/send.log" 2>&1 && until_true whole "swiped-$NAME" && pass "swiped away, it still receives" || fail "swiped away it does not receive: $(tail -n3 "$D/send.log")"
 until_true noticed "$ARRIVED" && pass "and a notice says the file arrived, in the language chosen in the app" || fail "no notice of the file"
 back
-dom_ready() { [ "$(dom "document.querySelectorAll('[role=tab]').length")" = 4 ]; }
 one_page() { [ "$(curl -sf "http://127.0.0.1:$TOOLS/json" | python3 -I -c 'import json, sys; print(len(json.load(sys.stdin)))')" = 1 ]; }
-until_true dom_ready && until_true one_page && pass "opened again, the same app is there, with one page" || { fail "it does not open again: $(screen)"; [ -n "${STOP_THERE:-}" ] && exit 1; }
+until_true set_up && until_true one_page && pass "opened again, the same app is there, with one page" || { fail "it does not open again: $(screen)"; [ -n "${STOP_THERE:-}" ] && exit 1; }
 until_true speaks english || fail "the language was not accepted"
 until_true setting keep_receiving false || fail "the setting was not accepted"
 swipe_away

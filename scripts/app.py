@@ -28,10 +28,10 @@ SNAPSHOT = """
 const seen = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
 const text = el => (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ');
 const out = [];
-for (const el of document.querySelectorAll('h1,h2,h3,[role=tab],button,label,input,select,textarea,[role=alert],[role=status],dialog[open]')) {
+for (const el of document.querySelectorAll('h1,h2,h3,button,label,input,select,textarea,[role=alert],[role=status],dialog[open]')) {
   if (!seen(el)) continue;
   const tag = el.getAttribute('role') || el.tagName.toLowerCase();
-  const state = [el.disabled ? 'disabled' : '', el.getAttribute('aria-selected') === 'true' ? 'selected' : ''].filter(Boolean).join(',');
+  const state = [el.disabled ? 'disabled' : '', el.getAttribute('aria-current') ? 'selected' : ''].filter(Boolean).join(',');
   out.push(`${tag}${state ? ' (' + state + ')' : ''}: ${text(el)}`);
 }
 return out.join('\\n');

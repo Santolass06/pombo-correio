@@ -121,9 +121,11 @@ export type Person = {
   blocked: boolean;
 };
 export type SettingsView = {
+  set_up: boolean;
   person: string;
   shown_as: string;
   language: Language;
+  large_text: boolean;
   simple_mode: boolean;
   hidden: boolean;
   mobile_data: boolean;
@@ -133,6 +135,8 @@ export type SettingsView = {
   people: Person[];
 };
 export type Change =
+  | { kind: "set_up" }
+  | { kind: "large_text"; on: boolean }
   | { kind: "person"; name: string }
   | { kind: "language"; language: Language }
   | { kind: "simple_mode"; on: boolean }

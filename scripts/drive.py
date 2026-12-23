@@ -4,7 +4,7 @@ text, types into fields, reads what is on screen. Proves the interface loaded
 and does what it says, not just that the process started.
 
     python3 -I scripts/drive.py            # every run
-    python3 -I scripts/drive.py relay      # only that one: asking, choices, family, migration, identity, invitation, relay, language
+    python3 -I scripts/drive.py relay      # only that one: asking, choices, family, migration, identity, invitation, relay, language, setup
 
 Uses `tauri-driver` (cargo install tauri-driver) and the system's
 `WebKitWebDriver`; speaks the WebDriver protocol over HTTP, with no other
@@ -112,10 +112,11 @@ class App:
 
     made = set()
 
-    def __init__(self, data=None, ready="Network", locale="en_US.UTF-8"):
+    def __init__(self, data=None, ready="Network", locale="en_US.UTF-8", first_time=False):
         self.data = data or tempfile.mkdtemp(prefix="pombo-app.", dir="/var/tmp")
         self.ready = ready
         self.locale = locale
+        self.first_time = first_time
         App.made.add(self.data)
         self.processes = []
 
@@ -152,8 +153,13 @@ class App:
         wait_for(lambda: listening(DRIVER_PORT) and listening(NATIVE_PORT), 20, "tauri-driver")
         caps = {"capabilities": {"alwaysMatch": {"tauri:options": {"application": BINARY}}}}
         self.session = self._request("POST", "/session", caps)["sessionId"]
-        self.wait_text(self.ready, 30)
+        wait_for(self._past_the_setup, 30, f"«{self.ready}» on screen")
         return self
+
+    def _past_the_setup(self):
+        """A device that was never set up shows the summary first."""
+        waiting = self.js("const b = document.getElementById('use-these'); if (b && !arguments[0]) b.click(); return !!b;", self.first_time)
+        return waiting if self.first_time else self.ready in self.text()
 
     def __exit__(self, *_):
         if self.session:
@@ -259,13 +265,84 @@ class App:
                   return c.value === arguments[1];"""
         wait_for(lambda: self.js(pick, f"//select[@id=//label[normalize-space(.)={r}]/@for]", value), seconds, label)
 
+    def audit(self, screen):
+        """What would stop someone who sees badly or uses no mouse: contrast in
+        both themes, names, sizes, headings, and text at twice the size."""
+        problems = self.js(AUDIT)
+        check(not problems, f"accessible: {screen}" + "".join(f"\n      {p}" for p in problems))
+
     def screenshot(self, name):
         """Saves the window in POMBO_SCREENSHOTS, when that folder is given."""
         folder = os.environ.get("POMBO_SCREENSHOTS")
         if folder:
+            self._s("/execute/async", {"script": "requestAnimationFrame(() => requestAnimationFrame(arguments[0]))", "args": []})
             with open(os.path.join(folder, name + ".png"), "wb") as f:
                 f.write(base64.b64decode(self._s("/screenshot", method="GET")))
 
+
+AUDIT = r"""
+const problems = new Set();
+const seen = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+const parse = c => {
+  const n = (c.match(/-?[\d.]+(?:e-?\d+)?%?/g) || []).map(parseFloat);
+  const [r, g, b, a = 1] = c.startsWith('color(') ? [n[0] * 255, n[1] * 255, n[2] * 255, n[3]] : n;
+  return [r, g, b, a];
+};
+const over = (top, under) => top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3])).concat(1);
+const behind = el => {
+  const layers = [];
+  for (let e = el; e; e = e.parentElement) layers.push(parse(getComputedStyle(e).backgroundColor));
+  return layers.reverse().reduce((under, top) => top.length === 4 && top[3] > 0 ? over(top, under) : under, [255, 255, 255, 1]);
+};
+const light = c => {
+  const [r, g, b] = c.map(v => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+const name = el => (el.getAttribute('aria-label')
+  || (el.getAttribute('aria-labelledby') || '').split(' ').map(id => document.getElementById(id)?.textContent || '').join(' ').trim()
+  || [...(el.labels || [])].map(l => l.textContent).join(' ') || (el.matches('button,a,summary') ? el.textContent : '')).trim().replace(/\s+/g, ' ');
+const what = el => `${el.tagName.toLowerCase()} «${(name(el) || el.textContent.trim()).slice(0, 40)}»`;
+const root = document.documentElement;
+const before = [root.getAttribute('data-theme'), root.style.fontSize];
+for (const theme of ['light', 'dark']) {
+  root.setAttribute('data-theme', theme);
+  const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (texts.nextNode()) {
+    const el = texts.currentNode.parentElement;
+    if (!texts.currentNode.data.trim() || el.closest('script,style,option,:disabled') || !seen(el)) continue;
+    const under = behind(el), ratio = contrast(over(parse(getComputedStyle(el).color), under), under);
+    if (!(ratio >= 4.5)) problems.add(`${theme}: contrast ${ratio.toFixed(1)} in ${what(el)}`);
+  }
+}
+const controls = [...document.querySelectorAll('button,input,select,textarea,a[href],summary')].filter(seen);
+const names = new Set();
+for (const el of controls) {
+  if (!name(el)) problems.add(`no name: ${what(el)}`);
+  if (el.tagName === 'BUTTON' && !el.disabled && names.has(name(el))) problems.add(`two buttons called «${name(el)}»`);
+  if (el.tagName === 'BUTTON' && !el.disabled) names.add(name(el));
+  if (!el.disabled && el.tabIndex < 0) problems.add(`not reachable by keyboard: ${what(el)}`);
+  const box = (el.closest('label') || el).getBoundingClientRect();
+  if (box.height < 24 || box.width < 24) problems.add(`too small to press: ${what(el)}`);
+}
+const headings = [...document.querySelectorAll('h1,h2,h3,h4')].filter(seen).map(h => +h.tagName[1]);
+if (headings.filter(h => h === 1).length !== 1) problems.add('not one main heading');
+headings.forEach((h, i) => { if (i && h > headings[i - 1] + 1) problems.add(`heading level skipped before h${h}`); });
+for (const el of document.querySelectorAll('[aria-describedby],[aria-labelledby]'))
+  for (const id of `${el.getAttribute('aria-describedby') || ''} ${el.getAttribute('aria-labelledby') || ''}`.trim().split(/\s+/))
+    if (!document.getElementById(id)) problems.add(`points at #${id}, which is not there: ${what(el)}`);
+if (!root.lang) problems.add('no language');
+const app = document.querySelector('.app');
+root.style.fontSize = '200%';
+app.style.width = '412px';
+const edge = app.getBoundingClientRect().right;
+for (const el of app.querySelectorAll('*'))
+  if (seen(el) && el.getBoundingClientRect().right > edge + 1) problems.add(`wider than a phone with text at 200%: ${what(el)}`);
+app.style.width = '';
+root.style.fontSize = before[1];
+if (before[0] === null) root.removeAttribute('data-theme'); else root.setAttribute('data-theme', before[0]);
+return [...problems];
+"""
 
 failures = 0
 
@@ -281,13 +358,16 @@ def family_run():
     with App() as app:
         app.press("Family")
         app.wait_text("No family yet")
+        app.audit("no family")
         app.press("Create family")
         app.wait_text("Write this code on paper")
         groups = app.js("return [...document.querySelectorAll('.groups code')].map(c => c.textContent)")
+        app.audit("the paper code")
         check(len(groups) == 14 and all(len(g) == 5 for g in groups), "the code has 14 groups of 5")
         app.press("I wrote it down")
         asked = app.js("return [...document.querySelectorAll('label[for^=group-]')]"
                        ".map(l => +l.textContent.replace(/\\D/g, ''))")
+        app.audit("checking the paper")
         app.type(f"Group {asked[0]}", groups[asked[0] - 1], exact=True)
         app.type(f"Group {asked[1]}", "00000", exact=True)
         app.press("Confirm")
@@ -297,8 +377,12 @@ def family_run():
         app.press("Confirm")
         app.wait_text("Also in an encrypted file")
         check(not any(g in app.text() for g in groups), "the code is no longer on screen")
+        app.switch("Also save it in a file")
+        app.audit("the encrypted file")
+        app.switch("Also save it in a file")
         app.press("Create family")
         app.wait_text("Admins", 30)
+        app.audit("the family")
         text = app.text()
         check("this device" in text, "this device is an admin")
         check("Valid for 90 more days" in text, "the list is valid for 90 days")
@@ -337,7 +421,7 @@ def family_run():
         app.wait_text("Family needs attention")
         check(True, "the warning shows outside the tab")
         app.press("Family")
-        wait_for(lambda: "could not read" in app.text(), 10, "the reason in the Family tab")
+        app.wait_text("could not read")
         enabled = app.js("return [...document.querySelectorAll('button')]"
                          ".some(b => b.textContent.includes('Create family') && !b.disabled)")
         check(enabled is False, "it does not allow creating over it")
@@ -729,6 +813,7 @@ def choices_run():
             send(big)
             app.wait_text("Send «big.bin» (100 MB) over mobile data?")
             app.screenshot("mobile")
+            app.audit("the mobile data question")
             check(True, "a file of 100 MB asks first on mobile data")
             app.press("Do not send")
             send(small)
@@ -760,16 +845,82 @@ def choices_run():
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             deliver().wait(timeout=60)
             app.wait_text("Accept this device?")
+            app.audit("a stranger asking")
             app.press("Accept")
             sending = deliver()
             app.wait_text("wants to send you «small.bin» (1.0 kB)", 30)
+            app.audit("a file asking")
             app.press("Yes", exact=True)
             check(sending.wait(timeout=60) == 0 and os.path.exists(os.path.join(chosen, "small.bin")), "what arrives goes to the chosen folder")
+            app.press("Transfers")
+            app.audit("transfers")
         shutil.rmtree(data, ignore_errors=True)
     finally:
         receiver.terminate()
         receiver.wait(timeout=20)
         shutil.rmtree(other, ignore_errors=True)
+
+
+def setup_run():
+    """The first time, one screen says how it will work; and the whole app can
+    be walked with the keyboard alone, with large text too."""
+    print("== first time, keyboard and large text")
+    with App(first_time=True) as app:
+        def saved():
+            with open(os.path.join(app.data, "pt.pombo.correio", "settings.json")) as f:
+                return json.load(f)
+
+        def key(value):
+            app._s("/actions", {"actions": [{"type": "key", "id": "keys", "actions": [
+                {"type": "keyDown", "value": value}, {"type": "keyUp", "value": value}]}]})
+
+        def focused():
+            return app.js("const e = document.activeElement; return [[...document.querySelectorAll('button:not(:disabled),input,select')].indexOf(e), getComputedStyle(e).outlineStyle, e.matches(':focus-visible')]")
+        app.wait_text("This is how it will work")
+        app.audit("first time")
+        app.screenshot("setup")
+        app.type("What is your name?", "Ana")
+        app.press("Use these")
+        app.wait_text("On this network")
+        now = saved()
+        check(now["set_up"] and now["person"] == "Ana", "«use these» keeps the name")
+        off = ("simple_mode", "mobile_data", "keep_receiving", "hidden", "without_asking", "folder")
+        check(not any(now[k] for k in off), "and turns on nothing sensitive")
+        app.audit("network")
+        app.js("""document.querySelector('main').insertAdjacentHTML('beforeend', '<div id="bad"><button style="min-height:0;height:9px;padding:0"></button>'
+                  + '<p style="color:#888;background:#999">grey</p><h4>deep</h4><div style="width:900px;height:1px">wide</div></div>')""")
+        found = " ".join(app.js(AUDIT))
+        check(all(p in found for p in ("no name", "too small", "contrast", "skipped", "wider")), "the audit itself finds what is wrong")
+        app.js("document.getElementById('bad').remove()")
+        app.press("Transfers")
+        app.audit("no transfers")
+        app.press("Settings")
+        app.wait_text("Block a device")
+        app.audit("settings")
+        app.js("document.activeElement.blur(); window.scrollTo(0, 0);")
+        controls = app.js("return document.querySelectorAll('button:not(:disabled),input,select').length")
+        walked, unseen = [], []
+        for _ in range(controls):
+            key("\ue004")
+            where, outline, visible = focused()
+            walked.append(where)
+            if outline == "none" or not visible:
+                unseen.append(where)
+        check(walked == list(range(controls)) and not unseen, f"Tab goes through all {controls} controls in order and shows where it is" + (f": {walked} {unseen}" if walked != list(range(controls)) or unseen else ""))
+        size = "return parseFloat(getComputedStyle(document.querySelector('.card-title')).fontSize)"
+        small = app.js(size)
+        app.switch("Large text")
+        wait_for(lambda: app.js(size) > small * 1.3, 5, "larger text")
+        app.screenshot("large")
+        data = app.data
+    with App(data) as app:
+        app.press("Settings")
+        app.wait_text("Block a device")
+        check(app.js(size) > small * 1.3, "large text is remembered, and the first screen does not come back")
+    with App(first_time=True) as app:
+        app.press("Customise")
+        app.wait_text("Block a device")
+        check(True, "«customise» opens the settings")
 
 
 def language_run():
@@ -807,7 +958,7 @@ def language_run():
 
 
 RUNS = {"asking": asking_run, "choices": choices_run, "family": family_run, "migration": migration_run, "identity": broken_identity_run,
-        "invitation": invitation_run, "relay": relay_run, "language": language_run}
+        "invitation": invitation_run, "relay": relay_run, "language": language_run, "setup": setup_run}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or RUNS:
