@@ -120,6 +120,23 @@ mod sentence_and_size_tests {
 
 #[cfg(test)]
 mod friendly_tests {
+    #[test]
+    fn a_relay_that_refuses_a_deposit_says_why_in_its_own_words() {
+        let said = |code| super::refused_by_the_relay(code, "as the relay put it".into());
+        assert_eq!(said(Some(super::Rejection::NotMember)), super::texts::RELAY_DOES_NOT_KNOW_THE_FAMILY);
+        assert_eq!(said(Some(super::Rejection::NoSpace)), super::texts::RELAY_WITHOUT_ROOM);
+        assert_eq!(said(None), "as the relay put it");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_pause_between_attempts_lasts_and_grows() {
+        let start = std::time::Instant::now();
+        super::pause_before_trying_again(0).await;
+        assert!(start.elapsed().as_millis() >= 250);
+        super::pause_before_trying_again(1).await;
+        assert!(start.elapsed().as_millis() >= 750);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn each_way_a_connection_fails_reads_as_its_own_sentence() {
         let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -282,8 +299,7 @@ pub async fn send_when_reachable(
     reply_port: u16,
     gatekeeper: Gatekeeper<'_>,
 ) -> Result<Outcome> {
-    let mut failures = 0;
-    loop {
+    for failures in 1.. {
         let route = tokio::select! {
             route = find() => route,
             () = cancel.cancelled() => break,
@@ -292,7 +308,6 @@ pub async fn send_when_reachable(
             Err(e) if e.is::<Unreachable>() && route.relay.is_some() => {}
             ended => return ended,
         }
-        failures += 1;
         listener(Event::Waiting { id: String::new(), file: source.name() });
         let again_at = tokio::time::Instant::now() + crate::receive::retry_a_deposit_after(failures);
         tokio::select! {
@@ -486,6 +501,14 @@ async fn pause_before_trying_again(attempt: u32) {
     tokio::time::sleep_until(at).await;
 }
 
+fn refused_by_the_relay(code: Option<Rejection>, text: String) -> String {
+    match code {
+        Some(Rejection::NotMember) => texts::RELAY_DOES_NOT_KNOW_THE_FAMILY.into(),
+        Some(Rejection::NoSpace) => texts::RELAY_WITHOUT_ROOM.into(),
+        _ => text,
+    }
+}
+
 async fn leave_at_the_relay(
     client: &reqwest::Client,
     relay: &str,
@@ -502,12 +525,7 @@ async fn leave_at_the_relay(
         .map_err(|e| Attempt::Again(anyhow::anyhow!(friendly(&e))))?;
     if !reply.status().is_success() {
         let (code, text) = rejection_of(reply).await;
-        let text = match code {
-            Some(Rejection::NotMember) => texts::RELAY_DOES_NOT_KNOW_THE_FAMILY.to_string(),
-            Some(Rejection::NoSpace) => texts::RELAY_WITHOUT_ROOM.to_string(),
-            _ => text,
-        };
-        return Err(Attempt::Stop(anyhow::anyhow!("{text}")));
+        return Err(Attempt::Stop(anyhow::anyhow!(refused_by_the_relay(code, text))));
     }
     let deposited: crate::relayed::Signed<crate::relayed::Deposited> = crate::json_within(reply, crate::ANSWER_LIMIT)
         .await

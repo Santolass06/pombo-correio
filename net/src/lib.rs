@@ -311,6 +311,41 @@ mod readable_tests {
 }
 
 #[cfg(test)]
+mod notice_tests {
+    use std::sync::{Arc, Mutex};
+
+    async fn attempts_until_heard(refusals: usize) -> Vec<String> {
+        let heard: Arc<Mutex<Vec<String>>> = Arc::default();
+        let record = heard.clone();
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+            let mut heard = record.lock().unwrap();
+            heard.push(uri.path().to_string());
+            std::future::ready(if heard.len() > refusals { axum::http::StatusCode::OK } else { axum::http::StatusCode::BAD_GATEWAY })
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let me = pombo_correio_core::identity::Identity::generate("a");
+        let notice = super::protocol::Cancellation { signature: me.sign(pombo_correio_core::hybrid::Domain::Cancellation, b"notice") };
+        super::notify_cancellation(&base, "a1", &notice).await;
+        heard.lock().unwrap().clone()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_cancellation_is_told_once_and_again_only_if_it_was_not_taken() {
+        let to = super::protocol::route_for(super::protocol::ROUTE_CANCEL, "a1");
+        assert_eq!(attempts_until_heard(0).await, [to.as_str()]);
+        assert_eq!(attempts_until_heard(1).await, [to.as_str(), to.as_str()]);
+        assert_eq!(attempts_until_heard(9).await.len(), 3);
+    }
+
+    #[test]
+    fn a_cut_connection_says_so() {
+        assert_eq!(super::Cut.to_string(), super::texts::CONNECTION_ENDED);
+    }
+}
+
+#[cfg(test)]
 mod deadline_tests {
     #[test]
     fn a_big_file_gives_the_destination_one_more_second_per_20_mb_for_its_disk() {

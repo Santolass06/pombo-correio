@@ -389,8 +389,10 @@ async fn a_send_waits_until_the_relay_answers_and_can_be_cancelled_meanwhile() {
         found(Some(nobody), Some((if first { gone } else { at }, to)))
     };
     let (listener, events) = recorder();
+    let start = std::time::Instant::now();
     let outcome = send::send_when_reachable(&sender, &source, &find, listener, no_cancellation(), &metrics, 0, &|_| Ok(())).await;
     assert!(matches!(outcome, Ok(Outcome::Kept)), "{outcome:?}");
+    assert!(start.elapsed() >= pombo_correio_net::receive::retry_a_deposit_after(1), "it tried again without waiting");
     let waited = events.lock().unwrap().iter().filter(|e| matches!(e, Event::Waiting { file, .. } if file == "a.txt")).count();
     assert_eq!(waited, 1);
 

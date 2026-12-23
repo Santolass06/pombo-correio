@@ -37,7 +37,10 @@
 #   nothing: a test machine may have no network. scripts/relay-remote.sh proves the three, since
 #   the devices find the relay by what it published there.
 # - chunk::most_chunks, > with >=: an equal count replaces itself.
+# - disk::free_space_on_windows: compiled only on Windows, where the relay's space test covers it.
 exclude_re = [
+  "in free_space_on_windows",
+  "replace free_space_on_windows",
   "replace > with >= in most_chunks",
   "replace address_on_the_network -> Option<IpAddr> with None",
   "replace (!= with ==|\\+ with [-*]) in Announcement::publish_once",
