@@ -11,7 +11,8 @@ system's own picker.
 
   scripts/android-relay.sh      # variables: BINARY, RELAY, PACKAGE, SERIAL,
                                 # HERE (this computer's address, as the device
-                                # reaches it)
+                                # reaches it), RELAY_PORT (one this computer's
+                                # firewall lets a real device reach)
 
 Starts from an empty app: **clears the data of PACKAGE**, which has to be a
 test variant (it is refused otherwise).
@@ -21,6 +22,9 @@ Notes:
   - Evaluates JavaScript in the app's WebView (only the test variant allows it).
   - A page that navigates or an app that starts has no DevTools for a moment:
     the evaluation is repeated until the condition holds.
+  - Some makers refuse permissions given over adb: the run then waits, up to
+    five minutes, for somebody to give them on the screen. The same ones refuse
+    clearing an app, which is then emptied from inside.
   - Sharing asks for the photos' location, in a window that covers the app:
     the permission is given before.
   - Clearing the data also closes the app's task, and Android kills an app
@@ -55,7 +59,7 @@ fail() { echo "  FAILED: $1"; failures=$((failures + 1)); }
 free_port() { python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 pombo() { "$BINARY" --data "$D/admin" "$@"; }
 until_true() { local end=$((SECONDS + 90)); until "$@"; do [ $SECONDS -lt $end ] || return 1; sleep 0.5; done; }
-APP=$(free_port) TOOLS=$(free_port) PR=$(free_port) PA=$(free_port)
+APP=$(free_port) TOOLS=$(free_port) PR=${RELAY_PORT:-$(free_port)} PA=$(free_port)
 trap cleanup EXIT
 
 dom() {
@@ -102,10 +106,19 @@ until_true grep -q 'Safety number' "$D/relay.log" || { echo "the relay did not s
 pombo family relay "$HERE:$PR" --confirm "$(sed -n 's/^ *Safety number: //p' "$D/relay.log")" >/dev/null || { echo "could not choose the relay"; exit 2; }
 "${ADB[@]}" shell am force-stop "$PACKAGE"
 until_true stopped
-"${ADB[@]}" shell pm clear "$PACKAGE" >/dev/null
-"${ADB[@]}" shell pm grant "$PACKAGE" android.permission.ACCESS_MEDIA_LOCATION
-"${ADB[@]}" shell pm grant "$PACKAGE" android.permission.POST_NOTIFICATIONS 2>/dev/null
+emptied() { [ -z "$("${ADB[@]}" shell "run-as $PACKAGE find . -name 'identity*' -o -name 'settings*' -o -name 'family*'" | tr -d '\r')" ]; }
+"${ADB[@]}" shell pm clear "$PACKAGE" >/dev/null 2>&1 || "${ADB[@]}" shell "run-as $PACKAGE sh -c 'rm -rf ./* 2>/dev/null'"
+emptied || { echo "the test app still has data from before"; exit 2; }
+"${ADB[@]}" shell cmd locale set-app-locales "$PACKAGE" --locales en-US >/dev/null 2>&1
+for permission in ACCESS_MEDIA_LOCATION POST_NOTIFICATIONS; do "${ADB[@]}" shell pm grant "$PACKAGE" "android.permission.$permission" >/dev/null 2>&1; done
+granted() { "${ADB[@]}" shell dumpsys package "$PACKAGE" | grep -q "android.permission.$1: granted=true"; }
+has_android_13() { [ "$("${ADB[@]}" shell getprop ro.build.version.sdk | tr -d '\r')" -ge 33 ]; }
 start
+if has_android_13 && ! granted POST_NOTIFICATIONS; then
+  echo "  on the device: let the app show notifications (five minutes to do it)"
+  asked_at=$SECONDS
+  until granted POST_NOTIFICATIONS; do [ $((SECONDS - asked_at)) -lt 300 ] || { echo "the permission was not given"; exit 2; }; sleep 1; done
+fi
 NUMBER=$(pombo family enroll "127.0.0.1:$APP" | grep -oE '[0-9]{5}( [0-9]{5}){5}' | head -n1)
 pombo family enroll "127.0.0.1:$APP" --confirm "$NUMBER" >"$D/enroll.log" 2>&1 && grep -q 'invitation was delivered' "$D/enroll.log" || { fail "the invitation was not delivered to «$NUMBER»: $(cat "$D/enroll.log")"; exit 1; }
 until_true press 'It matches: join' || { fail "no invitation to accept on the screen: $(screen)"; exit 1; }

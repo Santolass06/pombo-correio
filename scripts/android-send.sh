@@ -176,7 +176,7 @@ box = lambda n: tuple(map(int, re.findall(r"\d+", n.get("bounds"))))
 address = [box(n) for n in nodes if n.get("text") == sys.argv[2]]
 if address:
     below = [box(n) for n in nodes
-             if (n.get("text") or "").startswith("Send file") and box(n)[3] >= address[0][1]]
+             if (n.get("text") or n.get("content-desc") or "").startswith("Send file") and box(n)[3] >= address[0][1]]
     if below:
         a, b, c, d = min(below, key=lambda x: abs(x[1] - address[0][1]))
         print((a + c) // 2, (b + d) // 2)

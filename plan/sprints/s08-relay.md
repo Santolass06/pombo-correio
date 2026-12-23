@@ -813,6 +813,10 @@ stops it ([TakeOver.tla](../tla/README.md)).
   stronger one, each seen to fail with the rule broken by hand. They uncovered
   one bug: a receiver that was stopped went on collecting from the relay until
   its last offer expired. It stops with the receiver now.
+- The Windows CI found a real bug (2026-12-23): a file the receiver already had
+  was confirmed while it was still being left at the relay, the relay refused
+  the rest, and the sender read that as a failure. It is kept now
+  (`a_file_confirmed_before_it_was_whole_at_the_relay_is_not_a_failure`).
 - On that final code (Linux, 2026-12-23): `scripts/test.sh`, every run of
   `scripts/drive.py`, every Lean proof and TLA+ model, and 30 s of fuzzing on
   each of the six targets, all clean.
@@ -822,13 +826,18 @@ stops it ([TakeOver.tla](../tla/README.md)).
         `scripts/windows.sh`, the CI's `pombo.exe` of `dbb243a`): 200 MiB each
         way at 28 and 31 MB/s, awkward names, a receiver and a sender killed
         halfway and resumed, a corrupted partial, discovery both ways.
+      - Android 17 on the tablet and Linux, over the home Wi-Fi (2026-12-23,
+        `scripts/android-relay.sh` from an emptied app: the relay both ways,
+        the notices, swiped away, the shared file; `scripts/android-send.sh`:
+        a photo and a video with their location, picked and shared, byte for
+        byte).
 - [ ] The validation debts, carried until paid (rule 11):
 
 | Platform | Debt | Paid by |
 |---|---|---|
 | macOS | S7 never validated between machines | the end of S8 |
 | Windows | the window, the notices and one update never seen there | the end of S8 |
-| Android | the relay and the battery night with the app on the tablet | the end of S8.1 |
+| Android | the battery night with the app on the tablet | the end of S8.1 |
 - [ ] What S7 still owes: the whole mutation run and real Windows and macOS.
 - [ ] Every proof and model passes, then the CI and the tag.
 - [x] `scripts/clean.sh`: old builds and test leftovers deleted (2026-12-23, 24 GB).
