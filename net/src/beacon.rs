@@ -124,3 +124,27 @@ impl Beacons {
 fn fingerprint(text: &str) -> Option<[u8; 32]> {
     hex::decode(text).ok()?.try_into().ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn where_a_relay_was_found_is_kept_beside_its_beacon_and_read_again() {
+        let path = std::env::temp_dir().join(format!("pombo-beacons-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let at = RelayAt { address: "127.0.0.1:1".parse().unwrap(), fingerprint: [9; 32] };
+        let (first, second) = (Keeper::generate().beacon(), Keeper::generate().beacon());
+        let beacons = Beacons::load(path.clone());
+        beacons.found(&at, "127.0.0.1:2".parse().unwrap());
+        assert!(beacons.of(&at).is_none(), "an address with no beacon was kept");
+        beacons.keep(&at, first);
+        beacons.found(&at, "127.0.0.1:3".parse().unwrap());
+        beacons.keep(&at, second.clone());
+        let again = Beacons::load(path.clone());
+        assert!(again.of(&at).is_some_and(|b| b.key == second.key));
+        assert_eq!(again.held.lock().unwrap()[&hex::encode([9; 32])].last, Some("127.0.0.1:3".parse().unwrap()));
+        assert_eq!((fingerprint(&hex::encode([9; 32])), fingerprint("0909")), (Some([9; 32]), None));
+        let _ = std::fs::remove_file(&path);
+    }
+}

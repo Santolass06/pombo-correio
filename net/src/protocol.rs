@@ -547,6 +547,18 @@ mod cancellation_tests {
 }
 
 #[cfg(test)]
+mod version_tests {
+    use super::*;
+
+    #[test]
+    fn whoever_stops_short_of_the_others_oldest_version_is_behind() {
+        let speaks = |oldest, newest| Versions { oldest, newest };
+        let us = speaks(7, 8);
+        assert_eq!([speaks(5, 6), speaks(6, 7), speaks(7, 8), speaks(8, 9), speaks(9, 9)].map(|them| us.behind(them)), [Behind::Them, Behind::Neither, Behind::Neither, Behind::Neither, Behind::Us]);
+    }
+}
+
+#[cfg(test)]
 mod rejection_tests {
     use super::*;
 

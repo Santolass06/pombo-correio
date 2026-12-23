@@ -398,6 +398,8 @@ mod tests {
         fa.suspend(&a, phone.fingerprint()).unwrap();
         next_round(&mut clock, &mut changes).await;
         assert!(tokio::time::Instant::now() < far, "a suspension waited for the next round");
+        let nothing_new = tokio::time::timeout(Duration::from_millis(50), next_round(&mut clock, &mut changes)).await;
+        assert!(nothing_new.is_err(), "a round with nothing new and before its time");
         clock.reset_immediately();
         next_round(&mut clock, &mut changes).await;
     }

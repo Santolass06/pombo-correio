@@ -155,6 +155,15 @@ mod tests {
     }
 
     #[test]
+    fn a_file_too_large_to_be_ours_is_set_aside_and_said() {
+        let path = dir("too-large").join("settings.json");
+        std::fs::write(&path, vec![b' '; usize::try_from(LARGEST_FILE).unwrap() + 1]).unwrap();
+        let (file, notice) = SettingsFile::load(path.clone());
+        assert_eq!(file.now(), Settings::default());
+        assert!(notice.is_some() && !path.exists());
+    }
+
+    #[test]
     fn what_was_chosen_survives_and_what_an_older_file_lacks_gets_the_safe_value() {
         let path = dir("survives").join("settings.json");
         let (file, notice) = SettingsFile::load(path.clone());

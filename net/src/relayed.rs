@@ -711,6 +711,51 @@ mod tests {
     }
 
     #[test]
+    fn an_older_roster_changes_nothing_but_what_leads_the_family() {
+        use pombo_correio_core::family::{Action, FamilyKey, Matured, Named};
+        let (root, admins, early) = family_of(2);
+        let mut late = early.clone();
+        for n in 1..=9 {
+            late.sign(&admins[0], Action::Enroll { fingerprint: [n; 32], name: "x".into() }, 3).unwrap();
+        }
+        let hand = |list: &pombo_correio_core::family::List, by: &FamilyKey| FamilyAtRelay::new(list, &Matured::new(), by, 6);
+        let first = taken(None, &hand(&late, &admins[0])).unwrap();
+        let same = taken(Some(&first), &hand(&late, &admins[1])).unwrap();
+        assert_eq!(same.by, admins[0].public(), "a roster with nothing new took the place of the first");
+        let mut behind = early;
+        let who = Named { admin: FamilyKey::generate().public(), name: "phone".into(), device: [7; 32] };
+        behind.sign(&admins[0], Action::Substitute { who: Some(who), days: 2 }, 5).unwrap();
+        behind.sign(&root, Action::Remove { admin: admins[1].public(), name: "x".into(), keep: Vec::new() }, 6).unwrap();
+        assert!(taken(Some(&first), &hand(&late, &admins[1])).is_some());
+        let after = taken(Some(&first), &hand(&behind, &admins[0])).unwrap();
+        assert_eq!((after.number, after.seen.len()), (first.number, 1));
+        assert!(after.serves(&hex::encode([9; 32])), "an older roster took members away");
+        assert!(taken(Some(&after), &hand(&late, &admins[1])).is_none(), "the relay forgot that the root removed that admin");
+    }
+
+    #[test]
+    fn a_file_in_parts_covers_every_chunk_once() {
+        let parts = Parts { total: 10, per_part: 4 };
+        assert_eq!(parts.count(), 3);
+        assert_eq!([0, 1, 2, 3].map(|p| parts.range(p)), [(0, 4), (4, 8), (8, 10), (10, 10)]);
+        assert_eq!([0, 3, 4, 7, 8, 9, 10, 99].map(|c| parts.of(c)), [0, 0, 1, 1, 2, 2, 2, 2]);
+        assert_eq!((Parts { total: 0, per_part: 4 }).count(), 1);
+    }
+
+    #[test]
+    fn a_nonce_is_read_as_it_was_asked_and_only_whole() {
+        let asked = |nonce: &str| Asked { nonce: nonce.into() }.bytes();
+        assert_eq!(asked(&hex::encode([9; 16])), Some([9; 16]));
+        assert_eq!(asked("0909"), None);
+    }
+
+    #[test]
+    fn the_times_and_sizes_agreed_with_the_relay_are_these() {
+        assert_eq!((PROOF_WITHIN, FAMILY_LIMIT), (300, 4_194_304));
+        assert_eq!(OLDEST_KEY_TO_SEAL_TO, 7 * 24 * 3600);
+    }
+
+    #[test]
     fn suspending_and_lifting_each_hand_the_relay_a_newer_roster() {
         use pombo_correio_core::family::{Action, FamilyKey};
         let (_, admins, mut list) = family_of(1);

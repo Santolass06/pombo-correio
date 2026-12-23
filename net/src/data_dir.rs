@@ -232,6 +232,9 @@ mod tests {
     fn what_is_on_its_way_is_written_beside_the_identity() {
         assert_eq!(DataDir::new("/data").outbox(), Path::new("/data/outbox.json"));
         assert_eq!(DataDir::new("/data").settings(), Path::new("/data/settings.json"));
+        assert_eq!(DataDir::new("/data").relays(), Path::new("/data/relays.json"));
+        assert_eq!(DataDir::new("/data").keys(), Path::new("/data").join(crate::keys::KEYS_FILE));
+        assert_eq!(DataDir::new("/data").delivered(), Path::new("/data/delivered.json"));
     }
 
     #[test]

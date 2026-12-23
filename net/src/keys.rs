@@ -58,6 +58,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_key_is_held_by_its_hash_and_the_clock_is_this_centurys() {
+        let me = Identity::generate("me");
+        let keys = Keys::in_memory();
+        let newest = keys.newest(&me, 1_800_000_000).key;
+        assert_eq!(keys.holds(newest.hash(), 1_800_000_000), Some(newest));
+        assert!(keys.holds(&[0; 32], 1_800_000_000).is_none());
+        assert!(now() > 1_700_000_000);
+    }
+
+    #[test]
     fn the_keys_survive_a_restart_and_a_damaged_file_is_replaced() {
         let dir = std::env::temp_dir().join(format!("pombo-keys-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

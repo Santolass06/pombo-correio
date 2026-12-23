@@ -1846,6 +1846,7 @@ mod tests {
         dir: PathBuf,
         laptop: Identity,
         phone: Identity,
+        root: FamilyKey,
         family: Family,
         phones: Family,
     }
@@ -1856,11 +1857,13 @@ mod tests {
             std::fs::create_dir_all(dir.join("phone")).unwrap();
             let (laptop, phone) = (Identity::generate("Laptop"), Identity::generate("Phone"));
             let (family, phones) = (Family::load(dir.join(FAMILY_FILE)), Family::load(dir.join("phone").join(FAMILY_FILE)));
-            family.create(Founding::new(&laptop.public()).unwrap(), &dir.join(ADMIN_KEY_FILE)).unwrap();
+            let founding = Founding::new(&laptop.public()).unwrap();
+            let root = FamilyKey::from_bytes(founding.root.bytes());
+            family.create(founding, &dir.join(ADMIN_KEY_FILE)).unwrap();
             let me = family.my_key(&dir.join(ADMIN_KEY_FILE)).unwrap();
             family.sign(&me, Action::Enroll { fingerprint: phone.public().fingerprint(), name: "Phone".into() }).unwrap();
             phones.follow(family.list().unwrap()).unwrap();
-            Self { dir, laptop, phone, family, phones }
+            Self { dir, laptop, phone, root, family, phones }
         }
 
         fn at_laptop(&self) -> PathBuf {
@@ -1937,7 +1940,12 @@ mod tests {
         h.days_pass(2);
         assert_eq!(h.laptops().substitute, Some(crate::panel::SubstituteView { name: "Phone".into(), days: 7, this_one: false }));
         assert!(h.phones().i_may_take_over);
+        assert!(h.phones.at_relay(&h.at_phone(), None).is_none(), "a substitute that asked for nothing hands a roster");
+        let (number, _) = h.family.at_relay(&h.at_laptop(), None).unwrap();
+        assert!(h.family.at_relay(&h.at_laptop(), Some(number)).is_none(), "the same roster was handed twice");
+        assert!(h.family.at_relay(&h.at_laptop(), Some(number + 1)).is_some());
         h.phones.take_over(&h.at_phone()).unwrap();
+        assert!(h.phones.at_relay(&h.at_phone(), None).is_some());
         assert!(!h.phones().i_may_take_over);
         assert_eq!(h.phones().requests[0].hours_left, Some(7 * 24));
         h.meet();
@@ -1945,6 +1953,8 @@ mod tests {
         h.meet();
         h.days_pass(8);
         assert!(!h.phones().i_administer, "the admin showed up and it took over");
+        assert!(h.phones().i_may_take_over, "stopped once, it could never ask again");
+        assert!(h.phones.at_relay(&h.at_phone(), None).is_none(), "it hands the relay a roster after being stopped");
         h.phones.take_over(&h.at_phone()).unwrap();
         h.meet();
         h.days_pass(6);
@@ -1969,6 +1979,41 @@ mod tests {
         h.phones.lift(&h.phone, h.laptop.public().fingerprint()).unwrap();
         h.meet();
         h.family.hand_over(None, &h.at_laptop()).unwrap();
+        assert!(h.laptops().admins.iter().any(|a| a.name == "Phone"));
+    }
+
+    #[test]
+    fn a_device_that_spoke_of_something_else_may_still_ask_to_be_an_admin() {
+        let h = WithPhone::new("spoke-before");
+        h.phones.suspend(&h.phone, h.laptop.public().fingerprint()).unwrap();
+        assert!(h.phones().i_may_ask);
+    }
+
+    #[test]
+    fn a_device_whose_key_the_root_removed_asks_with_another() {
+        let h = WithPhone::new("removed-key");
+        h.phones.ask_to_be_admin(&h.phone, &h.at_phone()).unwrap();
+        let first = h.phones.my_key(&h.at_phone()).unwrap().public();
+        h.meet();
+        h.family.sign(&h.root, Action::Appoint { admin: first, name: "Phone".into(), device: None }).unwrap();
+        h.family.sign(&h.root, Action::Remove { admin: first, name: "Phone".into(), keep: Vec::new() }).unwrap();
+        h.meet();
+        h.phones.ask_to_be_admin(&h.phone, &h.at_phone()).unwrap();
+        assert_ne!(h.phones.my_key(&h.at_phone()).unwrap().public(), first);
+    }
+
+    #[test]
+    fn the_root_hands_over_to_the_naming_that_stands_and_not_to_one_stopped() {
+        let h = WithPhone::new("root-hands-over");
+        let device = h.phone.public().fingerprint();
+        h.phones.ask_to_be_admin(&h.phone, &h.at_phone()).unwrap();
+        h.meet();
+        h.family.name_substitute(Some((device, 7)), &h.at_laptop()).unwrap();
+        h.family.stop_by_name("Phone", &h.at_laptop()).unwrap();
+        assert!(h.family.hand_over(Some(&h.root), &h.at_laptop()).is_err(), "a stopped naming was handed over");
+        h.family.name_substitute(Some((device, 9)), &h.at_laptop()).unwrap();
+        h.family.sign(&h.root, Action::Appoint { admin: FamilyKey::generate().public(), name: "Other".into(), device: None }).unwrap();
+        h.family.hand_over(Some(&h.root), &h.at_laptop()).unwrap();
         assert!(h.laptops().admins.iter().any(|a| a.name == "Phone"));
     }
 
