@@ -507,3 +507,140 @@ async fn one_address_holds_only_so_many_connections_open_and_gets_a_place_back_w
     held.clear();
     common::until("a place to be free again", || async { pombo_correio_net::send::relay_identity_at(address).await.ok() }).await;
 }
+
+async fn refusal(reply: reqwest::Response) -> pombo_correio_net::protocol::Rejection {
+    assert!(!reply.status().is_success(), "it was taken");
+    reply.json::<pombo_correio_net::protocol::RejectionBody>().await.unwrap().code
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn withdrawing_ends_the_collection_at_once_and_not_when_the_wait_runs_out() {
+    let r = relay_in(folder("withdrawn-at-once"), Limits { hold: 10 * PATIENCE, ..quick() }).await;
+    let p = people();
+    let id = r.deposited(&p, &deposit_for(&p, 250)).await;
+    assert!(r.put(&id, 0, sealed(100)).await.status().is_success());
+    let collecting = r.collect(&p.receiver, &id, 0).await;
+    let url = format!("{}{}", r.base, route_for(ROUTE_DEPOSIT, &id));
+    assert_eq!(r.http.delete(&url).json(&Withdrawal { token: WITHDRAW }).send().await.unwrap().status(), 204);
+    let got = tokio::time::timeout(PATIENCE, collecting.bytes()).await.expect("the collection waited for the hold");
+    assert!(got.is_err() || got.unwrap().len() <= 100);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_deposit_asked_again_is_the_same_place_and_any_other_is_a_new_one() {
+    let r = relay_in(folder("same-deposit"), quick()).await;
+    let p = people();
+    let d = deposit_for(&p, 250);
+    let id = r.deposited(&p, &d).await;
+    assert_eq!(r.deposited(&p, &d).await, id, "a lost answer made a second deposit");
+    let another_offer = Deposit { offer: deposit_for(&p, 250).offer, ..d.clone() };
+    let changed = [
+        another_offer,
+        Deposit { withdraw: Withdrawal::hash(&[8; 32]), ..d.clone() },
+        Deposit { sealed_len: 240, ..d.clone() },
+        Deposit { chunk_len: 50, ..d.clone() },
+        Deposit { first: 1, ..d.clone() },
+    ];
+    let mut ids = vec![id.clone()];
+    for other in &changed {
+        ids.push(r.deposited(&p, other).await);
+    }
+    let different: std::collections::BTreeSet<_> = ids.iter().collect();
+    assert_eq!(different.len(), 6, "two different deposits share a place");
+    assert!(r.delivered(&id, &p.receiver, &d.offer, 3).await.status().is_success());
+    assert_ne!(r.deposited(&p, &d).await, id, "what already ended was given again");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deposit_for_no_device_or_of_no_size_is_refused_as_malformed() {
+    use pombo_correio_net::protocol::Rejection;
+    let r = relay_in(folder("malformed"), quick()).await;
+    let p = people();
+    r.family.admit(&r.http, &r.base, &[&p.receiver]).await;
+    let ask = |to: String, d: Deposit| r.http.post(format!("{}{}?nonce={}", r.base, route_for(ROUTE_DEPOSITS, &to), hex::encode(new_nonce()))).json(&d).send();
+    assert_eq!(refusal(ask("abcd".into(), deposit_for(&p, 10)).await.unwrap()).await, Rejection::InvalidManifest);
+    let sizeless = Deposit { chunk_len: 0, ..deposit_for(&p, 10) };
+    assert_eq!(refusal(ask(fingerprint(&p.receiver), sizeless).await.unwrap()).await, Rejection::InvalidManifest);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_full_of_keys_still_renews_the_ones_it_holds() {
+    use pombo_correio_net::protocol::Rejection;
+    let r = relay_in(folder("most-keys"), Limits { most_keys: 1, ..quick() }).await;
+    let (first, second) = (Identity::generate("first"), Identity::generate("second"));
+    r.family.admit(&r.http, &r.base, &[&first, &second]).await;
+    let now = pombo_correio_net::keys::now();
+    let put = |who: &Identity, at: &[u64]| {
+        let mut ring = Keyring::empty();
+        at.iter().for_each(|&at| { ring.refresh(at); });
+        r.http.put(format!("{}{ROUTE_KEY}", r.base)).json(&PublishedKey { identity: who.public(), key: ring.newest(who).unwrap() }).send()
+    };
+    assert_eq!(put(&first, &[now]).await.unwrap().status(), 204);
+    assert_eq!(refusal(put(&second, &[now]).await.unwrap()).await, Rejection::Full);
+    assert_eq!(put(&first, &[now, now + 24 * 60 * 60]).await.unwrap().status(), 204, "a full relay refused a newer key of a device it holds");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_collection_starts_at_most_at_the_end() {
+    use pombo_correio_net::protocol::Rejection;
+    let r = relay_in(folder("from-the-end"), quick()).await;
+    let p = people();
+    let id = r.deposited(&p, &deposit_for(&p, 250)).await;
+    assert!(r.put(&id, 0, sealed(250)).await.status().is_success());
+    assert_eq!(r.collect(&p.receiver, &id, 2).await.bytes().await.unwrap().to_vec(), sealed(250)[200..]);
+    let at_the_end = r.collect(&p.receiver, &id, 3).await;
+    assert!(at_the_end.status().is_success() && at_the_end.bytes().await.unwrap().is_empty());
+    assert_eq!(refusal(r.collect(&p.receiver, &id, 4).await).await, Rejection::OutOfOrder);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_is_confirmed_whole_or_declined_from_before_it_and_the_first_word_stands() {
+    let r = relay_in(folder("confirmed-part"), quick()).await;
+    let p = people();
+    let d = Deposit { first: 4, ..deposit_for(&p, 250) };
+    let id = r.deposited(&p, &d).await;
+    assert_eq!(r.delivered(&id, &p.receiver, &d.offer, 4).await.status(), 403, "having exactly what came before is not a refusal of the part");
+    assert_eq!(r.delivered(&id, &p.receiver, &d.offer, 7).await.status(), 204);
+    assert_eq!(r.delivered(&id, &p.receiver, &d.offer, 3).await.status(), 204);
+    let kept = r.status(&id).await;
+    assert_eq!((kept.state, kept.has), (DepositState::Delivered, 7), "a later word replaced the confirmation");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_one_family_revoked_and_another_keeps_still_gets_its_files() {
+    let dir = folder("two-families");
+    let other_family = common::Family::admitted_at(&dir);
+    let r = relay_in(dir, quick()).await;
+    let p = people();
+    let id = r.deposited(&p, &deposit_for(&p, 100)).await;
+    other_family.admit(&r.http, &r.base, &[&p.receiver]).await;
+    let url = format!("{}{}", r.base, pombo_correio_net::relayed::ROUTE_FAMILY);
+    assert!(r.http.put(&url).json(&r.family.revoking(&p.receiver)).send().await.unwrap().status().is_success());
+    assert_eq!(r.status(&id).await.state, DepositState::Open, "one family threw away what waits for the device of another");
+    assert!(r.http.put(&url).json(&other_family.revoking(&p.receiver)).send().await.unwrap().status().is_success());
+    assert_eq!(r.status(&id).await.state, DepositState::Gone);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_trickle_is_written_down_every_quarter_of_the_wait() {
+    let hold = Duration::from_secs(4);
+    let r = relay_in(folder("trickle"), Limits { sync_every: u64::MAX, hold, ..quick() }).await;
+    let p = people();
+    let id = r.deposited(&p, &deposit_for(&p, 1 << 20)).await;
+    let (feed, trickle) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(1);
+    let stream = futures_util::stream::unfold(trickle, |mut rx| async move { rx.recv().await.map(|piece| (piece, rx)) });
+    let url = format!("{}{}?from=0&nonce={}", r.base, route_for(ROUTE_DEPOSIT_CHUNKS, &id), hex::encode(new_nonce()));
+    let uploading = tokio::spawn(r.http.put(url).body(reqwest::Body::wrap_stream(stream)).send());
+    let start = std::time::Instant::now();
+    trickled(&r, &id, &feed).await;
+    assert!(start.elapsed() < 4 * hold, "it took {:?}", start.elapsed());
+    uploading.abort();
+}
+
+async fn trickled(r: &Relay, id: &str, feed: &tokio::sync::mpsc::Sender<Result<Vec<u8>, std::io::Error>>) {
+    common::until("the trickle to count as kept", || async {
+        feed.send(Ok(sealed(100))).await.unwrap();
+        (r.status(id).await.kept > 0).then_some(())
+    })
+    .await;
+}

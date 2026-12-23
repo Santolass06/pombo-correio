@@ -764,3 +764,41 @@ pub async fn bind(
     let bound = listener.address;
     Ok((bound, async move { axum::serve(listener, app.into_make_service_with_connect_info::<tls::Caller>()).await }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pombo_correio_core::{crypto::{Context, Envelope, TransferKey}, identity::Identity};
+
+    fn meta(state: DepositState, created: u64, changed: u64) -> Meta {
+        let (sender, receiver, key) = (Identity::generate("s"), Identity::generate("r"), TransferKey::generate());
+        let offer = pombo_correio_net::protocol::Offer::signed(&sender, &key, receiver.encrypting(), Envelope::seal(&key, &receiver.public(), Context::File), b"{}", 0);
+        let deposit = Deposit { offer, withdraw: [0; 32], sealed_len: 10, chunk_len: 10, first: 0 };
+        Meta { collector: hex::encode(receiver.public().fingerprint()), deposit, created, state, changed, has: 0 }
+    }
+
+    #[test]
+    fn the_deadline_counts_from_the_deposit_while_it_waits_and_from_its_end_after() {
+        let dir = std::env::temp_dir().join(format!("pombo-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let kept = [("waits", DepositState::Open, 100, 500), ("fresh", DepositState::Open, 500, 100), ("ended", DepositState::Delivered, 100, 500), ("long-ended", DepositState::Delivered, 500, 100)];
+        for (id, state, created, changed) in kept {
+            let place = dir.join("deposits").join(id);
+            std::fs::create_dir_all(&place).unwrap();
+            std::fs::write(place.join(META), serde_json::to_vec(&meta(state, created, changed)).unwrap()).unwrap();
+        }
+        let limits = Limits { deadline: std::time::Duration::from_secs(300), ..Limits::default() };
+        let relay = Relay::load(Identity::generate("relay"), [0; 32], dir.clone(), limits).unwrap();
+        let left = |relay: &Relay| {
+            let mut left: Vec<String> = relay.entries.lock().unwrap().keys().cloned().collect();
+            left.sort();
+            left
+        };
+        relay.sweep(399);
+        assert_eq!(left(&relay).len(), 4);
+        relay.sweep(400);
+        assert_eq!(left(&relay), ["ended", "fresh"]);
+        assert!(!dir.join("deposits/waits").exists() && dir.join("deposits/fresh").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

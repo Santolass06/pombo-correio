@@ -332,6 +332,7 @@ async fn a_file_larger_than_the_relay_takes_goes_in_parts_and_arrives_whole() {
     assert_eq!(std::fs::read(&path).unwrap(), data);
     assert!(matches!(task.await.unwrap(), Ok(Outcome::Kept)));
     assert_eq!(parts_kept(&sent), [(1, 3), (2, 3)]);
+    assert_eq!(sent.lock().unwrap().iter().filter(|e| matches!(e, Event::Offer { .. })).count(), 1, "one file was shown as several");
     let failures: Vec<String> = seen.lock().unwrap().iter().filter_map(|e| if let Event::Failed { error, .. } = e { Some(error.clone()) } else { None }).collect();
     assert!(failures.is_empty(), "the receiver showed failures between parts: {failures:?}");
     let received: Vec<_> = std::fs::read_dir(dir.join("receiver/received")).unwrap().flatten().map(|e| e.file_name()).collect();
