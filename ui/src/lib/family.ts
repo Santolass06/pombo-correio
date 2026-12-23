@@ -20,6 +20,8 @@ export function sentence(l: LogLine, t: typeof texts.family.log): string {
       return t.requestRemoval(who, l.target);
     case "cancel_removal":
       return t.cancelRemoval(who, l.target);
+    case "members_suspend":
+      return l.target === "on" ? t.membersSuspend(who) : t.onlyAdminsSuspend(who);
     default:
       return t.unknown(who);
   }

@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Error, Result,
     hybrid::{Domain, HybridPublic, HybridSecret, HybridSignature},
+    identity::{Identity, PublicIdentity, fingerprint_of},
+    xwing::XWingPublic,
 };
 
 pub type Key = [u8; 32];
@@ -17,6 +19,9 @@ pub const MAX_ENTRIES: usize = 3000;
 pub const VALIDITIES: [u32; 3] = [30, 90, 365];
 pub const DEFAULT_VALIDITY: u32 = 90;
 pub const MAX_NAME: usize = 120;
+pub const MAX_SAID: usize = 64;
+const LAST_ORDER_OF_A_DEVICE: u64 = 1 << 32;
+const MAX_STANDING: usize = 16 << 10;
 
 fn cut(name: &mut String) {
     if let Some((end, _)) = name.char_indices().nth(MAX_NAME) {
@@ -36,7 +41,7 @@ impl Action {
                 cut(&mut place.address);
                 place.domain = place.domain.take().filter(|d| is_domain(d));
             }
-            Action::Validity { .. } | Action::CancelRemoval { .. } | Action::Relay { relay: None } | Action::Presence | Action::Unknown => {}
+            Action::Validity { .. } | Action::CancelRemoval { .. } | Action::Relay { relay: None } | Action::Presence | Action::MembersSuspend { .. } | Action::Standing(_) | Action::Unknown => {}
         }
     }
 }
@@ -96,6 +101,10 @@ impl FamilyKey {
 
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(HybridSecret::from_seed(&bytes))
+    }
+
+    pub fn of_device(me: &Identity) -> Self {
+        Self(me.signing().clone())
     }
 
     pub fn bytes(&self) -> [u8; 32] {
@@ -160,8 +169,36 @@ pub enum Action {
     },
     Relay { relay: Option<RelayPlace> },
     Presence,
+    MembersSuspend { on: bool },
+    Standing(Box<Standing>),
     #[serde(other)]
     Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Standing {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypting: Option<XWingPublic>,
+    pub suspends: Vec<Suspension>,
+    #[serde(with = "b64s")]
+    pub lifts: Vec<Mark>,
+}
+
+pub type Mark = [u8; 32];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Suspension {
+    #[serde(with = "b64")]
+    pub device: Fingerprint,
+    #[serde(with = "b64")]
+    pub mark: Mark,
+    pub when: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Suspended {
+    pub suspension: Suspension,
+    pub by: Option<Fingerprint>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,6 +277,7 @@ pub enum Rigor {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Membership {
     Member { name: String },
+    Suspended,
     Revoked,
     Outsider,
 }
@@ -252,10 +290,25 @@ pub struct List {
     entries: BTreeMap<[u8; 32], (Entry, Admission)>,
 }
 
+fn device_behind(author: &HybridPublic, standing: &Standing) -> Option<Fingerprint> {
+    Some(fingerprint_of(author, standing.encrypting.as_ref()?))
+}
+
+fn may_stand(root: &Key, keys: &BTreeMap<Key, HybridPublic>, enrolled: &BTreeSet<Fingerprint>, e: &Admission) -> bool {
+    let Action::Standing(standing) = &e.action else { return false };
+    let known = match keys.get(&e.author) {
+        _ if e.author == *root => standing.encrypting.is_none(),
+        Some(author) => device_behind(author, standing).is_some_and(|d| enrolled.contains(&d)),
+        None => false,
+    };
+    known && e.order <= LAST_ORDER_OF_A_DEVICE && standing.suspends.len() <= MAX_SAID && standing.lifts.len() <= MAX_SAID
+}
+
 fn may(root: &Key, appointed: &BTreeSet<Key>, e: &Admission) -> bool {
     match &e.action {
+        Action::Standing(_) => false,
         Action::Appoint { .. } | Action::Remove { .. } => e.author == *root,
-        Action::Enroll { .. } | Action::Revoke { .. } | Action::RequestRemoval { .. } | Action::Relay { .. } | Action::Presence => {
+        Action::Enroll { .. } | Action::Revoke { .. } | Action::RequestRemoval { .. } | Action::Relay { .. } | Action::Presence | Action::MembersSuspend { .. } => {
             appointed.contains(&e.author)
         }
         Action::Validity { days } => appointed.contains(&e.author) && days.is_none_or(|d| VALIDITIES.contains(&d)),
@@ -288,6 +341,9 @@ fn read_body(root: &Key, entry: &Entry) -> Result<Admission> {
     if body.family != *root {
         return Err(error("an act of another family"));
     }
+    if matches!(body.action, Action::Standing(_)) && entry.body.len() > MAX_STANDING {
+        return Err(error("a device's act that is too long"));
+    }
     let mut action = body.action;
     action.cut_name();
     Ok(Admission { order: body.order, when: body.when, author: entry.author, action })
@@ -307,18 +363,32 @@ fn keep_one(entries: &mut BTreeMap<EntryId, (Entry, Admission)>, id: EntryId, ca
 }
 
 fn superseded(entries: &BTreeMap<EntryId, (Entry, Admission)>) -> BTreeSet<EntryId> {
-    let mut newest: BTreeMap<Key, (u64, EntryId)> = BTreeMap::new();
+    let mut newest: BTreeMap<(Key, Replaced), (u64, EntryId)> = BTreeMap::new();
     for (id, (_, e)) in entries {
-        if matches!(e.action, Action::Presence) {
+        if let Some(kind) = replaced_by_the_next(&e.action) {
             let candidate = (e.order, *id);
-            newest.entry(e.author).and_modify(|n| *n = (*n).max(candidate)).or_insert(candidate);
+            newest.entry((e.author, kind)).and_modify(|n| *n = (*n).max(candidate)).or_insert(candidate);
         }
     }
     entries
         .iter()
-        .filter(|(id, (_, e))| matches!(e.action, Action::Presence) && newest.get(&e.author).is_some_and(|(_, n)| n != *id))
+        .filter(|(id, (_, e))| replaced_by_the_next(&e.action).is_some_and(|kind| newest.get(&(e.author, kind)).is_some_and(|(_, n)| n != *id)))
         .map(|(id, _)| *id)
         .collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Replaced {
+    Presence,
+    Standing,
+}
+
+fn replaced_by_the_next(action: &Action) -> Option<Replaced> {
+    match action {
+        Action::Presence => Some(Replaced::Presence),
+        Action::Standing(_) => Some(Replaced::Standing),
+        _ => None,
+    }
 }
 
 pub struct AlreadyVerified(Transport);
@@ -424,8 +494,19 @@ impl List {
                 _ => None,
             })
             .collect();
+        let enrolled: BTreeSet<Fingerprint> = read
+            .iter()
+            .filter_map(|(entry, e)| match e.action {
+                Action::Enroll { fingerprint, .. }
+                    if appointed.contains(&e.author) && (!signatures || verify(&keys[&entry.author], entry).is_ok()) =>
+                {
+                    Some(fingerprint)
+                }
+                _ => None,
+            })
+            .collect();
         let before = read.len();
-        read.retain(|(_, e)| may(&root, &appointed, e));
+        read.retain(|(_, e)| may(&root, &appointed, e) || may_stand(&root, &keys, &enrolled, e));
         if rigor == Rigor::All && read.len() != before {
             return Err(error("an act by someone who could not make it"));
         }
@@ -479,9 +560,11 @@ impl List {
 
     pub fn sign(&mut self, key: &FamilyKey, mut action: Action, when: u64) -> Result<Entry> {
         action.cut_name();
+        let from_a_device = matches!(action, Action::Standing(_));
         let order = self
             .entries
             .values()
+            .filter(|(_, e)| matches!(e.action, Action::Standing(_)) == from_a_device && (!from_a_device || e.author == key.public()))
             .map(|(_, e)| e.order)
             .max()
             .unwrap_or(0)
@@ -495,12 +578,14 @@ impl List {
         let entry = Entry { body, author: key.public(), signature };
         let item = read_body(&self.root, &entry)?;
         verify(key.public_key(), &entry)?;
-        if !may(&self.root, &self.appointed(), &item) {
+        let mut keys = self.keys.clone();
+        if key.public() != self.root {
+            keys.insert(key.public(), key.public_key().clone());
+        }
+        if !may(&self.root, &self.appointed(), &item) && !may_stand(&self.root, &keys, &self.ever_enrolled(), &item) {
             return Err(error("an act by someone who could not make it"));
         }
-        if key.public() != self.root {
-            self.keys.insert(key.public(), key.public_key().clone());
-        }
+        self.keys = keys;
         self.entries.insert(entry.id(), (entry.clone(), item));
         self.compact();
         Ok(entry)
@@ -521,6 +606,17 @@ impl List {
             .values()
             .filter_map(|(_, e)| match e.action {
                 Action::Appoint { admin, .. } if e.author == self.root => Some(admin),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn ever_enrolled(&self) -> BTreeSet<Fingerprint> {
+        let appointed = self.appointed();
+        self.entries
+            .values()
+            .filter_map(|(_, e)| match e.action {
+                Action::Enroll { fingerprint, .. } if appointed.contains(&e.author) => Some(fingerprint),
                 _ => None,
             })
             .collect()
@@ -642,9 +738,145 @@ impl List {
             .collect()
     }
 
+    pub fn enrollments(&self) -> Vec<(EntryId, u64)> {
+        self.entries.iter().filter(|(_, (_, e))| matches!(e.action, Action::Enroll { .. })).map(|(id, (_, e))| (*id, e.when)).collect()
+    }
+
+    fn matured_members(&self, matured: &Matured) -> BTreeSet<Fingerprint> {
+        let view = self.view(matured);
+        self.count(&view)
+            .filter_map(|(id, e)| match e.action {
+                Action::Enroll { fingerprint, .. } if matured.contains(id) => Some(fingerprint),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn admins_devices(&self, matured: &Matured) -> BTreeSet<Fingerprint> {
+        self.admins(matured).keys().filter_map(|a| self.device_of(a)).collect()
+    }
+
+    pub fn members_suspend(&self, matured: &Matured) -> bool {
+        let view = self.view(matured);
+        self.count(&view)
+            .filter_map(|(_, e)| match e.action {
+                Action::MembersSuspend { on } => Some(on),
+                _ => None,
+            })
+            .last()
+            .unwrap_or(true)
+    }
+
+    fn standings(&self) -> impl Iterator<Item = (Option<Fingerprint>, &Standing)> {
+        self.entries.values().filter_map(|(_, e)| match &e.action {
+            Action::Standing(s) if e.author == self.root => Some((None, &**s)),
+            Action::Standing(s) => Some((Some(device_behind(self.keys.get(&e.author)?, s)?), &**s)),
+            _ => None,
+        })
+    }
+
+    pub fn standing_of(&self, author: &Key) -> Option<&Standing> {
+        self.entries.values().find_map(|(_, e)| match &e.action {
+            Action::Standing(s) if e.author == *author => Some(&**s),
+            _ => None,
+        })
+    }
+
+    pub fn may_suspend(&self, device: &Fingerprint, matured: &Matured) -> bool {
+        self.members(matured).contains_key(device)
+            && (self.admins_devices(matured).contains(device) || (self.members_suspend(matured) && self.matured_members(matured).contains(device)))
+    }
+
+    fn standing_to_change(&self, by: Option<&PublicIdentity>, matured: &Matured) -> std::result::Result<Standing, &'static str> {
+        let author = by.map_or(self.root, |d| *d.verifying.hash());
+        let everyone = self.suspended(matured);
+        if by.is_some_and(|d| everyone.iter().any(|s| s.suspension.device == d.fingerprint())) {
+            return Err("this device is suspended: whoever suspended it, an admin or the root can lift that");
+        }
+        let members = self.members(matured);
+        let still_said: BTreeSet<Mark> = self.standings().flat_map(|(_, s)| s.suspends.iter().map(|x| x.mark)).collect();
+        let mut standing =
+            self.standing_of(&author).cloned().unwrap_or(Standing { encrypting: None, suspends: Vec::new(), lifts: Vec::new() });
+        standing.encrypting = by.map(|d| d.encrypting.clone());
+        standing.suspends.retain(|s| members.contains_key(&s.device));
+        standing.lifts.retain(|m| still_said.contains(m));
+        Ok(standing)
+    }
+
+    pub fn suspending(&self, by: Option<&PublicIdentity>, device: Fingerprint, when: u64, matured: &Matured) -> std::result::Result<Action, &'static str> {
+        let mut standing = self.standing_to_change(by, matured)?;
+        let me = by.map(PublicIdentity::fingerprint);
+        if me == Some(device) {
+            return Err("a device does not suspend itself");
+        }
+        if !self.members(matured).contains_key(&device) {
+            return Err("that device is not a member of this family");
+        }
+        if let Some(me) = me
+            && !self.may_suspend(&me, matured)
+        {
+            return Err(if self.members_suspend(matured) {
+                "a device suspends others only after 48 hours in the family"
+            } else {
+                "only admins suspend devices in this family"
+            });
+        }
+        if self.suspended(matured).iter().any(|s| s.suspension.device == device && s.by == me) {
+            return Err("this device already suspended that one");
+        }
+        standing.suspends.retain(|s| s.device != device);
+        if standing.suspends.len() >= MAX_SAID {
+            return Err("this device already suspended too many others");
+        }
+        standing.suspends.push(Suspension { device, mark: crate::crypto::random_bytes(), when });
+        Ok(Action::Standing(Box::new(standing)))
+    }
+
+    pub fn lifting(&self, by: Option<&PublicIdentity>, device: Fingerprint, matured: &Matured) -> std::result::Result<Action, &'static str> {
+        let mut standing = self.standing_to_change(by, matured)?;
+        let me = by.map(PublicIdentity::fingerprint);
+        let on_it: Vec<Suspended> = self.suspended(matured).into_iter().filter(|s| s.suspension.device == device).collect();
+        if on_it.is_empty() {
+            return Err("that device is not suspended");
+        }
+        let any = me.is_none_or(|d| self.admins_devices(matured).contains(&d));
+        if !any && on_it.iter().any(|s| s.by != me) {
+            return Err("another device suspended it too: that one, an admin or the root can lift it");
+        }
+        standing.suspends.retain(|s| s.device != device);
+        standing.lifts.extend(on_it.iter().filter(|s| s.by != me).map(|s| s.suspension.mark));
+        if standing.lifts.len() > MAX_SAID {
+            return Err("this device already lifted too many suspensions");
+        }
+        Ok(Action::Standing(Box::new(standing)))
+    }
+
+    pub fn suspended(&self, matured: &Matured) -> Vec<Suspended> {
+        if !self.entries.values().any(|(_, e)| matches!(e.action, Action::Standing(_))) {
+            return Vec::new();
+        }
+        let members = self.members(matured);
+        let (admins, old_enough) = (self.admins_devices(matured), self.matured_members(matured));
+        let members_suspend = self.members_suspend(matured);
+        let speaks = |d: &Fingerprint| members.contains_key(d) && (admins.contains(d) || (members_suspend && old_enough.contains(d)));
+        let lifted = |s: &Suspension| {
+            self.standings().any(|(by, standing)| {
+                standing.lifts.contains(&s.mark) && by.is_none_or(|d| members.contains_key(&d) && (d == s.device || admins.contains(&d)))
+            })
+        };
+        self.standings()
+            .filter(|(by, _)| by.as_ref().is_none_or(speaks))
+            .flat_map(|(by, standing)| standing.suspends.iter().map(move |s| Suspended { suspension: s.clone(), by }))
+            .filter(|s| members.contains_key(&s.suspension.device) && !lifted(&s.suspension))
+            .collect()
+    }
+
     pub fn membership(&self, fingerprint: &Fingerprint, matured: &Matured) -> Membership {
         if self.revoked(matured).contains(fingerprint) {
             return Membership::Revoked;
+        }
+        if self.suspended(matured).iter().any(|s| s.suspension.device == *fingerprint) {
+            return Membership::Suspended;
         }
         match self.members(matured).remove(fingerprint) {
             Some(name) => Membership::Member { name },
@@ -757,7 +989,7 @@ impl List {
         let view = self.view(matured);
         let active = |k: &Key| view.admins.iter().any(|(a, _)| a == k);
         let root = *author == self.root;
-        if !root && !active(author) && !matches!(action, Action::CancelRemoval { .. }) {
+        if !root && !active(author) && !matches!(action, Action::CancelRemoval { .. } | Action::Standing(_)) {
             return Some("the signer is not an admin of this family");
         }
         let last = view.admins.len() == 1;
@@ -793,7 +1025,7 @@ impl List {
                 Some(p) if !root && p.admin != *author => Some("only the admin named or the root cancels a request"),
                 Some(_) => None,
             },
-            Action::Enroll { .. } | Action::Revoke { .. } | Action::Validity { .. } | Action::Relay { .. } | Action::Presence if root => {
+            Action::Enroll { .. } | Action::Revoke { .. } | Action::Validity { .. } | Action::Relay { .. } | Action::Presence | Action::MembersSuspend { .. } if root => {
                 Some("the root only appoints and removes admins")
             }
             Action::Enroll { fingerprint, .. } | Action::Revoke { fingerprint, .. }
@@ -803,6 +1035,7 @@ impl List {
             }
             Action::Validity { days: Some(d) } if !VALIDITIES.contains(d) => Some("the validity is 30, 90 or 365 days, or never"),
             Action::Validity { days } if *days == self.validity_days(matured) => Some("the validity is already that"),
+            Action::MembersSuspend { on } if *on == self.members_suspend(matured) => Some("members suspending is already that way"),
             Action::Relay { relay: Some(place) } if place.socket().is_none() => Some("a relay's address is like 192.168.1.5:53912"),
             Action::Relay { relay: Some(RelayPlace { domain: Some(d), .. }) } if !is_domain(d) => Some("a relay's domain is like relay.example.org:53912"),
             Action::Relay { relay } if *relay == self.relay(matured) => Some(match relay {
@@ -2026,6 +2259,177 @@ mod tests {
         assert!(unseal(&key, flipped, 4, 9, &seen, &good).is_err(), "a changed byte breaks the seal");
     }
 
+    struct Suspending {
+        f: Family,
+        anas: Identity,
+        phone: Identity,
+        tablet: Identity,
+        old_enough: Matured,
+    }
+
+    fn enrolled(l: &mut List, admin: &FamilyKey, who: &Identity) -> EntryId {
+        l.sign(admin, Action::Enroll { fingerprint: who.public().fingerprint(), name: who.label() }, 5).unwrap().id()
+    }
+
+    fn suspending() -> Suspending {
+        let (mut f, anas) = (family(), Identity::generate("Ana's"));
+        let (phone, tablet) = (Identity::generate("Phone"), Identity::generate("Tablet"));
+        let ana = f.ana.public();
+        f.list.sign(&f.root, Action::Remove { admin: ana, name: "A".into(), keep: Vec::new() }, 3).unwrap();
+        f.ana = FamilyKey::generate();
+        let device = Some(anas.public().fingerprint());
+        f.list.sign(&f.root, Action::Appoint { admin: f.ana.public(), name: "A".into(), device }, 4).unwrap();
+        let old_enough = [&anas, &phone, &tablet].map(|d| enrolled(&mut f.list, &f.rui, d)).into_iter().collect();
+        Suspending { f, anas, phone, tablet, old_enough }
+    }
+
+    fn suspend(l: &mut List, by: &Identity, whom: &Identity, m: &Matured) -> std::result::Result<Entry, &'static str> {
+        let act = l.suspending(Some(&by.public()), whom.public().fingerprint(), 9, m)?;
+        Ok(l.sign(&FamilyKey::of_device(by), act, 9).unwrap())
+    }
+
+    fn lift(l: &mut List, by: &Identity, whom: &Identity, m: &Matured) -> std::result::Result<Entry, &'static str> {
+        let act = l.lifting(Some(&by.public()), whom.public().fingerprint(), m)?;
+        Ok(l.sign(&FamilyKey::of_device(by), act, 9).unwrap())
+    }
+
+    fn is_suspended(l: &List, who: &Identity, m: &Matured) -> bool {
+        l.membership(&who.public().fingerprint(), m) == Membership::Suspended
+    }
+
+    #[test]
+    fn a_member_suspends_only_after_its_48_hours_and_an_admins_device_at_once() {
+        let Suspending { mut f, anas, phone, tablet, old_enough } = suspending();
+        assert!(suspend(&mut f.list, &phone, &tablet, &NOTHING).unwrap_err().contains("48 hours"));
+        suspend(&mut f.list, &anas, &tablet, &NOTHING).unwrap();
+        assert!(is_suspended(&f.list, &tablet, &NOTHING));
+        suspend(&mut f.list, &phone, &anas, &old_enough).unwrap();
+        assert!(is_suspended(&f.list, &anas, &old_enough), "an admin's device can be suspended too");
+        assert!(!is_suspended(&f.list, &anas, &NOTHING), "a device not yet 48 h in the family suspended another");
+        assert!(suspend(&mut f.list, &tablet, &phone, &old_enough).is_err(), "a suspended device suspended another");
+        assert!(suspend(&mut f.list, &phone, &phone, &old_enough).is_err(), "a device suspended itself");
+        assert!(suspend(&mut f.list, &phone, &Identity::generate("Stranger"), &old_enough).is_err());
+    }
+
+    #[test]
+    fn whoever_suspended_lifts_it_and_so_do_an_admin_and_the_root() {
+        let Suspending { mut f, anas, phone, tablet, old_enough: m } = suspending();
+        suspend(&mut f.list, &phone, &tablet, &m).unwrap();
+        assert!(suspend(&mut f.list, &phone, &tablet, &m).unwrap_err().contains("already"));
+        lift(&mut f.list, &phone, &tablet, &m).unwrap();
+        assert!(!is_suspended(&f.list, &tablet, &m));
+        suspend(&mut f.list, &phone, &tablet, &m).unwrap();
+        lift(&mut f.list, &anas, &tablet, &m).unwrap();
+        assert!(!is_suspended(&f.list, &tablet, &m), "an admin's device could not lift it");
+        suspend(&mut f.list, &phone, &tablet, &m).unwrap();
+        assert!(is_suspended(&f.list, &tablet, &m), "an old lift undid a new suspension");
+        let act = f.list.lifting(None, tablet.public().fingerprint(), &m).unwrap();
+        f.list.sign(&f.root, act, 9).unwrap();
+        assert!(!is_suspended(&f.list, &tablet, &m), "the root could not lift it");
+        assert!(lift(&mut f.list, &phone, &tablet, &m).is_err(), "there was nothing left to lift");
+    }
+
+    #[test]
+    fn a_member_does_not_lift_what_another_suspended_and_its_forged_lift_does_not_count() {
+        let Suspending { mut f, anas, phone, tablet, old_enough: m } = suspending();
+        suspend(&mut f.list, &anas, &tablet, &m).unwrap();
+        assert!(lift(&mut f.list, &phone, &tablet, &m).is_err());
+        assert!(lift(&mut f.list, &tablet, &tablet, &m).is_err(), "it lifted its own without the PIN");
+        let mark = f.list.suspended(&m)[0].suspension.mark;
+        let lifts = |who: &Identity| {
+            Action::Standing(Box::new(Standing { encrypting: Some(who.public().encrypting), suspends: Vec::new(), lifts: vec![mark] }))
+        };
+        f.list.sign(&FamilyKey::of_device(&phone), lifts(&phone), 9).unwrap();
+        assert!(is_suspended(&f.list, &tablet, &m), "a member lifted what an admin suspended");
+        f.list.sign(&FamilyKey::of_device(&tablet), lifts(&tablet), 9).unwrap();
+        assert!(!is_suspended(&f.list, &tablet, &m), "the device itself, after its PIN, lifts it");
+    }
+
+    #[test]
+    fn a_lift_that_arrives_first_works_in_any_order_of_merging() {
+        let Suspending { f, anas, phone, tablet, old_enough: m } = suspending();
+        let (mut with_it, mut lifted) = (f.list.clone(), f.list.clone());
+        suspend(&mut with_it, &phone, &tablet, &m).unwrap();
+        lifted.merge(&with_it).unwrap();
+        lift(&mut lifted, &anas, &tablet, &m).unwrap();
+        let only_the_lift = {
+            let mut t = lifted.export();
+            t.entries.retain(|e| e.author != *phone.public().verifying.hash());
+            List::import(t, Rigor::All).unwrap()
+        };
+        let mut late = f.list;
+        late.merge(&only_the_lift).unwrap();
+        assert!(!is_suspended(&late, &tablet, &m));
+        late.merge(&with_it).unwrap();
+        assert!(!is_suspended(&late, &tablet, &m), "the suspension came after its lift and won");
+        assert_eq!(late, merged(&with_it, &only_the_lift));
+    }
+
+    #[test]
+    fn what_a_revoked_device_said_no_longer_counts_and_a_revoked_one_is_not_suspended() {
+        let Suspending { mut f, phone, tablet, old_enough: m, .. } = suspending();
+        suspend(&mut f.list, &phone, &tablet, &m).unwrap();
+        let revoke = |who: &Identity| Action::Revoke { fingerprint: who.public().fingerprint(), name: who.label() };
+        f.list.sign(&f.rui, revoke(&phone), 10).unwrap();
+        assert!(!is_suspended(&f.list, &tablet, &m), "a revoked device kept another suspended");
+        assert_eq!(f.list.membership(&phone.public().fingerprint(), &m), Membership::Revoked);
+    }
+
+    #[test]
+    fn an_admin_turns_members_suspending_off_and_on() {
+        let Suspending { mut f, anas, phone, tablet, old_enough: m } = suspending();
+        suspend(&mut f.list, &phone, &tablet, &m).unwrap();
+        assert!(f.list.why_not(&f.ana.public(), &Action::MembersSuspend { on: true }, &m).is_some(), "it is on already");
+        f.list.sign(&f.ana, Action::MembersSuspend { on: false }, 10).unwrap();
+        assert!(!is_suspended(&f.list, &tablet, &m), "members' suspensions stop counting");
+        assert!(suspend(&mut f.list, &phone, &tablet, &m).unwrap_err().contains("only admins"));
+        suspend(&mut f.list, &anas, &tablet, &m).unwrap();
+        assert!(is_suspended(&f.list, &tablet, &m));
+        f.list.sign(&f.ana, Action::MembersSuspend { on: true }, 11).unwrap();
+        assert!(f.list.members_suspend(&m));
+        assert!(f.list.sign(&FamilyKey::of_device(&phone), Action::MembersSuspend { on: false }, 12).is_err(), "a member turned it off");
+    }
+
+    #[test]
+    fn a_member_keeps_one_act_and_cannot_touch_the_order_the_admins_sign_with() {
+        let Suspending { mut f, phone, tablet, old_enough: m, .. } = suspending();
+        let (before, order) = (f.list.len(), f.list.log().last().unwrap().order);
+        for _ in 0..5 {
+            suspend(&mut f.list, &phone, &tablet, &m).unwrap();
+            lift(&mut f.list, &phone, &tablet, &m).unwrap();
+        }
+        assert_eq!(f.list.len(), before + 1);
+        f.list.sign(&f.rui, enroll(9), 12).unwrap();
+        let mine = f.list.log().into_iter().filter(|e| e.author == f.rui.public()).map(|e| e.order).max();
+        assert_eq!(mine, Some(order + 1), "a member's act moved the family's order");
+        assert_eq!(List::import(f.list.export(), Rigor::All).unwrap(), f.list);
+    }
+
+    fn forged(f: &Family, by: &Identity, order: u64, said: usize, padding: usize) -> Transport {
+        let suspends = (0..said).map(|_| Suspension { device: [1; 32], mark: crate::crypto::random_bytes(), when: 1 }).collect();
+        let action = Action::Standing(Box::new(Standing { encrypting: Some(by.public().encrypting), suspends, lifts: Vec::new() }));
+        let body = serde_json::to_string(&Body { family: f.list.root(), order, when: 9, action }).unwrap() + &" ".repeat(padding);
+        let key = FamilyKey::of_device(by);
+        let mut t = f.list.export();
+        t.keys.push(key.public_key().clone());
+        t.entries.push(Entry { signature: key.sign_message(Domain::FamilyEntry, body.as_bytes()), author: key.public(), body });
+        t
+    }
+
+    #[test]
+    fn only_a_member_says_something_and_never_more_than_fits() {
+        let Suspending { f, phone, .. } = suspending();
+        let taken = |t: Transport| List::import(t, Rigor::All).is_ok();
+        assert!(taken(forged(&f, &phone, 1, MAX_SAID, 0)), "the largest act a device may sign was refused");
+        assert!(taken(forged(&f, &phone, LAST_ORDER_OF_A_DEVICE, 1, 0)));
+        assert!(!taken(forged(&f, &phone, LAST_ORDER_OF_A_DEVICE + 1, 1, 0)), "an order past the last");
+        assert!(!taken(forged(&f, &phone, 1, MAX_SAID + 1, 0)), "more than fits");
+        assert!(!taken(forged(&f, &phone, 1, 1, MAX_STANDING)), "a padded act");
+        assert!(!taken(forged(&f, &Identity::generate("Stranger"), 1, 1, 0)), "a stranger");
+        let t = forged(&f, &Identity::generate("Stranger"), 1, 1, 0);
+        assert_eq!(List::import_counting(t, Rigor::WhatCounts).unwrap(), (f.list, 1), "and the rest of the list stays");
+    }
+
     fn sorted<T: Ord>(mut v: Vec<T>) -> Vec<T> {
         v.sort();
         v.dedup();
@@ -2034,6 +2438,19 @@ mod tests {
 
     fn rank<T: Ord>(sorted: &[T], x: &T) -> usize {
         sorted.binary_search(x).expect("ranked from the same entries")
+    }
+
+    fn action_of(e: &Entry) -> Action {
+        serde_json::from_str::<Body>(&e.body).unwrap().action
+    }
+
+    fn enroll_of(who: &Identity) -> Action {
+        Action::Enroll { fingerprint: who.public().fingerprint(), name: who.label() }
+    }
+
+    fn a_standing(who: &Identity, lifts: u64) -> Action {
+        let lifts = (0..lifts).map(|_| crate::crypto::random_bytes()).collect();
+        Action::Standing(Box::new(Standing { encrypting: Some(who.public().encrypting), suspends: Vec::new(), lifts }))
     }
 
     #[test]
@@ -2055,10 +2472,18 @@ mod tests {
             let (mut a, mut b) = (f.list.clone(), f.list.clone());
             let (mut signed_a, mut signed_b) = (f.list.export().entries, f.list.export().entries);
             let admins = [&f.ana, &f.rui];
+            let phone = Identity::generate("Phone");
+            let known = enroll_of(&phone);
+            signed_a.extend(a.sign(&f.ana, known, 9).ok());
+            b.merge(&a).unwrap();
             for when in 10..14 + next(12) {
                 let key = admins[usize::try_from(next(2)).unwrap()];
-                let action = if next(3) == 0 { enroll(u8::try_from(next(4)).unwrap()) } else { Action::Presence };
-                let side = next(3);
+                let (key, action) = match next(5) {
+                    0 | 1 => (key.clone(), enroll(u8::try_from(next(4)).unwrap())),
+                    2 => (FamilyKey::of_device(&phone), a_standing(&phone, next(3))),
+                    _ => (key.clone(), Action::Presence),
+                };
+                let (key, side) = (&key, next(3));
                 if side != 1 {
                     signed_a.extend(a.sign(key, action.clone(), when).ok());
                 }
@@ -2068,10 +2493,11 @@ mod tests {
             }
             let entries: Vec<(char, Entry)> =
                 signed_a.into_iter().map(|e| ('a', e)).chain(signed_b.into_iter().map(|e| ('b', e))).collect();
-            presences += entries.iter().filter(|(_, e)| e.body.contains("\"presence\"")).count();
+            presences += entries.iter().filter(|(_, e)| replaced_by_the_next(&action_of(e)).is_some()).count();
             let ids = sorted(entries.iter().map(|(_, e)| e.id()).collect());
             let signatures = sorted(entries.iter().map(|(_, e)| e.signature.bytes().to_vec()).collect());
-            let authors = sorted(entries.iter().map(|(_, e)| e.author).collect());
+            let author = |e: &Entry| (e.author, replaced_by_the_next(&action_of(e)));
+            let authors = sorted(entries.iter().map(|(_, e)| author(e)).collect());
             let mut input = String::new();
             for (side, e) in &entries {
                 let body: Body = serde_json::from_str(&e.body).unwrap();
@@ -2079,8 +2505,8 @@ mod tests {
                     "{side} {} {} {} {} {}\n",
                     rank(&ids, &e.id()),
                     rank(&signatures, &e.signature.bytes().to_vec()),
-                    rank(&authors, &e.author),
-                    u8::from(matches!(body.action, Action::Presence)),
+                    rank(&authors, &author(e)),
+                    u8::from(replaced_by_the_next(&body.action).is_some()),
                     body.order
                 );
             }

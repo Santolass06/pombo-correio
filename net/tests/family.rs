@@ -13,7 +13,7 @@ use pombo_correio_core::{
 use pombo_correio_net::{
     Event, Metrics,
     trusted::Trusted,
-    destinations::{Destinations, Revoked},
+    destinations::{Destinations, Revoked, Suspended},
     send::{self, NotYetAccepted},
     family::Family,
     receive, no_cancellation,
@@ -51,6 +51,18 @@ impl Home {
     fn revoke(&mut self, who: &PublicIdentity) {
         let action = Action::Revoke { fingerprint: who.fingerprint(), name: who.label.clone() };
         self.list.sign(&self.admin, action, 0).unwrap();
+    }
+
+    fn suspend(&mut self, by: &Identity, whom: &PublicIdentity) {
+        let old_enough = self.list.enrollments().into_iter().map(|(id, _)| id).collect();
+        let act = self.list.suspending(Some(&by.public()), whom.fingerprint(), 1, &old_enough).unwrap();
+        self.list.sign(&FamilyKey::of_device(by), act, 1).unwrap();
+    }
+
+    fn lift(&mut self, by: &Identity, whom: &PublicIdentity) {
+        let old_enough = self.list.enrollments().into_iter().map(|(id, _)| id).collect();
+        let act = self.list.lifting(Some(&by.public()), whom.fingerprint(), &old_enough).unwrap();
+        self.list.sign(&FamilyKey::of_device(by), act, 2).unwrap();
     }
 
     fn family(&self) -> Arc<Family> {
@@ -159,6 +171,35 @@ async fn a_revoked_device_does_not_deliver_even_if_accepted_by_hand() {
     assert!(error.to_string().contains("was revoked by"), "{error:#}");
     assert!(!r.was_requested());
     assert_eq!(r.received(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_suspended_device_neither_sends_nor_receives_until_it_is_lifted() {
+    let mut home = Home::new();
+    let (lost, tablet, phone) = (Identity::generate("Lost"), Identity::generate("Tablet"), Identity::generate("Phone"));
+    for d in [&lost, &tablet, &phone] {
+        home.enroll(&d.public());
+    }
+    home.suspend(&phone, &lost.public());
+
+    let trusted = Trusted::in_memory().with_family(home.family());
+    trusted.accept(&lost.public()).unwrap();
+    let r = Receiver::new("suspended", tablet.clone(), trusted).await;
+    let error = send_from(&lost, &r, &Destinations::in_memory(), Some(&r.me.safety_number())).await.expect_err("it delivered");
+    assert!(error.to_string().contains("is suspended by"), "{error:#}");
+    assert_eq!(r.received(), 0);
+
+    let at_the_lost = Receiver::new("suspended-destination", lost.clone(), Trusted::in_memory()).await;
+    let destinations = Destinations::in_memory().with_family(home.family());
+    let error = send_from(&tablet, &at_the_lost, &destinations, Some(&at_the_lost.me.safety_number())).await.unwrap_err();
+    assert!(error.downcast_ref::<Suspended>().is_some(), "{error:#}");
+    assert!(error.to_string().contains("«Lost» is suspended"), "{error:#}");
+    assert!(!at_the_lost.events.any(|e| matches!(e, Event::NotYetAccepted { .. } | Event::Offer { .. })));
+
+    home.lift(&phone, &lost.public());
+    let r = Receiver::new("lifted", tablet, Trusted::in_memory().with_family(home.family())).await;
+    send_from(&lost, &r, &Destinations::in_memory(), Some(&r.me.safety_number())).await.unwrap();
+    assert_eq!(r.received(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

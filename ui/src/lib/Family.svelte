@@ -17,6 +17,9 @@
     familyRepair,
     familyRemove,
     familyRevoke,
+    familySuspend,
+    familyLift,
+    familyMembersSuspend,
     familyRevokeByName,
     familyLeave,
     familySuggest,
@@ -534,7 +537,18 @@
         <div class="row" style="margin-top: var(--space-2)">
           <span class="grow truncate">{m.name}
             {#if m.this_one}<span class="tag tag-outline">{t.thisDevice}</span>{/if}
-            {#if m.admin_of}<span class="tag tag-outline">{t.administers(m.admin_of)}</span>{/if}</span>
+            {#if m.admin_of}<span class="tag tag-outline">{t.administers(m.admin_of)}</span>{/if}
+            {#if m.suspended}<span class="tag tag-outline">{t.suspended}</span>{/if}</span>
+          {#if m.suspended?.can_lift}
+            <button class="btn btn-ghost" disabled={busy}
+              aria-label="{t.actions.lift}: {m.name}" onclick={() => act(() => familyLift(m.fingerprint, null))}>{t.actions.lift}</button>
+          {:else if m.suspended}
+            <button class="btn btn-ghost" disabled={busy}
+              aria-label="{t.actions.liftWithRoot}: {m.name}" onclick={() => withRoot(m.name, (r) => familyLift(m.fingerprint, r))}>{t.actions.liftWithRoot}</button>
+          {:else if p.i_may_suspend && !m.this_one}
+            <button class="btn btn-ghost" disabled={busy}
+              aria-label="{t.actions.suspend} {m.name}" onclick={() => act(() => familySuspend(m.fingerprint))}>{t.actions.suspend}</button>
+          {/if}
           {#if p.i_administer && !m.this_one}
             <button class="btn {revoking === m.fingerprint ? 'btn-primary' : 'btn-ghost'}" disabled={busy}
               aria-label={revoking === m.fingerprint ? t.actions.revokeConfirm(m.name) : `${t.actions.revoke} ${m.name}`} onclick={() => revoke(m.fingerprint)}>
@@ -542,6 +556,11 @@
             </button>
           {/if}
         </div>
+        {#if m.suspended}
+          <div class="card-meta text-muted" role={m.this_one ? "alert" : undefined}>
+            {t.suspendedBy(m.suspended.by, dateOf(m.suspended.since))}{#if m.this_one}{" "}{t.thisSuspended}{/if}
+          </div>
+        {/if}
         {#if revoking === m.fingerprint}
           <div class="card-meta text-muted">
             {m.admin_of ? t.actions.revokeAdmin(m.admin_of) : t.actions.revokeNote}
@@ -561,6 +580,14 @@
             </button>
           </div>
         {/if}
+      {/if}
+      {#if p.i_administer}
+        <label class="row" style="margin-top: var(--space-3)">
+          <input type="checkbox" class="switch" checked={p.members_suspend} disabled={busy}
+            onchange={(e) => { const on = e.currentTarget.checked; void act(() => familyMembersSuspend(on)); }} />
+          <span class="grow">{t.membersSuspend}</span>
+        </label>
+        <div class="card-meta text-muted">{t.membersSuspendNote}</div>
       {/if}
       {#each p.revoked.filter((r) => r.admin_of) as r (r.fingerprint)}
         <div class="card-meta text-muted">{t.revokedAdministers(r.name, r.admin_of ?? "")}</div>

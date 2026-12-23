@@ -89,6 +89,9 @@ pub(crate) fn serve_exchange(me: &Identity, family: &Family, delivered: &Deliver
     if membership == Membership::Revoked {
         return Err(Rejection::Revoked);
     }
+    if membership == Membership::Suspended {
+        return Err(Rejection::Suspended);
+    }
     let Some(theirs) = read_list(delivered, Some(mine.root())) else { return Ok(None) };
     if membership == Membership::Outsider {
         let mut merged = mine.clone();
@@ -146,6 +149,7 @@ pub async fn invite(
             Membership::Revoked => {
                 bail!("that device was revoked; to come back it needs another identity (reinstall the app)")
             }
+            Membership::Suspended => bail!("that device is suspended: lift that before inviting it again"),
             Membership::Member { .. } => {}
             Membership::Outsider => {
                 let action = pombo_correio_core::family::Action::Enroll {
@@ -221,8 +225,8 @@ pub async fn exchange(
                 family.does_not_recognize_me(destination);
                 return Ok(0);
             }
-            if serde_json::from_slice::<RejectionBody>(&answer).is_ok_and(|r| r.code == Rejection::Revoked) {
-                bail!("{}", crate::texts::for_sender(Rejection::Revoked));
+            if let Ok(RejectionBody { code: code @ (Rejection::Revoked | Rejection::Suspended) }) = serde_json::from_slice(&answer) {
+                bail!("{}", crate::texts::for_sender(code));
             }
             return Ok(0);
         }
@@ -489,6 +493,10 @@ mod tests {
         let reply = serve_exchange(&a, &fa, &from_n(list())).unwrap().unwrap();
         assert!(reply.verify(Purpose::Exchange, &n.public()));
         let key = fa.my_key(&d.join("admin-key")).unwrap();
+        fa.suspend(&a, n.public().fingerprint()).unwrap();
+        assert_eq!(serve_exchange(&a, &fa, &from_n(list())).unwrap_err(), Rejection::Suspended);
+        fa.lift(&a, n.public().fingerprint()).unwrap();
+        assert!(serve_exchange(&a, &fa, &from_n(list())).unwrap().is_some());
         fa.sign(&key, Action::Revoke { fingerprint: n.public().fingerprint(), name: "Tablet".into() }).unwrap();
         assert_eq!(serve_exchange(&a, &fa, &from_n(list())).unwrap_err(), Rejection::Revoked);
         let intruder = Identity::generate("Intruder");

@@ -9,9 +9,11 @@ and runs the differential test; `scripts/test.sh` runs it.
 ## The family list merge (`FamilyMerge.lean`)
 
 A list is a bag of acts `(id, signature)`; the id names the body (author,
-whether it is a presence, its order). Merging keeps the smaller signature of
+whether it is one the next replaces, its order). Merging keeps the smaller signature of
 an id, as `keep_one` does, and compaction keeps only each author's newest
-presence by `(order, id)`, as `superseded` does. Proved, on what a list
+presence by `(order, id)`, as `superseded` does. What a device says about
+suspensions (`Standing`) is replaced the same way: to the model it is a
+presence by an author of its own. Proved, on what a list
 shows for every id:
 
 | Theorem | What it guarantees |

@@ -108,5 +108,10 @@
     "code": "declined",
     "receiver": "you did not want this file",
     "sender": "the other device did not want this file"
+  },
+  {
+    "code": "suspended",
+    "receiver": "a device suspended by the family tried to send",
+    "sender": "this device is suspended by the destination's family: whoever suspended it or an admin can lift that"
   }
 ]

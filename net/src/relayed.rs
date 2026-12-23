@@ -287,7 +287,17 @@ pub struct FamilyAtRelay {
 }
 
 pub fn roster_number(list: &pombo_correio_core::family::List, matured: &pombo_correio_core::family::Matured) -> u64 {
-    (list.log().iter().filter(|e| !matches!(e.action, pombo_correio_core::family::Action::Presence)).count() + matured.len()) as u64
+    use pombo_correio_core::family::Action;
+    let acts: u64 = list
+        .log()
+        .iter()
+        .map(|e| match e.action {
+            Action::Presence => 0,
+            Action::Standing(_) => e.order,
+            _ => 1,
+        })
+        .sum();
+    acts + matured.len() as u64
 }
 
 impl FamilyAtRelay {
@@ -299,11 +309,12 @@ impl FamilyAtRelay {
     ) -> Self {
         let root = list.root();
         let appointments = list.export().entries.into_iter().filter(|e| e.author == root).collect();
+        let suspended: std::collections::BTreeSet<_> = list.suspended(matured).into_iter().map(|s| s.suspension.device).collect();
         let roster = Roster {
             family: root,
             number: roster_number(list, matured),
             when,
-            members: list.members(matured).keys().map(hex::encode).collect(),
+            members: list.members(matured).keys().filter(|d| !suspended.contains(*d)).map(hex::encode).collect(),
             revoked: list.revoked(matured).iter().map(hex::encode).collect(),
         };
         let roster = serde_json::to_string(&roster).expect("a roster always serializes");
@@ -652,5 +663,30 @@ mod tests {
         list.sign(&admins[0], Action::Revoke { fingerprint: [7; 32], name: "phone".into() }, 11).unwrap();
         assert_eq!(roster_number(&list, &Default::default()), before + 1);
         assert_eq!(roster_number(&list, &[[1; 32]].into_iter().collect()), before + 2, "a removal that came into force");
+    }
+
+    #[test]
+    fn suspending_and_lifting_each_hand_the_relay_a_newer_roster() {
+        use pombo_correio_core::family::{Action, FamilyKey};
+        let (_, admins, mut list) = family_of(1);
+        let (phone, tablet) = (Identity::generate("phone"), Identity::generate("tablet"));
+        let mut old_enough = pombo_correio_core::family::Matured::new();
+        for d in [&phone, &tablet] {
+            let enroll = Action::Enroll { fingerprint: d.public().fingerprint(), name: d.label() };
+            old_enough.insert(list.sign(&admins[0], enroll, 3).unwrap().id());
+        }
+        let target = tablet.public().fingerprint();
+        let handed = |l: &pombo_correio_core::family::List| FamilyAtRelay::new(l, &old_enough, &admins[0], 5);
+        let served = |held: &HeldFamily| held.serves(&hex::encode(target));
+        let first = HeldFamily::after(None, &handed(&list)).unwrap();
+        assert!(served(&first));
+        let act = list.suspending(Some(&phone.public()), target, 4, &old_enough).unwrap();
+        list.sign(&FamilyKey::of_device(&phone), act, 4).unwrap();
+        let second = HeldFamily::after(Some(&first), &handed(&list)).unwrap();
+        assert!(!served(&second), "the relay serves a suspended device");
+        assert!(!second.shut_out(&hex::encode(target)), "suspending is not for good");
+        let act = list.lifting(Some(&phone.public()), target, &old_enough).unwrap();
+        list.sign(&FamilyKey::of_device(&phone), act, 5).unwrap();
+        assert!(served(&HeldFamily::after(Some(&second), &handed(&list)).unwrap()), "lifted, and the relay still refuses it");
     }
 }

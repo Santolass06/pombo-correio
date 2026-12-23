@@ -40,6 +40,19 @@ impl std::fmt::Display for Revoked {
 
 impl std::error::Error for Revoked {}
 
+#[derive(Debug)]
+pub struct Suspended {
+    pub who: PublicIdentity,
+}
+
+impl std::fmt::Display for Suspended {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "«{}» is suspended by the family; nothing is sent to it until that is lifted", crate::displayable(&self.who.label))
+    }
+}
+
+impl std::error::Error for Suspended {}
+
 use crate::digits;
 
 pub struct Destinations {
@@ -64,6 +77,7 @@ impl Destinations {
     pub fn verify(&self, who: &PublicIdentity, confirm: Option<&str>) -> Result<()> {
         match self.family.membership(who) {
             Membership::Revoked => return Err(Revoked { who: who.clone() }.into()),
+            Membership::Suspended => return Err(Suspended { who: who.clone() }.into()),
             Membership::Member { .. } => return Ok(()),
             Membership::Outsider => {}
         }

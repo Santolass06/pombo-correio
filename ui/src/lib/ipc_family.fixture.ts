@@ -24,6 +24,7 @@ export const view: FamilyView = {
     "expired": false,
     "family": "0",
     "i_administer": true,
+    "i_may_suspend": true,
     "log": [
       {
         "action": "enroll",
@@ -44,9 +45,11 @@ export const view: FamilyView = {
         "admin_of": "Me",
         "fingerprint": "0",
         "name": "Me",
+        "suspended": null,
         "this_one": true
       }
     ],
+    "members_suspend": true,
     "members_total": 1,
     "relay": null,
     "requests": [],
@@ -55,6 +58,7 @@ export const view: FamilyView = {
         "admin_of": "Me",
         "fingerprint": "0",
         "name": "Me",
+        "suspended": null,
         "this_one": true
       }
     ],

@@ -399,6 +399,27 @@ pub(crate) async fn family_revoke_by_name(app: AppHandle, name: String) -> Resul
 }
 
 #[tauri::command]
+pub(crate) async fn family_suspend(app: AppHandle, fingerprint: String) -> Result<View, String> {
+    let me = app.state::<State>().me.clone();
+    act(app, move |e| e.family.suspend(&me, key(&fingerprint)?)).await
+}
+
+#[tauri::command]
+pub(crate) async fn family_lift(app: AppHandle, fingerprint: String, root: Option<Root>) -> Result<View, String> {
+    let me = app.state::<State>().me.clone();
+    act(app, move |e| match root {
+        Some(root) => e.family.lift_with_root(&e.root(root)?, key(&fingerprint)?),
+        None => e.family.lift(&me, key(&fingerprint)?),
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn family_members_suspend(app: AppHandle, on: bool) -> Result<View, String> {
+    act(app, move |e| e.family.let_members_suspend(on, &e.admin())).await
+}
+
+#[tauri::command]
 pub(crate) async fn family_leave(app: AppHandle) -> Result<View, String> {
     act(app, move |e| e.family.leave(&e.admin())).await
 }

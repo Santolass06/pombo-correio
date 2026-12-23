@@ -190,6 +190,7 @@ export type Device = {
   name: string;
   this_one: boolean;
   admin_of: string | null;
+  suspended: { by: (string | null)[]; since: number; can_lift: boolean } | null;
 };
 export type LogLine = {
   when: number;
@@ -203,6 +204,7 @@ export type LogLine = {
     | "remove"
     | "request_removal"
     | "cancel_removal"
+    | "members_suspend"
     | "unknown";
   target: string;
 };
@@ -224,6 +226,8 @@ export type Panel = {
   log: LogLine[];
   log_total: number;
   i_administer: boolean;
+  i_may_suspend: boolean;
+  members_suspend: boolean;
 };
 export type InvitationView = {
   fingerprint: string;
@@ -268,6 +272,12 @@ export const familyRevoke = (fingerprint: string) =>
   invoke<FamilyView>("family_revoke", { fingerprint });
 export const familyRevokeByName = (name: string) =>
   invoke<FamilyView>("family_revoke_by_name", { name });
+export const familySuspend = (fingerprint: string) =>
+  invoke<FamilyView>("family_suspend", { fingerprint });
+export const familyLift = (fingerprint: string, root: Root | null) =>
+  invoke<FamilyView>("family_lift", { fingerprint, root });
+export const familyMembersSuspend = (on: boolean) =>
+  invoke<FamilyView>("family_members_suspend", { on });
 export const familyLeave = () => invoke<FamilyView>("family_leave");
 export const familyValidity = (days: number | null) =>
   invoke<FamilyView>("family_validity", { days });

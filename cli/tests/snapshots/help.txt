@@ -69,20 +69,23 @@ The family: create it, use the root, see its status
 Usage: pombo family [OPTIONS] <COMMAND>
 
 Commands:
-  create    Creates a family with this device as admin. Shows the root code to copy onto paper
-  root      Checks the root, from paper (typed in) or from a file, and can save it in another encrypted file
-  appoint   Appoints this device as admin, with the root (from paper, typed in, or from a file). Used to replace a lost admin device
-  remove    Removes an admin. With this device's key it is a request, which applies 48 h after each device sees it unless the admin named cancels it; with the root it applies at once
-  cancel    Cancels the requests to remove this device as admin. With the root, the requests against NAME
-  revoke    Revokes a member, for good (a lost device, or one of someone who left)
-  validity  Changes the list's validity: 30, 90, 365 days, or «never» (no end)
-  relay     Chooses the relay the whole family uses: every member collects from it and leaves there what a device that is off should receive
-  enroll    Enrolls a device in the family and sends it the invitation. The other side must be running `pombo receive --join "<this device's number>"`
-  status    Shows the family this device follows
-  log       Shows the family's log of actions, most recent first
-  repair    Repairs a family.json with acts that do not apply: keeps it beside, as it is, and saves only what applies
-  leave     Leaves the family (for example, one in which no member recognises this device). The family.json is kept beside; nothing is deleted. An admin device does not leave
-  help      Print this message or the help of the given subcommand(s)
+  create           Creates a family with this device as admin. Shows the root code to copy onto paper
+  root             Checks the root, from paper (typed in) or from a file, and can save it in another encrypted file
+  appoint          Appoints this device as admin, with the root (from paper, typed in, or from a file). Used to replace a lost admin device
+  remove           Removes an admin. With this device's key it is a request, which applies 48 h after each device sees it unless the admin named cancels it; with the root it applies at once
+  cancel           Cancels the requests to remove this device as admin. With the root, the requests against NAME
+  revoke           Revokes a member, for good (a lost device, or one of someone who left)
+  suspend          Suspends a member until someone lifts it (a device that is lost, or behaving oddly). Any member may, 48 h after entering, unless an admin turned that off
+  lift             Lifts a suspension: this device's own, or any from an admin's device or with the root
+  members-suspend  Lets members suspend devices, or leaves that to admins only
+  validity         Changes the list's validity: 30, 90, 365 days, or «never» (no end)
+  relay            Chooses the relay the whole family uses: every member collects from it and leaves there what a device that is off should receive
+  enroll           Enrolls a device in the family and sends it the invitation. The other side must be running `pombo receive --join "<this device's number>"`
+  status           Shows the family this device follows
+  log              Shows the family's log of actions, most recent first
+  repair           Repairs a family.json with acts that do not apply: keeps it beside, as it is, and saves only what applies
+  leave            Leaves the family (for example, one in which no member recognises this device). The family.json is kept beside; nothing is deleted. An admin device does not leave
+  help             Print this message or the help of the given subcommand(s)
 
 Options:
       --data <DATA>  Folder with the identity and the received files
@@ -154,6 +157,44 @@ Usage: pombo family revoke [OPTIONS] <NAME>
 
 Arguments:
   <NAME>  The member's name, or the start of the fingerprint
+
+Options:
+      --data <DATA>  Folder with the identity and the received files
+  -h, --help         Print help
+
+==== pombo family suspend
+Suspends a member until someone lifts it (a device that is lost, or behaving oddly). Any member may, 48 h after entering, unless an admin turned that off
+
+Usage: pombo family suspend [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  The member's name, or the start of the fingerprint
+
+Options:
+      --data <DATA>  Folder with the identity and the received files
+  -h, --help         Print help
+
+==== pombo family lift
+Lifts a suspension: this device's own, or any from an admin's device or with the root
+
+Usage: pombo family lift [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  The member's name, or the start of the fingerprint
+
+Options:
+      --data <DATA>  Folder with the identity and the received files
+      --root         Signs with the root (from paper, typed in)
+      --file <FILE>  Signs with the root, read from this encrypted file
+  -h, --help         Print help
+
+==== pombo family members-suspend
+Lets members suspend devices, or leaves that to admins only
+
+Usage: pombo family members-suspend [OPTIONS] <on|off>
+
+Arguments:
+  <on|off>  
 
 Options:
       --data <DATA>  Folder with the identity and the received files

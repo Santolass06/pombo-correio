@@ -41,7 +41,7 @@ pub type Rejected = (StatusCode, Json<RejectionBody>);
 pub fn rejection(code: Rejection) -> Rejected {
     let state = match code {
         Rejection::DifferentVersion => StatusCode::UPGRADE_REQUIRED,
-        Rejection::InvalidSignature | Rejection::NotForMe | Rejection::Revoked | Rejection::NotMember => {
+        Rejection::InvalidSignature | Rejection::NotForMe | Rejection::Revoked | Rejection::Suspended | Rejection::NotMember => {
             StatusCode::FORBIDDEN
         }
         Rejection::NotYetAccepted | Rejection::Asking | Rejection::Declined => StatusCode::FORBIDDEN,
@@ -752,6 +752,7 @@ fn open_offer(state: &ServerState, offer: &Offer) -> Result<Unsealed, Rejected> 
             return Err(rejection(Rejection::NotYetAccepted));
         }
         Ok(Admission::Revoked) => return Err(rejection(Rejection::Revoked)),
+        Ok(Admission::Suspended) => return Err(rejection(Rejection::Suspended)),
         Ok(Admission::Blocked) => return Err(rejection(Rejection::Declined)),
         Err(e) => {
             (state.listener)(Event::Failed { id: hex::encode(manifest.root), error: format!("{e:#}") });
@@ -1706,6 +1707,7 @@ mod tests {
             (Rejection::InvalidSignature, 403),
             (Rejection::NotForMe, 403),
             (Rejection::Revoked, 403),
+            (Rejection::Suspended, 403),
             (Rejection::NotYetAccepted, 403),
             (Rejection::Busy, 423),
             (Rejection::Full, 503),

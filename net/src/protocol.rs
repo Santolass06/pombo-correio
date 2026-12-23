@@ -189,12 +189,13 @@ pub enum Rejection {
     NoSpace,
     Asking,
     Declined,
+    Suspended,
     #[serde(other)]
     UnknownCode,
 }
 
 impl Rejection {
-    pub const ALL: [Rejection; 22] = [Rejection::DifferentVersion, Rejection::InvalidSignature, Rejection::NotForMe, Rejection::InvalidManifest, Rejection::NotYetAccepted, Rejection::Busy, Rejection::Full, Rejection::Unknown, Rejection::Cancelled, Rejection::NotSaved, Rejection::Changed, Rejection::Mismatch, Rejection::OutOfOrder, Rejection::Dropped, Rejection::WentSilent, Rejection::Internal, Rejection::Revoked, Rejection::AlreadyInFamily, Rejection::NotMember, Rejection::NoSpace, Rejection::Asking, Rejection::Declined];
+    pub const ALL: [Rejection; 23] = [Rejection::DifferentVersion, Rejection::InvalidSignature, Rejection::NotForMe, Rejection::InvalidManifest, Rejection::NotYetAccepted, Rejection::Busy, Rejection::Full, Rejection::Unknown, Rejection::Cancelled, Rejection::NotSaved, Rejection::Changed, Rejection::Mismatch, Rejection::OutOfOrder, Rejection::Dropped, Rejection::WentSilent, Rejection::Internal, Rejection::Revoked, Rejection::AlreadyInFamily, Rejection::NotMember, Rejection::NoSpace, Rejection::Asking, Rejection::Declined, Rejection::Suspended];
 
     pub const fn position(self) -> Option<usize> {
         Some(match self {
@@ -220,6 +221,7 @@ impl Rejection {
             Rejection::NoSpace => 19,
             Rejection::Asking => 20,
             Rejection::Declined => 21,
+            Rejection::Suspended => 22,
             Rejection::UnknownCode => return None,
         })
     }

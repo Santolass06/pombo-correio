@@ -273,6 +273,13 @@ export const portuguese: Catalogue = {
     revokedAdministers: (name: string, admin: string) =>
       `${name} foi revogado mas ainda tem a chave de «${admin}»: remove-a em Administradores.`,
     revoked: "Revogados",
+    suspended: "suspenso",
+    suspendedBy: (names: (string | null)[], since: string) =>
+      `Suspenso a ${since} por ${names.map((n) => n ?? "a raiz").join(", ")}: nada lhe é enviado nem recebido dele.`,
+    thisSuspended: "Este aparelho está suspenso. Quem o suspendeu, um admin ou a raiz pode levantar isso.",
+    membersSuspend: "Qualquer membro pode suspender um aparelho",
+    membersSuspendNote:
+      "Útil quando um aparelho se perde e não há um admin por perto. Desligar isto levanta o que os membros tinham suspendido.",
     logTitle: "Registo",
     logCut: (n: number, total: number) => `Os ${n} mais recentes de ${total}.`,
     repair: "Reparar (guarda uma cópia do ficheiro como está)",
@@ -284,6 +291,9 @@ export const portuguese: Catalogue = {
       cancelWithRoot: "Cancelar (com a raiz)",
       revoke: "Revogar",
       revokeConfirm: (name: string) => `Revogar ${name} para sempre?`,
+      suspend: "Suspender",
+      lift: "Levantar a suspensão",
+      liftWithRoot: "Levantar (com a raiz)",
       revokeNote:
         "Revogar um aparelho não remove um administrador: a chave de administrador é outra e retira-se em Administradores.",
       revokeAdmin: (admin: string) =>
@@ -323,6 +333,8 @@ export const portuguese: Catalogue = {
       appoint: (q: string, a: string) => `${q} nomeou ${a} administrador`,
       enroll: (q: string, a: string) => `${q} inscreveu ${a}`,
       revoke: (q: string, a: string) => `${q} revogou ${a}`,
+      membersSuspend: (q: string) => `${q} deixou os membros suspenderem aparelhos`,
+      onlyAdminsSuspend: (q: string) => `${q} reservou aos admins suspender aparelhos`,
       validity: (q: string, d: string) => `${q} mudou a validade para ${d} dias`,
       neverExpires: (q: string) => `${q} pôs a lista a nunca expirar`,
       relay: (q: string, a: string) => `${q} escolheu o relay em ${a}`,
@@ -470,6 +482,23 @@ export const sentences: Record<string, string> = {
   "that request was already cancelled": "esse pedido já foi cancelado",
   "only the admin named or the root cancels a request": "só o administrador visado ou a raiz cancelam um pedido",
   "the root only appoints and removes admins": "a raiz só nomeia e remove administradores",
+  "a device suspended by the family tried to send": "um aparelho suspenso pela família tentou enviar",
+  "this device is suspended by the destination's family: whoever suspended it or an admin can lift that":
+    "este aparelho está suspenso pela família do destino: quem o suspendeu ou um admin pode levantar isso",
+  "this device is suspended: whoever suspended it, an admin or the root can lift that":
+    "este aparelho está suspenso: quem o suspendeu, um admin ou a raiz pode levantar isso",
+  "a device does not suspend itself": "um aparelho não se suspende a si próprio",
+  "that device is not a member of this family": "esse aparelho não é membro desta família",
+  "a device suspends others only after 48 hours in the family": "um aparelho só suspende outros depois de 48 horas na família",
+  "only admins suspend devices in this family": "nesta família só os admins suspendem aparelhos",
+  "this device already suspended that one": "este aparelho já suspendeu esse",
+  "this device already suspended too many others": "este aparelho já suspendeu demasiados outros",
+  "that device is not suspended": "esse aparelho não está suspenso",
+  "another device suspended it too: that one, an admin or the root can lift it":
+    "outro aparelho também o suspendeu: esse, um admin ou a raiz pode levantar isso",
+  "this device already lifted too many suspensions": "este aparelho já levantou demasiadas suspensões",
+  "members suspending is already that way": "os membros suspenderem já está assim",
+  "a device's act that is too long": "um ato de um aparelho demasiado longo",
   "that device was revoked, and that is for good": "esse aparelho foi revogado, e isso é definitivo",
   "the validity is 30, 90 or 365 days, or never": "a validade é de 30, 90 ou 365 dias, ou nunca",
   "the validity is already that": "a validade já é essa",

@@ -3,7 +3,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use pombo_correio_core::{
     family::{Action, Key, FamilyKey, Fingerprint, List, Membership, RelayPlace},
-    identity::PublicIdentity,
+    identity::{Identity, PublicIdentity},
     root,
 };
 use serde::Serialize;
@@ -38,6 +38,14 @@ pub struct Device {
     pub name: String,
     pub this_one: bool,
     pub admin_of: Option<String>,
+    pub suspended: Option<SuspendedView>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct SuspendedView {
+    pub by: Vec<Option<String>>,
+    pub since: u64,
+    pub can_lift: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -73,6 +81,8 @@ pub struct Panel {
     pub log: Vec<LogLine>,
     pub log_total: usize,
     pub i_administer: bool,
+    pub i_may_suspend: bool,
+    pub members_suspend: bool,
 }
 
 const DAY: u64 = 24 * 60 * 60;
@@ -110,6 +120,8 @@ pub enum LogAction {
     RequestRemoval,
     CancelRemoval,
     Presence,
+    MembersSuspend,
+    Standing,
     Unknown,
 }
 
@@ -124,6 +136,8 @@ fn action_name(action: &Action) -> LogAction {
         Action::RequestRemoval { .. } => LogAction::RequestRemoval,
         Action::CancelRemoval { .. } => LogAction::CancelRemoval,
         Action::Presence => LogAction::Presence,
+        Action::MembersSuspend { .. } => LogAction::MembersSuspend,
+        Action::Standing(_) => LogAction::Standing,
         Action::Unknown => LogAction::Unknown,
     }
 }
@@ -186,13 +200,25 @@ impl Family {
             .iter()
             .filter_map(|(k, name)| Some((list.device_of(k)?, displayable(name))))
             .collect();
+        let all_members = list.members(&matured);
+        let suspended = list.suspended(&matured);
+        let i_am_suspended = suspended.iter().any(|s| s.suspension.device == this_one);
+        let from_an_admins_device = admin_of.contains_key(&this_one);
+        let suspended_view = |i: &Fingerprint| {
+            let on_it: Vec<_> = suspended.iter().filter(|s| s.suspension.device == *i).collect();
+            Some(SuspendedView {
+                since: on_it.iter().map(|s| s.suspension.when.min(MAX_WHEN)).min()?,
+                can_lift: !i_am_suspended && (from_an_admins_device || on_it.iter().all(|s| s.by == Some(this_one))),
+                by: on_it.iter().map(|s| Some(all_members.get(&s.by?).map_or_default(|n| displayable(n)))).collect(),
+            })
+        };
         let device = |i: &Fingerprint, name: &str| Device {
             fingerprint: hex::encode(i),
             name: displayable(name),
             this_one: *i == this_one,
             admin_of: admin_of.get(i).cloned(),
+            suspended: suspended_view(i),
         };
-        let all_members = list.members(&matured);
         let members_total = all_members.len();
         let mut members: Vec<Device> = all_members
             .iter()
@@ -215,7 +241,7 @@ impl Family {
         let revoked_total = revoked.len();
         revoked.sort_by_key(|r| r.admin_of.is_none());
         revoked.truncate(MAX_MEMBERS);
-        let visible: Vec<_> = entries.iter().rev().filter(|e| !matches!(e.action, Action::Presence)).collect();
+        let visible: Vec<_> = entries.iter().rev().filter(|e| !matches!(e.action, Action::Presence | Action::Standing(_))).collect();
         let log_total = visible.len();
         let log = visible
             .into_iter()
@@ -231,7 +257,8 @@ impl Family {
                     Action::Validity { days } => days.map_or_else(|| "never".into(), |d| d.to_string()),
                     Action::Relay { relay } => relay.as_ref().map_or_else(|| "none".into(), |place| displayable(place.shown())),
                     Action::CancelRemoval { request } => request_name.get(request).cloned().unwrap_or_default(),
-                    Action::Presence | Action::Unknown => String::new(),
+                    Action::MembersSuspend { on } => if *on { "on" } else { "off" }.into(),
+                    Action::Presence | Action::Standing(_) | Action::Unknown => String::new(),
                 };
                 LogLine { when: e.when.min(MAX_WHEN), author, action: action_name(&e.action), target }
             })
@@ -248,6 +275,8 @@ impl Family {
                 safety_number: pombo_correio_core::identity::safety_number_of(&place.fingerprint),
             }),
             i_administer: admins.iter().any(|a| a.this_one),
+            i_may_suspend: !i_am_suspended && list.may_suspend(&this_one, &matured),
+            members_suspend: list.members_suspend(&matured),
             admins,
             standby,
             requests,
@@ -364,22 +393,49 @@ impl Family {
 
     pub fn revoke(&self, fingerprint: &Fingerprint, admin_path: &Path) -> Result<()> {
         let list = self.list().context("this device is not in any family")?;
-        let name = match list.membership(fingerprint, &self.matured()) {
-            Membership::Member { name } => name,
-            Membership::Revoked => String::new(),
-            Membership::Outsider => bail!("not a member of this family"),
+        let matured = self.matured();
+        let name = match (list.membership(fingerprint, &matured), list.members(&matured).remove(fingerprint)) {
+            (Membership::Revoked, _) => String::new(),
+            (_, Some(name)) => name,
+            (_, None) => bail!("not a member of this family"),
         };
         let me = self.key_of_admin(admin_path)?;
         self.sign(&me, Action::Revoke { fingerprint: *fingerprint, name })
     }
 
     pub fn revoke_by_name(&self, name: &str, admin_path: &Path) -> Result<()> {
+        self.revoke(&self.member_named(name)?, admin_path)
+    }
+
+    pub fn member_named(&self, name: &str) -> Result<Fingerprint> {
         let list = self.list().context("this device is not in any family")?;
         let members: Vec<(String, String)> =
             list.members(&self.matured()).into_iter().map(|(i, n)| (hex::encode(i), displayable(&n))).collect();
         let fingerprint = choose(members.iter().map(|(i, n)| (i.as_str(), n.as_str())), name, "member")?;
-        let fingerprint: Fingerprint = hex::decode(fingerprint).ok().and_then(|v| v.try_into().ok()).expect("hexadecimal from the list");
-        self.revoke(&fingerprint, admin_path)
+        Ok(hex::decode(fingerprint).ok().and_then(|v| v.try_into().ok()).expect("hexadecimal from the list"))
+    }
+
+    pub fn suspend(&self, me: &Identity, device: Fingerprint) -> Result<()> {
+        let list = self.list().context("this device is not in any family")?;
+        let act = list.suspending(Some(&me.public()), device, crate::family::clock(), &self.matured()).map_err(anyhow::Error::msg)?;
+        self.sign(&FamilyKey::of_device(me), act)
+    }
+
+    pub fn lift(&self, me: &Identity, device: Fingerprint) -> Result<()> {
+        let list = self.list().context("this device is not in any family")?;
+        let act = list.lifting(Some(&me.public()), device, &self.matured()).map_err(anyhow::Error::msg)?;
+        self.sign(&FamilyKey::of_device(me), act)
+    }
+
+    pub fn lift_with_root(&self, root: &FamilyKey, device: Fingerprint) -> Result<()> {
+        let list = self.list().context("this device is not in any family")?;
+        let act = list.lifting(None, device, &self.matured()).map_err(anyhow::Error::msg)?;
+        self.sign(root, act)
+    }
+
+    pub fn let_members_suspend(&self, on: bool, admin_path: &Path) -> Result<()> {
+        let me = self.key_of_admin(admin_path)?;
+        self.sign(&me, Action::MembersSuspend { on })
     }
 
     pub fn change_validity(&self, days: Option<u32>, admin_path: &Path) -> Result<()> {
@@ -673,6 +729,45 @@ mod tests {
         assert!(c.family.revoke_by_name("Phone", &c.admin()).is_err());
         c.family.revoke_by_name("Tablet", &c.admin()).unwrap();
         assert_eq!(c.family.membership(&tablet), Membership::Revoked);
+    }
+
+    #[test]
+    fn a_suspension_shows_in_the_panel_with_who_made_it_and_is_lifted() {
+        let c = Home::new("suspend");
+        let (laptop, tablet) = (Identity::generate("Other laptop"), Identity::generate("Tablet"));
+        let me = c.family.my_key(&c.admin()).unwrap();
+        for d in [&laptop, &tablet] {
+            c.family.sign(&me, Action::Enroll { fingerprint: d.public().fingerprint(), name: d.label() }).unwrap();
+        }
+        let device = tablet.public().fingerprint();
+        let shown = |p: Panel| p.members.into_iter().find(|m| m.name == "Tablet").unwrap().suspended;
+        assert!(c.family.suspend(&laptop, device).unwrap_err().to_string().contains("48 hours"), "a newcomer suspended");
+        assert!(!c.family.panel(&c.admin(), &laptop.public()).unwrap().i_may_suspend);
+        assert!(c.panel().i_may_suspend, "an admin's device waits for nothing");
+        assert_eq!(shown(c.panel()), None);
+        c.family.sign(&c.root, c.family.list().unwrap().suspending(None, device, 7, &c.family.matured()).unwrap()).unwrap();
+        assert_eq!(c.family.membership(&tablet.public()), Membership::Suspended);
+        assert_eq!(shown(c.panel()), Some(SuspendedView { by: vec![None], since: 7, can_lift: true }));
+        let theirs = c.family.panel(&c.admin(), &laptop.public()).unwrap();
+        assert!(!shown(theirs).unwrap().can_lift, "a member may not lift what the root suspended");
+        assert!(!c.family.panel(&c.admin(), &tablet.public()).unwrap().i_may_suspend);
+        c.family.lift_with_root(&c.root, device).unwrap();
+        assert_eq!(shown(c.panel()), None);
+        c.family.let_members_suspend(false, &c.admin()).unwrap();
+        let p = c.panel();
+        assert!(!p.members_suspend);
+        assert_eq!((p.log[0].action, p.log[0].target.as_str()), (LogAction::MembersSuspend, "off"));
+    }
+
+    #[test]
+    fn a_suspended_member_can_still_be_revoked() {
+        let c = Home::new("suspended-revoked");
+        let tablet = Identity::generate("Tablet");
+        let (me, device) = (c.family.my_key(&c.admin()).unwrap(), tablet.public().fingerprint());
+        c.family.sign(&me, Action::Enroll { fingerprint: device, name: "Tablet".into() }).unwrap();
+        c.family.sign(&c.root, c.family.list().unwrap().suspending(None, device, 7, &c.family.matured()).unwrap()).unwrap();
+        c.family.revoke_by_name("Tablet", &c.admin()).unwrap();
+        assert_eq!(c.family.membership(&tablet.public()), Membership::Revoked);
     }
 
     #[test]

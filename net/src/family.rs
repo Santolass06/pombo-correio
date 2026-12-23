@@ -17,6 +17,7 @@ const DAY: u64 = 24 * 60 * 60;
 pub(crate) const LIST_LIMIT: u64 = 16 << 20;
 const SAVE_SEEN: u64 = 60 * 60;
 pub const REMOVAL_WAIT: Duration = Duration::from_secs(48 * 60 * 60);
+pub const NEWCOMER_WAIT: Duration = Duration::from_secs(48 * 60 * 60);
 
 pub const PRESENCE_INTERVAL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
@@ -259,7 +260,9 @@ impl State {
 
     fn matured(&self, now: u64) -> Matured {
         let wait = REMOVAL_WAIT.as_secs();
-        self.seen_requests.iter().filter(|(_, seen)| now >= seen.saturating_add(wait)).map(|(id, _)| *id).collect()
+        let requests = self.seen_requests.iter().filter(|(_, seen)| now >= seen.saturating_add(wait)).map(|(id, _)| *id);
+        let enrolled = self.list.iter().flat_map(List::enrollments);
+        requests.chain(enrolled.filter(|(_, when)| now >= when.saturating_add(NEWCOMER_WAIT.as_secs())).map(|(id, _)| id)).collect()
     }
 
     fn now(&mut self, system: u64) -> u64 {
@@ -1807,5 +1810,16 @@ mod tests {
         std::fs::remove_file(previous(&path)).unwrap();
         assert!(load_admin_key(&path, &root).is_none());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_member_is_a_newcomer_for_48_hours_from_when_the_admin_enrolled_it() {
+        let m = setup();
+        let app = m.list;
+        let (id, when) = app.enrollments()[0];
+        let state = State { list: Some(app), ..State::empty() };
+        let wait = NEWCOMER_WAIT.as_secs();
+        assert!(!state.matured(when + wait - 1).contains(&id));
+        assert!(state.matured(when + wait).contains(&id));
     }
 }

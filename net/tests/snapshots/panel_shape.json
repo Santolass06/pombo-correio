@@ -11,6 +11,7 @@
   "expired": "bool",
   "family": "string",
   "i_administer": "bool",
+  "i_may_suspend": "bool",
   "log": [
     {
       "action": "string",
@@ -25,9 +26,11 @@
       "admin_of": "string",
       "fingerprint": "string",
       "name": "string",
+      "suspended": null,
       "this_one": "bool"
     }
   ],
+  "members_suspend": "bool",
   "members_total": "number",
   "relay": null,
   "requests": [],

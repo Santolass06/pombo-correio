@@ -626,10 +626,10 @@ update first; Android's updates were in S12, after it (moved here on
 | the substitute | becomes an admin after the time the admin chose |
 | the paper root | everything |
 
-- [ ] **Suspending**, with no deadline. Lifted by the device's own PIN or
-      biometrics, by whoever suspended it, by an admin or by the root. The
-      admin may turn suspending off. Suspensions must not fill the list's 3000
-      acts.
+- [x] **Suspending**, with no deadline. Lifted by whoever suspended it, by an
+      admin or by the root. The admin may turn suspending off. Suspensions do
+      not fill the list's 3000 acts. The device's own PIN or biometrics lift
+      it too once the PIN exists (S10); the rule already accepts it.
 - [ ] **Entering with no admin near:** a member compares the number on both
       screens and says yes. An admin's approval lifts the 48 h limits.
 - [ ] **Promoting an admin:** takes 48 h, with a notice to all.
@@ -644,6 +644,39 @@ update first; Android's updates were in S12, after it (moved here on
       admin present, and the admin gone with the paper. Each case says which
       path recovers it, and the substitute is kept only for what the paper
       does not cover (the admin gone with it).
+
+### Design: suspending (2026-12-23)
+
+Until now only admins and the root signed acts. A member signs with its own
+device key, and the act carries the encryption key too, so that anyone can work
+out the fingerprint that was enrolled and see it is the same device.
+
+- **One act per device**, `Standing`, with everything it says now: whom it
+  suspends and which suspensions it lifts. A newer one replaces the older, like
+  a presence, so no member can fill the list. At most 64 of each.
+- **Its order is its own**, never the family's: otherwise a member could sign
+  the highest number and freeze the order of what admins sign.
+- **It counts** while its author is a member: at once from an admin's device,
+  48 h after being enrolled from any other. The time is the one the admin
+  signed when enrolling.
+- **Each suspension has a random number**, and lifting names that number. A
+  lift that arrives before the suspension still works, and never lifts a later
+  one.
+- **Who lifts:** whoever suspended (by no longer saying it), an admin's device,
+  the root, or the device itself. The app offers the last only with the PIN
+  (S10); until then it says who can help. A modified app could skip the PIN:
+  known limit, accepted by the owner (Q11).
+- **What it does:** nobody sends to it, receives from it or exchanges the list
+  with it, and the relay refuses it. Its later acts therefore do not spread
+  from it. It stays a member: lifting restores everything.
+- **An admin may turn it off** for members; admins' devices always may.
+
+Pre-mortem: two devices suspend each other: both stay suspended until an admin
+or the root decides, which is the safe side when one of them was stolen. A
+thief with an unlocked member device suspends everyone: an admin revokes it,
+and what a revoked device says no longer counts. If the only admin's device was
+suspended too, the paper root lifts it. A device cut off from the others does
+not learn of the suspension until it meets one that knows, as with revoking.
 
 These are new signed acts and older apps ignore them, so every device is
 updated first. Checks: the family's TLA+ model and Lean proof extended to them.

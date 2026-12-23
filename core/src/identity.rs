@@ -55,13 +55,17 @@ pub struct PublicIdentity {
     pub label: String,
 }
 
+pub(crate) fn fingerprint_of(verifying: &HybridPublic, encrypting: &XWingPublic) -> [u8; 32] {
+    let mut h = blake3::Hasher::new();
+    h.update(b"pombo-id-v3");
+    h.update(verifying.bytes());
+    h.update(encrypting.bytes());
+    *h.finalize().as_bytes()
+}
+
 impl PublicIdentity {
     pub fn fingerprint(&self) -> [u8; 32] {
-        let mut h = blake3::Hasher::new();
-        h.update(b"pombo-id-v3");
-        h.update(self.verifying.bytes());
-        h.update(self.encrypting.bytes());
-        *h.finalize().as_bytes()
+        fingerprint_of(&self.verifying, &self.encrypting)
     }
 
     pub fn safety_number(&self) -> String {
@@ -161,6 +165,10 @@ impl Identity {
             encrypting: self.secret.public().clone(),
             label: self.label(),
         }
+    }
+
+    pub(crate) fn signing(&self) -> &HybridSecret {
+        &self.signing
     }
 
     pub fn sign(&self, domain: Domain, msg: &[u8]) -> HybridSignature {

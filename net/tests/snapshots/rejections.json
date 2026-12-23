@@ -64,5 +64,8 @@
   },
   {
     "code": "declined"
+  },
+  {
+    "code": "suspended"
   }
 ]

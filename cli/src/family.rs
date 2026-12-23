@@ -62,6 +62,22 @@ pub enum FamilyAction {
         #[arg(value_name = "NAME", help = "The member's name, or the start of the fingerprint")]
         name: String,
     },
+    #[command(name = "suspend", about = "Suspends a member until someone lifts it (a device that is lost, or behaving oddly). Any member may, 48 h after entering, unless an admin turned that off")]
+    Suspend {
+        #[arg(value_name = "NAME", help = "The member's name, or the start of the fingerprint")]
+        name: String,
+    },
+    #[command(name = "lift", about = "Lifts a suspension: this device's own, or any from an admin's device or with the root")]
+    Lift {
+        #[arg(value_name = "NAME", help = "The member's name, or the start of the fingerprint")]
+        name: String,
+        #[arg(long = "root", help = "Signs with the root (from paper, typed in)")]
+        root: bool,
+        #[arg(long = "file", value_name = "FILE", help = "Signs with the root, read from this encrypted file")]
+        file: Option<PathBuf>,
+    },
+    #[command(name = "members-suspend", about = "Lets members suspend devices, or leaves that to admins only")]
+    MembersSuspend { #[arg(value_name = "on|off")] on: String },
     #[command(name = "validity", about = "Changes the list's validity: 30, 90, 365 days, or «never» (no end)")]
     Validity { #[arg(value_name = "DAYS")] days: String },
     #[command(name = "relay", about = "Chooses the relay the whole family uses: every member collects from it and leaves there what a device that is off should receive")]
@@ -118,6 +134,9 @@ pub async fn run(
             cancel(me, data_dir, family, name.as_deref(), (root || file.is_some()).then_some(WithRoot(file.as_deref())))
         }
         FamilyAction::Revoke { name } => revoke(me, data_dir, family, &name),
+        FamilyAction::Suspend { name } => suspend(me, family, &name),
+        FamilyAction::Lift { name, root, file } => lift(me, family, &name, (root || file.is_some()).then_some(WithRoot(file.as_deref()))),
+        FamilyAction::MembersSuspend { on } => members_suspend(data_dir, family, &on),
         FamilyAction::Validity { days } => validity(data_dir, family, &days),
         FamilyAction::Relay { address, confirm } => relay(data_dir, family, &address, confirm.as_deref()).await,
         FamilyAction::State => state(me, data_dir, family),
@@ -406,6 +425,33 @@ fn revoke(me: &Identity, data_dir: &Path, family: &Family, name: &str) -> Result
     Ok(())
 }
 
+fn suspend(me: &Identity, family: &Family, name: &str) -> Result<()> {
+    family.suspend(me, family.member_named(name)?)?;
+    println!("Suspended, until someone lifts it: pombo family lift. The others learn it when they receive the list.");
+    Ok(())
+}
+
+fn lift(me: &Identity, family: &Family, name: &str, root: Option<WithRoot>) -> Result<()> {
+    let device = family.member_named(name)?;
+    match root {
+        Some(WithRoot(file)) => family.lift_with_root(&read_root(family, file)?, device)?,
+        None => family.lift(me, device)?,
+    }
+    println!("Lifted. The others learn it when they receive the list.");
+    Ok(())
+}
+
+fn members_suspend(data_dir: &Path, family: &Family, on: &str) -> Result<()> {
+    let on = match on {
+        "on" => true,
+        "off" => false,
+        _ => bail!("say «on» or «off»"),
+    };
+    family.let_members_suspend(on, &DataDir::new(data_dir).admin_key())?;
+    println!("{}", if on { "Members may suspend devices." } else { "Only admins suspend devices. What members had suspended is lifted." });
+    Ok(())
+}
+
 fn validity(data_dir: &Path, family: &Family, days: &str) -> Result<()> {
     let days = match days {
         "never" => None,
@@ -471,7 +517,9 @@ fn sentence(l: &LogLine) -> String {
         LogAction::Remove => format!("{who} removed {target} as admin"),
         LogAction::RequestRemoval => format!("{who} asked to remove {target}"),
         LogAction::CancelRemoval => format!("{who} cancelled the request against {target}"),
-        LogAction::Presence | LogAction::Unknown => format!("{who} signed an act this version does not know"),
+        LogAction::MembersSuspend if target == "on" => format!("{who} let members suspend devices"),
+        LogAction::MembersSuspend => format!("{who} left suspending devices to admins"),
+        LogAction::Presence | LogAction::Standing | LogAction::Unknown => format!("{who} signed an act this version does not know"),
     }
 }
 
@@ -538,6 +586,10 @@ fn state(me: &Identity, data_dir: &Path, family: &Family) -> Result<()> {
             .as_ref()
             .map_or_default(|a| format!("  (administers \"{a}\")"));
         println!("    {}{this_one}{admin_of}", m.name);
+        if let Some(s) = &m.suspended {
+            let by: Vec<&str> = s.by.iter().map(|b| b.as_deref().unwrap_or("the root")).collect();
+            println!("      Suspended since {} by {}.", data(s.since), by.join(", "));
+        }
     }
     if p.members_total > p.members.len() {
         println!(

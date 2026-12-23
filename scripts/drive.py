@@ -534,6 +534,47 @@ def invitation_run():
         shutil.rmtree(admin, ignore_errors=True)
 
 
+def suspended_run():
+    """The app's device founds a family and enrolls a `pombo`; on screen it is
+    suspended, shows since when and by whom, and lifted again."""
+    print("== suspend a member and lift it")
+    data = tempfile.mkdtemp(prefix="pombo-app.", dir="/var/tmp")
+    tablet = tempfile.mkdtemp(prefix="pombo-tablet.", dir="/var/tmp")
+    receiving = None
+    try:
+        mine = os.path.join(data, "pt.pombo.correio")
+        os.makedirs(mine)
+        family_in_cli(mine)
+        number = lambda d: subprocess.run([CLI, "--data", d, "identity"], capture_output=True, text=True).stdout.split(": ")[-1].strip()
+        receiving = subprocess.Popen([CLI, "--data", tablet, "receive", "--port", "53977", "--join", number(mine)],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        wait_for(lambda: listening(53977), 20, "the other device")
+        r = subprocess.run([CLI, "--data", mine, "family", "enroll", "127.0.0.1:53977", "--confirm", number(tablet)],
+                           capture_output=True, text=True, timeout=60)
+        check("invitation was delivered" in r.stdout, "the other device was enrolled")
+        with App(data) as app:
+            app.press("Family")
+            app.wait_text("Any member can suspend a device")
+            app.js("document.querySelector('button[aria-label^=\"Suspend \"]').click(); return true;")
+            app.wait_text("nothing is sent to it or received from it")
+            app.audit("a suspended member")
+            app.screenshot("suspended")
+            r = subprocess.run([CLI, "--data", mine, "family", "status"], capture_output=True, text=True)
+            check("Suspended since" in r.stdout, "pombo shows it too")
+            app.js("document.querySelector('button[aria-label^=\"Lift the suspension\"]').click(); return true;")
+            wait_for(lambda: "nothing is sent to it" not in app.text(), 10, "the suspension lifted")
+            check(True, "the suspension was lifted")
+            app.switch("Any member can suspend a device")
+            app.wait_text("left suspending devices to admins")
+            check(True, "the admin leaves suspending to admins, and the log says so")
+    finally:
+        if receiving:
+            receiving.terminate()
+            receiving.wait()
+        for folder in (data, tablet):
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 def migration_run():
     """An identity from an earlier format is set aside on start with what depended on
     it; the window has to say so (on Android there is no terminal to read it from)."""
@@ -958,7 +999,7 @@ def language_run():
 
 
 RUNS = {"asking": asking_run, "choices": choices_run, "family": family_run, "migration": migration_run, "identity": broken_identity_run,
-        "invitation": invitation_run, "relay": relay_run, "language": language_run, "setup": setup_run}
+        "invitation": invitation_run, "suspended": suspended_run, "relay": relay_run, "language": language_run, "setup": setup_run}
 
 if __name__ == "__main__":
     try:

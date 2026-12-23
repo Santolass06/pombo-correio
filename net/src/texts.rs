@@ -24,6 +24,7 @@ pub fn for_receiver(r: Rejection) -> &'static str {
         Rejection::NoSpace => "there is not enough space for this file",
         Rejection::Asking => "waiting for you to say whether you want it",
         Rejection::Declined => "you did not want this file",
+        Rejection::Suspended => "a device suspended by the family tried to send",
         Rejection::UnknownCode => "refused",
     }
 }
@@ -52,6 +53,7 @@ pub fn for_sender(r: Rejection) -> &'static str {
         Rejection::NoSpace => "the destination does not have enough space for this file: nothing was sent",
         Rejection::Asking => "waiting for the other device to say whether it wants it",
         Rejection::Declined => "the other device did not want this file",
+        Rejection::Suspended => "this device is suspended by the destination's family: whoever suspended it or an admin can lift that",
         Rejection::UnknownCode => "the destination refused for a reason this version does not know: update the app",
     }
 }
@@ -123,6 +125,7 @@ mod tests {
             (Rejection::WentSilent, "went_silent"),
             (Rejection::Internal, "internal"),
             (Rejection::Revoked, "revoked"),
+            (Rejection::Suspended, "suspended"),
             (Rejection::AlreadyInFamily, "already_in_family"),
             (Rejection::NotMember, "not_member"),
             (Rejection::NoSpace, "no_space"),

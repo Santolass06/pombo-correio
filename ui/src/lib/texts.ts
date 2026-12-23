@@ -275,6 +275,13 @@ export const english = {
     revokedAdministers: (name: string, admin: string) =>
       `${name} was revoked but keeps the key of «${admin}»: remove it under Admins.`,
     revoked: "Revoked",
+    suspended: "suspended",
+    suspendedBy: (names: (string | null)[], since: string) =>
+      `Suspended on ${since} by ${names.map((n) => n ?? "the root").join(", ")}: nothing is sent to it or received from it.`,
+    thisSuspended: "This device is suspended. Whoever suspended it, an admin or the root can lift that.",
+    membersSuspend: "Any member can suspend a device",
+    membersSuspendNote:
+      "Useful when a device is lost and no admin is near. Turning this off lifts what members had suspended.",
     logTitle: "Log",
     logCut: (n: number, total: number) => `The ${n} most recent of ${total}.`,
     repair: "Repair (keeps a copy of the file as it is)",
@@ -286,6 +293,9 @@ export const english = {
       cancelWithRoot: "Cancel (with the root)",
       revoke: "Revoke",
       revokeConfirm: (name: string) => `Revoke ${name} for good?`,
+      suspend: "Suspend",
+      lift: "Lift the suspension",
+      liftWithRoot: "Lift (with the root)",
       revokeNote:
         "Revoking a device does not remove an admin: the admin key is a different one, removed with «Remove».",
       revokeAdmin: (admin: string) =>
@@ -334,6 +344,8 @@ export const english = {
       remove: (q: string, a: string) => `${q} removed ${a} as admin`,
       requestRemoval: (q: string, a: string) => `${q} asked to remove ${a}`,
       cancelRemoval: (q: string, a: string) => `${q} cancelled the request against ${a}`,
+      membersSuspend: (q: string) => `${q} let members suspend devices`,
+      onlyAdminsSuspend: (q: string) => `${q} left suspending devices to admins`,
       unknown: (q: string) => `${q} signed an act this version does not know`,
     },
   },

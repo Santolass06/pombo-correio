@@ -13,6 +13,7 @@ pub enum Admission {
     Acceptance { previous_name: Option<String> },
     NotYetAccepted,
     Revoked,
+    Suspended,
     Blocked,
 }
 
@@ -82,6 +83,9 @@ impl Trusted {
         let membership = self.family.membership(who);
         if membership == Membership::Revoked {
             return Ok(Admission::Revoked);
+        }
+        if membership == Membership::Suspended {
+            return Ok(Admission::Suspended);
         }
         let key = fingerprint(who);
         let mut map = self.map.lock().unwrap();
