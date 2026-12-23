@@ -118,8 +118,15 @@ export type Person = {
   without_asking: boolean;
   blocked: boolean;
 };
-export type SettingsView = { simple_mode: boolean; hidden: boolean; people: Person[] };
+export type SettingsView = {
+  person: string;
+  shown_as: string;
+  simple_mode: boolean;
+  hidden: boolean;
+  people: Person[];
+};
 export type Change =
+  | { kind: "person"; name: string }
   | { kind: "simple_mode"; on: boolean }
   | { kind: "hidden"; on: boolean }
   | { kind: "without_asking"; fingerprint: string; on: boolean }

@@ -29,7 +29,19 @@ export const texts = {
     yesForAWhile: "Yes, for ten minutes",
     yes: "Yes",
   },
+  tabs: { family: "Family", network: "Network", transfers: "Transfers", settings: "Settings" },
+  nearby: {
+    title: "On this network",
+    none: "No device waiting yet",
+    noneBody: "Open Pombo-Correio on another device, on the same network. It shows up here by itself.",
+    family: "Send to the family",
+  },
   settings: {
+    name: {
+      title: "Your name",
+      body: "Others see it beside the name of this device. Your family is told when it changes.",
+      shown: (name: string) => `Others see «${name}».`,
+    },
     simple: {
       title: "Receive without asking",
       body: "Files from the devices you choose here arrive by themselves. It can only be turned on here, on this device.",

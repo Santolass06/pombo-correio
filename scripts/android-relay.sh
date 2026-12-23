@@ -110,7 +110,7 @@ kill "$pid"; wait "$pid" 2>/dev/null
 echo "== the app sends to a computer that is off"
 "${ADB[@]}" shell "run-as $PACKAGE sh -c 'head -c 3000000 /dev/urandom > from-app.bin'"
 SENT=$("${ADB[@]}" shell "run-as $PACKAGE sha256sum from-app.bin" | cut -d' ' -f1)
-press Devices; until_true shows 'Away: what you send waits at the relay' || fail "the computer does not show as away"
+press Family; until_true shows 'Away: what you send waits at the relay' || fail "the computer does not show as away"
 dom "(async () => { const invoke = window.__TAURI_INTERNALS__.invoke; const all = await invoke('devices');
   await invoke('send_file', { file: '/data/data/$PACKAGE/from-app.bin', destination: all.find(d => d.away) }); return 'sent'; })()" >/dev/null
 until_true shows 'Kept at the relay: this device may be switched off' && pass "kept at the relay, and the card says so" || fail "not kept: $(screen)"

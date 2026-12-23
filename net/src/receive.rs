@@ -1481,7 +1481,7 @@ async fn collect_from(
     }
 }
 
-async fn keep_announced(me: PublicIdentity, port: u16, settings: Arc<SettingsFile>, family: Arc<crate::family::Family>, listener: Listener) {
+async fn keep_announced(me: Identity, port: u16, settings: Arc<SettingsFile>, family: Arc<crate::family::Family>, listener: Listener) {
     let (mut choices, mut families) = (settings.changes(), family.changes());
     let mut now = None;
     let mut _announcement = None;
@@ -1489,12 +1489,14 @@ async fn keep_announced(me: PublicIdentity, port: u16, settings: Arc<SettingsFil
         choices.borrow_and_update();
         families.borrow_and_update();
         let hidden = settings.now().hidden.then(|| family.list().map(|list| list.root()));
-        if now != Some(hidden) {
-            now = Some(hidden);
+        let who = me.public();
+        let wanted = Some((hidden, who.label.clone()));
+        if now != wanted {
+            now = wanted;
             _announcement = None;
             _announcement = match hidden {
-                None => crate::discovery::announce(&me, port).ok(),
-                Some(Some(root)) => crate::discovery::announce_hidden(&me, &root, port).ok(),
+                None => crate::discovery::announce(&who, port).ok(),
+                Some(Some(root)) => crate::discovery::announce_hidden(&who, &root, port).ok(),
                 Some(None) => None,
             };
             listener(Event::Listening { port, announced: hidden.is_none() && _announcement.is_some() });
@@ -1606,7 +1608,7 @@ pub async fn serve_with_deadlines(
     let real_port = tcp_listener.local_addr()?.port();
 
     let announcing = tokio::spawn(keep_announced(
-        state.me.public(),
+        state.me.clone(),
         real_port,
         state.destination.settings.clone(),
         state.family.clone(),

@@ -112,7 +112,7 @@ fn load_or_create_rejects_symlink() {
         "load_or_create went through the symbolic link"
     );
     assert_eq!(
-        Identity::load(&real).unwrap().label,
+        Identity::load(&real).unwrap().label(),
         "real",
         "the target was saved over through the link"
     );
@@ -223,7 +223,7 @@ fn identity_stays_readable_after_the_cycle() {
         first.public().fingerprint(),
         "the keys changed between saving and reading"
     );
-    assert_eq!(read_back.label, "new");
+    assert_eq!(read_back.label(), "new");
 
     let third = Identity::generate("terceira");
     third.save(&path).unwrap();

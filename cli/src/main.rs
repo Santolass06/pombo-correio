@@ -303,7 +303,7 @@ async fn main() -> Result<()> {
     match cli.command {
         Command::Receive { port, accept, join, relay, relay_confirm } => {
             println!("Pombo-Correio: waiting");
-            println!("  This device: {}", me.label);
+            println!("  This device: {}", me.label());
             println!("  Safety number: {}", me.public().safety_number());
             println!("  Saving to {}", dirs.received().display());
 
@@ -429,7 +429,7 @@ async fn main() -> Result<()> {
         }
 
         Command::Identity => {
-            println!("{}", me.label);
+            println!("{}", me.label());
             println!("Safety number: {}", me.public().safety_number());
             Ok(())
         }

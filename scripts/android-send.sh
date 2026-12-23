@@ -214,7 +214,7 @@ open_app() {
   close_request
 }
 wait_destination() {
-  [ "$(dom "(async()=>{ ${BUTTON}'Devices').click(); for(let i=0;i<15;i++){ if(document.body.innerText.includes('$HERE:$PORT')) return 'yes'; ${BUTTON}'Search')?.click(); await new Promise(r=>setTimeout(r,2000)) } return 'no' })()")" = yes ]
+  [ "$(dom "(async()=>{ ${BUTTON}'Network').click(); for(let i=0;i<15;i++){ if(document.body.innerText.includes('$HERE:$PORT')) return 'yes'; ${BUTTON}'Search')?.click(); await new Promise(r=>setTimeout(r,2000)) } return 'no' })()")" = yes ]
 }
 app_number() {
   dom "(async()=>{ ${BUTTON}'Settings').click(); for(let i=0;i<20;i++){ const n=document.querySelector('.safety-number')?.innerText.trim(); if(n) return n; await new Promise(r=>setTimeout(r,250)) } return '' })()"
@@ -308,7 +308,7 @@ for f in pombo-auto-photo.jpg pombo-auto-video.mp4; do
   sleep 3
   close_request
   wait_destination || { fail "the app does not see this computer"; continue; }
-  [ "$(dom "(async()=>{ for(let i=0;i<40;i++){ const c=[...document.querySelectorAll('.list .card')].find(c=>c.innerText.includes('$HERE:$PORT')); const b=c?.querySelector('button'); if(b?.textContent.trim()==='Send here'){ ${BUTTON}'Devices').click(); b.click(); return 'yes' } await new Promise(r=>setTimeout(r,500)) } return 'no' })()")" = yes ] || { fail "the app did not receive the shared file"; continue; }
+  [ "$(dom "(async()=>{ for(let i=0;i<40;i++){ const c=[...document.querySelectorAll('.list .card')].find(c=>c.innerText.includes('$HERE:$PORT')); const b=c?.querySelector('button'); if(b?.textContent.trim()==='Send here'){ ${BUTTON}'Network').click(); b.click(); return 'yes' } await new Promise(r=>setTimeout(r,500)) } return 'no' })()")" = yes ] || { fail "the app did not receive the shared file"; continue; }
   verify "$f" "$f through the share sheet"
 done
 

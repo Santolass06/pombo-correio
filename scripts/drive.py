@@ -109,7 +109,7 @@ def on_workspace_1():
 class App:
     """A WebDriver session with the app, in a data folder of its own."""
 
-    def __init__(self, data=None, ready="Devices"):
+    def __init__(self, data=None, ready="Network"):
         self.data = data or tempfile.mkdtemp(prefix="pombo-app.", dir="/var/tmp")
         self.ready = ready
         self.processes = []
@@ -516,7 +516,7 @@ def relay_run():
             receiver.terminate()
             receiver.wait(timeout=20)
 
-            app.press("Devices")
+            app.press("Family")
             app.wait_text("Away: what you send waits at the relay", 30)
             check(True, "the admin, which is off, shows as away")
             files = []
@@ -597,8 +597,14 @@ def asking_run():
 
             app.press("Settings")
             number = wait_for(lambda: re.search(r"\d{5}(?: \d{5}){5}", app.text()), 10, "the app's number").group(0)
-            mine = wait_for(lambda: re.search(r"This device\n(.+)", app.text()), 10, "the app's name").group(1)
+            mine = wait_for(lambda: re.search(r"Others see «(.+)»", app.text()), 10, "the app's name").group(1)
             wait_for(lambda: listening(APP_PORT), 20, "the app's receiver")
+            app.type("Your name", "Ana")
+            app.js("document.getElementById('person').dispatchEvent(new Event('change', { bubbles: true })); return true;")
+            app.wait_text(f"Others see «Ana · {mine}»")
+            mine = f"Ana · {mine}"
+            wait_for(lambda: mine in seen(), 40, "the new name on the network")
+            check(True, "a new name reaches the network without opening the app again")
             send("first.bin", "--confirm", number).wait(timeout=60)
             app.wait_text("Accept this device?")
             app.press("Accept")

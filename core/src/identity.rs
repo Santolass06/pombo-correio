@@ -118,7 +118,7 @@ pub struct Identity {
     master: Zeroizing<[u8; 32]>,
     signing: HybridSecret,
     secret: XWingSecret,
-    pub label: String,
+    label: std::sync::Arc<std::sync::RwLock<String>>,
 }
 
 impl Identity {
@@ -135,8 +135,16 @@ impl Identity {
             master: Zeroizing::new(*master),
             signing,
             secret: XWingSecret::from_seed(&xwing).expect("every seed makes a valid X-Wing key"),
-            label: label.into(),
+            label: std::sync::Arc::new(std::sync::RwLock::new(label.into())),
         }
+    }
+
+    pub fn label(&self) -> String {
+        self.label.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    pub fn rename(&self, label: impl Into<String>) {
+        *self.label.write().unwrap_or_else(std::sync::PoisonError::into_inner) = label.into();
     }
 
     pub(crate) fn xwing(&self) -> &XWingSecret {
@@ -151,7 +159,7 @@ impl Identity {
         PublicIdentity {
             verifying: self.signing.public().clone(),
             encrypting: self.secret.public().clone(),
-            label: self.label.clone(),
+            label: self.label(),
         }
     }
 
@@ -160,11 +168,12 @@ impl Identity {
     }
 
     fn file_bytes(&self) -> Zeroizing<Vec<u8>> {
-        let mut bytes = Zeroizing::new(Vec::with_capacity(HEADER + self.label.len() + CHECKSUM));
+        let label = self.label();
+        let mut bytes = Zeroizing::new(Vec::with_capacity(HEADER + label.len() + CHECKSUM));
         bytes.extend_from_slice(MAGIC);
         bytes.push(FILE_VERSION);
         bytes.extend_from_slice(&*self.master);
-        bytes.extend_from_slice(self.label.as_bytes());
+        bytes.extend_from_slice(label.as_bytes());
         let check = checksum(&bytes);
         bytes.extend_from_slice(&check);
         bytes
@@ -253,7 +262,7 @@ impl Identity {
                 id.save(path)?;
                 Ok((id, Loaded::Current))
             }
-            Ok((mut id, loaded)) => {
+            Ok((id, loaded)) => {
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
@@ -261,8 +270,8 @@ impl Identity {
                         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
                     }
                 }
-                if id.label != label {
-                    id.label = label;
+                if id.label() != label {
+                    id.rename(label);
                     if loaded == Loaded::Current {
                         let _ = id.save(path);
                     }
@@ -282,6 +291,15 @@ mod tests {
     fn an_identity_moves_without_copying_its_keys_across_the_stack() {
         let sizes = [size_of::<Identity>(), size_of::<PublicIdentity>(), size_of::<crate::family::FamilyKey>()];
         assert!(sizes.iter().all(|&s| s <= 1024), "{sizes:?} bytes: Windows gives the main thread 1 MB");
+    }
+
+    #[test]
+    fn a_new_name_reaches_every_copy_of_the_identity_and_the_keys_stay() {
+        let id = Identity::generate("laptop");
+        let (copy, before) = (id.clone(), id.public().fingerprint());
+        id.rename("Ana · laptop");
+        assert_eq!((copy.label().as_str(), copy.public().label.as_str()), ("Ana · laptop", "Ana · laptop"));
+        assert_eq!(copy.public().fingerprint(), before);
     }
 
     #[test]
@@ -369,7 +387,7 @@ mod tests {
 
         let read_back = Identity::load(&path).unwrap();
         assert_eq!(original.public(), read_back.public());
-        assert_eq!(read_back.label, "Living room PC");
+        assert_eq!(read_back.label(), "Living room PC");
     }
 
     #[test]
@@ -378,7 +396,7 @@ mod tests {
         let path = dir.join("id");
 
         Identity::generate("Blue phone").save(&path).unwrap();
-        assert_eq!(Identity::load(&path).unwrap().label, "Blue phone");
+        assert_eq!(Identity::load(&path).unwrap().label(), "Blue phone");
     }
 
     #[cfg(unix)]
@@ -425,8 +443,8 @@ mod tests {
         let second = Identity::load_or_create(&path, "new name").unwrap();
 
         assert_eq!(first.public().fingerprint(), second.public().fingerprint());
-        assert_eq!(second.label, "new name");
-        assert_eq!(Identity::load(&path).unwrap().label, "new name");
+        assert_eq!(second.label(), "new name");
+        assert_eq!(Identity::load(&path).unwrap().label(), "new name");
     }
 
     #[test]
@@ -535,7 +553,7 @@ mod tests {
         Identity::generate("").save(&path).unwrap();
         let good = std::fs::read(&path).unwrap();
         assert_eq!(good.len(), HEADER + CHECKSUM);
-        assert_eq!(Identity::load(&path).unwrap().label, "");
+        assert_eq!(Identity::load(&path).unwrap().label(), "");
         for length in [MAGIC.len() + 1, MAGIC.len() + 11, HEADER + CHECKSUM - 1] {
             std::fs::write(&path, &good[..length]).unwrap();
             let why = Identity::load(&path).err().unwrap().to_string();
@@ -549,7 +567,7 @@ mod tests {
         let path = dir.join("id");
         let name = "n".repeat(LONGEST_LABEL);
         Identity::generate(name.clone()).save(&path).unwrap();
-        assert_eq!(Identity::load(&path).unwrap().label, name);
+        assert_eq!(Identity::load(&path).unwrap().label(), name);
     }
 
     #[test]

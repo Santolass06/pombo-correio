@@ -528,7 +528,7 @@ shows nothing readable.
 Narrowed on 2026-12-18 after an outside review: what presumes several families
 went to S8b, the app's lock to S10, and updates to S8.3 of their own.
 
-- [ ] **Family and Network** as two separate places. The person's name with
+- [x] **Family and Network** as two separate places. The person's name with
       the device beside it; the family is told when a name changes.
 - [ ] **Portuguese**, following the system's language, changeable. The guard
       that keeps the repository in English gets one narrow exception, the

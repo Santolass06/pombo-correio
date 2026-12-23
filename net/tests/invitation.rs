@@ -186,7 +186,7 @@ async fn only_a_key_in_office_invites_through_its_device() {
     let root = FamilyKey::from_bytes(founding.root().bytes());
     a.family.create(founding, &a.admin()).unwrap();
     let mine = a.family.my_key(&a.admin()).unwrap();
-    let enroll = |who: &Identity| Action::Enroll { fingerprint: who.public().fingerprint(), name: who.label.clone() };
+    let enroll = |who: &Identity| Action::Enroll { fingerprint: who.public().fingerprint(), name: who.label() };
     a.family.sign(&mine, enroll(&n.me)).unwrap();
     let old = FamilyKey::generate();
     a.family.sign(&root, Action::Appoint { admin: old.public(), name: "Antigo".into(), device: None }).unwrap();

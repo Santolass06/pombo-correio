@@ -8,14 +8,14 @@ invitation card») and the starting point to try it:
 
 Every named proof exists in the file given; `scripts/guards.py` checks it.
 
-## Devices
+## Family and Network
 
 | Feature | How it is reached | Locked by |
 |---|---|---|
 | the app opens with the interface loaded | open the app | `scripts/drive.py` (waits for the tabs) |
-| see the devices on the network | Devices tab | `lan_beats_tailscale` in `net/src/discovery.rs` |
-| send a file, byte for byte | Devices → a device → choose the file | `file_crosses_the_network_byte_for_byte` in `cli/tests/e2e.rs` |
-| the list already carries the address (no new search) | Devices → a device | `right_hint_skips_the_search` in `net/tests/address_hint.rs` |
+| see the devices on the network | Network tab; those of the family, in the Family tab | `lan_beats_tailscale` in `net/src/discovery.rs` |
+| send a file, byte for byte | Network, or Family → a device → choose the file | `file_crosses_the_network_byte_for_byte` in `cli/tests/e2e.rs` |
+| the list already carries the address (no new search) | Network, or Family → a device | `right_hint_skips_the_search` in `net/tests/address_hint.rs` |
 | compare the safety number the first time | the first send to a destination | `unknown_destination_receives_nothing_until_confirmed` in `net/tests/confirmed_destination.rs` |
 | accept a device that wants to send | the «wants to send» card on the receiving side | `unknown_is_rejected_until_accepted` in `net/tests/acceptance.rs` |
 | find and open a received file (Android) | the Downloads folder, or Transfers → Open | `scripts/android.sh` |
@@ -27,6 +27,7 @@ Every named proof exists in the file given; `scripts/guards.py` checks it.
 |---|---|---|
 | a file is asked about before it arrives, with yes, no, or yes for ten minutes | the «wants to send you» card, on any tab | `asking_run` in `scripts/drive.py` |
 | a file waiting at the relay is asked about too, and a no deletes it there | the same card | `what_waits_at_the_relay_is_asked_about_and_a_no_reaches_the_sender_and_deletes_it` in `relay/tests/collecting.rs` |
+| the person's name beside the device's, at once on the network, and the family is told when it changes | Settings → Your name | `a_member_that_changed_its_name_is_told_once_with_the_name_it_had` in `net/src/trusted.rs` |
 | receive without asking, from chosen devices (the simple mode) | Settings → Receive without asking | `a_device_chosen_in_the_simple_mode_is_not_asked_about_from_then_on` in `ui/src-tauri/src/settings.rs` |
 | block a device, even one of the family | Settings → Block a device | `a_blocked_device_does_not_pass_even_when_it_was_accepted` in `net/src/trusted.rs` |
 | hide from strangers on the network | Settings → Hide from strangers | `a_hidden_device_is_named_only_to_its_family_and_marked_anew_each_time` in `net/src/discovery.rs` |
@@ -36,7 +37,7 @@ Every named proof exists in the file given; `scripts/guards.py` checks it.
 | Feature | How it is reached | Locked by |
 |---|---|---|
 | resume where it stopped | send the same file again | `resume_from_aligned_partial_arrives_identical` in `net/tests/failures.rs` |
-| a file for a device that is away is kept at the relay | Devices → a member shown as «Away» → Send file; the card ends in «Kept at the relay» | `a_file_sent_to_a_device_that_is_away_is_kept_whole_at_the_relay` in `relay/tests/sending.rs` |
+| a file for a device that is away is kept at the relay | Family → a member shown as «Away» → Send file; the card ends in «Kept at the relay» | `a_file_sent_to_a_device_that_is_away_is_kept_whole_at_the_relay` in `relay/tests/sending.rs` |
 | a file for a device that is off waits at the relay and arrives when it is back | `pombo send FILE "<number>" --relay ADDRESS`, and `pombo receive --relay ADDRESS` on the other | `a_file_for_a_device_that_is_off_waits_at_the_relay_and_arrives_when_it_comes_back` in `cli/tests/e2e.rs` |
 | only the device a file is for sees it waiting or reads it at the relay | nothing to do: the terminal proves itself on each request | `only_the_device_a_deposit_is_for_sees_it_or_reads_it` in `relay/tests/relay.rs` |
 | a file larger than the relay takes goes in parts and arrives whole | nothing to do: the terminal says «part N of M» and to keep the device on | `a_file_larger_than_the_relay_takes_goes_in_parts_and_arrives_whole` in `relay/tests/collecting.rs` |

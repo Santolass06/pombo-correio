@@ -109,7 +109,7 @@ async fn send_from(
     destinations: &Destinations,
     confirm: Option<&str>,
 ) -> anyhow::Result<send::Outcome> {
-    let source_path = r.root.join(format!("de-{}.bin", me.label));
+    let source_path = r.root.join(format!("de-{}.bin", me.label()));
     std::fs::write(&source_path, [5u8; 500]).unwrap();
     common::send_patiently(
         me,

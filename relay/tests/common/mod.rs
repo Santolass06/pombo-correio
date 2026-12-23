@@ -59,14 +59,14 @@ impl Family {
         for who in members {
             let fingerprint = who.public().fingerprint();
             if !matches!(list.membership(&fingerprint, &Default::default()), Membership::Member { .. }) {
-                list.sign(&self.admin, Action::Enroll { fingerprint, name: who.label.clone() }, 2).unwrap();
+                list.sign(&self.admin, Action::Enroll { fingerprint, name: who.label() }, 2).unwrap();
             }
         }
         pombo_correio_net::relayed::FamilyAtRelay::new(&list, &Default::default(), &self.admin, 3)
     }
 
     pub fn revoking(&self, who: &pombo_correio_core::identity::Identity) -> pombo_correio_net::relayed::FamilyAtRelay {
-        let act = pombo_correio_core::family::Action::Revoke { fingerprint: who.public().fingerprint(), name: who.label.clone() };
+        let act = pombo_correio_core::family::Action::Revoke { fingerprint: who.public().fingerprint(), name: who.label() };
         self.list.lock().unwrap().sign(&self.admin, act, 4).unwrap();
         self.handed(&[])
     }

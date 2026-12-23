@@ -101,7 +101,7 @@ fn what_was_already_written_still_opens() {
     let v5 = std::fs::read(root().join("identity-v5")).expect("the identity-v5 vector is missing");
     assert_eq!(&v5[..9], b"POMBO-ID\x05");
     let me = Identity::load(&root().join("identity-v5")).expect("the identity no longer reads");
-    assert_eq!(me.label, "Blue phone");
+    assert_eq!(me.label(), "Blue phone");
     assert_eq!(me.public(), receiver().public());
     assert_eq!(me.public().safety_number(), SAFETY_NUMBER);
 

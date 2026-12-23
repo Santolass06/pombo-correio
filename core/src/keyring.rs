@@ -257,7 +257,7 @@ mod tests {
         ring.refresh(T0);
         ring.refresh(T0 + DAY);
         for held in &ring.oldest_first {
-            assert_eq!(ring.public_for(&held.secret.public().hash()).unwrap(), *held.secret.public());
+            assert_eq!(ring.public_for(held.secret.public().hash()).unwrap(), *held.secret.public());
         }
         assert!(ring.public_for(&[0; 32]).is_none());
     }

@@ -29,6 +29,7 @@ use pombo_correio_net::DEFAULT_PORT as PORT;
 
 struct State {
     me: Identity,
+    device: String,
     notices: Vec<String>,
     cancellables: Cancellables,
     sends: std::sync::Mutex<std::collections::HashMap<String, Cancel>>,
@@ -176,7 +177,7 @@ fn start_failure(failure: tauri::State<'_, StartFailure>) -> Option<String> {
 #[tauri::command]
 fn identity(state: tauri::State<'_, State>) -> Me {
     Me {
-        name: state.me.label.clone(),
+        name: state.me.label(),
         safety_number: state.me.public().safety_number(),
         notices: state.notices.clone(),
     }
@@ -885,7 +886,9 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let dirs = DataDir::new(&data_dir);
-            let (me, mut notices) = match dirs.open(device_name_of(&data_dir)) {
+            let (settings, unreadable) = SettingsFile::load(dirs.settings());
+            let device = device_name_of(&data_dir);
+            let (me, mut notices) = match dirs.open(settings.now().label(&device)) {
                 Ok(opened) => opened,
                 Err(e) => {
                     eprintln!("{e:#}");
@@ -894,7 +897,6 @@ pub fn run() {
                 }
             };
             app.manage(StartFailure(None));
-            let (settings, unreadable) = SettingsFile::load(dirs.settings());
             notices.extend(unreadable);
             let settings = Arc::new(settings);
             let asks = settings::asks_unless_chosen(&settings);
@@ -974,6 +976,7 @@ pub fn run() {
 
             app.manage(State {
                 me,
+                device,
                 notices,
                 cancellables,
                 sends: Default::default(),

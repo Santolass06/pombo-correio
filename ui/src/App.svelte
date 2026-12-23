@@ -36,13 +36,16 @@
   import { texts } from "./lib/texts";
   import { apply, open as stillOpen, type Transfer } from "./lib/transfers";
 
+  type Tab = "family" | "network" | "transfers" | "settings";
+  const TABS: Tab[] = ["family", "network", "transfers", "settings"];
+
   let me = $state<Me | null>(null);
   let failedToStart = $state<string | null>(null);
   let neighbors = $state<Neighbor[]>([]);
   let searching = $state(false);
   let reception = $state<Reception>({ state: "starting" });
   let transfers = $state<Transfer[]>([]);
-  let tab = $state<"devices" | "transfers" | "family" | "settings">("devices");
+  let tab = $state<Tab>("network");
   let familyProblem = $state<string | null>(null);
   let familyPanel = $state<ReturnType<typeof Family> | undefined>();
   let theme = $state<"auto" | "light" | "dark">("auto");
@@ -54,6 +57,8 @@
   let asked = $state<Extract<Event, { kind: "asked" }>[]>([]);
   let share = $state<SharedItem[]>([]);
 
+  const relatives = $derived(neighbors.filter((n) => n.member));
+  const strangers = $derived(neighbors.filter((n) => !n.member));
   const inProgress = $derived(transfers.filter(stillOpen));
 
   onMount(() => {
@@ -72,7 +77,9 @@
       await screenReady();
       me = await identity();
       if (me.notices.length) alert = me.notices.join(" ");
-      familyProblem = (await familyView()).problem;
+      const family = await familyView();
+      familyProblem = family.problem;
+      if (family.panel && tab === "network") tab = "family";
       search();
       checkShare();
     })().catch((error) => (notice = String(error)));
@@ -80,7 +87,7 @@
     document.addEventListener("visibilitychange", onReturn);
 
     const stopSearching = every(4000, () => {
-      if (tab === "devices" && !searching) search(true);
+      if ((tab === "network" || tab === "family") && !searching) search(true);
     });
 
     return () => {
@@ -100,7 +107,7 @@
       const fresh = await pendingShare();
       if (fresh.length === 0) return;
       share = fresh;
-      tab = "devices";
+      if (tab !== "family") tab = relatives.length ? "family" : "network";
       search(true);
     } catch (error) {
       notice = String(error);
@@ -274,20 +281,11 @@
   </nav>
 
   <div class="tabs seg" role="tablist">
-    <button
-      class="seg-opt btn" role="tab" aria-selected={tab === "devices"}
-      onclick={() => (tab = "devices")}>Devices</button>
-    <button
-      class="seg-opt btn" role="tab" aria-selected={tab === "transfers"}
-      onclick={() => (tab = "transfers")}>
-      Transfers{inProgress.length ? ` (${inProgress.length})` : ""}
-    </button>
-    <button
-      class="seg-opt btn" role="tab" aria-selected={tab === "family"}
-      onclick={() => (tab = "family")}>{texts.family.tab}</button>
-    <button
-      class="seg-opt btn" role="tab" aria-selected={tab === "settings"}
-      onclick={() => (tab = "settings")}>Settings</button>
+    {#each TABS as name (name)}
+      <button class="seg-opt btn" role="tab" aria-selected={tab === name} onclick={() => (tab = name)}>
+        {texts.tabs[name]}{name === "transfers" && inProgress.length ? ` (${inProgress.length})` : ""}
+      </button>
+    {/each}
   </div>
 
   {#if reception.state === "failed"}
@@ -300,7 +298,7 @@
   {#if familyProblem && tab !== "family"}
     <div class="card elev-sm row" role="alert" style="margin-bottom: var(--space-4)">
       <span class="grow"><strong>{texts.family.problem}:</strong> {familyProblem}</span>
-      <button class="btn btn-ghost" onclick={() => (tab = "family")}>{texts.family.tab}</button>
+      <button class="btn btn-ghost" onclick={() => (tab = "family")}>{texts.tabs.family}</button>
     </div>
   {/if}
 
@@ -375,47 +373,49 @@
     </div>
   {/if}
 
-  {#if tab === "devices"}
-    {#if share.length > 0}
-      <div class="card elev-sm row" style="margin-bottom: var(--space-4)">
-        <div class="grow">
-          <div class="card-title truncate">
-            {share.length === 1 ? share[0].name : `${share.length} files`}
-          </div>
-          <div class="card-meta text-muted">Choose where to send.</div>
+  {#if share.length > 0 && (tab === "network" || tab === "family")}
+    <div class="card elev-sm row" style="margin-bottom: var(--space-4)">
+      <div class="grow">
+        <div class="card-title truncate">
+          {share.length === 1 ? share[0].name : `${share.length} files`}
         </div>
-        <button class="btn btn-ghost" onclick={() => (share = [])}>Cancel</button>
+        <div class="card-meta text-muted">Choose where to send.</div>
       </div>
-    {/if}
+      <button class="btn btn-ghost" onclick={() => (share = [])}>Cancel</button>
+    </div>
+  {/if}
 
+  {#snippet devicesOf(list: Neighbor[])}
+    <div class="list">
+      {#each list as v (v.member ?? v.address)}
+        <div class="card elev-sm row">
+          <div class="grow">
+            <div class="card-title truncate">{v.name}</div>
+            <div class="card-meta text-muted truncate">{v.away ? texts.away : v.address}</div>
+          </div>
+          <button class="btn btn-primary btn-block-mobile" onclick={() => sendTo(v)}>
+            {share.length > 0 ? "Send here" : "Send file"}
+          </button>
+        </div>
+      {/each}
+    </div>
+  {/snippet}
+
+  {#if tab === "network"}
     <div class="row" style="margin-bottom: var(--space-4)">
-      <h2 class="grow" style="margin:0">Your devices</h2>
+      <h2 class="grow" style="margin:0">{texts.nearby.title}</h2>
       <button class="btn btn-secondary" onclick={() => search()} disabled={searching}>
         {searching ? "Searching..." : "Search"}
       </button>
     </div>
 
-    {#if neighbors.length === 0}
+    {#if strangers.length === 0}
       <div class="card elev-sm empty">
-        <h3>No device waiting yet</h3>
-        <p class="text-muted">
-          Open Pombo-Correio on another device, on the same network. It shows up here by itself.
-        </p>
+        <h3>{texts.nearby.none}</h3>
+        <p class="text-muted">{texts.nearby.noneBody}</p>
       </div>
     {:else}
-      <div class="list">
-        {#each neighbors as v (v.member ?? v.address)}
-          <div class="card elev-sm row">
-            <div class="grow">
-              <div class="card-title truncate">{v.name}</div>
-              <div class="card-meta text-muted truncate">{v.away ? texts.away : v.address}</div>
-            </div>
-            <button class="btn btn-primary btn-block-mobile" onclick={() => sendTo(v)}>
-              {share.length > 0 ? "Send here" : "Send file"}
-            </button>
-          </div>
-        {/each}
-      </div>
+      {@render devicesOf(strangers)}
     {/if}
 
   {:else if tab === "transfers"}
@@ -485,16 +485,16 @@
     {/if}
 
   {:else if tab === "family"}
+    {#if relatives.length > 0}
+      <h2 style="margin-top:0">{texts.nearby.family}</h2>
+      {@render devicesOf(relatives)}
+      <h2>{texts.tabs.family}</h2>
+    {/if}
     <Family bind:this={familyPanel} onChange={(v) => (familyProblem = v.problem)} {neighbors} />
 
   {:else}
     <h2 style="margin-top:0">Settings</h2>
     <div class="list">
-      <div class="card elev-sm">
-        <div class="card-title">This device</div>
-        <div class="card-meta text-muted">{me?.name ?? "..."}</div>
-      </div>
-
       <div class="card elev-sm">
         <div class="card-title">Safety number</div>
         <p class="text-muted" style="margin:var(--space-1) 0">

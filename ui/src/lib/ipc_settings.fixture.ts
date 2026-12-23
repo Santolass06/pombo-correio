@@ -18,5 +18,7 @@ export const settings: SettingsView = {
       "without_asking": false
     }
   ],
+  "person": "",
+  "shown_as": "laptop",
   "simple_mode": true
 };

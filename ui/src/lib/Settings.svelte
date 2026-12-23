@@ -29,6 +29,15 @@
 
 {#if view}
   <div class="card elev-sm">
+    <label class="card-title" for="person">{t.name.title}</label>
+    <p id="person-body" class="text-muted" style="margin:var(--space-1) 0">{t.name.body}</p>
+    <input
+      id="person" class="input" autocomplete="name" maxlength="40" value={view.person} aria-describedby="person-body"
+      onchange={(e) => change({ kind: "person", name: e.currentTarget.value })} />
+    <div class="card-meta" role="status" style="margin-top: var(--space-1)">{t.name.shown(view.shown_as)}</div>
+  </div>
+
+  <div class="card elev-sm">
     <label class="row">
       <span class="card-title grow">{t.simple.title}</span>
       <input

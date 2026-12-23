@@ -112,15 +112,15 @@ async fn unknown_is_rejected_until_accepted() {
 async fn trusted_device_that_renames_passes_and_tells_its_old_name() {
     let r = Receiver::new("name").await;
     std::fs::create_dir_all(&r.root).unwrap();
-    let mut before = Identity::generate("x");
-    before.label = "Laptop".into();
+    let before = Identity::generate("x");
+    before.rename("Laptop");
     r.trusted.accept(&before.public()).unwrap();
 
     for (n, name) in ["Laptop", "Living room laptop"].iter().enumerate() {
         let source_path = r.root.join(format!("f{n}.bin"));
         std::fs::write(&source_path, [u8::try_from(n).unwrap(); 100]).unwrap();
-        let mut me = before.clone();
-        me.label = name.to_string();
+        let me = before.clone();
+        me.rename(*name);
         send_from(&me, &r, &source_path).await.unwrap();
     }
     assert_eq!(r.offers(), [None, Some("Laptop".to_string())]);
