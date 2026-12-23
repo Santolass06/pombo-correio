@@ -421,10 +421,13 @@ mod tests {
             let ana = person("Ana");
             asked(asks.may_receive(&ana, &file(b"a"), "held", Through::ThisNetwork));
             let left = asked(asks.may_receive(&ana, &file(b"b"), "left", Through::ThisNetwork));
-            let _holding = Holding::on(&asks, "held");
+            let holding = Holding::on(&asks, "held");
             tokio::time::advance(NOBODY_HOLDING_FOR).await;
             assert_eq!(asks.drop_what_ended(), (vec![left.id], None));
             assert_eq!(asks.said("held"), Some(Said::Nothing));
+            tokio::time::advance(NOBODY_HOLDING_FOR).await;
+            drop(holding);
+            assert_eq!(asks.drop_what_ended(), (vec![], Some(Instant::now() + NOBODY_HOLDING_FOR)), "let go just now, it has no time to be held again");
         });
     }
 

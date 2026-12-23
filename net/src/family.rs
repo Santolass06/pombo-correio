@@ -2016,7 +2016,8 @@ mod tests {
         h.meet();
         h.family.name_substitute(Some((device, 7)), &h.at_laptop()).unwrap();
         h.family.stop_by_name("Phone", &h.at_laptop()).unwrap();
-        assert!(h.family.hand_over(Some(&h.root), &h.at_laptop()).is_err(), "a stopped naming was handed over");
+        let refused = h.family.hand_over(Some(&h.root), &h.at_laptop()).unwrap_err();
+        assert_eq!(refused.to_string(), "the family has no substitute", "a stopped naming was taken for one that stands");
         h.family.name_substitute(Some((device, 9)), &h.at_laptop()).unwrap();
         h.family.sign(&h.root, Action::Appoint { admin: FamilyKey::generate().public(), name: "Other".into(), device: None }).unwrap();
         h.family.hand_over(Some(&h.root), &h.at_laptop()).unwrap();
