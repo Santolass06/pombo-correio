@@ -3175,6 +3175,26 @@ mod tests {
     }
 
     #[test]
+    fn taking_over_and_handing_over_are_refused_with_the_reason_that_applies() {
+        let Succession { s: Suspending { mut f, phone, .. }, phones, naming } = succession();
+        let counts = after(&[naming]);
+        let (take_over, hand_over) = (Action::TakeOver { naming }, Action::HandOver { naming });
+        let why = |l: &List, by: &FamilyKey, action: &Action, m: &Matured| l.why_not(&by.public(), action, m);
+        assert_eq!(why(&f.list, &f.rui, &take_over, &counts), Some("already an admin"));
+        assert_eq!(why(&f.list, &FamilyKey::generate(), &take_over, &counts), Some("this device is not the family's substitute"));
+        assert_eq!(why(&f.list, &f.rui, &hand_over, &counts), None);
+        let first = f.list.sign(&phones, take_over.clone(), 30).unwrap().id();
+        f.list.sign(&f.rui, Action::CancelRemoval { request: first }, 31).unwrap();
+        assert_eq!(why(&f.list, &phones, &take_over, &counts), None, "a stopped request stood in the way of the next one");
+        let again = Action::Substitute { who: Some(named(&phones, &phone)), days: 9 };
+        let again = f.list.sign(&f.rui, again, 32).unwrap().id();
+        let both = after(&[naming, again]);
+        assert_eq!(why(&f.list, &phones, &take_over, &both), Some("this device is not the family's substitute"), "by a naming already replaced");
+        assert_eq!(why(&f.list, &f.rui, &hand_over, &both), Some("the family has no substitute"));
+        assert_eq!(why(&f.list, &f.rui, &Action::HandOver { naming: again }, &both), None);
+    }
+
+    #[test]
     fn only_those_who_ask_and_are_not_suspended_nor_chosen_already_show_as_asking() {
         let Succession { s: Suspending { mut f, anas, phone, tablet, .. }, phones, naming } = succession();
         let tablets = FamilyKey::generate();
