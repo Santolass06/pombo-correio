@@ -65,6 +65,7 @@ mod tests {
         assert_eq!(keys.holds(newest.hash(), 1_800_000_000), Some(newest));
         assert!(keys.holds(&[0; 32], 1_800_000_000).is_none());
         assert!(now() > 1_700_000_000);
+        assert_eq!(LONGEST_FILE, 65_536);
     }
 
     #[test]

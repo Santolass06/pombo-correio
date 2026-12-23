@@ -412,7 +412,9 @@ async fn a_send_waits_until_the_relay_answers_and_can_be_cancelled_meanwhile() {
 
     let without_a_relay = || found(None, None);
     let outcome = send::send_when_reachable(&sender, &source, &without_a_relay, pombo_correio_net::silence(), no_cancellation(), &metrics, 0, &|_| Ok(())).await;
-    assert!(outcome.unwrap_err().is::<send::Unreachable>(), "with no relay there is nothing to wait for");
+    let error = outcome.unwrap_err();
+    assert!(error.is::<send::Unreachable>(), "with no relay there is nothing to wait for");
+    assert_eq!(error.to_string(), texts::NO_CONNECTION);
 }
 
 #[tokio::test(flavor = "multi_thread")]

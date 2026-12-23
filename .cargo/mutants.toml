@@ -32,7 +32,7 @@
 # - exchange::EXCHANGE_INTERVAL, 10 * 60 with + or /: the background exchange's period, seen
 #   only by waiting it out; exchange_on_network, like search below, reaches devices only by
 #   multicast on a real network; exchange_periodically runs that round on that period.
-# - discovery::search and browse returning nothing: only multicast on a real network reaches
+# - discovery::search, search_with and browse returning nothing: only multicast on a real network reaches
 #   them; the send by name between machines proves them (plan/sprints/s07e-proof-of-quality.md).
 # - relay announce::publish_once, the second publishing: only the real public list tells the relay
 #   its address outside. announce::address_on_the_network returning None, and keep_published doing
@@ -62,7 +62,7 @@ exclude_re = [
   "replace > with >= in prepare$",
   "replace < with <= in Cancellables::warned",
   "replace && with \\|\\| in save_merging",
-  "replace (search|browse) -> Result<Vec<Discovered>> with Ok\\(vec!\\[\\]\\)",
+  "replace (search|search_with|browse) -> Result<Vec<Discovered>> with Ok\\(vec!\\[\\]\\)",
   "net/src/exchange.rs:\\d+:\\d+: replace \\* with [+/]$",
   "replace exchange_on_network -> usize with [01]",
   "exchange_periodically",

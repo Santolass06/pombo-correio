@@ -927,7 +927,7 @@ pub async fn send_source_with_deadlines(
     let reply = loop {
         let reply = client
             .post(format!("{base}{ROUTE_TRANSFER}"))
-            .timeout(deadlines.reply + deadlines.disk_slack(manifest.size))
+            .timeout(deadlines.reply_to_an_offer_of(manifest.size))
             .json(&offer)
             .send()
             .await

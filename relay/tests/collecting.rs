@@ -56,13 +56,22 @@ async fn relay_taking(dir: &Path, largest_deposit: u64) -> Relay {
 type Seen = Arc<Mutex<Vec<Event>>>;
 
 fn start_receiver(dir: &Path, me: Identity, relay: pombo_correio_net::relayed::RelayAt) -> (Seen, tokio::task::JoinHandle<anyhow::Result<()>>) {
+    let destination = receive::Destination::from(dir.join("receiver/received")).collecting_from(relay);
+    start_receiver_that(dir, me, destination, || pombo_correio_net::trusted::Admission::Acceptance { previous_name: None })
+}
+
+fn start_receiver_that(
+    dir: &Path,
+    me: Identity,
+    destination: receive::Destination,
+    admits: fn() -> pombo_correio_net::trusted::Admission,
+) -> (Seen, tokio::task::JoinHandle<anyhow::Result<()>>) {
     let seen: Seen = Arc::default();
     let record = seen.clone();
-    let destination = receive::Destination::from(dir.join("receiver/received")).collecting_from(relay);
     let task = tokio::spawn(receive::serve(
         me,
         destination,
-        Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::Acceptance { previous_name: None })),
+        Arc::new(move |_| Ok(admits())),
         0,
         Arc::new(move |e| record.lock().unwrap().push(e)),
         Default::default(),
@@ -719,4 +728,150 @@ async fn a_relay_that_never_answers_again_is_given_up_after_a_week() {
     assert!(told.look(&outbox, 1000 + 8 * day).await.is_empty());
     assert!(matches!(&told.take()[..], [(_, Event::Failed { error, .. })] if error == pombo_correio_net::texts::NEVER_KNOWN));
     assert!(outbox.all().is_empty());
+}
+
+fn measured(dir: &Path, kind: &str) -> usize {
+    let quoted = format!("\"{kind}\"");
+    std::fs::read_to_string(dir.join("receiver/metrics/events.jsonl")).unwrap_or_default().lines().filter(|line| line.contains(&quoted)).count()
+}
+
+async fn left_for(dir: &Path, r: &Relay, name: &str, content: &[u8], sender: &Identity, to: [u8; 32]) -> String {
+    let path = dir.join(name);
+    std::fs::write(&path, content).unwrap();
+    let id: Arc<Mutex<Option<String>>> = Arc::default();
+    let hears = id.clone();
+    let listener = Arc::new(move |e| if let Event::Deposited { left } = e { *hears.lock().unwrap() = Some(left.deposit) });
+    let sent = send::deposit(sender, &PathSource(path), &r.at, &to, listener, no_cancellation(), &|_| Ok(())).await;
+    assert_eq!(sent.unwrap(), Outcome::Kept);
+    let id = id.lock().unwrap().take();
+    id.expect("the deposit was not said")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blocked_sender_is_told_no_and_a_revoked_one_leaves_the_deposit_where_it_is() {
+    use pombo_correio_net::trusted::Admission;
+    let dir = folder("blocked");
+    let r = relay(&dir).await;
+    let (sender, receiver) = away_member(&dir, &r).await;
+    let id = left_for(&dir, &r, "a", b"a", &sender, receiver.public().fingerprint()).await;
+    let destination = || receive::Destination::from(dir.join("receiver/received")).collecting_from(r.at);
+    let (_, run) = start_receiver_that(&dir, receiver.clone(), destination(), || Admission::Revoked);
+    eventually("the collection to fail", || (measured(&dir, "collection_failed") > 0).then_some(())).await;
+    assert_eq!(status(r.address, &id).await.state, DepositState::Open);
+    run.abort();
+    let _ = run.await;
+    let _receiving = start_receiver_that(&dir, receiver, destination(), || Admission::Blocked);
+    assert_eq!(settled(r.address, &id).await.state, DepositState::Refused);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_already_here_is_confirmed_when_it_is_left_again() {
+    let dir = folder("left-twice");
+    let r = relay(&dir).await;
+    let (sender, receiver) = away_member(&dir, &r).await;
+    let to = receiver.public().fingerprint();
+    let _receiving = start_receiver(&dir, receiver, r.at);
+    for _ in 0..2 {
+        let id = left_for(&dir, &r, "a", b"the same", &sender, to).await;
+        assert_eq!(settled(r.address, &id).await.state, DepositState::Delivered);
+    }
+    assert_eq!(walk(&dir.join("receiver/received")).len(), 1);
+    assert_eq!(measured(&dir, "collection_failed"), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deposit_whose_confirmation_was_lost_is_confirmed_without_asking_again() {
+    use pombo_correio_net::asks::Asks;
+    let dir = folder("confirmed-again");
+    let r = relay(&dir).await;
+    let (sender, receiver) = away_member(&dir, &r).await;
+    let to = receiver.public().fingerprint();
+    left_for(&dir, &r, "a", b"once", &sender, to).await;
+    let l = common::link(r.address).await;
+    let waits = common::waiting(&l.client, &l.base, &receiver, &l.identity).await.remove(0);
+    let (seen, run) = start_receiver(&dir, receiver.clone(), r.at);
+    eventually("the file to arrive", || arrived(&seen)).await;
+    assert_eq!(settled(r.address, &waits.id).await.state, DepositState::Delivered);
+    run.abort();
+    let _ = run.await;
+
+    let nonce = pombo_correio_net::relayed::new_nonce();
+    let url = format!("{}{}?nonce={}", l.base, route_for(ROUTE_DEPOSITS, &hex::encode(to)), hex::encode(nonce));
+    let again = l.client.post(url).json(&waits.deposit).send().await.unwrap().json::<pombo_correio_net::relayed::Signed<Deposited>>().await.unwrap().body.id;
+    assert_ne!(again, waits.id);
+    let asks = Asks::unless(Arc::new(|_| false));
+    let destination = receive::Destination::from(dir.join("receiver/received")).collecting_from(r.at).asking_first(asks);
+    let (seen, _receiving) = start_receiver_that(&dir, receiver, destination, || pombo_correio_net::trusted::Admission::Acceptance { previous_name: None });
+    let asked = |seen: &Seen| seen.lock().unwrap().iter().any(|e| matches!(e, Event::Asked(_)));
+    let end = common::until("the second deposit to be confirmed or asked about", || async {
+        let state = status(r.address, &again).await.state;
+        (state != DepositState::Open || asked(&seen)).then_some(state)
+    })
+    .await;
+    assert_eq!(end, DepositState::Delivered, "what already arrived was asked about again");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn waiting_for_an_answer_is_not_a_failure() {
+    use pombo_correio_net::asks::{Answer, Asks};
+    let dir = folder("unanswered");
+    let r = relay(&dir).await;
+    let (sender, receiver) = away_member(&dir, &r).await;
+    let id = left_for(&dir, &r, "a", b"a", &sender, receiver.public().fingerprint()).await;
+    let asks = Asks::unless(Arc::new(|_| false));
+    let destination = receive::Destination::from(dir.join("receiver/received")).collecting_from(r.at).asking_first(asks.clone());
+    let _receiving = start_receiver_that(&dir, receiver, destination, || pombo_correio_net::trusted::Admission::Acceptance { previous_name: None });
+    let ask = eventually("the question", || asks.pending().pop()).await;
+    assert!(asks.answer(&ask.id, Answer::Yes));
+    assert_eq!(settled(r.address, &id).await.state, DepositState::Delivered);
+    assert_eq!(measured(&dir, "collection_failed"), 0, "a question with no answer yet counted as a failure");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_that_answers_with_errors_is_asked_ever_less_often() {
+    use axum::routing::{get, put};
+    use pombo_correio_net::relayed;
+    let dir = folder("erring");
+    let (receiver, posing) = (Identity::generate("receiver"), Identity::generate("posing relay"));
+    let me = posing.public();
+    let fingerprint = me.fingerprint();
+    let asked: Arc<Mutex<Vec<std::time::Instant>>> = Arc::default();
+    let counts = asked.clone();
+    let app = axum::Router::new()
+        .route(relayed::ROUTE_IDENTITY, get(async move || axum::Json(me.clone())))
+        .route(relayed::ROUTE_KEY, put(async || axum::http::StatusCode::NO_CONTENT))
+        .route(relayed::ROUTE_WAITING, get(async move || {
+            counts.lock().unwrap().push(std::time::Instant::now());
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        }));
+    let address = common::serve_tls(app, posing).await;
+    let _receiving = start_receiver(&dir, receiver, relayed::RelayAt { address, fingerprint });
+    let times = eventually("three questions", || Some(asked.lock().unwrap().clone()).filter(|t| t.len() >= 3)).await;
+    assert!(times[2] - times[0] >= std::time::Duration::from_millis(2900), "a relay in trouble was asked again at once: {:?}", times[2] - times[0]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_receiver_that_stops_leaves_nothing_of_it_running() {
+    let dir = folder("stopped");
+    let heard: Arc<()> = Arc::default();
+    let held = heard.clone();
+    let (starts, mut started) = tokio::sync::mpsc::unbounded_channel();
+    let run = tokio::spawn(receive::serve(
+        Identity::generate("receiver"),
+        dir.join("receiver/received"),
+        Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::Revoked)),
+        0,
+        Arc::new(move |e| {
+            let _ = &held;
+            if matches!(e, Event::Listening { .. }) {
+                let _ = starts.send(());
+            }
+        }),
+        Default::default(),
+        Metrics::off(),
+    ));
+    started.recv().await.unwrap();
+    run.abort();
+    let _ = run.await;
+    eventually("everything that told of it to stop", || (Arc::strong_count(&heard) == 1).then_some(())).await;
 }

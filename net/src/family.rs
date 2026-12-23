@@ -1985,7 +1985,13 @@ mod tests {
     #[test]
     fn a_device_that_spoke_of_something_else_may_still_ask_to_be_an_admin() {
         let h = WithPhone::new("spoke-before");
+        let mut changes = h.phones.changes();
         h.phones.suspend(&h.phone, h.laptop.public().fingerprint()).unwrap();
+        assert!(matches!(h.phones.membership(&h.laptop.public()), Membership::Suspended));
+        assert!(changes.has_changed().unwrap(), "nobody was told that the list changed");
+        changes.borrow_and_update();
+        let _ = h.phones.follow(h.phones.list().unwrap());
+        assert!(!changes.has_changed().unwrap(), "the same list was told as a change");
         assert!(h.phones().i_may_ask);
     }
 

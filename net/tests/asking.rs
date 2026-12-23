@@ -75,7 +75,9 @@ async fn nothing_is_written_before_the_yes_and_then_the_file_arrives_by_itself()
     assert_eq!((ask.file.as_str(), ask.size, ask.from.label.as_str()), ("photo.jpg", 700_000, "sender"));
     assert_eq!(home.asks.pending().len(), 1);
     sender.until_any("the sender to know it waits", |e| matches!(e, Event::AwaitingAnswer { .. })).await;
+    common::nothing_within(std::time::Duration::from_millis(300)).await;
     assert!(home.received().is_empty() && !sending.is_finished());
+    assert_eq!(sender.all().iter().filter(|e| matches!(e, Event::AwaitingAnswer { .. })).count(), 1, "the sender offers it over and over instead of waiting");
 
     assert!(home.asks.answer(&ask.id, Answer::Yes));
     assert_eq!(sending.await.unwrap().unwrap(), Outcome::Sent);

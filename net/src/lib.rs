@@ -56,6 +56,10 @@ impl Deadlines {
     fn disk_slack(&self, bytes: u64) -> Duration {
         Duration::from_secs(bytes / 20_000_000)
     }
+
+    fn reply_to_an_offer_of(&self, bytes: u64) -> Duration {
+        self.reply + self.disk_slack(bytes)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -354,6 +358,7 @@ mod deadline_tests {
         assert_eq!(d.disk_slack(19_999_999), std::time::Duration::ZERO);
         assert_eq!(d.disk_slack(20_000_000), std::time::Duration::from_secs(1));
         assert_eq!(d.disk_slack(4_000_000_000), std::time::Duration::from_secs(200));
+        assert_eq!(d.reply_to_an_offer_of(20_000_000), d.reply + std::time::Duration::from_secs(1));
     }
 }
 

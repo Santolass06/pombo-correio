@@ -1255,6 +1255,33 @@ pub fn retry_a_deposit_after(failures: u32) -> Duration {
 }
 const LOOK_AGAIN_WHILE_ASKING: Duration = Duration::from_secs(15);
 const RELAY_UNREACHABLE_AT_MOST: Duration = Duration::from_secs(60);
+const LONGEST_WAITING_LIST: usize = 4 * crate::protocol::OFFER_LIMIT;
+
+fn longer(unreachable: Duration) -> Duration {
+    (unreachable * 2).min(RELAY_UNREACHABLE_AT_MOST)
+}
+
+#[derive(Default)]
+struct Retries(HashMap<String, (u32, Instant)>);
+
+impl Retries {
+    fn keep_only(&mut self, waiting: &[crate::relayed::Waiting]) {
+        self.0.retain(|id, _| waiting.iter().any(|w| &w.id == id));
+    }
+
+    fn failed(&mut self, id: &str, now: Instant) {
+        let failures = self.0.get(id).map_or(0, |(failures, _)| *failures) + 1;
+        self.0.insert(id.to_string(), (failures, now + retry_a_deposit_after(failures)));
+    }
+
+    fn may_try(&self, id: &str, now: Instant) -> bool {
+        self.0.get(id).is_none_or(|(_, at)| *at <= now)
+    }
+
+    fn next(&self, now: Instant) -> Option<Duration> {
+        self.0.values().map(|(_, at)| *at).filter(|at| *at > now).min().map(|at| at - now)
+    }
+}
 
 fn proof(state: &ServerState, pinned: &crate::relayed::RelayAt, path: &str) -> String {
     crate::relayed::Proof::header(&state.me, &pinned.fingerprint, path, crate::keys::now())
@@ -1349,14 +1376,24 @@ struct HandedOver {
     again: Option<Instant>,
 }
 
+impl HandedOver {
+    fn by(answer: StatusCode, number: u64, now: Instant) -> Option<Self> {
+        let again = (answer == StatusCode::ACCEPTED).then(|| now + HAND_AGAIN);
+        answer.is_success().then_some(Self { number, again })
+    }
+
+    fn stands(&self, now: Instant) -> bool {
+        self.again.is_none_or(|at| now < at)
+    }
+}
+
 async fn hand_family(state: &ServerState, http: &reqwest::Client, relay: &str, handed: &mut Option<HandedOver>) {
     let Some(admin_key) = &state.destination.admin_key else { return };
-    let Some((number, family)) = state.family.at_relay(admin_key, handed.as_ref().filter(|h| h.again.is_none_or(|at| Instant::now() < at)).map(|h| h.number)) else { return };
-    match http.put(format!("{relay}{}", crate::relayed::ROUTE_FAMILY)).json(&family).send().await {
-        Ok(reply) if reply.status() == StatusCode::ACCEPTED => *handed = Some(HandedOver { number, again: Some(Instant::now() + HAND_AGAIN) }),
-        Ok(reply) if reply.status().is_success() => *handed = Some(HandedOver { number, again: None }),
-        Ok(reply) => state.metrics.register_it("family_not_handed", serde_json::json!({ "status": reply.status().as_u16() })),
-        Err(_) => {}
+    let Some((number, family)) = state.family.at_relay(admin_key, handed.as_ref().filter(|h| h.stands(Instant::now())).map(|h| h.number)) else { return };
+    let Ok(reply) = http.put(format!("{relay}{}", crate::relayed::ROUTE_FAMILY)).json(&family).send().await else { return };
+    match HandedOver::by(reply.status(), number, Instant::now()) {
+        Some(taken) => *handed = Some(taken),
+        None => state.metrics.register_it("family_not_handed", serde_json::json!({ "status": reply.status().as_u16() })),
     }
 }
 
@@ -1455,8 +1492,7 @@ async fn collect_from(
     let mut linked: Option<crate::relay_link::Link> = None;
     let mut published = None;
     let mut handed = None;
-    let mut retry_at: HashMap<String, Instant> = HashMap::new();
-    let mut failures: HashMap<String, u32> = HashMap::new();
+    let mut retries = Retries::default();
     let mut unreachable = Duration::from_secs(1);
     let mut search = Search::ready();
     let mut knows_the_beacon = false;
@@ -1479,7 +1515,7 @@ async fn collect_from(
                         continue;
                     }
                     pause_or_change(unreachable, changes).await;
-                    unreachable = (unreachable * 2).min(RELAY_UNREACHABLE_AT_MOST);
+                    unreachable = longer(unreachable);
                     continue;
                 }
             },
@@ -1497,29 +1533,27 @@ async fn collect_from(
             Ok(()) = changes.changed() => continue,
         };
         let waiting: Vec<crate::relayed::Waiting> = match asked {
-            Ok(reply) if reply.status().is_success() => crate::json_within(reply, crate::protocol::OFFER_LIMIT * 4).await.unwrap_or_default(),
+            Ok(reply) if reply.status().is_success() => crate::json_within(reply, LONGEST_WAITING_LIST).await.unwrap_or_default(),
             _ => {
                 linked = None;
                 pause_or_change(unreachable, changes).await;
-                unreachable = (unreachable * 2).min(RELAY_UNREACHABLE_AT_MOST);
+                unreachable = longer(unreachable);
                 continue;
             }
         };
         unreachable = Duration::from_secs(1);
         search = Search::ready();
         let now = Instant::now();
-        retry_at.retain(|id, at| *at > now && waiting.iter().any(|w| &w.id == id));
-        failures.retain(|id, _| waiting.iter().any(|w| &w.id == id));
+        retries.keep_only(&waiting);
         let Some(asks) = weak.upgrade().map(|s| s.destination.asks.clone()) else { return };
         let mut answers = asks.changes();
         let sessions: Vec<String> = waiting.iter().map(|w| w.deposit.offer.session()).collect();
         asks.relay_holds_only(&sessions.iter().map(String::as_str).collect::<Vec<_>>());
         let unanswered = |w: &crate::relayed::Waiting| asks.said(&w.deposit.offer.session()) == Some(Said::Nothing);
-        let due: Vec<_> = waiting.iter().filter(|w| !retry_at.contains_key(&w.id) && !unanswered(w)).collect();
+        let due: Vec<_> = waiting.iter().filter(|w| retries.may_try(&w.id, now)).filter(|w| !unanswered(w)).collect();
         if due.is_empty() {
             let asking = waiting.iter().any(unanswered).then_some(LOOK_AGAIN_WHILE_ASKING);
-            let next = retry_at.values().min().map(|next| next.saturating_duration_since(now));
-            if let Some(pause) = asking.into_iter().chain(next).min() {
+            if let Some(pause) = asking.into_iter().chain(retries.next(now)).min() {
                 tokio::select! {
                     () = pause_or_change(pause, changes) => {}
                     _ = answers.changed() => {}
@@ -1533,9 +1567,7 @@ async fn collect_from(
                 && code_of(&e) != Rejection::Asking
             {
                 state.metrics.register_it("collection_failed", serde_json::json!({ "deposit": w.id, "error": format!("{e:#}") }));
-                let failed = failures.entry(w.id.clone()).or_default();
-                *failed += 1;
-                retry_at.insert(w.id.clone(), Instant::now() + retry_a_deposit_after(*failed));
+                retries.failed(&w.id, Instant::now());
             }
         }
     }
@@ -1959,6 +1991,199 @@ mod tests {
         assert!(!p.first_announcement("another"));
         assert!(p.first_announcement("5e55"));
         assert!(!p.first_announcement("5e55"), "announced twice");
+    }
+
+    fn state_hearing(listener: Listener) -> Arc<ServerState> {
+        Arc::new(ServerState {
+            me: Identity::generate("me"),
+            destination: std::env::temp_dir().into(),
+            in_progress: Default::default(),
+            publication: Default::default(),
+            verified: Default::default(),
+            gatekeeper: Arc::new(|_| Ok(Admission::Revoked)),
+            cancellables: Default::default(),
+            metrics: Metrics::off(),
+            listener,
+            deadlines: Deadlines::default(),
+            family: Arc::new(crate::family::Family::none()),
+            limit: Default::default(),
+            seen_offers: Default::default(),
+            keys: crate::keys::Keys::in_memory(),
+        })
+    }
+
+    fn proposed(session: &str) -> Proposal {
+        Proposal {
+            session: session.into(),
+            have: 0,
+            stamp: None,
+            manifest: Manifest::from_bytes("f", b"x"),
+            key: TransferKey::generate(),
+            reply_port: 0,
+            sender_ip: std::net::Ipv4Addr::LOCALHOST.into(),
+            announced: false,
+            cancel: crate::Cancel::default(),
+        }
+    }
+
+    #[test]
+    fn a_file_on_its_way_is_busy_and_its_chunks_come_only_from_its_own_session() {
+        let state = state_hearing(crate::silence());
+        let code = |refused: Rejected| refused.1.0.code;
+        let first = Standby::for_offer(&state, "id").ok().unwrap();
+        assert_eq!(Standby::for_offer(&state, "id").err().map(code), Some(Rejection::Busy));
+        state.in_progress.lock().unwrap().insert("id".into(), Phase::Pending(Box::new(proposed("one"))));
+        assert_eq!(Standby::for_chunks(&state, "id", "two").err().map(code), Some(Rejection::Busy));
+        assert_eq!(Standby::for_chunks(&state, "other", "one").err().map(code), Some(Rejection::Unknown));
+        let (receiving, proposal) = Standby::for_chunks(&state, "id", "one").ok().unwrap();
+        assert_eq!(proposal.session, "one");
+        assert_eq!(Standby::for_offer(&state, "id").err().map(code), Some(Rejection::Busy));
+        drop((receiving, first));
+        assert!(Standby::for_offer(&state, "id").is_ok());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_cancelled_offer_is_said_at_once_and_only_once() {
+        let heard: Arc<Mutex<Vec<String>>> = Arc::default();
+        let hears = heard.clone();
+        let state = state_hearing(Arc::new(move |e| if let Event::Cancelled { id } = e { hears.lock().unwrap().push(id) }));
+        state.in_progress.lock().unwrap().insert("id".into(), Phase::Pending(Box::new(proposed("one"))));
+        announce_cancellation(&state, "id", "another").await;
+        assert!(heard.lock().unwrap().is_empty());
+        announce_cancellation(&state, "id", "one").await;
+        announce_cancellation(&state, "id", "one").await;
+        assert_eq!(*heard.lock().unwrap(), ["id"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_device_with_no_relay_waits_for_one_until_nobody_can_choose_it() {
+        let state = state_hearing(crate::silence());
+        let (chooses, changes) = tokio::sync::watch::channel(());
+        let waiting = tokio::spawn(collect(Arc::downgrade(&state), changes));
+        chooses.send_replace(());
+        let still = tokio::time::timeout(Duration::from_millis(100), chooses.closed()).await;
+        assert!(still.is_err(), "it stopped waiting for a relay to be chosen");
+        drop(chooses);
+        waiting.await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_hidden_device_does_not_say_it_is_announced() {
+        let dir = std::env::temp_dir().join(format!("pombo-hidden-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let me = Identity::generate("me");
+        let family = crate::family::Family::load(dir.join("family.json"));
+        family.create(crate::family::Founding::new(&me.public()).unwrap(), &dir.join("admin-key")).unwrap();
+        let settings = SettingsFile::in_memory(crate::settings::Settings { hidden: true, ..Default::default() });
+        let (says, mut said) = tokio::sync::mpsc::unbounded_channel();
+        let listener: Listener = Arc::new(move |e| if let Event::Listening { port, announced } = e { let _ = says.send((port, announced)); });
+        let _until_it_stops = StopsWithIt(tokio::spawn(keep_announced(me, 9, Arc::new(settings), Arc::new(family), listener)));
+        assert_eq!(said.recv().await, Some((9, false)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_pause_lasts_what_it_says_unless_something_changes() {
+        let (says, mut changes) = tokio::sync::watch::channel(());
+        let start = Instant::now();
+        pause_or_change(Duration::from_millis(80), &mut changes).await;
+        assert!(start.elapsed() >= Duration::from_millis(80));
+        says.send_replace(());
+        let hour = Duration::from_secs(60 * 60);
+        tokio::time::timeout(hour / 60, pause_or_change(hour, &mut changes)).await.expect("a change did not end the pause");
+    }
+
+    #[test]
+    fn a_family_taken_for_good_is_not_handed_again_and_one_on_hold_is_after_an_hour() {
+        let (now, hour) = (Instant::now(), Duration::from_secs(60 * 60));
+        let taken = HandedOver::by(StatusCode::NO_CONTENT, 7, now).unwrap();
+        assert!(taken.number == 7 && taken.stands(now) && taken.stands(now + 2 * hour));
+        let on_hold = HandedOver::by(StatusCode::ACCEPTED, 8, now).unwrap();
+        assert!(on_hold.number == 8 && on_hold.stands(now + Duration::from_secs(3599)) && !on_hold.stands(now + hour));
+        assert!(HandedOver::by(StatusCode::SERVICE_UNAVAILABLE, 9, now).is_none());
+    }
+
+    #[test]
+    fn a_relay_that_does_not_answer_is_asked_ever_less_often_up_to_a_minute() {
+        let pauses: Vec<u64> = std::iter::successors(Some(Duration::from_secs(1)), |p| Some(longer(*p))).take(8).map(|p| p.as_secs()).collect();
+        assert_eq!(pauses, [1, 2, 4, 8, 16, 32, 60, 60]);
+        assert_eq!(LONGEST_WAITING_LIST, 4 * crate::protocol::OFFER_LIMIT);
+        assert_eq!(KEPT_FREE, 64 * 1024 * 1024);
+        assert_eq!(STILL_ARRIVING_WITHIN.as_secs(), 600);
+    }
+
+    #[test]
+    fn a_deposit_that_failed_waits_its_turn_and_one_that_left_is_forgotten() {
+        let (me, to, key) = (Identity::generate("me"), Identity::generate("to"), TransferKey::generate());
+        let envelope = pombo_correio_core::crypto::Envelope::seal(&key, &to.public(), pombo_correio_core::crypto::Context::File);
+        let offer = Offer::signed(&me, &key, to.encrypting(), envelope, b"{}", 0);
+        let deposit = crate::relayed::Deposit { offer, withdraw: [0; 32], sealed_len: 1, chunk_len: 1, first: 0 };
+        let waiting = |id: &str| crate::relayed::Waiting { id: id.into(), deposit: deposit.clone() };
+        let (now, second) = (Instant::now(), Duration::from_secs(1));
+        let mut retries = Retries::default();
+        assert!(retries.may_try("a", now) && retries.next(now).is_none());
+        retries.failed("a", now);
+        assert!(!retries.may_try("a", now) && retries.may_try("b", now) && retries.may_try("a", now + second));
+        assert_eq!(retries.next(now), Some(second));
+        assert_eq!(retries.next(now + second), None);
+        retries.failed("a", now);
+        retries.failed("b", now);
+        assert!(!retries.may_try("a", now + second) && retries.may_try("a", now + 2 * second));
+        assert_eq!(retries.next(now), Some(second));
+        retries.keep_only(&[waiting("a")]);
+        assert_eq!(retries.next(now), Some(2 * second));
+        retries.keep_only(&[]);
+        retries.failed("a", now);
+        assert!(retries.may_try("a", now + second), "a deposit that left still counts its old failures");
+    }
+
+    #[test]
+    fn the_space_asked_for_is_what_is_left_and_twice_the_file_when_it_moves_on() {
+        let folder = std::path::PathBuf::from("/app");
+        let two_chunks = u64::from(pombo_correio_core::chunk::chunk_size_for(1)) * 2;
+        let manifest = Manifest::from_reader("f", two_chunks, std::io::Read::take(std::io::repeat(1), two_chunks)).unwrap();
+        let half = two_chunks / 2;
+        let missing = |d: &Destination, already| d.space_missing(&manifest, already);
+        let nothing_free = Destination::from(folder.clone()).measuring_free_space_with(|_| Some(0));
+        assert_eq!(missing(&nothing_free, 0), Some(two_chunks + KEPT_FREE));
+        assert_eq!(missing(&nothing_free, 1), Some(half + KEPT_FREE));
+        let moves_on = Destination::whose_files_move_on(folder.clone(), Arc::new(|_| None)).measuring_free_space_with(|_| Some(0));
+        assert_eq!(missing(&moves_on, 1), Some(half + two_chunks + KEPT_FREE));
+        let just_enough = Destination::from(folder.clone()).measuring_free_space_with(|_| Some(u64::from(pombo_correio_core::chunk::chunk_size_for(1)) * 2 + KEPT_FREE));
+        assert_eq!(missing(&just_enough, 0), None);
+        let elsewhere = Destination::from(folder).delivering_to("/chosen".into()).measuring_free_space_with(|at| Some(if at.ends_with("chosen") { 5 } else { u64::MAX }));
+        assert_eq!(missing(&elsewhere, 1), Some(two_chunks + KEPT_FREE - 5));
+        assert!(texts::not_enough_space("photo.jpg", 1_000_001).contains("«photo.jpg»: free 2 MB"));
+    }
+
+    #[test]
+    fn a_file_that_moved_on_counts_only_whole_and_unchanged() {
+        let dir = std::env::temp_dir().join(format!("pombo-moved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("received")).unwrap();
+        let moved = dir.join("moved");
+        let manifest = Manifest::from_bytes("f", b"hello");
+        let there = moved.clone();
+        let find: FindMoved = Arc::new(move |_| Some(Moved { path: there.clone(), file: std::fs::File::open(&there).ok()? }));
+        let destination = Destination::whose_files_move_on(dir.join("received"), find);
+        for (content, counts) in [(&b"hello"[..], true), (b"hello and more", false), (b"jello", false), (b"hel", false)] {
+            std::fs::write(&moved, content).unwrap();
+            assert_eq!(destination.already_has(&manifest).is_some(), counts, "{content:?}");
+        }
+        std::fs::write(dir.join("received/f"), b"hello").unwrap();
+        assert_eq!(destination.already_has(&manifest), Some(dir.join("received/f")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_offer_forgotten_is_new_again_and_the_others_stay() {
+        let mut seen = SeenOffers::default();
+        assert!(seen.first_time([1; 16]) && seen.first_time([2; 16]));
+        assert!(seen.has(&[1; 16]) && !seen.has(&[3; 16]));
+        seen.forget([1; 16]);
+        assert!(!seen.has(&[1; 16]) && seen.has(&[2; 16]));
+        assert_eq!(Vec::from(seen.order), [[2; 16]]);
     }
 
     #[test]

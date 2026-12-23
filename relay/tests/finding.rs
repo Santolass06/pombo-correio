@@ -168,3 +168,31 @@ async fn a_relay_with_a_domain_is_found_by_its_name_when_its_address_no_longer_a
     family.relay().unwrap();
     assert!(relay_link::link(&old).await.is_err(), "the domain the admin took away still counts");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_that_is_nowhere_is_looked_for_once_and_then_only_now_and_then() {
+    let dir = folder("nowhere");
+    let public_list = tokio::task::spawn_blocking(|| mainline::Testnet::builder(3).build().unwrap()).await.unwrap();
+    let gone = tokio::net::TcpSocket::new_v4().unwrap();
+    gone.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let nowhere = RelayAt { address: gone.local_addr().unwrap(), fingerprint: Identity::generate("nowhere").public().fingerprint() };
+    beacon::Beacons::load(dir.join("receiver/relay-beacons.json")).keep(&nowhere, pombo_correio_core::beacon::Keeper::generate().beacon());
+    let family = Arc::new(Family::load(dir.join("receiver/family.json")));
+    let destination = receive::Destination::from(dir.join("receiver/received")).collecting_from(nowhere).looking_for_the_relay_from(public_list.bootstrap.clone());
+    let _receiving = tokio::spawn(receive::serve_in_family(
+        Identity::generate("receiver"),
+        destination,
+        Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::Revoked)),
+        0,
+        pombo_correio_net::silence(),
+        Default::default(),
+        Metrics::in_dir(&dir),
+        family,
+    ));
+    let log = common::until("four failed links", || {
+        let log = std::fs::read_to_string(dir.join("metrics/events.jsonl")).unwrap_or_default();
+        std::future::ready((log.matches("\"relay_not_proven\"").count() >= 4).then_some(log))
+    })
+    .await;
+    assert_eq!(log.matches("\"relay_looked_for\"").count(), 1, "the public list is searched on every failed link");
+}

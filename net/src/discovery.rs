@@ -59,8 +59,12 @@ fn seen_by_the_family(found: Vec<Discovered>, family: Option<&Members>, ignore: 
     found.into_iter().filter_map(known).filter(|d| !ignored(d.fingerprint.as_deref(), ignore)).collect()
 }
 
+fn new_salt() -> String {
+    hex::encode(&crate::relayed::new_token()[..SALT / 2])
+}
+
 pub fn announce_hidden(me: &PublicIdentity, family: &[u8; 32], port: u16) -> Result<Announcement> {
-    let salt = hex::encode(&crate::relayed::new_token()[..SALT / 2]);
+    let salt = new_salt();
     register(&salt, hidden_mark(family, &salt, &me.fingerprint()), &salt, port)
 }
 
@@ -400,6 +404,23 @@ mod tests {
         assert!(seen_by_the_family(found(), Some(&(other, members.clone())), None).is_empty(), "another family sees it");
         assert!(seen_by_the_family(found(), Some(&(root, members)), Some(&hex::encode(ana)[..16])).is_empty(), "it lists itself");
         assert_eq!(member_behind("~short", &root, &[]), None);
+        assert_eq!(new_salt().len(), SALT);
+        assert_ne!(new_salt(), new_salt());
+        let in_the_open = vec![Discovered { name: "Box".into(), address: "192.0.2.1:1".parse().unwrap(), fingerprint: Some("0123456789abcdef".into()) }];
+        assert_eq!(seen_by_the_family(in_the_open, None, None).len(), 1, "a device that does not hide is not shown");
+    }
+
+    #[test]
+    fn who_a_hidden_device_may_be_comes_from_the_family_list() {
+        let dir = std::env::temp_dir().join(format!("pombo-members-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let me = pombo_correio_core::identity::Identity::generate("Box").public();
+        let family = crate::family::Family::load(dir.join("family.json"));
+        assert!(members_of(&family).is_none());
+        family.create(crate::family::Founding::new(&me).unwrap(), &dir.join("admin-key")).unwrap();
+        assert_eq!(members_of(&family), Some((family.list().unwrap().root(), vec![(me.fingerprint(), "Box".to_string())])));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
