@@ -330,7 +330,9 @@ mod tests {
             assert!(asks.pending().is_empty());
             assert!(go(&ana, &file(b"a")));
             assert!(!go(&ana, &file(b"b")) && !go(&rui, &file(b"a")));
-            tokio::time::advance(YES_COUNTS_FOR).await;
+            tokio::time::advance(Duration::from_secs(3599)).await;
+            assert!(go(&ana, &file(b"a")), "a yes that ends too soon");
+            tokio::time::advance(Duration::from_secs(3600)).await;
             assert!(!go(&ana, &file(b"a")), "a yes that never ends");
         });
     }
@@ -393,6 +395,51 @@ mod tests {
             asks.relay_holds_only(&[]);
             tokio::time::sleep(Duration::from_secs(1)).await;
             assert_eq!(ended.lock().unwrap().last(), Some(&relay.id), "it left the relay and is still asked");
+        });
+    }
+
+    #[test]
+    fn what_left_the_relay_takes_down_only_what_was_there_and_says_so_only_if_it_did() {
+        with_a_stopped_clock(async {
+            let asks = everyone();
+            let ana = person("Ana");
+            asked(asks.may_receive(&ana, &file(b"a"), "here", Through::ThisNetwork));
+            asked(asks.may_receive(&ana, &file(b"b"), "relay", Through::TheRelay));
+            let changes = asks.changes();
+            asks.relay_holds_only(&["relay"]);
+            assert_eq!((asks.pending().len(), changes.has_changed().unwrap()), (2, false));
+            asks.relay_holds_only(&[]);
+            assert_eq!((asks.said("here"), asks.said("relay")), (Some(Said::Nothing), None));
+            assert!(changes.has_changed().unwrap());
+        });
+    }
+
+    #[test]
+    fn holding_one_question_does_not_keep_another_up() {
+        with_a_stopped_clock(async {
+            let asks = everyone();
+            let ana = person("Ana");
+            asked(asks.may_receive(&ana, &file(b"a"), "held", Through::ThisNetwork));
+            let left = asked(asks.may_receive(&ana, &file(b"b"), "left", Through::ThisNetwork));
+            let _holding = Holding::on(&asks, "held");
+            tokio::time::advance(NOBODY_HOLDING_FOR).await;
+            assert_eq!(asks.drop_what_ended(), (vec![left.id], None));
+            assert_eq!(asks.said("held"), Some(Said::Nothing));
+        });
+    }
+
+    #[test]
+    fn a_yes_for_a_while_is_kept_until_it_ends_and_then_forgotten() {
+        with_a_stopped_clock(async {
+            let asks = everyone();
+            let ana = person("Ana");
+            let ask = asked(asks.may_receive(&ana, &file(b"a"), "1", Through::ThisNetwork));
+            asks.answer(&ask.id, Answer::YesForAWhile);
+            asks.drop_what_ended();
+            assert!(matches!(asks.may_receive(&ana, &file(b"b"), "2", Through::ThisNetwork), Verdict::Go));
+            tokio::time::advance(A_WHILE).await;
+            asks.drop_what_ended();
+            assert!(asks.book.lock().unwrap().for_a_while.is_empty());
         });
     }
 
