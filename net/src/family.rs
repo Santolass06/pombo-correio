@@ -2020,6 +2020,7 @@ mod tests {
         assert_eq!(refused.to_string(), "the family has no substitute", "a stopped naming was taken for one that stands");
         h.family.name_substitute(Some((device, 9)), &h.at_laptop()).unwrap();
         h.family.sign(&h.root, Action::Appoint { admin: FamilyKey::generate().public(), name: "Other".into(), device: None }).unwrap();
+        h.family.promote(&device, &h.at_laptop()).unwrap();
         h.family.hand_over(Some(&h.root), &h.at_laptop()).unwrap();
         assert!(h.laptops().admins.iter().any(|a| a.name == "Phone"));
     }
