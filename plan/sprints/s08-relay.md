@@ -547,6 +547,46 @@ went to S8b, the app's lock to S10, and updates to S8.3 of their own.
 - [ ] **The space the app takes**, shown in the app, with a way to clear it.
 - [ ] **Blocking a device** by its key, and hiding from strangers on the
       network.
+
+### Design
+
+**The settings** live in one file beside the identity, read and written only
+through `net/src/settings.rs`. A file that cannot be read is set aside and the
+safe values return: ask before receiving, simple mode off.
+
+**Asking before receiving** (`net/src/asks.rs`, 2026-12-23). Every file is
+asked about, by whoever it is sent, except from the devices chosen for the
+simple mode. The terminal, which runs with nobody watching, keeps receiving
+from whom it accepted.
+
+| Moment | The receiver sees | The sender sees |
+|---|---|---|
+| the offer arrives | a card with who, what and how big | "waiting for them to say yes" |
+| yes, or yes for ten minutes | the file arrives | it goes on by itself |
+| no | the card goes | "they did not want it", nothing was sent |
+| the sender gives up or drops | the card goes within 45 s | cancelled |
+| the receiver's app closes | asked again when the file comes back | it goes to the relay, or waits |
+
+- On the local network the offer is refused with the code `asking`, before its
+  nonce is spent. The sender then holds one connection open on that offer's
+  session until there is an answer, and makes the same offer again. The answer
+  itself is not signed: whoever forges a yes only gets the offer asked again,
+  and whoever forges a no could already cut the connection.
+- Through the relay the deposit stays sealed there until the answer. A no goes
+  to the relay signed by the receiver over that offer's session; the relay
+  deletes the bytes and tells the sender. No answer within 7 days is a file
+  that was not collected, as today.
+- A yes counts for that content from that device, for an hour after its last
+  use, so a cut connection does not ask twice. What already began to arrive is
+  not asked about again.
+- "Yes for ten minutes" is there because files are sent one at a time: thirty
+  photos would be thirty questions.
+
+Pre-mortem: if the connection dies while the sender waits, it concludes the
+device is out of reach and goes on as for any other; the receiver sees nobody
+holding and takes the card down. If it dies between the yes and the file, the
+yes still counts.
+
 ## S8.3: updates on every platform
 
 S8.4 adds signed acts that older apps ignore, so every device must be able to

@@ -12,6 +12,7 @@ pub const ROUTE_IDENTITY: &str = "/v7/identity";
 pub const ROUTE_KEY: &str = "/v7/key";
 pub const ROUTE_TRANSFER: &str = "/transfer";
 pub const ROUTE_CHUNKS: &str = "/transfer/{session}/chunks";
+pub const ROUTE_ANSWER: &str = "/transfer/{session}/answer";
 pub const ROUTE_CANCEL: &str = "/cancel/{session}";
 pub const ROUTE_INVITATION: &str = "/family/invitation";
 pub const ROUTE_EXCHANGE: &str = "/family/exchange";
@@ -156,12 +157,14 @@ pub enum Rejection {
     AlreadyInFamily,
     NotMember,
     NoSpace,
+    Asking,
+    Declined,
     #[serde(other)]
     UnknownCode,
 }
 
 impl Rejection {
-    pub const ALL: [Rejection; 20] = [Rejection::DifferentVersion, Rejection::InvalidSignature, Rejection::NotForMe, Rejection::InvalidManifest, Rejection::NotYetAccepted, Rejection::Busy, Rejection::Full, Rejection::Unknown, Rejection::Cancelled, Rejection::NotSaved, Rejection::Changed, Rejection::Mismatch, Rejection::OutOfOrder, Rejection::Dropped, Rejection::WentSilent, Rejection::Internal, Rejection::Revoked, Rejection::AlreadyInFamily, Rejection::NotMember, Rejection::NoSpace];
+    pub const ALL: [Rejection; 22] = [Rejection::DifferentVersion, Rejection::InvalidSignature, Rejection::NotForMe, Rejection::InvalidManifest, Rejection::NotYetAccepted, Rejection::Busy, Rejection::Full, Rejection::Unknown, Rejection::Cancelled, Rejection::NotSaved, Rejection::Changed, Rejection::Mismatch, Rejection::OutOfOrder, Rejection::Dropped, Rejection::WentSilent, Rejection::Internal, Rejection::Revoked, Rejection::AlreadyInFamily, Rejection::NotMember, Rejection::NoSpace, Rejection::Asking, Rejection::Declined];
 
     pub const fn position(self) -> Option<usize> {
         Some(match self {
@@ -185,6 +188,8 @@ impl Rejection {
             Rejection::AlreadyInFamily => 17,
             Rejection::NotMember => 18,
             Rejection::NoSpace => 19,
+            Rejection::Asking => 20,
+            Rejection::Declined => 21,
             Rejection::UnknownCode => return None,
         })
     }

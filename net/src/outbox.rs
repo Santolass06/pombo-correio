@@ -143,6 +143,7 @@ impl Outbox {
                     continue;
                 }
                 Some(Aftermath::Gone) if o.kept => Some(Event::Failed { id: String::new(), error: texts::NOT_COLLECTED.into() }),
+                Some(Aftermath::Refused) => Some(Event::Failed { id: String::new(), error: texts::for_sender(crate::protocol::Rejection::Declined).into() }),
                 None if o.kept && o.left.as_ref().is_some_and(|left| left.forgotten(now)) => {
                     Some(Event::Failed { id: String::new(), error: texts::NEVER_KNOWN.into() })
                 }

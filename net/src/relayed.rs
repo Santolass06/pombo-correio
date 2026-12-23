@@ -17,6 +17,7 @@ pub const ROUTE_DEPOSITS: &str = "/r1/deposits/{id}";
 pub const ROUTE_DEPOSIT: &str = "/r1/deposit/{id}";
 pub const ROUTE_DEPOSIT_CHUNKS: &str = "/r1/deposit/{id}/chunks";
 pub const ROUTE_DELIVERED: &str = "/r1/deposit/{id}/delivered";
+pub const ROUTE_REFUSED: &str = "/r1/deposit/{id}/refused";
 pub const ROUTE_WAITING: &str = "/r1/waiting/{id}";
 pub const ROUTE_BEACON: &str = "/r1/beacon/{id}";
 pub const ROUTE_LIMITS: &str = "/r1/limits";
@@ -116,6 +117,7 @@ pub enum DepositState {
     Open,
     Delivered,
     Declined,
+    Refused,
     Gone,
 }
 
@@ -138,6 +140,22 @@ pub struct Waiting {
 pub struct Delivered {
     pub identity: PublicIdentity,
     pub acceptance: Acceptance,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Refused {
+    pub identity: PublicIdentity,
+    pub notice: crate::protocol::Cancellation,
+}
+
+impl Refused {
+    pub fn signed(me: &Identity, offer: &Offer) -> Self {
+        Self { identity: me.public(), notice: crate::protocol::sign_cancellation(me, crate::protocol::Side::Reception, &offer.session()) }
+    }
+
+    pub fn checks(&self, offer: &Offer) -> bool {
+        self.notice.verify(&self.identity, crate::protocol::Side::Reception, &offer.session())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

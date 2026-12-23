@@ -28,7 +28,7 @@ use pombo_correio_net::{
     protocol::{OFFER_LIMIT, Rejection},
     receive::{Rejected, rejection},
     relayed::{
-        Asked, Delivered, Deposit, DepositState, Deposited, HeldFamily, PublishedKey, ROUTE_DELIVERED, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
+        Asked, Delivered, Deposit, DepositState, Deposited, HeldFamily, PublishedKey, ROUTE_DELIVERED, ROUTE_REFUSED, Refused, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
         ROUTE_DEPOSITS, ROUTE_IDENTITY, ROUTE_KEY, ROUTE_KEY_OF, ROUTE_WAITING, Signed, Status, Waiting,
     },
 };
@@ -619,7 +619,7 @@ async fn delivered(State(relay): State<Arc<Relay>>, Path(id): Path<String>, Json
     let entry = relay.entry(&id).ok_or_else(|| rejection(Rejection::Unknown))?;
     let meta = {
         let mut meta = entry.meta.lock().unwrap();
-        if matches!(meta.state, DepositState::Delivered | DepositState::Declined) {
+        if ended_by_the_collector(meta.state) {
             return Ok(StatusCode::NO_CONTENT);
         }
         let (first, end) = (meta.deposit.first, meta.deposit.first + meta.deposit.total().unwrap_or(0));
@@ -635,6 +635,30 @@ async fn delivered(State(relay): State<Arc<Relay>>, Path(id): Path<String>, Json
         meta.changed = now();
         meta.clone()
     };
+    ended(&relay, &entry, id, meta).await
+}
+
+fn ended_by_the_collector(state: DepositState) -> bool {
+    matches!(state, DepositState::Delivered | DepositState::Declined | DepositState::Refused)
+}
+
+async fn refused(State(relay): State<Arc<Relay>>, Path(id): Path<String>, Json(no): Json<Refused>) -> Result<StatusCode, Rejected> {
+    let entry = relay.entry(&id).ok_or_else(|| rejection(Rejection::Unknown))?;
+    let meta = {
+        let mut meta = entry.meta.lock().unwrap();
+        if ended_by_the_collector(meta.state) {
+            return Ok(StatusCode::NO_CONTENT);
+        }
+        if hex::encode(no.identity.fingerprint()) != meta.collector || !no.checks(&meta.deposit.offer) {
+            return Err(rejection(Rejection::InvalidSignature));
+        }
+        (meta.state, meta.changed) = (DepositState::Refused, now());
+        meta.clone()
+    };
+    ended(&relay, &entry, id, meta).await
+}
+
+async fn ended(relay: &Arc<Relay>, entry: &Entry, id: String, meta: Meta) -> Result<StatusCode, Rejected> {
     entry.close();
     let (saving, dir) = (relay.clone(), relay.deposit_dir(&id));
     tokio::task::spawn_blocking(move || {
@@ -728,6 +752,7 @@ pub async fn bind(
         .route(ROUTE_DEPOSIT, get(status).delete(cancel))
         .route(ROUTE_DEPOSIT_CHUNKS, put(put_chunks).get(get_chunks).layer(DefaultBodyLimit::disable()))
         .route(ROUTE_DELIVERED, post(delivered))
+        .route(ROUTE_REFUSED, post(refused))
         .route(ROUTE_WAITING, get(waiting))
         .with_state(relay);
     let listener = tls::Listener::bind(address, tls).await?;

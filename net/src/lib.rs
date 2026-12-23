@@ -2,6 +2,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves"))]
 
 pub mod trusted;
+pub mod asks;
 pub mod discovery;
 pub mod limit;
 pub mod destinations;
@@ -90,6 +91,9 @@ pub enum Event {
     ThroughRelay,
     Deposited { left: outbox::Left },
     Waiting { id: String, file: String },
+    AwaitingAnswer { id: String, file: String },
+    Asked(asks::Ask),
+    AskEnded { id: String },
     Kept { id: String },
     PartKept { id: String, part: u32, parts: u32, done: u32, total: u32 },
 

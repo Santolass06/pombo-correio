@@ -22,6 +22,8 @@ pub fn for_receiver(r: Rejection) -> &'static str {
         Rejection::AlreadyInFamily => "an invitation arrived, but this device is already in a family",
         Rejection::NotMember => "a device outside the family tried to exchange the list",
         Rejection::NoSpace => "there is not enough space for this file",
+        Rejection::Asking => "waiting for you to say whether you want it",
+        Rejection::Declined => "you did not want this file",
         Rejection::UnknownCode => "refused",
     }
 }
@@ -48,6 +50,8 @@ pub fn for_sender(r: Rejection) -> &'static str {
         Rejection::AlreadyInFamily => "that device is already in a family",
         Rejection::NotMember => "that device does not recognise this one as a family member",
         Rejection::NoSpace => "the destination does not have enough space for this file: nothing was sent",
+        Rejection::Asking => "waiting for the other device to say whether it wants it",
+        Rejection::Declined => "the other device did not want this file",
         Rejection::UnknownCode => "the destination refused for a reason this version does not know: update the app",
     }
 }
@@ -119,6 +123,8 @@ mod tests {
             (Rejection::AlreadyInFamily, "already_in_family"),
             (Rejection::NotMember, "not_member"),
             (Rejection::NoSpace, "no_space"),
+            (Rejection::Asking, "asking"),
+            (Rejection::Declined, "declined"),
         ];
         assert_eq!(everyone.len(), Rejection::ALL.len(), "a code without its wire name here");
         for (r, name) in everyone {

@@ -98,5 +98,15 @@
     "code": "no_space",
     "receiver": "there is not enough space for this file",
     "sender": "the destination does not have enough space for this file: nothing was sent"
+  },
+  {
+    "code": "asking",
+    "receiver": "waiting for you to say whether you want it",
+    "sender": "waiting for the other device to say whether it wants it"
+  },
+  {
+    "code": "declined",
+    "receiver": "you did not want this file",
+    "sender": "the other device did not want this file"
   }
 ]

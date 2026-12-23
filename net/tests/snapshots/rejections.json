@@ -58,5 +58,11 @@
   },
   {
     "code": "no_space"
+  },
+  {
+    "code": "asking"
+  },
+  {
+    "code": "declined"
   }
 ]

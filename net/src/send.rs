@@ -104,6 +104,8 @@ mod sentence_and_size_tests {
             (DepositState::Delivered, 3, false, Aftermath::Unfinished),
             (DepositState::Declined, 3, true, Aftermath::Unfinished),
             (DepositState::Gone, 0, true, Aftermath::Gone),
+            (DepositState::Refused, 3, true, Aftermath::Refused),
+            (DepositState::Refused, 3, false, Aftermath::Refused),
         ] {
             assert_eq!(of(state, kept, last), expected, "{state:?} {kept}/3 last={last}");
         }
@@ -419,6 +421,7 @@ fn sealed_chunks(
 }
 
 pub const RESUMES_AT_THE_RELAY: u32 = 3;
+pub const HOLD_AN_ANSWER_FOR: Duration = Duration::from_secs(20);
 
 const LONGEST_PAUSE: u32 = 4;
 
@@ -428,6 +431,7 @@ pub enum Aftermath {
     Kept,
     Unfinished,
     Gone,
+    Refused,
 }
 
 pub async fn look_back(left: &crate::outbox::Left) -> Result<Aftermath> {
@@ -439,6 +443,7 @@ fn aftermath(status: &crate::relayed::Status, last: bool) -> Aftermath {
     use crate::relayed::DepositState;
     match status.state {
         DepositState::Gone => Aftermath::Gone,
+        DepositState::Refused => Aftermath::Refused,
         DepositState::Delivered if last => Aftermath::Delivered,
         DepositState::Open if last && status.kept >= status.total => Aftermath::Kept,
         DepositState::Delivered | DepositState::Open | DepositState::Declined => Aftermath::Unfinished,
@@ -671,6 +676,11 @@ impl Leaving<'_> {
         Outcome::Cancelled
     }
 
+    fn refused(&self) -> Outcome {
+        (self.listener)(Event::Failed { id: self.id.to_string(), error: texts::for_sender(Rejection::Declined).into() });
+        Outcome::Failed
+    }
+
     async fn pause_and_link_again(&mut self) {
         pause_before_trying_again(LONGEST_PAUSE).await;
         if let Ok(link) = crate::relay_link::link(&self.pinned).await {
@@ -698,6 +708,9 @@ impl Leaving<'_> {
             let status = relay_status(&self.link.client, &self.link.base, self.signer, deposited).await;
             if let Ok(crate::relayed::Status { state: crate::relayed::DepositState::Declined, has, .. }) = status {
                 return Ok(Uploaded::Declined { has });
+            }
+            if status.as_ref().is_ok_and(|s| s.state == crate::relayed::DepositState::Refused) {
+                return Ok(Uploaded::Ended(self.refused()));
             }
             if status.is_ok()
                 && let Some(error) = refused.take()
@@ -776,6 +789,7 @@ impl Leaving<'_> {
             match relay_status(&self.link.client, &self.link.base, self.signer, deposited).await {
                 Ok(s) if s.state == crate::relayed::DepositState::Delivered => return Collected::Delivered,
                 Ok(s) if s.state == crate::relayed::DepositState::Declined => return Collected::Declined { has: s.has },
+                Ok(s) if s.state == crate::relayed::DepositState::Refused => return Collected::Ended(self.refused()),
                 Ok(s) if s.state == crate::relayed::DepositState::Gone => {
                     (self.listener)(Event::Failed { id: self.id.to_string(), error: texts::NOT_COLLECTED.into() });
                     return Collected::Ended(Outcome::Failed);
@@ -790,6 +804,26 @@ impl Leaving<'_> {
 async fn relay_limits(client: &reqwest::Client, relay: &str) -> Result<crate::relayed::RelayLimits> {
     let reply = client.get(format!("{relay}{}", crate::relayed::ROUTE_LIMITS)).send().await.map_err(|e| anyhow::anyhow!(friendly(&e)))?;
     crate::json_within(reply, crate::ANSWER_LIMIT).await
+}
+
+async fn answer_to(client: &reqwest::Client, base: &str, session: &str) -> Result<()> {
+    use crate::asks::Said;
+    loop {
+        let asking = client
+            .get(format!("{base}{}", route_for(crate::protocol::ROUTE_ANSWER, session)))
+            .timeout(HOLD_AN_ANSWER_FOR + Deadlines::default().reply)
+            .send()
+            .await;
+        let reply = asking.map_err(|e| Unreachable { said: friendly(&e) })?;
+        if !reply.status().is_success() {
+            return Ok(());
+        }
+        match crate::json_within(reply, crate::ANSWER_LIMIT).await? {
+            Said::Nothing => {}
+            Said::Yes => return Ok(()),
+            Said::No => bail!(texts::for_sender(Rejection::Declined)),
+        }
+    }
 }
 
 async fn read_chunk<R: AsyncReadExt + Unpin>(r: &mut R, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -872,21 +906,35 @@ pub async fn send_source_with_deadlines(
     let envelope = Envelope::seal_to(&key, &daily, pombo_correio_core::crypto::Context::File);
     let offer = Offer::signed(me, &key, &daily, envelope, &serde_json::to_vec(&manifest)?, reply_port);
 
-    let reply = client
-        .post(format!("{base}{ROUTE_TRANSFER}"))
-        .timeout(deadlines.reply + deadlines.disk_slack(manifest.size))
-        .json(&offer)
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!(friendly(&e)))?;
-
-    if !reply.status().is_success() {
-        let (code, text) = rejection_of(reply).await;
-        if code == Some(Rejection::NotYetAccepted) {
-            return Err(NotYetAccepted { destination: theirs }.into());
+    let reply = loop {
+        let reply = client
+            .post(format!("{base}{ROUTE_TRANSFER}"))
+            .timeout(deadlines.reply + deadlines.disk_slack(manifest.size))
+            .json(&offer)
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!(friendly(&e)))?;
+        if reply.status().is_success() {
+            break reply;
         }
-        bail!("{text}");
-    }
+        let (code, text) = rejection_of(reply).await;
+        match code {
+            Some(Rejection::NotYetAccepted) => return Err(NotYetAccepted { destination: theirs }.into()),
+            Some(Rejection::Asking) => {
+                listener(Event::AwaitingAnswer { id: String::new(), file: name.clone() });
+                let session = offer.session();
+                let answered = tokio::select! {
+                    answered = answer_to(&client, &base, &session) => answered,
+                    () = cancel.cancelled() => {
+                        listener(Event::Cancelled { id: String::new() });
+                        return Ok(Outcome::Cancelled);
+                    }
+                };
+                answered?;
+            }
+            _ => bail!("{text}"),
+        }
+    };
     let accepted: Acceptance = crate::json_within(reply, crate::ANSWER_LIMIT).await?;
     verify_acceptance(&accepted, &manifest, &theirs, &offer)?;
     let id = hex::encode(manifest.root);

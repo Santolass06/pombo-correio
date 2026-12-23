@@ -28,7 +28,8 @@ use crate::{
     protocol::{Cancellation, Side, sign_cancellation},
     registry::Warned,
     protocol::{Acceptance, OFFER_LIMIT, Offer, Rejection, RejectionBody, VERSION, route_for},
-    protocol::{ROUTE_CANCEL, ROUTE_CHUNKS, ROUTE_EXCHANGE, ROUTE_IDENTITY, ROUTE_INVITATION, ROUTE_KEY, ROUTE_TRANSFER},
+    asks::{Asks, Said, Through, Verdict},
+    protocol::{ROUTE_ANSWER, ROUTE_CANCEL, ROUTE_CHUNKS, ROUTE_EXCHANGE, ROUTE_IDENTITY, ROUTE_INVITATION, ROUTE_KEY, ROUTE_TRANSFER},
     texts,
 };
 
@@ -42,7 +43,7 @@ pub fn rejection(code: Rejection) -> Rejected {
         Rejection::InvalidSignature | Rejection::NotForMe | Rejection::Revoked | Rejection::NotMember => {
             StatusCode::FORBIDDEN
         }
-        Rejection::NotYetAccepted => StatusCode::FORBIDDEN,
+        Rejection::NotYetAccepted | Rejection::Asking | Rejection::Declined => StatusCode::FORBIDDEN,
         Rejection::Busy => StatusCode::LOCKED,
         Rejection::Full => StatusCode::SERVICE_UNAVAILABLE,
         Rejection::NoSpace => StatusCode::INSUFFICIENT_STORAGE,
@@ -112,11 +113,12 @@ pub struct Destination {
     relay: Option<crate::relayed::RelayAt>,
     admin_key: Option<std::path::PathBuf>,
     public_list: crate::beacon::Bootstrap,
+    asks: Arc<Asks>,
 }
 
 impl From<std::path::PathBuf> for Destination {
     fn from(folder: std::path::PathBuf) -> Self {
-        Self { folder, find_moved: None, free_space: crate::disk::free_space, relay: None, admin_key: None, public_list: None }
+        Self { folder, find_moved: None, free_space: crate::disk::free_space, relay: None, admin_key: None, public_list: None, asks: Asks::nobody() }
     }
 }
 
@@ -135,6 +137,10 @@ impl Destination {
 
     pub fn looking_for_the_relay_from(self, nodes: Vec<String>) -> Self {
         Self { public_list: Some(nodes), ..self }
+    }
+
+    pub fn asking_first(self, asks: Arc<Asks>) -> Self {
+        Self { asks, ..self }
     }
 
     pub fn measuring_free_space_with(self, free_space: fn(&std::path::Path) -> Option<u64>) -> Self {
@@ -219,6 +225,10 @@ impl SeenOffers {
             self.set.remove(&oldest);
         }
         true
+    }
+
+    fn has(&self, nonce: &[u8; 16]) -> bool {
+        self.set.contains(nonce)
     }
 
     fn forget(&mut self, nonce: [u8; 16]) {
@@ -689,6 +699,29 @@ fn open_offer(state: &ServerState, offer: &Offer) -> Result<Unsealed, Rejected> 
     Ok(Unsealed { manifest, key, from, previous_name })
 }
 
+async fn ask_first(state: &Arc<ServerState>, unsealed: &Unsealed, offer: &Offer, through: Through) -> Result<(), Rejected> {
+    let begun = partial(state, &hex::encode(unsealed.manifest.root));
+    if tokio::fs::symlink_metadata(begun).await.is_ok() {
+        return Ok(());
+    }
+    match state.destination.asks.may_receive(&unsealed.from, &unsealed.manifest, &offer.session(), through) {
+        Verdict::Go => Ok(()),
+        Verdict::Ask { new } => {
+            if let Some(ask) = new {
+                (state.listener)(Event::Asked(ask));
+            }
+            Err(rejection(Rejection::Asking))
+        }
+        Verdict::Refused => Err(rejection(Rejection::Declined)),
+        Verdict::Full => Err(rejection(Rejection::Full)),
+    }
+}
+
+async fn answer_endpoint(State(state): State<Arc<ServerState>>, Path(session): Path<String>) -> Result<Json<Said>, Rejected> {
+    let said = state.destination.asks.hold(&session, crate::send::HOLD_AN_ANSWER_FOR).await;
+    said.map(Json).ok_or_else(|| rejection(Rejection::Unknown))
+}
+
 async fn per_address(
     State(state): State<Arc<ServerState>>,
     ConnectInfo(who): ConnectInfo<std::net::SocketAddr>,
@@ -710,6 +743,7 @@ async fn propose(
     Json(offer): Json<Offer>,
 ) -> Result<Json<Acceptance>, Rejected> {
     let unsealed = open_offer(&state, &offer)?;
+    ask_first(&state, &unsealed, &offer, Through::ThisNetwork).await?;
     let (remembering, nonce) = (state.clone(), offer.nonce);
     let first_time = tokio::task::spawn_blocking(move || remembering.seen_offers.lock().unwrap().first_time(nonce))
         .await
@@ -1156,6 +1190,7 @@ pub const RETRY_A_DEPOSIT_AFTER: Duration = Duration::from_secs(60);
 pub fn retry_a_deposit_after(failures: u32) -> Duration {
     Duration::from_secs(1u64 << failures.saturating_sub(1).min(6)).min(RETRY_A_DEPOSIT_AFTER)
 }
+const LOOK_AGAIN_WHILE_ASKING: Duration = Duration::from_secs(15);
 const RELAY_UNREACHABLE_AT_MOST: Duration = Duration::from_secs(60);
 
 fn proof(state: &ServerState, pinned: &crate::relayed::RelayAt, path: &str) -> String {
@@ -1177,6 +1212,12 @@ async fn collect_one(
     let end = first.saturating_add(waiting.deposit.total().unwrap_or(0)).min(unsealed.manifest.expected_chunks());
     let mut confirmed = end;
     let (remembering, nonce) = (state.clone(), offer.nonce);
+    if first == 0 && !state.seen_offers.lock().unwrap().has(&nonce) {
+        match ask_first(state, &unsealed, &offer, Through::TheRelay).await.map_err(refused) {
+            Err(e) if code_of(&e) == Rejection::Declined => return refuse_at_the_relay(state, link, &waiting.id, &offer).await,
+            asked => asked?,
+        }
+    }
     let first_time = tokio::task::spawn_blocking(move || remembering.seen_offers.lock().unwrap().first_time(nonce)).await?;
     let half_here = std::fs::symlink_metadata(partial(state, &id)).is_ok();
     if first > 0 && !half_here {
@@ -1211,6 +1252,14 @@ async fn collect_one(
         .send()
         .await?;
     anyhow::ensure!(reply.status().is_success(), "the relay did not take the confirmation: {}", reply.status());
+    Ok(())
+}
+
+async fn refuse_at_the_relay(state: &ServerState, link: &crate::relay_link::Link, id: &str, offer: &Offer) -> Result<()> {
+    let route = route_for(crate::relayed::ROUTE_REFUSED, id);
+    let no = crate::relayed::Refused::signed(&state.me, offer);
+    let reply = link.client.post(format!("{}{route}", link.base)).json(&no).send().await?;
+    anyhow::ensure!(reply.status().is_success(), "the relay did not take the refusal: {}", reply.status());
     Ok(())
 }
 
@@ -1387,22 +1436,42 @@ async fn collect_from(
         let now = Instant::now();
         retry_at.retain(|id, at| *at > now && waiting.iter().any(|w| &w.id == id));
         failures.retain(|id, _| waiting.iter().any(|w| &w.id == id));
-        let due: Vec<_> = waiting.iter().filter(|w| !retry_at.contains_key(&w.id)).collect();
+        let Some(asks) = weak.upgrade().map(|s| s.destination.asks.clone()) else { return };
+        let mut answers = asks.changes();
+        let sessions: Vec<String> = waiting.iter().map(|w| w.deposit.offer.session()).collect();
+        asks.relay_holds_only(&sessions.iter().map(String::as_str).collect::<Vec<_>>());
+        let unanswered = |w: &crate::relayed::Waiting| asks.said(&w.deposit.offer.session()) == Some(Said::Nothing);
+        let due: Vec<_> = waiting.iter().filter(|w| !retry_at.contains_key(&w.id) && !unanswered(w)).collect();
         if due.is_empty() {
-            if let Some(next) = retry_at.values().min() {
-                pause_or_change(next.saturating_duration_since(now), changes).await;
+            let asking = waiting.iter().any(unanswered).then_some(LOOK_AGAIN_WHILE_ASKING);
+            let next = retry_at.values().min().map(|next| next.saturating_duration_since(now));
+            if let Some(pause) = asking.into_iter().chain(next).min() {
+                tokio::select! {
+                    () = pause_or_change(pause, changes) => {}
+                    _ = answers.changed() => {}
+                }
             }
             continue;
         }
         for w in due {
             let Some(state) = weak.upgrade() else { return };
-            if let Err(e) = collect_one(&state, &link, &pinned, w).await {
+            if let Err(e) = collect_one(&state, &link, &pinned, w).await
+                && code_of(&e) != Rejection::Asking
+            {
                 state.metrics.register_it("collection_failed", serde_json::json!({ "deposit": w.id, "error": format!("{e:#}") }));
                 let failed = failures.entry(w.id.clone()).or_default();
                 *failed += 1;
                 retry_at.insert(w.id.clone(), Instant::now() + retry_a_deposit_after(*failed));
             }
         }
+    }
+}
+
+struct StopsWithIt(tokio::task::JoinHandle<()>);
+
+impl Drop for StopsWithIt {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
@@ -1471,12 +1540,16 @@ pub async fn serve_with_deadlines(
     });
 
     tokio::spawn(collect(Arc::downgrade(&state), state.family.changes()));
+    let tell = listener.clone();
+    let ends = tokio::spawn(state.destination.asks.clone().tell_what_ends(move |id| tell(Event::AskEnded { id })));
+    let _until_it_stops = StopsWithIt(ends);
     let limited = || axum::middleware::from_fn_with_state(state.clone(), per_address);
     let app = Router::new()
         .route(ROUTE_IDENTITY, get(identity))
         .route(ROUTE_KEY, get(newest_key))
         .route(ROUTE_TRANSFER, post(propose).layer(DefaultBodyLimit::max(OFFER_LIMIT)).layer(limited()))
         .route(ROUTE_CHUNKS, put(chunks))
+        .route(ROUTE_ANSWER, get(answer_endpoint))
         .route(ROUTE_CANCEL, post(cancel_endpoint))
         .route(
             ROUTE_INVITATION,
@@ -1543,6 +1616,8 @@ mod tests {
             (Rejection::Busy, 423),
             (Rejection::Full, 503),
             (Rejection::NoSpace, 507),
+            (Rejection::Asking, 403),
+            (Rejection::Declined, 403),
             (Rejection::Cancelled, 409),
             (Rejection::AlreadyInFamily, 409),
             (Rejection::NotMember, 403),

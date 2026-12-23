@@ -400,6 +400,80 @@ async fn a_relay_that_moves_between_parts_is_followed_and_the_file_arrives_whole
     assert!(matches!(task.await.unwrap(), Ok(Outcome::Kept)));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn what_waits_at_the_relay_is_asked_about_and_a_no_reaches_the_sender_and_deletes_it() {
+    use pombo_correio_net::asks::{Answer, Asks};
+    let dir = folder("asked");
+    let r = relay(&dir).await;
+    let (sender, receiver) = away_member(&dir, &r).await;
+    let to = receiver.public().fingerprint();
+    let outbox = Arc::new(Outbox::load(dir.join("outbox.json")));
+    for name in ["wanted", "unwanted"] {
+        let source = PathSource(dir.join(name));
+        std::fs::write(&source.0, name).unwrap();
+        outbox.add(name, &source, to, "receiver");
+        let listener = outbox.follow(name.into(), pombo_correio_net::silence());
+        assert_eq!(send::deposit(&sender, &source, &r.at, &to, listener, no_cancellation(), &|_| Ok(())).await.unwrap(), Outcome::Kept);
+    }
+
+    let asks = Asks::unless(Arc::new(|_| false));
+    let destination = receive::Destination::from(dir.join("receiver/received")).collecting_from(r.at).asking_first(asks.clone());
+    let _receiving = tokio::spawn(receive::serve(
+        receiver,
+        destination,
+        Arc::new(|_| Ok(pombo_correio_net::trusted::Admission::Acceptance { previous_name: None })),
+        0,
+        pombo_correio_net::silence(),
+        Default::default(),
+        Metrics::off(),
+    ));
+    let asked = eventually("both to be asked about", || Some(asks.pending()).filter(|a| a.len() == 2)).await;
+    let received = dir.join("receiver/received");
+    assert!(walk(&received).is_empty(), "something was written before the answer");
+    for ask in &asked {
+        assert_eq!(ask.from.fingerprint(), sender.public().fingerprint());
+        assert!(asks.answer(&ask.id, if ask.file == "wanted" { Answer::Yes } else { Answer::No }));
+    }
+    let (told, now) = (Told::new(), pombo_correio_net::keys::now());
+    let outbox = Outbox::load(dir.join("outbox.json"));
+    common::until("the sender to learn both", || async {
+        assert!(told.look(&outbox, now).await.is_empty(), "what was refused is sent again");
+        outbox.all().is_empty().then_some(())
+    })
+    .await;
+    let mut told = told.take();
+    told.sort_by(|a, b| a.0.cmp(&b.0));
+    let declined = pombo_correio_net::texts::for_sender(pombo_correio_net::protocol::Rejection::Declined);
+    assert!(matches!(&told[..], [(no, Event::Failed { error, .. }), (yes, Event::Sent { .. })] if no == "unwanted" && yes == "wanted" && error == declined), "{told:?}");
+    assert_eq!(walk(&received), [received.join("wanted")]);
+    let left: Vec<PathBuf> = walk(&dir.join("relay")).into_iter().filter(|p| p.ends_with("sealed")).collect();
+    assert!(left.is_empty(), "the relay kept what was refused: {left:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_collector_can_refuse_a_deposit() {
+    let dir = folder("forged-refusal");
+    let r = relay(&dir).await;
+    let (sender, receiver) = away_member(&dir, &r).await;
+    let source = PathSource(dir.join("a"));
+    std::fs::write(&source.0, "a").unwrap();
+    send::deposit(&sender, &source, &r.at, &receiver.public().fingerprint(), pombo_correio_net::silence(), no_cancellation(), &|_| Ok(())).await.unwrap();
+    let l = common::link(r.address).await;
+    let waits = common::waiting(&l.client, &l.base, &receiver, &l.identity).await.remove(0);
+    let refuse = async |who: &Identity| {
+        let url = format!("{}{}", l.base, route_for(pombo_correio_net::relayed::ROUTE_REFUSED, &waits.id));
+        let mut no = pombo_correio_net::relayed::Refused::signed(who, &waits.deposit.offer);
+        if who.public() != receiver.public() {
+            no.identity = receiver.public();
+        }
+        l.client.post(url).json(&no).send().await.unwrap().status().as_u16()
+    };
+    assert_eq!(refuse(&sender).await, 403);
+    assert_eq!(status(r.address, &waits.id).await.state, DepositState::Open);
+    assert_eq!(refuse(&receiver).await, 204);
+    assert_eq!(status(r.address, &waits.id).await.state, DepositState::Refused);
+}
+
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {

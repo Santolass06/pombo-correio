@@ -43,6 +43,9 @@ fn kind(e: &Event) -> &'static str {
         Event::Deposited { .. } => "deposited",
         Event::ThroughRelay => "through_relay",
         Event::Waiting { .. } => "waiting",
+        Event::AwaitingAnswer { .. } => "awaiting_answer",
+        Event::Asked(_) => "asked",
+        Event::AskEnded { .. } => "ask_ended",
     }
 }
 

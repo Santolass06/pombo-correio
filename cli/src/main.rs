@@ -169,6 +169,9 @@ fn terminal_listener() -> Listener {
 
         Event::Waiting { .. } => println!("  The network dropped: waiting for it, to go on from here."),
 
+        Event::AwaitingAnswer { .. } => println!("  Waiting for the other device to say whether it wants it."),
+        Event::Asked(_) | Event::AskEnded { .. } => {}
+
         Event::Kept { id } => {
             bars.finish(&id);
             println!("{}.", pombo_correio_net::texts::KEPT_AT_THE_RELAY);
