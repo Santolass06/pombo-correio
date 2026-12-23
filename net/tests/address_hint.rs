@@ -51,6 +51,7 @@ async fn right_hint_skips_the_search() {
         Some(&fingerprint),
         53318,
         None,
+        std::sync::Arc::new(pombo_correio_net::family::Family::none()),
     )
     .await
     .expect("the hint was good and still did not resolve");
@@ -76,6 +77,7 @@ async fn hint_to_the_wrong_device_is_rejected() {
         Some(&expected),
         53318,
         None,
+        std::sync::Arc::new(pombo_correio_net::family::Family::none()),
     )
     .await;
 
@@ -98,6 +100,7 @@ async fn dead_hint_does_not_hang() {
         Some("0123456789abcdef"),
         53318,
         None,
+        std::sync::Arc::new(pombo_correio_net::family::Family::none()),
     )
     .await;
 

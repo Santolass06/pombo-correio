@@ -545,7 +545,7 @@ went to S8b, the app's lock to S10, and updates to S8.3 of their own.
 - [ ] **A folder per family**, the downloads folder by default; notices on by
       default; receiving with the app swiped away as an opt-in.
 - [ ] **The space the app takes**, shown in the app, with a way to clear it.
-- [ ] **Blocking a device** by its key, and hiding from strangers on the
+- [x] **Blocking a device** by its key, and hiding from strangers on the
       network.
 
 ### Design

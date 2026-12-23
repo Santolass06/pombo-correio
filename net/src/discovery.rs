@@ -109,8 +109,11 @@ pub fn search(deadline: Duration, ignore: Option<&str>) -> Result<Vec<Discovered
 }
 
 pub fn search_with(deadline: Duration, ignore: Option<&str>, family: &crate::family::Family) -> Result<Vec<Discovered>> {
-    let members = family.list().map(|list| (list.root(), list.members(&family.matured()).into_iter().collect()));
-    Ok(seen_by_the_family(browse(deadline, ignore, None)?, members.as_ref(), ignore))
+    Ok(seen_by_the_family(browse(deadline, ignore, None)?, members_of(family).as_ref(), ignore))
+}
+
+fn members_of(family: &crate::family::Family) -> Option<Members> {
+    family.list().map(|list| (list.root(), list.members(&family.matured()).into_iter().collect()))
 }
 
 fn candidates(addresses: &std::collections::BTreeSet<std::net::IpAddr>, port: u16) -> Vec<SocketAddr> {
@@ -278,19 +281,21 @@ pub fn literal(destination: &str, default_port: u16) -> Option<SocketAddr> {
         .or_else(|| destination.parse::<std::net::IpAddr>().ok().map(|ip| SocketAddr::new(ip, default_port)))
 }
 
-pub fn resolver(destination: &str, default_port: u16, ignore: Option<&str>) -> Result<SocketAddr> {
-    Ok(find(destination, default_port, ignore)?.0)
+pub fn resolver(destination: &str, default_port: u16, ignore: Option<&str>, family: &crate::family::Family) -> Result<SocketAddr> {
+    Ok(find(destination, default_port, ignore, family)?.0)
 }
 
 pub fn find(
     destination: &str,
     default_port: u16,
     ignore: Option<&str>,
+    family: &crate::family::Family,
 ) -> Result<(SocketAddr, Option<String>)> {
     if let Some(a) = literal(destination, default_port) {
         return Ok((a, None));
     }
-    pick(destination, &browse(Duration::from_secs(3), ignore, Some(destination))?)
+    let found = browse(Duration::from_secs(3), ignore, Some(destination))?;
+    pick(destination, &seen_by_the_family(found, members_of(family).as_ref(), ignore))
 }
 
 fn pick(destination: &str, found: &[Discovered]) -> Result<(SocketAddr, Option<String>)> {
@@ -356,6 +361,7 @@ pub async fn resolve_with_hint(
     fingerprint: Option<&str>,
     default_port: u16,
     ignore: Option<&str>,
+    family: std::sync::Arc<crate::family::Family>,
 ) -> Result<SocketAddr> {
     if let Some(d) = hint
         && who_is_at(d, fingerprint).await
@@ -365,7 +371,7 @@ pub async fn resolve_with_hint(
 
     let destination = destination.to_string();
     let ignore = ignore.map(str::to_string);
-    tokio::task::spawn_blocking(move || resolver(&destination, default_port, ignore.as_deref()))
+    tokio::task::spawn_blocking(move || resolver(&destination, default_port, ignore.as_deref(), &family))
         .await
         .context("the search for the destination did not finish")?
 }
@@ -559,15 +565,15 @@ mod tests {
     #[test]
     fn literal_address_skips_the_network() {
         assert_eq!(
-            resolver("192.168.1.50:9999", 53318, None).unwrap(),
+            resolver("192.168.1.50:9999", 53318, None, &crate::family::Family::none()).unwrap(),
             "192.168.1.50:9999".parse().unwrap()
         );
         assert_eq!(
-            resolver("192.168.1.50", 53318, None).unwrap(),
+            resolver("192.168.1.50", 53318, None, &crate::family::Family::none()).unwrap(),
             "192.168.1.50:53318".parse().unwrap()
         );
         assert_eq!(
-            resolver("100.64.0.1", 53318, None).unwrap(),
+            resolver("100.64.0.1", 53318, None, &crate::family::Family::none()).unwrap(),
             "100.64.0.1:53318".parse().unwrap()
         );
     }

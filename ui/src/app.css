@@ -593,6 +593,7 @@ html, body {
 
 .list { display: flex; flex-direction: column; gap: var(--space-3); }
 
+.switch { width: 24px; height: 24px; flex: none; accent-color: var(--color-accent); }
 .row { display: flex; align-items: center; gap: var(--space-3); justify-content: space-between; }
 .row > .grow { flex: 1; min-width: 0; }
 

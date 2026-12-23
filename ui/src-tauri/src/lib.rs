@@ -6,10 +6,13 @@ use std::sync::Arc;
 #[cfg(target_os = "android")]
 mod downloads;
 mod family;
+mod settings;
 
 use pombo_correio_core::identity::{Identity, PublicIdentity};
 use pombo_correio_net::{
     Cancel, Cancellables, Event, Metrics, discovery,
+    asks::{Ask, Asks},
+    settings::SettingsFile,
     trusted::Trusted,
     data_dir::DataDir,
     destinations::{Destinations, ToConfirm},
@@ -37,6 +40,8 @@ struct State {
     screen_is_listening: tokio::sync::Notify,
     trusted: Arc<Trusted>,
     requests: Requests,
+    settings: Arc<SettingsFile>,
+    asks: Arc<Asks>,
 }
 
 const MAX_REQUESTS: usize = 32;
@@ -181,9 +186,10 @@ fn identity(state: tauri::State<'_, State>) -> Me {
 async fn devices(state: tauri::State<'_, State>, family: tauri::State<'_, family::FamilyState>) -> Result<Vec<Neighbor>, String> {
     let fp = discovery::short_fingerprint(&state.me.public());
     let family = family.family.clone();
+    let searching = family.clone();
     let mine = state.me.public().fingerprint();
     let found: Vec<Neighbor> = tokio::task::spawn_blocking(move || {
-        discovery::search(std::time::Duration::from_secs(3), Some(&fp))
+        discovery::search_with(std::time::Duration::from_secs(3), Some(&fp), &searching)
     })
         .await
         .map_err(|e| e.to_string())?
@@ -212,6 +218,7 @@ pub(crate) async fn address_of(app: &tauri::AppHandle, destination: &Neighbor) -
         destination.fingerprint.as_deref(),
         PORT,
         Some(&fp),
+        app.state::<family::FamilyState>().family.clone(),
     )
     .await
     .map_err(|e| e.to_string())
@@ -435,7 +442,7 @@ async fn send_file(
 
 #[tauri::command]
 fn pending(state: tauri::State<'_, State>, family: tauri::State<'_, family::FamilyState>) -> Vec<ToInterface> {
-    all_pending(&state.waits.lock().unwrap(), &state.requests, &family.invitations, &state.outbox)
+    all_pending(&state.waits.lock().unwrap(), &state.requests, &family.invitations, &state.outbox, &state.asks)
 }
 
 #[tauri::command]
@@ -443,10 +450,11 @@ fn screen_ready(state: tauri::State<'_, State>) {
     state.screen_is_listening.notify_one();
 }
 
-fn all_pending(waits: &Waits, requests: &Requests, invitations: &family::Invitations, outbox: &Outbox) -> Vec<ToInterface> {
+fn all_pending(waits: &Waits, requests: &Requests, invitations: &family::Invitations, outbox: &Outbox, asks: &Asks) -> Vec<ToInterface> {
     let mut all_of: Vec<ToInterface> = waits.notices().collect();
     all_of.extend(requests.lock().unwrap().values().map(|(_, notice)| notice.clone()));
     all_of.extend(invitations.lock().unwrap().values().filter_map(|c| to_interface(Event::Invitation(c.clone()), None)));
+    all_of.extend(asks.pending().into_iter().map(asked));
     for (key, outgoing) in outbox.all() {
         all_of.push(ToInterface::Waiting { key: key.clone(), file: displayable(&outgoing.file) });
         if outgoing.kept {
@@ -748,6 +756,10 @@ enum ToInterface {
         size: u64,
     },
 
+    Asked { id: String, name: String, file: String, size: u64 },
+    AskEnded { id: String },
+    AwaitingAnswer { key: String, file: String },
+
     Destination {
         name: String,
         safety_number: String,
@@ -777,6 +789,10 @@ enum ToInterface {
 
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     Alert { text: String },
+}
+
+fn asked(ask: Ask) -> ToInterface {
+    ToInterface::Asked { id: ask.id, name: displayable(&ask.from.label), file: displayable(&ask.file), size: ask.size }
 }
 
 fn to_interface(e: Event, outgoing: Option<&str>) -> Option<ToInterface> {
@@ -837,6 +853,9 @@ fn to_interface(e: Event, outgoing: Option<&str>) -> Option<ToInterface> {
         Event::Kept { id } => ToInterface::Kept { key: key(&id) },
         Event::PartKept { id, part, parts, done, total } => ToInterface::PartKept { key: key(&id), part, parts, done, total },
         Event::ThroughRelay => ToInterface::ThroughRelay,
+        Event::Asked(ask) => asked(ask),
+        Event::AskEnded { id } => ToInterface::AskEnded { id },
+        Event::AwaitingAnswer { id, file } => ToInterface::AwaitingAnswer { key: key(&id), file: displayable(&file) },
         Event::Waiting { id, file } => ToInterface::Waiting { key: key(&id), file: displayable(&file) },
         Event::Cancelled { id } => ToInterface::Cancelled { key: key(&id) },
         Event::Failed { id, error } => ToInterface::Failed { key: key(&id), error },
@@ -866,7 +885,7 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let dirs = DataDir::new(&data_dir);
-            let (me, notices) = match dirs.open(device_name_of(&data_dir)) {
+            let (me, mut notices) = match dirs.open(device_name_of(&data_dir)) {
                 Ok(opened) => opened,
                 Err(e) => {
                     eprintln!("{e:#}");
@@ -875,6 +894,10 @@ pub fn run() {
                 }
             };
             app.manage(StartFailure(None));
+            let (settings, unreadable) = SettingsFile::load(dirs.settings());
+            notices.extend(unreadable);
+            let settings = Arc::new(settings);
+            let asks = settings::asks_unless_chosen(&settings);
             for notice in &notices {
                 eprintln!("Warning: {notice}.");
             }
@@ -909,6 +932,7 @@ pub fn run() {
                 let find = Arc::new(move |id: &str| app.state::<downloads::Downloads>().find(&app, id));
                 receive::Destination::whose_files_move_on(dirs.received(), find).handing_the_family_with(dirs.admin_key())
             };
+            let destination = destination.obeying(settings.clone()).asking_first(asks.clone());
             let family = Arc::new(pombo_correio_net::family::Family::load(dirs.family()));
             if let Some(problem) = family.problem() {
                 eprintln!("Warning: {problem}.");
@@ -922,7 +946,7 @@ pub fn run() {
                 dirs.admin_key(),
             ));
             let trusted = Arc::new(
-                Trusted::load(dirs.trusted()).with_family(family.clone()),
+                Trusted::load(dirs.trusted()).with_family(family.clone()).with_settings(settings.clone()),
             );
             let decide = trusted.clone();
             let cancellables: Cancellables = Default::default();
@@ -961,6 +985,8 @@ pub fn run() {
                 screen_is_listening: Default::default(),
                 trusted,
                 requests,
+                settings,
+                asks,
             });
             #[cfg(target_os = "android")]
             keep_only_the_permissions_in_use(app.handle());
@@ -984,6 +1010,9 @@ pub fn run() {
             give_up_send,
             accept_device,
             reject_device,
+            settings::settings,
+            settings::change_setting,
+            settings::answer_ask,
             family::family_view,
             family::family_repair,
             family::family_begin,
@@ -1049,6 +1078,9 @@ mod ipc_contract {
             ToInterface::ToConfirm { key: s("k"), name: s("n"), safety_number: s("1"), changed: false },
             ToInterface::AwaitingAcceptance { key: s("k"), name: s("n"), my_number: s("1") },
             ToInterface::Request { fingerprint: s("p"), name: s("n"), safety_number: s("1"), file: s("f"), size: 1 },
+            ToInterface::Asked { id: s("i"), name: s("n"), file: s("f"), size: 1 },
+            ToInterface::AskEnded { id: s("i") },
+            ToInterface::AwaitingAnswer { key: s("k"), file: s("f") },
             ToInterface::Destination { name: s("n"), safety_number: s("1") },
             ToInterface::Progress { key: s("k"), done: 1, total: 2, bytes: 3, bytes_per_sec: 4.5 },
             ToInterface::Received { key: s("k"), path: s("c"), can_open: false },
@@ -1080,7 +1112,8 @@ mod ipc_contract {
     fn commands_match_api_ts() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let rust = std::fs::read_to_string(dir.join("src/lib.rs")).unwrap()
-            + &std::fs::read_to_string(dir.join("src/family.rs")).unwrap();
+            + &std::fs::read_to_string(dir.join("src/family.rs")).unwrap()
+            + &std::fs::read_to_string(dir.join("src/settings.rs")).unwrap();
         let ts = std::fs::read_to_string(dir.join("../src/lib/api.ts")).unwrap();
         let camel = |s: &str| {
             let mut out = String::new();
@@ -1362,7 +1395,7 @@ mod tests {
         }
         outbox.follow("b".into(), pombo_correio_net::silence())(Event::Kept { id: String::new() });
         let _ = std::fs::remove_dir_all(&dir);
-        let kinds: Vec<_> = all_pending(&waits, &requests, &invitations, &outbox)
+        let kinds: Vec<_> = all_pending(&waits, &requests, &invitations, &outbox, &Asks::nobody())
             .iter()
             .map(|a| serde_json::to_value(a).unwrap()["kind"].as_str().unwrap().to_string())
             .collect();

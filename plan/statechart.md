@@ -17,17 +17,21 @@ moves on when the other device collected it («sent»), when it was not collecte
 in time («failed»), or when that device lost what it had and the app sends
 again («waiting»). «Waiting» means neither
 the device nor the relay answers: the app tries again by itself, and only the
-person cancels it. Both survive closing the app. The
+person cancels it. It also stands for the other person not having said yet
+whether they want the file. Both survive closing the app. The
 race that explains it is in the TLA+ model ([tla/README.md](tla/README.md)).
 
 ```mermaid
 stateDiagram-v2
   [*] --> running: offer
   [*] --> waiting: waiting
+  [*] --> waiting: awaiting_answer
   running --> running: progress
   running --> running: part_kept
   running --> waiting: waiting
+  running --> waiting: awaiting_answer
   waiting --> waiting: waiting
+  waiting --> waiting: awaiting_answer
   waiting --> running: offer
   waiting --> running: progress
   waiting --> running: part_kept
@@ -43,6 +47,7 @@ stateDiagram-v2
   kept --> done: received
   kept --> running: offer
   kept --> waiting: waiting
+  kept --> waiting: awaiting_answer
   kept --> failed: failed
   running --> cancelled: cancelled
   running --> failed: failed

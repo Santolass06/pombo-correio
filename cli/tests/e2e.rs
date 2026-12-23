@@ -102,6 +102,11 @@ fn send_with(data_dir: &std::path::Path, file: &std::path::Path, port: u16, extr
         .expect("run the sender")
 }
 
+fn delivered(output: &std::process::Output) {
+    let said = [&output.stdout, &output.stderr].map(|s| String::from_utf8_lossy(s));
+    assert!(output.status.success(), "{}: {}{}", output.status, said[0], said[1]);
+}
+
 #[test]
 fn a_sender_not_accepted_does_not_deliver_and_the_exit_code_says_why() {
     let sender = Temp::new("emissor5");
@@ -118,12 +123,12 @@ fn a_sender_not_accepted_does_not_deliver_and_the_exit_code_says_why() {
     drop(guard);
 
     let guard = start_receiver(&receiver.0, &[&sender.0]);
-    assert!(send(&sender.0, &source_path, guard.1, &receiver.0).status.success());
+    delivered(&send(&sender.0, &source_path, guard.1, &receiver.0));
     drop(guard);
     let guard = start_receiver(&receiver.0, &[]);
     let second = sender.join("another.txt");
     std::fs::write(&second, b"another").unwrap();
-    assert!(send(&sender.0, &second, guard.1, &receiver.0).status.success());
+    delivered(&send(&sender.0, &second, guard.1, &receiver.0));
     assert_eq!(std::fs::read(receiver.join("received/another.txt")).unwrap(), b"another");
 }
 
@@ -142,8 +147,8 @@ fn unconfirmed_destination_receives_nothing_and_the_exit_code_says_why() {
     assert!(text.contains(&format!("--confirm \"{number}\"")), "did not show how to confirm: {text}");
     assert!(!receiver.join("received/nota.txt").exists());
 
-    assert!(send(&sender.0, &source_path, port, &receiver.0).status.success());
-    assert!(send_with(&sender.0, &source_path, port, &[]).status.success());
+    delivered(&send(&sender.0, &source_path, port, &receiver.0));
+    delivered(&send_with(&sender.0, &source_path, port, &[]));
     assert_eq!(std::fs::read(receiver.join("received/nota.txt")).unwrap(), b"segredo");
 }
 
@@ -183,8 +188,8 @@ fn resending_the_same_file_does_not_duplicate_it() {
     std::fs::write(&source_path, b"small content").unwrap();
 
     let (_guard, port) = start_receiver(&receiver.0, &[&sender.0]);
-    assert!(send(&sender.0, &source_path, port, &receiver.0).status.success());
-    assert!(send(&sender.0, &source_path, port, &receiver.0).status.success());
+    delivered(&send(&sender.0, &source_path, port, &receiver.0));
+    delivered(&send(&sender.0, &source_path, port, &receiver.0));
 
     assert_eq!(
         std::fs::read(receiver.join("received/nota.txt")).unwrap(),
@@ -333,7 +338,7 @@ fn a_file_for_a_device_that_is_off_waits_at_the_relay_and_arrives_when_it_comes_
     let first = sender.join("first.txt");
     std::fs::write(&first, b"while it was on").unwrap();
     let (on, port) = start_with(std::process::Command::new(env!("CARGO_BIN_EXE_pombo")), &receiver.0, &[&sender.0], &["--relay", &relay, "--relay-confirm", &relay_number]);
-    assert!(send(&sender.0, &first, port, &receiver.0).status.success());
+    delivered(&send(&sender.0, &first, port, &receiver.0));
     common::eventually("the receiver to publish its key at the relay", || std::fs::read_to_string(&keys).is_ok_and(|k| k.contains("signature")));
     drop(on);
 

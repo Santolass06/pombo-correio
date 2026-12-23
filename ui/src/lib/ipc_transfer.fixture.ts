@@ -78,6 +78,22 @@ export const events: Event[] = [
     "size": 1
   },
   {
+    "file": "f",
+    "id": "i",
+    "kind": "asked",
+    "name": "n",
+    "size": 1
+  },
+  {
+    "id": "i",
+    "kind": "ask_ended"
+  },
+  {
+    "file": "f",
+    "key": "k",
+    "kind": "awaiting_answer"
+  },
+  {
     "kind": "destination",
     "name": "n",
     "safety_number": "1"

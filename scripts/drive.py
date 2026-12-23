@@ -4,7 +4,7 @@ text, types into fields, reads what is on screen. Proves the interface loaded
 and does what it says, not just that the process started.
 
     python3 -I scripts/drive.py            # every run
-    python3 -I scripts/drive.py relay      # only that one: family, migration, identity, invitation, relay
+    python3 -I scripts/drive.py relay      # only that one: asking, family, migration, identity, invitation, relay
 
 Uses `tauri-driver` (cargo install tauri-driver) and the system's
 `WebKitWebDriver`; speaks the WebDriver protocol over HTTP, with no other
@@ -20,6 +20,7 @@ As a module, for other runs:
         app.press("Family")
         app.wait_text("No family yet")
 """
+import base64
 import contextlib
 import http.client
 import json
@@ -193,14 +194,17 @@ class App:
         except AssertionError as e:
             raise AssertionError(f"{e}; it shows:\n{self.text()}") from None
 
-    def press(self, text, seconds=10):
-        """Presses the enabled button whose text contains `text`.
+    def press(self, text, seconds=10, exact=False):
+        """Presses the enabled button whose text contains `text` (or is it, with
+        `exact`: «Yes» is also contained in «Yes, for ten minutes»).
 
         Through the DOM (`click()`), not WebDriver's native click: that one,
         now and then, brought WebKitWebDriver down halfway ("connection
         reset"), and the run fell over without anything failing in the app.
         What is being tested is the interface, not the mouse."""
-        xpath = f"//button[contains(normalize-space(.), {json.dumps(text, ensure_ascii=False)}) and not(@disabled)]"
+        r = json.dumps(text, ensure_ascii=False)
+        condition = f"normalize-space(.)={r}" if exact else f"contains(normalize-space(.), {r})"
+        xpath = f"//button[{condition} and not(@disabled)]"
         click = """const b = document.evaluate(arguments[0], document, null,
                    XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
                    if (!b) return false; b.click(); return true;"""
@@ -223,6 +227,22 @@ class App:
                    c.dispatchEvent(new Event('input', { bubbles: true }));
                    return c.value === arguments[1];"""
         wait_for(lambda: self.js(write, xpath, text), 10, xpath)
+
+    def switch(self, label, seconds=10):
+        """Turns the switch whose label, or accessible name, contains `label`."""
+        r = json.dumps(label, ensure_ascii=False)
+        xpath = f"//input[@type='checkbox' and (contains(@aria-label, {r}) or ancestor::label[contains(normalize-space(.), {r})])]"
+        click = """const c = document.evaluate(arguments[0], document, null,
+                   XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+                   if (!c) return false; c.click(); return true;"""
+        wait_for(lambda: self.js(click, xpath), seconds, xpath)
+
+    def screenshot(self, name):
+        """Saves the window in POMBO_SCREENSHOTS, when that folder is given."""
+        folder = os.environ.get("POMBO_SCREENSHOTS")
+        if folder:
+            with open(os.path.join(folder, name + ".png"), "wb") as f:
+                f.write(base64.b64decode(self._s("/screenshot", method="GET")))
 
 
 failures = 0
@@ -424,6 +444,7 @@ def migration_run():
         check(True, "the notice about the old identity is on screen")
         check(os.path.exists(os.path.join(old, "identity" + SET_ASIDE)), "the old identity was set aside")
         check(os.path.exists(os.path.join(old, "family.json" + SET_ASIDE)), "the old family was set aside")
+    shutil.rmtree(data, ignore_errors=True)
 
 
 def broken_identity_run():
@@ -441,6 +462,7 @@ def broken_identity_run():
         check(True, "the window explains that the identity cannot be read")
     with open(path, "rb") as f:
         check(f.read() == broken, "the broken identity was left as it was")
+    shutil.rmtree(data, ignore_errors=True)
 
 
 def relay_run():
@@ -539,7 +561,112 @@ def relay_run():
         shutil.rmtree(admin, ignore_errors=True)
 
 
-RUNS = {"family": family_run, "migration": migration_run, "identity": broken_identity_run,
+def asking_run():
+    """A `pombo` sends to the app: the window asks about each file, and the
+    answer reaches the sender. Then the simple mode, blocking and hiding."""
+    print("== the app asks before a file arrives")
+    if not os.path.exists(CLI):
+        print(f"  ({CLI} missing: run skipped)")
+        return
+    if not free(APP_PORT):
+        print(f"  (port {APP_PORT} is taken by another app: run skipped)")
+        return
+    other = tempfile.mkdtemp(prefix="pombo-other.", dir="/var/tmp")
+    sends = []
+
+    def send(name, *more):
+        path = os.path.join(other, name)
+        if not os.path.exists(path):
+            with open(path, "wb") as f:
+                f.write(os.urandom(300_000))
+        p = subprocess.Popen([CLI, "--data", other, "send", path, f"127.0.0.1:{APP_PORT}", *more],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        sends.append(p)
+        return p
+
+    def seen():
+        return subprocess.run([CLI, "--data", other, "devices"], capture_output=True, text=True, timeout=60).stdout
+
+    try:
+        with App() as app:
+            received = os.path.join(app.data, "pt.pombo.correio", "received")
+
+            def there(name):
+                path = os.path.join(received, name)
+                return os.path.exists(path) and open(path, "rb").read() == open(os.path.join(other, name), "rb").read()
+
+            app.press("Settings")
+            number = wait_for(lambda: re.search(r"\d{5}(?: \d{5}){5}", app.text()), 10, "the app's number").group(0)
+            mine = wait_for(lambda: re.search(r"This device\n(.+)", app.text()), 10, "the app's name").group(1)
+            wait_for(lambda: listening(APP_PORT), 20, "the app's receiver")
+            send("first.bin", "--confirm", number).wait(timeout=60)
+            app.wait_text("Accept this device?")
+            app.press("Accept")
+
+            first = send("first.bin")
+            app.wait_text("wants to send you «first.bin» (300 kB)", 30)
+            app.screenshot("asked")
+            check(first.poll() is None and not os.path.exists(os.path.join(received, "first.bin")), "the app asks, and nothing arrived yet")
+            app.press("No", exact=True)
+            output = first.communicate(timeout=30)[0]
+            check(first.returncode == 1 and "did not want this file" in output, "a no reaches the sender")
+            check("first.bin»" not in app.text(), "the card goes")
+
+            second = send("second.bin")
+            app.wait_text("wants to send you «second.bin»", 30)
+            app.press("Yes", exact=True)
+            check(second.wait(timeout=60) == 0 and there("second.bin"), "a yes lets it arrive by itself, byte for byte")
+
+            given_up = send("third.bin")
+            app.wait_text("wants to send you «third.bin»", 30)
+            given_up.terminate()
+            wait_for(lambda: "«third.bin»" not in app.text(), 70, "the card of a sender that left to go")
+            check(True, "the card goes when the sender leaves")
+
+            app.press("Settings")
+            app.switch("Receive without asking")
+            app.wait_text("Choose at least one device")
+            app.js("document.querySelector('[aria-label^=\"Receive from\"]').click(); return true;")
+            wait_for(lambda: app.js("return document.querySelector('[aria-label^=\"Receive from\"]').checked"), 10, "the device to be chosen")
+            app.screenshot("simple")
+            fourth = send("fourth.bin")
+            check(fourth.wait(timeout=60) == 0 and there("fourth.bin"), "in the simple mode a chosen device is not asked about")
+
+            app.press("Settings")
+            app.press("Block")
+            app.wait_text("Unblock")
+            fifth = send("fifth.bin")
+            output = fifth.communicate(timeout=60)[0]
+            check(fifth.returncode == 1 and "did not want this file" in output and not there("fifth.bin"), "a blocked device delivers nothing")
+
+            check(mine in seen(), "the other device sees this one on the network")
+            app.switch("Hide from strangers")
+            wait_for(lambda: mine not in seen(), 40, "the app to leave the network's list")
+            check(True, "hidden, a stranger no longer sees it")
+
+            app.press("Unblock")
+            app.switch("Receive without asking")
+            sixth = send("sixth.bin")
+            app.wait_text("wants to send you «sixth.bin»", 30)
+            app.press("Yes, for ten minutes")
+            check(sixth.wait(timeout=60) == 0 and send("seventh.bin").wait(timeout=60) == 0 and there("sixth.bin") and there("seventh.bin"),
+                  "a yes for ten minutes covers the next file too")
+            app.press("Settings")
+            app.press("Block")
+            app.wait_text("Unblock")
+        with App(app.data) as again:
+            again.press("Settings")
+            again.wait_text("Unblock")
+            check(again.js("return [...document.querySelectorAll('input.switch')].filter(c => c.checked).length") == 1, "the choices survive closing the app")
+        shutil.rmtree(app.data, ignore_errors=True)
+    finally:
+        for p in sends:
+            if p.poll() is None:
+                p.kill()
+        shutil.rmtree(other, ignore_errors=True)
+
+
+RUNS = {"asking": asking_run, "family": family_run, "migration": migration_run, "identity": broken_identity_run,
         "invitation": invitation_run, "relay": relay_run}
 
 if __name__ == "__main__":

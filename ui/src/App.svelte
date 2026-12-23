@@ -5,6 +5,7 @@
     onEvent,
     cancel,
     acceptDevice,
+    answerAsk,
     giveUpSend,
     rejectDevice,
     resumeSend,
@@ -22,12 +23,14 @@
     screenReady,
     readableSize,
     familyView,
+    type Answer,
     type Me,
     type Event,
     type SharedItem,
     type Neighbor,
   } from "./lib/api";
   import Family from "./lib/Family.svelte";
+  import Settings from "./lib/Settings.svelte";
   import { every } from "./lib/timing";
   import { merge, type Reception } from "./lib/reception";
   import { texts } from "./lib/texts";
@@ -48,6 +51,7 @@
   let toConfirm = $state<Extract<Event, { kind: "to_confirm" }>[]>([]);
   let waiting = $state<Extract<Event, { kind: "awaiting_acceptance" }>[]>([]);
   let requests = $state<Extract<Event, { kind: "request" }>[]>([]);
+  let asked = $state<Extract<Event, { kind: "asked" }>[]>([]);
   let share = $state<SharedItem[]>([]);
 
   const inProgress = $derived(transfers.filter(stillOpen));
@@ -133,6 +137,12 @@
       return;
     }
 
+    if (e.kind === "asked" || e.kind === "ask_ended") {
+      const others = asked.filter((a) => a.id !== e.id);
+      asked = e.kind === "asked" ? [...others, e] : others;
+      return;
+    }
+
     if (e.kind === "through_relay") {
       notice = texts.transfer.throughRelay;
       return;
@@ -208,6 +218,15 @@
         notice = texts.request.accepted;
       } else await rejectDevice(fingerprint);
       requests = requests.filter((x) => x.fingerprint !== fingerprint);
+    } catch (error) {
+      notice = String(error);
+    }
+  }
+
+  async function answerFile(id: string, said: Answer) {
+    asked = asked.filter((a) => a.id !== id);
+    try {
+      await answerAsk(id, said);
     } catch (error) {
       notice = String(error);
     }
@@ -319,6 +338,19 @@
         <span class="grow"></span>
         <button class="btn btn-ghost" onclick={() => answer(p.fingerprint, false)}>{texts.request.no}</button>
         <button class="btn btn-primary" onclick={() => answer(p.fingerprint, true)}>{texts.request.yes}</button>
+      </div>
+    </div>
+  {/each}
+
+  {#each asked as a (a.id)}
+    <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
+      <strong>{texts.asked.title(a.name, a.file, readableSize(a.size))}</strong>
+      <p class="text-muted" style="margin:var(--space-1) 0">{texts.asked.body}</p>
+      <div class="row" style="margin-top: var(--space-3)">
+        <span class="grow"></span>
+        <button class="btn btn-ghost" onclick={() => answerFile(a.id, "no")}>{texts.asked.no}</button>
+        <button class="btn btn-secondary" onclick={() => answerFile(a.id, "yes_for_a_while")}>{texts.asked.yesForAWhile}</button>
+        <button class="btn btn-primary" onclick={() => answerFile(a.id, "yes")}>{texts.asked.yes}</button>
       </div>
     </div>
   {/each}
@@ -486,6 +518,8 @@
           {/if}
         </div>
       </div>
+
+      <Settings />
     </div>
   {/if}
 </div>

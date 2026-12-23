@@ -27,7 +27,12 @@ export type TransferEvent = Exclude<
   | { kind: "request" }
   | { kind: "invitation" }
   | { kind: "through_relay" }
+  | { kind: "asked" }
+  | { kind: "ask_ended" }
 >;
+
+const waitingFor = (kind: "waiting" | "awaiting_answer") =>
+  kind === "waiting" ? texts.transfer.waiting : texts.transfer.awaitingAnswer;
 
 export function apply(
   list: Transfer[],
@@ -56,10 +61,10 @@ export function apply(
     return { transfers: [fresh, ...list.filter((t) => !repeatedItem(t))] };
   }
 
-  if (e.kind === "waiting" && !list.some((t) => t.key === e.key)) {
+  if ((e.kind === "waiting" || e.kind === "awaiting_answer") && !list.some((t) => t.key === e.key)) {
     const fresh: Transfer = {
       key: e.key, id: "", outgoing: true, file: e.file, size: 0, done: 0, total: 0,
-      status: "waiting", speed: 0, detail: texts.transfer.waiting,
+      status: "waiting", speed: 0, detail: waitingFor(e.kind),
     };
     return { transfers: [fresh, ...list] };
   }
@@ -67,7 +72,7 @@ export function apply(
   const transfers = list.map((t): Transfer => {
     if (t.key !== e.key) return t;
     const arrived = e.kind === "received" || e.kind === "sent";
-    const undone = t.status === "kept" && (e.kind === "waiting" || e.kind === "failed");
+    const undone = t.status === "kept" && (e.kind === "waiting" || e.kind === "awaiting_answer" || e.kind === "failed");
     if (t.status === "done" || (!open(t) && !arrived && !undone)) return t;
     switch (e.kind) {
       case "progress":
@@ -76,7 +81,8 @@ export function apply(
           detail: t.status === "waiting" ? undefined : t.detail,
         };
       case "waiting":
-        return { ...t, status: "waiting", speed: 0, detail: texts.transfer.waiting };
+      case "awaiting_answer":
+        return { ...t, status: "waiting", speed: 0, detail: waitingFor(e.kind) };
       case "part_kept":
         return { ...t, status: "running", done: e.done, total: e.total, speed: 0, detail: texts.transfer.partKept(e.part, e.parts) };
       case "received":

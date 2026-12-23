@@ -244,12 +244,12 @@ fn explain_confirmation(p: &ToConfirm, tried: bool) {
     println!("  If it is the same, repeat with: --confirm \"{number}\"");
 }
 
-fn resolve_reporting(destination: &str, me: &str) -> Result<(std::net::SocketAddr, Option<String>)> {
+fn resolve_reporting(destination: &str, me: &str, family: &pombo_correio_net::family::Family) -> Result<(std::net::SocketAddr, Option<String>)> {
     if let Some(a) = discovery::literal(destination, PORT) {
         return Ok((a, None));
     }
     println!("Looking for \"{}\" on the local network...", displayable(destination));
-    let (address, fingerprint) = discovery::find(destination, PORT, Some(me))?;
+    let (address, fingerprint) = discovery::find(destination, PORT, Some(me), family)?;
     println!("Found: {} at {address}", displayable(destination));
     Ok((address, fingerprint))
 }
@@ -345,7 +345,7 @@ async fn main() -> Result<()> {
                 None => family.relay(),
             };
             let fp = discovery::short_fingerprint(&me.public());
-            let address = match resolve_reporting(&destination, &fp) {
+            let address = match resolve_reporting(&destination, &fp, &family) {
                 Ok((address, _)) => Some(address),
                 Err(e) if relay.is_some() => {
                     println!("{}", readable(&format!("{e:#}")));
@@ -405,7 +405,7 @@ async fn main() -> Result<()> {
         Command::Devices => {
             println!("Looking on the local network...");
             let fp = discovery::short_fingerprint(&me.public());
-            let found = discovery::search(std::time::Duration::from_secs(3), Some(&fp))?;
+            let found = discovery::search_with(std::time::Duration::from_secs(3), Some(&fp), &load_family(&data_dir))?;
 
             if found.is_empty() {
                 println!(
@@ -423,8 +423,9 @@ async fn main() -> Result<()> {
 
         Command::Family { action } => {
             let fp = discovery::short_fingerprint(&me.public());
-            let resolver = |destination: &str| resolve_reporting(destination, &fp);
-            family::run(action, &me, &data_dir, &Arc::new(load_family(&data_dir)), resolver).await
+            let family = Arc::new(load_family(&data_dir));
+            let resolver = |destination: &str| resolve_reporting(destination, &fp, &family);
+            family::run(action, &me, &data_dir, &family, resolver).await
         }
 
         Command::Identity => {

@@ -60,6 +60,9 @@ export type Event =
     }
   | { kind: "received"; key: string; path: string; can_open: boolean }
   | { kind: "sent"; key: string }
+  | { kind: "asked"; id: string; name: string; file: string; size: number }
+  | { kind: "ask_ended"; id: string }
+  | { kind: "awaiting_answer"; key: string; file: string }
   | { kind: "through_relay" }
   | { kind: "waiting"; key: string; file: string }
   | { kind: "part_kept"; key: string; part: number; parts: number; done: number; total: number }
@@ -104,6 +107,26 @@ export const acceptDevice = (fingerprint: string) =>
 
 export const rejectDevice = (fingerprint: string) =>
   invoke<void>("reject_device", { fingerprint });
+
+export type Answer = "yes" | "yes_for_a_while" | "no";
+export const answerAsk = (id: string, answer: Answer) => invoke<void>("answer_ask", { id, answer });
+
+export type Person = {
+  fingerprint: string;
+  name: string;
+  member: boolean;
+  without_asking: boolean;
+  blocked: boolean;
+};
+export type SettingsView = { simple_mode: boolean; hidden: boolean; people: Person[] };
+export type Change =
+  | { kind: "simple_mode"; on: boolean }
+  | { kind: "hidden"; on: boolean }
+  | { kind: "without_asking"; fingerprint: string; on: boolean }
+  | { kind: "blocked"; fingerprint: string; on: boolean };
+
+export const settings = () => invoke<SettingsView>("settings");
+export const changeSetting = (to: Change) => invoke<SettingsView>("change_setting", { to });
 
 export const giveUpSend = (key: string) => invoke<void>("give_up_send", { key });
 

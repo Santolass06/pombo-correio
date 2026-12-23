@@ -2,6 +2,7 @@ export const texts = {
   openReceived: "Open",
   transfer: {
     waiting: "Neither the device nor the relay answers: it goes on by itself when one does.",
+    awaitingAnswer: "Waiting for them to say yes on the other device: then it goes by itself.",
     collected: "The other device collected it from the relay",
     partKept: (part: number, parts: number) =>
       `Part ${part} of ${parts} is at the relay: keep this device on until the rest is collected`,
@@ -20,6 +21,34 @@ export const texts = {
       "on that device, or another device is pretending to be it. Do not send without comparing.",
     no: "Do not send",
     yes: "They match: send",
+  },
+  asked: {
+    title: (name: string, file: string, size: string) => `«${name}» wants to send you «${file}» (${size})`,
+    body: "Nothing was received yet.",
+    no: "No",
+    yesForAWhile: "Yes, for ten minutes",
+    yes: "Yes",
+  },
+  settings: {
+    simple: {
+      title: "Receive without asking",
+      body: "Files from the devices you choose here arrive by themselves. It can only be turned on here, on this device.",
+      choose: "Choose at least one device:",
+      nobody: "No device is known yet. It shows up here after joining your family, or after you accept a file from it.",
+      from: (name: string) => `Receive from «${name}» without asking`,
+    },
+    hidden: {
+      title: "Hide from strangers",
+      body: "On this network, only your family sees this device. To anyone else it has no name.",
+    },
+    blocked: {
+      title: "Block a device",
+      body: "Nothing it sends is received, even if it belongs to the family. It is told that you did not want the file.",
+      nobody: "No device is known yet.",
+      block: "Block",
+      unblock: "Unblock",
+    },
+    member: "Family",
   },
   request: {
     title: (name: string, file: string, size: string) =>

@@ -21,6 +21,16 @@ Every named proof exists in the file given; `scripts/guards.py` checks it.
 | find and open a received file (Android) | the Downloads folder, or Transfers → Open | `scripts/android.sh` |
 | share from another app (Android) | Files → Share → Pombo-Correio | `scripts/android-send.sh` |
 
+## Settings
+
+| Feature | How it is reached | Locked by |
+|---|---|---|
+| a file is asked about before it arrives, with yes, no, or yes for ten minutes | the «wants to send you» card, on any tab | `asking_run` in `scripts/drive.py` |
+| a file waiting at the relay is asked about too, and a no deletes it there | the same card | `what_waits_at_the_relay_is_asked_about_and_a_no_reaches_the_sender_and_deletes_it` in `relay/tests/collecting.rs` |
+| receive without asking, from chosen devices (the simple mode) | Settings → Receive without asking | `a_device_chosen_in_the_simple_mode_is_not_asked_about_from_then_on` in `ui/src-tauri/src/settings.rs` |
+| block a device, even one of the family | Settings → Block a device | `a_blocked_device_does_not_pass_even_when_it_was_accepted` in `net/src/trusted.rs` |
+| hide from strangers on the network | Settings → Hide from strangers | `a_hidden_device_is_named_only_to_its_family_and_marked_anew_each_time` in `net/src/discovery.rs` |
+
 ## Transfers
 
 | Feature | How it is reached | Locked by |
