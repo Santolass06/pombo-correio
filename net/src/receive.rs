@@ -1672,7 +1672,7 @@ pub async fn serve_with_deadlines(
         keys,
     });
 
-    tokio::spawn(collect(Arc::downgrade(&state), state.family.changes()));
+    let _collecting_until_it_stops = StopsWithIt(tokio::spawn(collect(Arc::downgrade(&state), state.family.changes())));
     let tell = listener.clone();
     let ends = tokio::spawn(state.destination.asks.clone().tell_what_ends(move |id| tell(Event::AskEnded { id })));
     let _until_it_stops = StopsWithIt(ends);

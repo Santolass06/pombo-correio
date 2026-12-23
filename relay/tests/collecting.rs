@@ -875,3 +875,20 @@ async fn a_receiver_that_stops_leaves_nothing_of_it_running() {
     let _ = run.await;
     eventually("everything that told of it to stop", || (Arc::strong_count(&heard) == 1).then_some(())).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_receiver_that_stopped_collects_nothing_more() {
+    let dir = folder("stopped-collecting");
+    let r = relay(&dir).await;
+    let (sender, receiver) = away_member(&dir, &r).await;
+    let to = receiver.public().fingerprint();
+    let (seen, run) = start_receiver(&dir, receiver, r.at);
+    let first = left_for(&dir, &r, "first", b"first", &sender, to).await;
+    assert_eq!(settled(r.address, &first).await.state, DepositState::Delivered);
+    assert!(arrived(&seen).is_some());
+    run.abort();
+    let _ = run.await;
+    let second = left_for(&dir, &r, "second", b"second", &sender, to).await;
+    let taken = tokio::time::timeout(std::time::Duration::from_secs(1), settled(r.address, &second)).await;
+    assert!(taken.is_err(), "a receiver that was stopped took the next file");
+}

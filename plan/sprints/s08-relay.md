@@ -786,8 +786,13 @@ stops it ([TakeOver.tla](../tla/README.md)).
 - The mutants of everything S8 changed in `core` (607, 2026-12-23): 65 escaped
   the first run, most of them rules of S8.4 that only the network tests
   watched. Each has a test in `core` now, except one that no test can tell
-  apart (`.cargo/mutants.toml`); run again, none escapes. `net` and `relay`
-  follow.
+  apart (`.cargo/mutants.toml`); run again, none escapes.
+- The mutants of `net` and `relay` (1260, 2026-12-23): 163 escaped, and each has
+  a test now, except the few no test on one machine can tell apart
+  (`.cargo/mutants.toml`). Run again, six were left; five got a test or a
+  stronger one, each seen to fail with the rule broken by hand. They uncovered
+  one bug: a receiver that was stopped went on collecting from the relay until
+  its last offer expired. It stops with the receiver now.
 - [ ] Validated between real machines on Android, Windows, macOS and Linux, one
       line each (rules 10 and 11). The iPhone comes in S9.
 - [ ] The validation debts, carried until paid (rule 11):
