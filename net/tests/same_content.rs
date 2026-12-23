@@ -294,6 +294,8 @@ async fn a_file_that_does_not_fit_is_refused_before_any_chunk_and_says_how_much_
 
     let room = start(|_| Some(receive::KEPT_FREE + DATA_DIR.len() as u64));
     assert_eq!(send(room.port().await).await.unwrap(), send::Outcome::Sent);
+    let full_but_here = start(|_| Some(0));
+    assert_eq!(send(full_but_here.port().await).await.unwrap(), send::Outcome::Sent, "a file already here needs no space");
     let unknown = start(|_| None);
     std::fs::remove_file(root.join("received/source.bin")).unwrap();
     assert_eq!(send(unknown.port().await).await.unwrap(), send::Outcome::Sent, "not knowing the space must not block");
