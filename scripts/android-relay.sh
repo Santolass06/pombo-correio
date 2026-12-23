@@ -5,7 +5,8 @@ The family's relay with the real Android app, on an emulator or a device
 driven by `adb`. This computer is the relay and the admin; the app joins the
 family, sends to the admin while it is off, and collects at its next start
 what was sent to it while it was closed. Then the notices, receiving with the app
-swiped away, and whether the app knows it is on mobile data.
+swiped away, a notice when somebody may come to lead the family, and whether
+the app knows it is on mobile data.
 
   scripts/android-relay.sh      # variables: BINARY, RELAY, PACKAGE, SERIAL,
                                 # HERE (this computer's address, as the device
@@ -43,7 +44,7 @@ background=() failures=0
 NAME=pombo-relay-test-$$.bin
 cleanup() {
   [ ${#background[@]} -gt 0 ] && kill "${background[@]}" 2>/dev/null
-  "${ADB[@]}" shell "rm -f '/sdcard/Download/$NAME' '/sdcard/Download/shared-$NAME' '/sdcard/Download/asked-$NAME' '/sdcard/Download/swiped-$NAME'" >/dev/null 2>&1
+  "${ADB[@]}" shell "rm -f '/sdcard/Download/$NAME' '/sdcard/Download/shared-$NAME' '/sdcard/Download/asked-$NAME' '/sdcard/Download/swiped-$NAME' '/sdcard/Download/ask-$NAME' '/sdcard/Download/lead-$NAME'" >/dev/null 2>&1
   "${ADB[@]}" forward --remove "tcp:$APP" >/dev/null 2>&1
   "${ADB[@]}" forward --remove "tcp:$TOOLS" >/dev/null 2>&1
   rm -rf "$D"
@@ -148,7 +149,7 @@ swipe_away() { "${ADB[@]}" shell am stack remove "$("${ADB[@]}" shell am stack l
 "${ADB[@]}" shell am force-stop "$PACKAGE"
 until_true stopped
 start
-for f in asked swiped; do head -c 400000 /dev/urandom >"$D/$f-$NAME"; done
+for f in asked ask lead swiped; do head -c 400000 /dev/urandom >"$D/$f-$NAME"; done
 until_true shows Network
 leave
 until_true behind || fail "the app did not leave the screen"
@@ -158,6 +159,18 @@ back
 until_true press 'Yes, for ten minutes' || fail "the app does not ask: $(screen)"
 wait "$sending" && until_true whole "asked-$NAME" && pass "the yes given in the app lets it arrive" || fail "it did not arrive: $(tail -n3 "$D/send.log")"
 until_true unnoticed 'wants to send you a file' && pass "the notice goes once it is answered" || fail "the notice stayed"
+
+[ "$(dom "(async () => { await window.__TAURI_INTERNALS__.invoke('family_ask'); return 'asked'; })()")" = asked ] || fail "the app could not ask to be an admin"
+pombo send "$D/ask-$NAME" "127.0.0.1:$APP" >"$D/send.log" 2>&1 || fail "the lists were not exchanged: $(tail -n3 "$D/send.log")"
+ASKER=$(pombo family status | sed -n 's/^  \(.*\) asks to be an admin.*/\1/p')
+[ -n "$ASKER" ] && pombo family promote "$ASKER" >"$D/promote.log" 2>&1 && pass "the app asked to be an admin, and the computer said yes" || fail "it was not promoted: $(cat "$D/promote.log" 2>/dev/null; pombo family status)"
+leave
+until_true behind || fail "the app did not leave the screen"
+pombo send "$D/lead-$NAME" "127.0.0.1:$APP" >"$D/send.log" 2>&1 || fail "the lists were not exchanged: $(tail -n3 "$D/send.log")"
+until_true noticed 'may come to lead the family' && pass "a notice says who may come to lead the family" || fail "no notice about the family"
+back
+until_true press Settings
+until_true shows 'an admin: applies in 4' && pass "and the app says so on every tab" || fail "the app says nothing: $(screen)"
 
 setting() { [ "$(dom "(async () => { await window.__TAURI_INTERNALS__.invoke('change_setting', { to: { kind: '$1', on: $2 } }); return 'done'; })()")" = done ]; }
 speaks() { [ "$(dom "(async () => { await window.__TAURI_INTERNALS__.invoke('change_setting', { to: { kind: 'language', language: '$1' } }); return 'done'; })()")" = done ]; }
