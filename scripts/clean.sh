@@ -9,6 +9,7 @@ sprint (plan/rules.md, 3).
 
 Deletes only what the commands make again, and nothing a running program uses:
   - in target/: every build but the release programs and the relay's files
+  - net/fuzz/target: the fuzzer's own build
   - in /var/tmp: what this project's tests (pombo-<name>-<process>), scripts
     and cargo-mutants (copies of the tree) left when they were stopped; the
     last two only after two hours, since a running script does not always
@@ -30,6 +31,7 @@ for d in "$ROOT"/target/*/; do
   d=${d%/}
   case ${d##*/} in release | relay) ;; *) found+=("$d") ;; esac
 done
+[ ! -d "$ROOT/net/fuzz/target" ] || found+=("$ROOT/net/fuzz/target")
 while IFS= read -r d; do
   if [[ $d =~ -([0-9]+)(-[0-9]+)?$ ]] && [ ! -e "/proc/${BASH_REMATCH[1]}" ]; then found+=("$d"); fi
 done < <(find "$TEMP" -maxdepth 1 -user "$(id -un)" -name 'pombo-*-[0-9]*')
