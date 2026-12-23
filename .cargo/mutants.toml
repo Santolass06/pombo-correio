@@ -32,7 +32,14 @@
 #   multicast on a real network; exchange_periodically runs that round on that period.
 # - discovery::search and browse returning nothing: only multicast on a real network reaches
 #   them; the send by name between machines proves them (plan/sprints/s07e-proof-of-quality.md).
+# - relay announce::publish_once, the second publishing: only the real public list tells the relay
+#   its address outside. announce::address_on_the_network returning None, and keep_published doing
+#   nothing: a test machine may have no network. scripts/relay-remote.sh proves the three, since
+#   the devices find the relay by what it published there.
 exclude_re = [
+  "replace address_on_the_network -> Option<IpAddr> with None",
+  "replace (!= with ==|\\+ with [-*]) in Announcement::publish_once",
+  "replace Announcement::keep_published with \\(\\)",
   "replace <impl Drop for Secret>::drop with \\(\\)",
   "replace \\| with \\^ in (to_paper|from_paper)",
   "replace < with <= in from_paper",

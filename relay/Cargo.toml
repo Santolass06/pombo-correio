@@ -24,6 +24,7 @@ rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 
 [dev-dependencies]
 mainline = "8.0.1"
+tokio = { version = "1.53.1", features = ["test-util"] }
 reqwest = { version = "0.13.4", default-features = false, features = ["stream", "json", "http2"] }
 
 [lints]

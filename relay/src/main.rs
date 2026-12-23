@@ -47,17 +47,12 @@ async fn main() -> anyhow::Result<()> {
     {
         println!("  On this network: {here}:{}", bound.port());
     }
-    if announced && (!listen.is_loopback()) {
+    if announce::wanted(announced, listen) {
         let announcement = Announcement { port: bound.port(), public, list: None };
-        let mut last = None;
+        let mut news = announce::news();
         tokio::spawn(announcement.keep_published(announce::load_or_create(&dir)?, move |published| {
-            let line = match published {
-                Ok(addresses) => format!("  Can be found, by the family only, at {}", addresses.iter().map(ToString::to_string).collect::<Vec<_>>().join(" and ")),
-                Err(e) => format!("  Cannot be found away from home for now: {e:#}"),
-            };
-            if last.as_ref() != Some(&line) {
-                println!("{line}");
-                last = Some(line);
+            if let Some(line) = news(published) {
+                println!("  {line}");
             }
         }));
     }

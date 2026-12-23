@@ -8,7 +8,7 @@ use pombo_correio_core::{beacon::Keeper, regular};
 use pombo_correio_net::beacon::{self, Bootstrap};
 
 const FILE: &str = "beacon";
-const EVERY: Duration = Duration::from_secs(30 * 60);
+const EVERY: Duration = Duration::from_secs(1800);
 const AFTER_A_FAILURE: Duration = Duration::from_secs(60);
 const LOOK_AT_THE_NETWORK_EVERY: Duration = Duration::from_secs(60);
 
@@ -28,6 +28,10 @@ pub fn address_on_the_network() -> Option<IpAddr> {
     let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
     socket.connect(("192.0.2.1", 9)).ok()?;
     Some(socket.local_addr().ok()?.ip())
+}
+
+pub fn wanted(allowed: bool, listen: IpAddr) -> bool {
+    allowed && !listen.is_loopback()
 }
 
 pub struct Announcement {
@@ -64,12 +68,26 @@ impl Announcement {
             let published = self.publish_once(&keeper, crate::now()).await;
             said(&published);
             let pause = if published.is_ok() { EVERY } else { AFTER_A_FAILURE };
-            let until = tokio::time::Instant::now() + pause;
-            let mut look = tokio::time::interval(LOOK_AT_THE_NETWORK_EVERY);
-            while tokio::time::Instant::now() < until && address_on_the_network() == here {
-                look.tick().await;
-            }
+            let _ = tokio::time::timeout(pause, moved_from(here, address_on_the_network)).await;
         }
+    }
+}
+
+async fn moved_from(here: Option<IpAddr>, address: impl Fn() -> Option<IpAddr>) {
+    let mut look = tokio::time::interval(LOOK_AT_THE_NETWORK_EVERY);
+    while address() == here {
+        look.tick().await;
+    }
+}
+
+pub fn news() -> impl FnMut(&anyhow::Result<Vec<SocketAddr>>) -> Option<String> {
+    let mut last = None;
+    move |published| {
+        let line = match published {
+            Ok(addresses) => format!("Can be found, by the family only, at {}", addresses.iter().map(ToString::to_string).collect::<Vec<_>>().join(" and ")),
+            Err(e) => format!("Cannot be found away from home for now: {e:#}"),
+        };
+        (last.replace(line.clone()).as_ref() != Some(&line)).then_some(line)
     }
 }
 
@@ -86,5 +104,38 @@ mod tests {
         assert_eq!(with(Some(given)).addresses(Some(here), Some(seen)), [given, (here, 53912).into()]);
         assert_eq!(with(None).addresses(Some(seen), Some(seen)), [(seen, 53912).into()], "a rented server has one address");
         assert!(with(None).addresses(None, None).is_empty());
+    }
+
+    #[test]
+    fn only_a_relay_others_can_reach_is_announced_and_only_if_allowed() {
+        let (anywhere, alone): (IpAddr, IpAddr) = ([0, 0, 0, 0].into(), [127, 0, 0, 1].into());
+        assert!(wanted(true, anywhere));
+        assert!(!wanted(false, anywhere) && !wanted(true, alone) && !wanted(false, alone));
+    }
+
+    #[test]
+    fn a_new_address_is_noticed_within_a_minute_and_the_same_one_never() {
+        let clock = tokio::runtime::Builder::new_current_thread().enable_time().start_paused(true).build().unwrap();
+        clock.block_on(noticing());
+    }
+
+    async fn noticing() {
+        let home: IpAddr = [10, 0, 0, 5].into();
+        let still = tokio::time::timeout(EVERY, moved_from(Some(home), || Some(home)));
+        assert!(still.await.is_err(), "nothing moved");
+        let start = tokio::time::Instant::now();
+        let address = || Some(if start.elapsed() < Duration::from_secs(90) { home } else { [10, 0, 0, 6].into() });
+        moved_from(Some(home), address).await;
+        assert_eq!(start.elapsed(), Duration::from_secs(120));
+    }
+
+    #[test]
+    fn the_person_is_told_only_what_changed() {
+        let mut news = news();
+        let at = |port: u16| Ok(vec![SocketAddr::from(([10, 0, 0, 5], port))]);
+        assert_eq!(news(&at(1)).unwrap(), "Can be found, by the family only, at 10.0.0.5:1");
+        assert_eq!(news(&at(1)), None);
+        assert!(news(&Err(anyhow::anyhow!("no network"))).unwrap().ends_with("no network"));
+        assert!(news(&at(1)).is_some() && news(&at(2)).is_some());
     }
 }
