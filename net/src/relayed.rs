@@ -319,7 +319,29 @@ pub struct FamilyAtRelay {
     pub signature: HybridSignature,
 }
 
-pub const WRITING_HEADER: &str = "x-pombo-writing";
+pub const ROUTE_PASS: &str = "/r1/pass/{id}";
+pub const PASS_HEADER: &str = "pombo-pass";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AsksForAPass {
+    pub identity: PublicIdentity,
+    pub proof: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Pass {
+    #[serde(with = "pombo_correio_core::b64::array")]
+    pub pass: [u8; 32],
+}
+
+impl Pass {
+    pub fn opens(&self, shown: &str) -> bool {
+        let shown = hex::decode(shown).ok().and_then(|bytes| <[u8; 32]>::try_from(bytes).ok());
+        shown.is_some_and(|shown| blake3::Hash::from_bytes(self.pass) == blake3::Hash::from_bytes(shown))
+    }
+}
+
+pub const WRITING_HEADER: &str = "pombo-writing";
 
 pub fn roster_number(list: &pombo_correio_core::family::List, matured: &pombo_correio_core::family::Matured) -> u64 {
     use pombo_correio_core::family::Action;

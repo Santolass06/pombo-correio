@@ -10,7 +10,7 @@ use pombo_correio_core::{
 use pombo_correio_net::{
     protocol::{Acceptance, Offer, Side, route_for, sign_cancellation},
     relayed::{
-        WRITING_HEADER, Withdrawal, Delivered, Deposit, DepositState, Deposited, PublishedKey, ROUTE_DELIVERED, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
+        PASS_HEADER, WRITING_HEADER, Withdrawal, Delivered, Deposit, DepositState, Deposited, PublishedKey, ROUTE_DELIVERED, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
         ROUTE_DEPOSITS, ROUTE_KEY, ROUTE_KEY_OF, ROUTE_WAITING, Signed, Status, Waiting, new_nonce,
     },
 };
@@ -84,7 +84,8 @@ impl Relay {
     async fn deposit_asking(&self, p: &People, d: &Deposit, nonce: [u8; 16]) -> reqwest::Response {
         self.family.admit(&self.http, &self.base, &[&p.sender, &p.receiver]).await;
         let url = format!("{}{}?nonce={}", self.base, route_for(ROUTE_DEPOSITS, &fingerprint(&p.receiver)), hex::encode(nonce));
-        self.http.post(url).json(d).send().await.unwrap()
+        let pass = common::pass(&self.http, &self.base, &p.sender, &self.me).await;
+        self.http.post(url).header(PASS_HEADER, pass).json(d).send().await.unwrap()
     }
 
     async fn deposit(&self, p: &People, d: &Deposit) -> reqwest::Response {
@@ -384,8 +385,9 @@ async fn the_relay_takes_deposits_and_keys_only_for_the_members_its_family_hande
 
     drop(r);
     let again = relay_in(folder_kept("family"), quick()).await;
+    let pass = common::pass(&again.http, &again.base, &p.sender, &again.me).await;
     let url = format!("{}{}?nonce={}", again.base, route_for(ROUTE_DEPOSITS, &fingerprint(&p.receiver)), hex::encode(new_nonce()));
-    assert!(again.http.post(url).json(&deposit_for(&p, 10)).send().await.unwrap().status().is_success(), "the roster did not survive a restart, or an older one replaced it");
+    assert!(again.http.post(url).header(PASS_HEADER, pass).json(&deposit_for(&p, 10)).send().await.unwrap().status().is_success(), "the roster did not survive a restart, or an older one replaced it");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -425,9 +427,10 @@ async fn each_family_has_a_space_of_its_own() {
     let (p, other) = (people(), people());
     r.deposited(&p, &deposit_for(&p, 200)).await;
     assert_eq!(r.deposit(&p, &deposit_for(&p, 1)).await.status(), 507, "a family went over its space");
-    other_family.admit(&r.http, &r.base, &[&other.receiver]).await;
+    other_family.admit(&r.http, &r.base, &[&other.receiver, &other.sender]).await;
+    let pass = common::pass(&r.http, &r.base, &other.sender, &r.me).await;
     let url = format!("{}{}?nonce={}", r.base, route_for(ROUTE_DEPOSITS, &fingerprint(&other.receiver)), hex::encode(new_nonce()));
-    let reply = r.http.post(url).json(&deposit_for(&other, 200)).send().await.unwrap();
+    let reply = r.http.post(url).header(PASS_HEADER, pass).json(&deposit_for(&other, 200)).send().await.unwrap();
     assert!(reply.status().is_success(), "one family filled the space of another: {}", reply.status());
 }
 
@@ -435,10 +438,11 @@ async fn each_family_has_a_space_of_its_own() {
 async fn tiny_deposits_and_deposits_at_once_count_against_the_space_too() {
     let r = relay_in(folder("tiny"), Limits { per_family: 400, least_charged: 100, ..quick() }).await;
     let p = people();
-    r.family.admit(&r.http, &r.base, &[&p.receiver]).await;
+    r.family.admit(&r.http, &r.base, &[&p.receiver, &p.sender]).await;
+    let pass = common::pass(&r.http, &r.base, &p.sender, &r.me).await;
     let asked = (0..8).map(|_| {
         let url = format!("{}{}?nonce={}", r.base, route_for(ROUTE_DEPOSITS, &fingerprint(&p.receiver)), hex::encode(new_nonce()));
-        r.http.post(url).json(&deposit_for(&p, 1)).send()
+        r.http.post(url).header(PASS_HEADER, &pass).json(&deposit_for(&p, 1)).send()
     });
     let taken = futures_util::future::join_all(asked).await.into_iter().filter(|reply| reply.as_ref().unwrap().status().is_success()).count();
     assert_eq!(taken, 4, "eight tiny deposits at once were not held to the space of four");
@@ -527,6 +531,104 @@ async fn withdrawing_ends_the_collection_at_once_and_not_when_the_wait_runs_out(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_stranger_reserves_nothing_and_is_refused_before_a_byte_of_what_it_sends_is_read() {
+    use pombo_correio_net::protocol::Rejection;
+    let dir = folder("stranger");
+    let other_family = common::Family::admitted_at(&dir);
+    let r = relay_in(dir.clone(), quick()).await;
+    let (p, elsewhere, stranger) = (people(), Identity::generate("elsewhere"), Identity::generate("stranger"));
+    r.family.admit(&r.http, &r.base, &[&p.receiver, &p.sender]).await;
+    other_family.admit(&r.http, &r.base, &[&elsewhere]).await;
+    assert_eq!(refusal(common::asks_for_a_pass(&r.http, &r.base, &stranger, &r.me).await).await, Rejection::NotMember);
+
+    let path = route_for(pombo_correio_net::relayed::ROUTE_PASS, &fingerprint(&p.sender));
+    let proof = |who: &Identity| pombo_correio_net::relayed::Proof::header(who, &r.me.fingerprint(), &path, pombo_correio_net::keys::now());
+    for (identity, proof) in [(p.sender.public(), proof(&stranger)), (stranger.public(), proof(&stranger))] {
+        let asks = pombo_correio_net::relayed::AsksForAPass { identity, proof };
+        let reply = r.http.post(format!("{}{path}", r.base)).json(&asks).send().await.unwrap();
+        assert_eq!(refusal(reply).await, Rejection::InvalidSignature, "a pass was given to someone who only said who it was");
+    }
+
+    let of_another_family = common::pass(&r.http, &r.base, &elsewhere, &r.me).await;
+    let url = format!("{}{}?nonce={}", r.base, route_for(ROUTE_DEPOSITS, &fingerprint(&p.receiver)), hex::encode(new_nonce()));
+    for shown in [None, Some("no".to_string()), Some(hex::encode([0; 32])), Some(of_another_family)] {
+        let never_ends = futures_util::stream::pending::<Result<Vec<u8>, std::io::Error>>();
+        let asking = r.http.post(&url).header("content-type", "application/json").body(reqwest::Body::wrap_stream(never_ends));
+        let asking = if let Some(shown) = &shown { asking.header(PASS_HEADER, shown) } else { asking };
+        let reply = tokio::time::timeout(PATIENCE, asking.send()).await.expect("the relay waited for the body of a stranger").unwrap();
+        assert_eq!(refusal(reply).await, Rejection::InvalidSignature, "{shown:?}");
+    }
+    assert_eq!(std::fs::read_dir(dir.join("deposits")).unwrap().count(), 0, "a stranger left something on the disk");
+    let pass = common::pass(&r.http, &r.base, &p.sender, &r.me).await;
+    assert_eq!(pass, common::pass(&r.http, &r.base, &p.receiver, &r.me).await, "a pass of its own would tell the relay who sends");
+    assert!(r.http.post(&url).header(PASS_HEADER, pass).json(&deposit_for(&p, 10)).send().await.unwrap().status().is_success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_device_is_left_with_a_pass_that_no_longer_opens() {
+    use pombo_correio_net::protocol::Rejection;
+    let r = relay_in(folder("old-pass"), quick()).await;
+    let (p, lost) = (people(), Identity::generate("lost"));
+    r.family.admit(&r.http, &r.base, &[&p.receiver, &p.sender, &lost]).await;
+    let old = common::pass(&r.http, &r.base, &lost, &r.me).await;
+    let revoking = r.family.revoking(&lost);
+    let put = r.http.put(format!("{}{}", r.base, pombo_correio_net::relayed::ROUTE_FAMILY)).json(&revoking).send().await.unwrap();
+    assert!(put.status().is_success());
+    assert_eq!(refusal(common::asks_for_a_pass(&r.http, &r.base, &lost, &r.me).await).await, Rejection::NotMember);
+    let new = common::pass(&r.http, &r.base, &p.sender, &r.me).await;
+    let url = format!("{}{}?nonce={}", r.base, route_for(ROUTE_DEPOSITS, &fingerprint(&p.receiver)), hex::encode(new_nonce()));
+    let leaving = |pass: &str| r.http.post(&url).header(PASS_HEADER, pass).json(&deposit_for(&p, 10)).send();
+    assert_eq!(refusal(leaving(&old).await.unwrap()).await, Rejection::InvalidSignature);
+    assert!(leaving(&new).await.unwrap().status().is_success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_family_keeps_in_memory_has_a_limit_and_what_ended_gives_it_back() {
+    let r = relay_in(folder("described"), Limits { described: 30 << 10, ..quick() }).await;
+    let p = people();
+    let mut large = deposit_for(&p, 10);
+    large.offer.sealed = vec![1; 12 << 10];
+    let id = r.deposited(&p, &large).await;
+    let mut another = deposit_for(&p, 10);
+    another.offer.sealed = vec![2; 12 << 10];
+    assert_eq!(r.deposit(&p, &another).await.status(), 507, "descriptions fill the memory while the declared size is tiny");
+    assert!(r.delivered(&id, &p.receiver, &large.offer, 1).await.status().is_success());
+    let on_disk = std::fs::metadata(r.dir.join("deposits").join(&id).join("meta.json")).unwrap().len();
+    assert!(on_disk < 8 << 10, "what ended still carries its description: {on_disk}");
+    assert!(r.deposit(&p, &another).await.status().is_success(), "what ended still counts");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn anyone_sends_only_small_things_and_an_address_has_a_limit_of_requests_at_once() {
+    use futures_util::stream::pending;
+    let r = Arc::new(relay_in(folder("anyone"), Limits { requests_per_address: 16, ..quick() }).await);
+    let large = vec![b' '; (64 << 10) + 1];
+    for path in [ROUTE_KEY.to_string(), route_for(pombo_correio_net::relayed::ROUTE_PASS, "a"), route_for(ROUTE_DELIVERED, "a")] {
+        let asking = if path == ROUTE_KEY { r.http.put(format!("{}{path}", r.base)) } else { r.http.post(format!("{}{path}", r.base)) };
+        let reply = asking.header("content-type", "application/json").body(large.clone()).send().await.unwrap();
+        assert_eq!(reply.status(), 413, "{path}");
+    }
+    let hanging: Vec<_> = (0..16)
+        .map(|_| {
+            let never_ends = reqwest::Body::wrap_stream(pending::<Result<Vec<u8>, std::io::Error>>());
+            let asking = r.http.put(format!("{}{ROUTE_KEY}", r.base)).header("content-type", "application/json").body(never_ends);
+            tokio::spawn(asking.send())
+        })
+        .collect();
+    common::until("the address to reach its limit", || async {
+        let reply = r.http.get(format!("{}{}", r.base, pombo_correio_net::relayed::ROUTE_LIMITS)).send().await.ok()?;
+        (reply.status() == 423).then_some(())
+    })
+    .await;
+    hanging.iter().for_each(tokio::task::JoinHandle::abort);
+    common::until("the address to be served again", || async {
+        let reply = r.http.get(format!("{}{}", r.base, pombo_correio_net::relayed::ROUTE_LIMITS)).send().await.ok()?;
+        reply.status().is_success().then_some(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn only_who_made_the_deposit_writes_to_it() {
     let r = relay_in(folder("writing"), quick()).await;
     let p = people();
@@ -574,13 +676,14 @@ async fn the_same_deposit_asked_again_is_the_same_place_and_any_other_is_a_new_o
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_deposit_for_no_device_or_of_no_size_is_refused_as_malformed() {
+async fn a_deposit_for_no_device_or_of_no_size_is_refused() {
     use pombo_correio_net::protocol::Rejection;
     let r = relay_in(folder("malformed"), quick()).await;
     let p = people();
-    r.family.admit(&r.http, &r.base, &[&p.receiver]).await;
-    let ask = |to: String, d: Deposit| r.http.post(format!("{}{}?nonce={}", r.base, route_for(ROUTE_DEPOSITS, &to), hex::encode(new_nonce()))).json(&d).send();
-    assert_eq!(refusal(ask("abcd".into(), deposit_for(&p, 10)).await.unwrap()).await, Rejection::InvalidManifest);
+    r.family.admit(&r.http, &r.base, &[&p.receiver, &p.sender]).await;
+    let pass = common::pass(&r.http, &r.base, &p.sender, &r.me).await;
+    let ask = |to: String, d: Deposit| r.http.post(format!("{}{}?nonce={}", r.base, route_for(ROUTE_DEPOSITS, &to), hex::encode(new_nonce()))).header(PASS_HEADER, &pass).json(&d).send();
+    assert_eq!(refusal(ask("abcd".into(), deposit_for(&p, 10)).await.unwrap()).await, Rejection::NotMember);
     let sizeless = Deposit { chunk_len: 0, ..deposit_for(&p, 10) };
     assert_eq!(refusal(ask(fingerprint(&p.receiver), sizeless).await.unwrap()).await, Rejection::InvalidManifest);
 }

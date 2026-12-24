@@ -184,6 +184,17 @@ async fn a_relay_that_hands_out_a_key_not_signed_by_the_destination_gets_nothing
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_pass_that_changed_since_it_was_asked_for_is_asked_for_again() {
+    let receiver = Identity::generate("receiver");
+    let (at, asked) = scripted_relay(&receiver, Script { stale_passes: 1, ..plain() }).await;
+    let path = folder("stale-pass").join("a");
+    std::fs::write(&path, b"a").unwrap();
+    let sender = Identity::generate("sender");
+    let outcome = send::deposit(&sender, &PathSource(path), &at, &receiver.public().fingerprint(), pombo_correio_net::silence(), no_cancellation(), &|_| Ok(())).await;
+    assert_eq!((outcome.unwrap(), asked.deposits.load(std::sync::atomic::Ordering::SeqCst)), (Outcome::Kept, 2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_relay_other_than_the_one_confirmed_gets_nothing() {
     let dir = folder("not-pinned");
     let r = relay(dir.clone()).await;
@@ -371,7 +382,7 @@ async fn a_send_waits_until_the_relay_answers_and_can_be_cancelled_meanwhile() {
     std::fs::write(&path, b"patience").unwrap();
     let r = relay(dir.join("relay")).await;
     let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
-    r.family.admit_at(r.address, &[&receiver]).await;
+    r.family.admit_at(r.address, &[&receiver, &sender]).await;
     assert!(publish(&r, &receiver, &receiver, &[pombo_correio_net::keys::now()]).await.is_success());
     let to = receiver.public().fingerprint();
     let nobody: std::net::SocketAddr = {
@@ -424,7 +435,7 @@ async fn another_device_at_the_address_of_the_one_meant_gets_nothing_and_the_fil
     std::fs::write(&path, b"not for you").unwrap();
     let r = relay(dir.join("relay")).await;
     let (sender, receiver, other) = (Identity::generate("sender"), Identity::generate("receiver"), Identity::generate("other"));
-    r.family.admit_at(r.address, &[&receiver]).await;
+    r.family.admit_at(r.address, &[&receiver, &sender]).await;
     assert!(publish(&r, &receiver, &receiver, &[pombo_correio_net::keys::now()]).await.is_success());
     let (listener, events) = recorder();
     tokio::spawn(pombo_correio_net::receive::serve(
@@ -454,7 +465,7 @@ async fn a_deposit_whose_network_drops_waits_for_it_and_goes_on_from_where_it_wa
     std::fs::write(&path, vec![5u8; 3_000_000]).unwrap();
     let r = relay(dir.join("relay")).await;
     let (sender, receiver) = (Identity::generate("sender"), Identity::generate("receiver"));
-    r.family.admit_at(r.address, &[&receiver]).await;
+    r.family.admit_at(r.address, &[&receiver, &sender]).await;
     assert!(publish(&r, &receiver, &receiver, &[pombo_correio_net::keys::now()]).await.is_success());
     let open = tokio::sync::watch::Sender::new(true);
     let through = common::gated(r.address, open.subscribe()).await;
@@ -484,6 +495,7 @@ enum Told {
 struct Script {
     largest_deposit: u64,
     deposits_cut: usize,
+    stale_passes: usize,
     status: fn(usize) -> Told,
     upload: Option<pombo_correio_net::protocol::Rejection>,
 }
@@ -523,7 +535,12 @@ async fn scripted_relay(receiver: &Identity, script: Script) -> (pombo_correio_n
         .route(relayed::ROUTE_DEPOSITS, post({
             let (asked, by, script) = (asked.clone(), by.clone(), script.clone());
             async move |Query(nonce): Query<Nonce>| {
-                if asked.deposits.fetch_add(1, SeqCst) < script.deposits_cut {
+                let before = asked.deposits.fetch_add(1, SeqCst);
+                if before < script.stale_passes {
+                    let code = pombo_correio_net::protocol::Rejection::InvalidSignature;
+                    return (axum::http::StatusCode::FORBIDDEN, Json(pombo_correio_net::protocol::RejectionBody { code })).into_response();
+                }
+                if before < script.deposits_cut {
                     return hangs_up();
                 }
                 Json(Signed::sign(&by, &nonce.bytes().unwrap(), Deposited { id: "d".into() })).into_response()
@@ -576,7 +593,7 @@ async fn deposit_with(name: &str, chunks: usize, script: Script) -> Went {
 }
 
 fn plain() -> Script {
-    Script { largest_deposit: 1 << 30, deposits_cut: 0, status: |_| says(DepositState::Open, 1), upload: None }
+    Script { largest_deposit: 1 << 30, deposits_cut: 0, stale_passes: 0, status: |_| says(DepositState::Open, 1), upload: None }
 }
 
 const TRIES: usize = send::RESUMES_AT_THE_RELAY as usize;

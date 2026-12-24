@@ -1047,11 +1047,45 @@ again in the code and all confirmed. F1 and F7 are S7e-01 and S7e-08 above.
 
 - [x] F2 (2026-12-24, tests)
 - [x] F3, the writing and the sameness (2026-12-24, tests)
-- [ ] F5: written; to be seen on a real Android, with the chosen folder taken away
+- [x] F5 (2026-12-24, on the tablet: `scripts/android-relay.sh`, with the app open and swiped away)
 - [x] F6 (2026-12-24, tests)
 - [x] F8 (2026-12-24, tests and the real app, run `relay`)
-- [ ] The owner decides: space reserved by a stranger's deposit before a byte
-      arrives (F3), and the space per address that starts over with the relay (F4)
+- [x] F3, only members deposit, and what a stranger can put in memory (2026-12-24,
+      tests, the real app and the tablet)
+- [x] F4: with F3 done a stranger reserves nothing, so the share per address
+      only divides the space between members; the threat model says so
+
+### Only members deposit (F3, owner, 2026-12-24)
+
+The owner: a stranger must not reserve space at all. Reading the code again
+showed worse than the review: the relay read up to 64 MiB of each deposit
+before checking anything and kept that description in memory, while the space
+counted only the size declared. A stranger who knew one fingerprint could
+exhaust the relay's memory.
+
+- **A pass.** Before leaving a file, a device asks the relay for its family's
+  pass, proving who it is with its key; the relay gives it only to a device
+  the roster serves. The pass is random, the same for the whole family, kept
+  in memory only, and changes whenever the roster changes and at each sweep.
+- **The deposit shows the pass, not who leaves it.** What the relay keeps
+  still does not name the sender. A relay changed to spy could match the
+  moment and the address of the two requests, as it already could by address.
+- **The pass is checked before a byte of the body is read**, and it has to be
+  of the family of the device the file is for.
+- **What a family keeps in memory has a limit** (128 MiB of descriptions), and
+  a deposit that ended drops its description.
+- **What anyone may ask** has small bodies (64 KiB), at most 128 requests at
+  once from one address, and eight family lists at once from each.
+
+| What could go wrong | What happens |
+|---|---|
+| The pass changes between asking and depositing | refused; the sender asks for the new one and goes on |
+| The relay restarts | it makes a new pass; the same |
+| A device revoked with a pass in its hands | the roster that revokes it changes the pass |
+| A device just enrolled, the relay without the new roster | refused as not of the family, until an admin's device hands it |
+| A member of another family on the same relay | its pass opens only its own family's deposits |
+| Someone not of the family sends with `--relay` | refused: they send when both are on, directly |
+| Many devices behind one address | 128 requests at once is far above a home |
 
 ## Left out
 

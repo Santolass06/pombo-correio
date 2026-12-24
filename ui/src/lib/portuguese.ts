@@ -479,6 +479,7 @@ export const sentences: Record<string, string> = {
   "that device has an older version of the app: update it there": "esse aparelho tem uma versão mais antiga da app: atualiza-a lá",
   "this device has an older version of the app than that one: update it here": "este aparelho tem uma versão da app mais antiga do que a do outro: atualiza-a aqui",
   "the destination did not prove its encryption key: nothing was sent": "o destino não provou a sua chave de cifra: nada foi enviado",
+  "the relay does not know this device as one of the family: an admin's device has to reach the relay once": "o relay não reconhece este aparelho como sendo da família: um aparelho administrador tem de chegar ao relay uma vez",
   "the relay does not know that device's family: an admin's device has to reach the relay once": "o relay não conhece a família desse aparelho: um aparelho administrador tem de chegar ao relay uma vez",
   "the relay has no room for this file now: send it again when what waits there was collected": "o relay não tem espaço para este ficheiro agora: envia outra vez quando o que lá espera for recolhido",
   "the relay has never seen that device: open it once where it can reach the relay": "o relay nunca viu esse aparelho: abre lá a app uma vez, num sítio de onde chegue ao relay",

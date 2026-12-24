@@ -64,19 +64,19 @@ fn server_config(tls: Identity) -> anyhow::Result<rustls::ServerConfig> {
 
 pub const OPEN_PER_ADDRESS: u32 = 64;
 
-type Open = Arc<std::sync::Mutex<std::collections::HashMap<IpAddr, u32>>>;
+pub(crate) type Open = Arc<std::sync::Mutex<std::collections::HashMap<IpAddr, u32>>>;
 
 #[derive(Debug)]
-struct Place {
+pub(crate) struct Place {
     open: Open,
     network: IpAddr,
 }
 
 impl Place {
-    fn take(open: &Open, network: IpAddr) -> Option<Self> {
+    pub(crate) fn take(open: &Open, network: IpAddr, most: u32) -> Option<Self> {
         let mut held = open.lock().unwrap();
         let count = held.entry(network).or_default();
-        if *count >= OPEN_PER_ADDRESS {
+        if *count >= most {
             return None;
         }
         *count += 1;
@@ -125,7 +125,7 @@ impl Listener {
                     }
                 };
                 let network = pombo_correio_net::limit::network(from.ip());
-                let Some(place) = Place::take(&open, network) else { continue };
+                let Some(place) = Place::take(&open, network, OPEN_PER_ADDRESS) else { continue };
                 let peer = Peer { network, place: Some(Arc::new(place)) };
                 let (acceptor, handing) = (acceptor.clone(), done.clone());
                 tokio::spawn(async move {

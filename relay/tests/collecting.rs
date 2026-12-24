@@ -144,8 +144,10 @@ async fn a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_
     let delivered = settled(r.address, &deposit_id).await;
     assert_eq!(delivered.state, DepositState::Delivered);
 
+    let pass = common::pass(&http, &base, &receiver, &relay_me).await;
     let again: Deposited = http
         .post(format!("{base}{}?nonce={}", route_for(ROUTE_DEPOSITS, &fingerprint), hex::encode(pombo_correio_net::relayed::new_nonce())))
+        .header(pombo_correio_net::relayed::PASS_HEADER, pass)
         .json(&pombo_correio_net::relayed::Deposit { withdraw: pombo_correio_net::relayed::Withdrawal::hash(&[4; 32]), ..waiting[0].deposit.clone() })
         .send()
         .await
@@ -509,7 +511,9 @@ async fn an_admins_device_hands_its_family_to_the_relay_and_a_device_it_revokes_
     let root = founding.root().public();
     family.create(founding, &admin_path).unwrap();
     let admin = load_admin_key(&admin_path, &root).unwrap();
-    family.sign(&admin, Action::Enroll { fingerprint: tablet.public().fingerprint(), name: "tablet".into() }).unwrap();
+    for (who, name) in [(&tablet, "tablet"), (&sender, "sender")] {
+        family.sign(&admin, Action::Enroll { fingerprint: who.public().fingerprint(), name: name.into() }).unwrap();
+    }
     pombo_relay::admit_family(&dir.join("relay"), root).unwrap();
     let r = relay(&dir).await;
 
@@ -546,6 +550,10 @@ async fn an_admins_device_hands_its_family_to_the_relay_and_a_device_it_revokes_
     common::until("the relay to learn of the revocation", || async { (put_tablet_key().await == 403).then_some(()) }).await;
     let refused = send::deposit(&sender, &PathSource(path), &r.at, &tablet.public().fingerprint(), pombo_correio_net::silence(), no_cancellation(), &|_| Ok(())).await;
     assert_eq!(format!("{:#}", refused.unwrap_err()), pombo_correio_net::texts::RELAY_DOES_NOT_KNOW_THE_FAMILY);
+    let to = receiver.public().fingerprint();
+    let path = PathSource(dir.join("a.txt"));
+    let from_the_revoked = send::deposit(&tablet, &path, &r.at, &to, pombo_correio_net::silence(), no_cancellation(), &|_| Ok(())).await;
+    assert_eq!(format!("{:#}", from_the_revoked.unwrap_err()), pombo_correio_net::texts::RELAY_DOES_NOT_KNOW_THIS_DEVICE);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -827,7 +835,8 @@ async fn a_deposit_whose_confirmation_was_lost_is_confirmed_without_asking_again
 
     let nonce = pombo_correio_net::relayed::new_nonce();
     let url = format!("{}{}?nonce={}", l.base, route_for(ROUTE_DEPOSITS, &hex::encode(to)), hex::encode(nonce));
-    let again = l.client.post(url).json(&waits.deposit).send().await.unwrap().json::<pombo_correio_net::relayed::Signed<Deposited>>().await.unwrap().body.id;
+    let pass = common::pass(&l.client, &l.base, &sender, &l.identity).await;
+    let again = l.client.post(url).header(pombo_correio_net::relayed::PASS_HEADER, pass).json(&waits.deposit).send().await.unwrap().json::<pombo_correio_net::relayed::Signed<Deposited>>().await.unwrap().body.id;
     assert_ne!(again, waits.id);
     let asks = Asks::unless(Arc::new(|_| false));
     let destination = receive::Destination::from(dir.join("receiver/received")).collecting_from(r.at).asking_first(asks);

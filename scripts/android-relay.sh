@@ -6,7 +6,8 @@ driven by `adb`. This computer is the relay and the admin; the app joins the
 family, sends to the admin while it is off, and collects at its next start
 what was sent to it while it was closed. Then the notices, receiving with the app
 swiped away, a notice when somebody may come to lead the family, and whether
-the app knows it is on mobile data. On an emulator, also a folder chosen in the
+the app knows it is on mobile data, and what happens when the folder chosen for
+the files can no longer be reached. On an emulator, also a folder chosen in the
 system's own picker.
 
   scripts/android-relay.sh      # variables: BINARY, RELAY, PACKAGE, SERIAL,
@@ -49,7 +50,7 @@ background=() failures=0
 NAME=pombo-relay-test-$$.bin FOLDER=pombo-relay-test-$$
 cleanup() {
   [ ${#background[@]} -gt 0 ] && kill "${background[@]}" 2>/dev/null
-  "${ADB[@]}" shell "rm -f '/sdcard/Download/$NAME' '/sdcard/Download/shared-$NAME' '/sdcard/Download/asked-$NAME' '/sdcard/Download/swiped-$NAME' '/sdcard/Download/ask-$NAME' '/sdcard/Download/lead-$NAME'; rm -rf '/sdcard/Documents/$FOLDER'" >/dev/null 2>&1
+  "${ADB[@]}" shell "rm -f '/sdcard/Download/$NAME' '/sdcard/Download/shared-$NAME' '/sdcard/Download/asked-$NAME' '/sdcard/Download/swiped-$NAME' '/sdcard/Download/ask-$NAME' '/sdcard/Download/lead-$NAME' '/sdcard/Download/gone-$NAME' '/sdcard/Download/gone-closed-$NAME'; rm -rf '/sdcard/Documents/$FOLDER'" >/dev/null 2>&1
   "${ADB[@]}" forward --remove "tcp:$APP" >/dev/null 2>&1
   "${ADB[@]}" forward --remove "tcp:$TOOLS" >/dev/null 2>&1
   rm -rf "$D"
@@ -242,6 +243,51 @@ if "${ADB[@]}" get-serialno | grep -q '^emulator-'; then
   "${ADB[@]}" shell svc wifi enable
   until_true on_wifi && pass "and that Wi-Fi came back" || fail "the app still thinks it is on mobile data"
 fi
+
+echo "== the folder chosen for the files is no longer reachable"
+settings_file() { "${ADB[@]}" shell "run-as $PACKAGE find . -name settings.json" | tr -d '\r' | head -n1; }
+in_downloads() { "${ADB[@]}" shell ls /sdcard/Download | grep -q "$1"; }
+kept_in_the_app() { [ "$("${ADB[@]}" shell "run-as $PACKAGE find . -name '$1' -path '*received*'" | tr -d '\r' | wc -l)" = 1 ]; }
+usual_folder() { press "$(sed -n '/^    folder: {/,/^    }/s/.*reset: "\(.*\)".*/\1/p' "$ROOT/ui/src/lib/texts.ts")"; }
+"${ADB[@]}" shell am force-stop "$PACKAGE"
+until_true stopped
+SETTINGS=$(settings_file)
+[ -n "$SETTINGS" ] || fail "the app has no settings yet"
+"${ADB[@]}" shell "run-as $PACKAGE cat '$SETTINGS'" | python3 -I -c '
+import json, sys
+kept = json.load(sys.stdin)
+tree = "content://com.android.externalstorage.documents/tree/primary%3Apombo-gone"
+place = json.dumps({"uri": tree + "/document/primary%3Apombo-gone", "documentTopTreeUri": tree})
+kept["folder"] = {"place": place, "name": "pombo-gone"}
+json.dump(kept, sys.stdout)' >"$D/settings.json"
+"${ADB[@]}" shell "run-as $PACKAGE sh -c 'cat > \"$SETTINGS\"'" <"$D/settings.json"
+start
+until_true setting keep_receiving true || fail "the setting was not accepted"
+for f in gone gone-closed; do head -c 400000 /dev/urandom >"$D/$f-$NAME"; done
+until_true press Settings
+until_true shows 'In pombo-gone' && pass "the app has the folder that cannot be reached" || fail "the folder is not in the settings: $(screen)"
+pombo send "$D/gone-$NAME" "127.0.0.1:$APP" >"$D/send.log" 2>&1 & sending=$!; background+=("$sending")
+until_true press 'Yes, for ten minutes' || fail "the app does not ask: $(screen)"
+wait "$sending" || fail "it does not receive: $(tail -n3 "$D/send.log")"
+until_true shows 'could not be put in its folder' && pass "with the app open, it says the file could not go to its folder" || fail "it says nothing: $(screen)"
+kept_in_the_app "gone-$NAME" && ! in_downloads "gone-$NAME" && pass "the app keeps the file, and it is not in Downloads" || fail "the file is not where the app says"
+swipe_away
+until_true no_window || fail "the window is still there"
+pombo send "$D/gone-closed-$NAME" "127.0.0.1:$APP" >"$D/send.log" 2>&1 || fail "swiped away it does not receive: $(tail -n3 "$D/send.log")"
+no_request_left() { [ -z "$("${ADB[@]}" shell "run-as $PACKAGE find ./copies -type f" | tr -d '\r')" ]; }
+until_true no_request_left
+kept_in_the_app "gone-closed-$NAME" && ! in_downloads "gone-closed-$NAME" && pass "swiped away, the same" || fail "swiped away, the file is not where it should be"
+back
+until_true set_up
+until_true press Settings
+until_true usual_folder || fail "no way back to the usual folder: $(screen)"
+"${ADB[@]}" shell am force-stop "$PACKAGE"
+until_true stopped
+start
+for f in gone gone-closed; do
+  until_true whole "$f-$NAME" && pass "with the usual folder again, $f goes to Downloads when the app opens, byte for byte" || fail "$f was not delivered: $("${ADB[@]}" shell "run-as $PACKAGE find . -path '*received*'")"
+done
+until_true setting keep_receiving false || fail "the setting was not accepted"
 
 echo "== a file another app shared waits, and the app is closed"
 kill "$relay"; wait "$relay" 2>/dev/null

@@ -223,8 +223,6 @@ address and its safety number, and serves only the families it admitted.
 ```sh
 cargo build -p pombo-relay -p pombo-correio
 target/debug/pombo-relay --dir /var/tmp/relay --port 53913   # shows its safety number
-pombo receive --relay 127.0.0.1:53913 --relay-confirm "<the relay's number>"
-pombo send big.bin "<the device's number>" --relay 127.0.0.1:53913 --relay-confirm "<the relay's number>"
 ```
 
 `scripts/relay-builds.sh` makes one file for Linux x86-64 and one for ARM64 (a
@@ -261,9 +259,11 @@ pombo-relay --dir /var/tmp/relay --port 53913 --family "<the code>"
 pombo family relay 127.0.0.1:53913 --confirm "<the relay's number>"
 ```
 
-Outside a family, the relay's number is confirmed once per device, like another device's; after
-that `--relay` alone is enough, and a relay that answers with another key is
-refused.
+Only devices of a family the relay admitted leave files there: any other is
+refused before it sends anything. A member that did not get the family's list
+yet can name the relay itself, with `--relay` and, the first time,
+`--relay-confirm "<the relay's number>"`; a relay that answers with another
+key is refused.
 
 The send tries the device directly first; when it does not answer, it leaves
 the file at the relay and says «kept at the relay». It works only for a device

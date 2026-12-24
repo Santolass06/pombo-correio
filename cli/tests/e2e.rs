@@ -346,6 +346,10 @@ fn a_file_for_a_device_that_is_off_waits_at_the_relay_and_arrives_when_it_comes_
     let (receiver_me, _) = receivers.open("receiver").unwrap();
     let family = pombo_correio_net::family::Family::load(receivers.family());
     family.create(pombo_correio_net::family::Founding::new(&receiver_me.public()).unwrap(), &receivers.admin_key()).unwrap();
+    let (sender_me, _) = pombo_correio_net::data_dir::DataDir::new(&sender.0).open("sender").unwrap();
+    let admin = pombo_correio_net::family::load_admin_key(&receivers.admin_key(), &family.list().unwrap().root()).unwrap();
+    let enroll = pombo_correio_core::family::Action::Enroll { fingerprint: sender_me.public().fingerprint(), name: "sender".into() };
+    family.sign(&admin, enroll).unwrap();
     let shown = String::from_utf8(status(&receiver.0).stdout).unwrap();
     let code = shown.lines().find_map(|l| l.trim().strip_prefix("For a relay: pombo-relay --family ")).unwrap_or_else(|| panic!("the family's code was not shown: {shown}"));
     pombo_relay::admit_family(&relay_dir.join("relay"), hex::decode(code).unwrap().try_into().unwrap()).unwrap();

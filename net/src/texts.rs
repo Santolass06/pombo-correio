@@ -78,6 +78,7 @@ pub const THIS_ONE_IS_OLDER: &str = "this device has an older version of the app
 
 pub const KEY_NOT_PROVEN: &str = "the destination did not prove its encryption key: nothing was sent";
 
+pub const RELAY_DOES_NOT_KNOW_THIS_DEVICE: &str = "the relay does not know this device as one of the family: an admin's device has to reach the relay once";
 pub const RELAY_DOES_NOT_KNOW_THE_FAMILY: &str = "the relay does not know that device's family: an admin's device has to reach the relay once";
 pub const RELAY_WITHOUT_ROOM: &str = "the relay has no room for this file now: send it again when what waits there was collected";
 pub const NOT_AT_THE_RELAY: &str = "the relay has never seen that device: open it once where it can reach the relay";

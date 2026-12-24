@@ -510,23 +510,49 @@ fn refused_by_the_relay(code: Option<Rejection>, text: String) -> String {
     }
 }
 
+async fn pass_at_the_relay(me: &Identity, client: &reqwest::Client, relay: &str, signer: &PublicIdentity) -> std::result::Result<String, Attempt> {
+    let path = route_for(crate::relayed::ROUTE_PASS, &hex::encode(me.public().fingerprint()));
+    let proof = crate::relayed::Proof::header(me, &signer.fingerprint(), &path, crate::keys::now());
+    let asks = crate::relayed::AsksForAPass { identity: me.public(), proof };
+    let reply = client
+        .post(format!("{relay}{path}"))
+        .json(&asks)
+        .timeout(crate::NOTICE_DEADLINE)
+        .send()
+        .await
+        .map_err(|e| Attempt::Again(anyhow::anyhow!(friendly(&e))))?;
+    if !reply.status().is_success() {
+        let (code, text) = rejection_of(reply).await;
+        let text = if code == Some(Rejection::NotMember) { texts::RELAY_DOES_NOT_KNOW_THIS_DEVICE.into() } else { refused_by_the_relay(code, text) };
+        return Err(Attempt::Stop(anyhow::anyhow!(text)));
+    }
+    let given: crate::relayed::Pass = crate::json_within(reply, crate::ANSWER_LIMIT)
+        .await
+        .map_err(|e| if e.is::<crate::Cut>() { Attempt::Again(e) } else { Attempt::Stop(e) })?;
+    Ok(hex::encode(given.pass))
+}
+
 async fn leave_at_the_relay(
+    me: &Identity,
     client: &reqwest::Client,
     relay: &str,
     to: &[u8; 32],
     deposit: &crate::relayed::Deposit,
     signer: &PublicIdentity,
 ) -> std::result::Result<crate::relayed::Deposited, Attempt> {
+    let pass = pass_at_the_relay(me, client, relay, signer).await?;
     let nonce = crate::relayed::new_nonce();
     let reply = client
         .post(format!("{relay}{}?nonce={}", route_for(crate::relayed::ROUTE_DEPOSITS, &hex::encode(to)), hex::encode(nonce)))
+        .header(crate::relayed::PASS_HEADER, pass)
         .json(deposit)
         .send()
         .await
         .map_err(|e| Attempt::Again(anyhow::anyhow!(friendly(&e))))?;
     if !reply.status().is_success() {
         let (code, text) = rejection_of(reply).await;
-        return Err(Attempt::Stop(anyhow::anyhow!(refused_by_the_relay(code, text))));
+        let refused = anyhow::anyhow!(refused_by_the_relay(code, text));
+        return Err(if code == Some(Rejection::InvalidSignature) { Attempt::Again(refused) } else { Attempt::Stop(refused) });
     }
     let deposited: crate::relayed::Signed<crate::relayed::Deposited> = crate::json_within(reply, crate::ANSWER_LIMIT)
         .await
@@ -606,7 +632,7 @@ pub async fn deposit(
         let deposit = part_of(part);
         let mut tries = 0;
         let deposited = loop {
-            match leave_at_the_relay(&leaving.link.client, &leaving.link.base, to, &deposit, &signer).await {
+            match leave_at_the_relay(me, &leaving.link.client, &leaving.link.base, to, &deposit, &signer).await {
                 Ok(deposited) => break deposited,
                 Err(Attempt::Again(_)) if tries < RESUMES_AT_THE_RELAY => {
                     tries += 1;

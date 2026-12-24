@@ -32,6 +32,10 @@ pub async fn serve_tls(app: axum::Router, signer: pombo_correio_core::identity::
             async move { axum::Json(Signed::sign(&signer, &asked.bytes().unwrap(), Certificate { hash })) }
         }),
     );
+    let app = app.route(
+        pombo_correio_net::relayed::ROUTE_PASS,
+        axum::routing::post(async || axum::Json(pombo_correio_net::relayed::Pass { pass: [6; 32] })),
+    );
     let listener = pombo_relay::tls::Listener::bind(([127, 0, 0, 1], 0).into(), tls).await.unwrap();
     let address = listener.address;
     tokio::spawn(async move { axum::serve(listener, app).await });
@@ -96,6 +100,28 @@ pub fn proven(
 ) -> reqwest::RequestBuilder {
     let header = pombo_correio_net::relayed::Proof::header(who, &relay.fingerprint(), path, pombo_correio_net::keys::now());
     asking.header(pombo_correio_net::relayed::PROOF_HEADER, header)
+}
+
+pub async fn asks_for_a_pass(
+    http: &reqwest::Client,
+    base: &str,
+    who: &pombo_correio_core::identity::Identity,
+    relay: &pombo_correio_core::identity::PublicIdentity,
+) -> reqwest::Response {
+    let path = pombo_correio_net::protocol::route_for(pombo_correio_net::relayed::ROUTE_PASS, &hex::encode(who.public().fingerprint()));
+    let proof = pombo_correio_net::relayed::Proof::header(who, &relay.fingerprint(), &path, pombo_correio_net::keys::now());
+    http.post(format!("{base}{path}")).json(&pombo_correio_net::relayed::AsksForAPass { identity: who.public(), proof }).send().await.unwrap()
+}
+
+pub async fn pass(
+    http: &reqwest::Client,
+    base: &str,
+    who: &pombo_correio_core::identity::Identity,
+    relay: &pombo_correio_core::identity::PublicIdentity,
+) -> String {
+    let reply = asks_for_a_pass(http, base, who, relay).await;
+    assert!(reply.status().is_success(), "no pass: {}", reply.status());
+    hex::encode(reply.json::<pombo_correio_net::relayed::Pass>().await.unwrap().pass)
 }
 
 pub async fn publish_own_key(http: &reqwest::Client, base: &str, who: &pombo_correio_core::identity::Identity) {

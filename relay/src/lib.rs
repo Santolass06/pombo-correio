@@ -28,7 +28,7 @@ use pombo_correio_net::{
     protocol::{OFFER_LIMIT, Rejection},
     receive::{Rejected, rejection},
     relayed::{
-        Asked, Delivered, Deposit, DepositState, Deposited, Handed, HeldFamily, PublishedKey, ROUTE_DELIVERED, ROUTE_REFUSED, Refused, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
+        Asked, Delivered, Deposit, DepositState, Deposited, Handed, HeldFamily, AsksForAPass, PASS_HEADER, Pass, ROUTE_PASS, PublishedKey, ROUTE_DELIVERED, ROUTE_REFUSED, Refused, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
         ROUTE_DEPOSITS, ROUTE_IDENTITY, ROUTE_KEY, ROUTE_KEY_OF, ROUTE_WAITING, Signed, Status, Waiting,
     },
 };
@@ -50,6 +50,8 @@ pub struct Limits {
     pub sweep: Duration,
     pub sync_every: u64,
     pub most_keys: usize,
+    pub described: u64,
+    pub requests_per_address: u32,
 }
 
 impl Default for Limits {
@@ -65,6 +67,8 @@ impl Default for Limits {
             sweep: Duration::from_secs(60 * 60),
             sync_every: 4 << 20,
             most_keys: 4096,
+            described: 128 << 20,
+            requests_per_address: 128,
         }
     }
 }
@@ -121,7 +125,7 @@ struct Entry {
 
 impl Entry {
     fn status(&self) -> Status {
-        let meta = self.meta.lock().unwrap().clone();
+        let meta = self.meta.lock().unwrap();
         let kept = meta.deposit.whole_chunks_in(*self.synced.borrow());
         Status { state: meta.state, kept, total: meta.deposit.total().unwrap_or(0), has: meta.has }
     }
@@ -141,6 +145,7 @@ struct Relay {
     entries: Mutex<HashMap<String, Arc<Entry>>>,
     keys: Mutex<HashMap<String, PublishedKey>>,
     families: Mutex<Families>,
+    passes: Mutex<HashMap<String, Pass>>,
     saving: tokio::sync::Mutex<()>,
     arrivals: watch::Sender<u64>,
 }
@@ -167,7 +172,8 @@ impl Relay {
         self.entries.lock().unwrap().remove(id);
     }
 
-    fn has_room(&self, entries: &HashMap<String, Arc<Entry>>, collector: &str, from: IpAddr, sealed_len: u64) -> bool {
+    fn has_room(&self, entries: &HashMap<String, Arc<Entry>>, family: &str, from: IpAddr, deposit: &Deposit) -> bool {
+        let sealed_len = deposit.sealed_len;
         let charged = |len: u64| len.max(self.limits.least_charged);
         let open = |counts: &dyn Fn(&Entry, &Meta) -> bool| -> u64 {
             entries
@@ -181,13 +187,26 @@ impl Relay {
         if open(&|e, _| e.from == Some(from)) > self.limits.per_address {
             return false;
         }
-        self.families
-            .lock()
-            .unwrap()
+        let families = self.families.lock().unwrap();
+        let Some(Some(family)) = families.get(family) else { return false };
+        let described: u64 = entries
             .values()
-            .flatten()
-            .filter(|f| f.serves(collector))
-            .any(|f| open(&|_, meta| f.serves(&meta.collector)) <= self.limits.per_family)
+            .map(|e| e.meta.lock().unwrap())
+            .filter(|meta| family.serves(&meta.collector))
+            .map(|meta| described(&meta.deposit))
+            .fold(described(deposit), u64::saturating_add);
+        described <= self.limits.described && open(&|_, meta| family.serves(&meta.collector)) <= self.limits.per_family
+    }
+
+    fn family_of(&self, fingerprint: &str) -> Option<String> {
+        self.families.lock().unwrap().iter().find(|(_, held)| held.as_ref().is_some_and(|f| f.serves(fingerprint))).map(|(root, _)| root.clone())
+    }
+
+    fn admitted(&self, shown: &str, collector: &str) -> Option<String> {
+        let families = self.families.lock().unwrap();
+        let passes = self.passes.lock().unwrap();
+        let mut with_this_pass = passes.iter().filter(|(_, pass)| pass.opens(shown)).map(|(root, _)| root);
+        with_this_pass.find(|root| matches!(families.get(*root), Some(Some(f)) if f.serves(collector))).cloned()
     }
 
     fn drop_the_revoked(&self) -> std::io::Result<()> {
@@ -237,7 +256,7 @@ impl Relay {
                 Arc::new(Entry { from: None, meta: Mutex::new(meta), synced: watch::Sender::new(on_disk), writing: Default::default(), writers: watch::Sender::new(0), open: AtomicBool::new(open) }),
             );
         }
-        Ok(Self { me, certificate, beacon, dir, limits, entries: Mutex::new(entries), keys: Mutex::new(keys), families: Mutex::new(families), saving: Default::default(), arrivals: watch::Sender::new(0) })
+        Ok(Self { me, certificate, beacon, dir, limits, entries: Mutex::new(entries), keys: Mutex::new(keys), families: Mutex::new(families), passes: Default::default(), saving: Default::default(), arrivals: watch::Sender::new(0) })
     }
 
     fn member(&self, fingerprint: &str) -> bool {
@@ -245,6 +264,7 @@ impl Relay {
     }
 
     fn sweep(&self, at: u64) {
+        self.passes.lock().unwrap().clear();
         let deadline = self.limits.deadline.as_secs();
         let past: Vec<String> = self
             .entries
@@ -262,6 +282,12 @@ impl Relay {
             self.forget(&id);
         }
     }
+}
+
+const BESIDES_THE_SEALED_OFFER: u64 = 4 << 10;
+
+fn described(deposit: &Deposit) -> u64 {
+    deposit.offer.sealed.len() as u64 + BESIDES_THE_SEALED_OFFER
 }
 
 fn same_deposit(entries: &HashMap<String, Arc<Entry>>, collector: &str, deposit: &Deposit) -> Option<String> {
@@ -354,6 +380,7 @@ async fn hand_family(State(relay): State<Arc<Relay>>, Json(handed): Json<pombo_c
     tokio::task::spawn_blocking(move || {
         write_whole(&saving.dir.join(FAMILIES), &serde_json::to_vec(&families).map_err(std::io::Error::other)?)?;
         *saving.families.lock().unwrap() = families;
+        saving.passes.lock().unwrap().clear();
         saving.drop_the_revoked()
     })
     .await
@@ -374,19 +401,52 @@ async fn identity(State(relay): State<Arc<Relay>>) -> Json<pombo_correio_core::i
     Json(relay.me.public())
 }
 
+async fn give_a_pass(
+    State(relay): State<Arc<Relay>>,
+    Path(member): Path<String>,
+    uri: axum::http::Uri,
+    Json(asks): Json<AsksForAPass>,
+) -> Result<Json<Pass>, Rejected> {
+    if hex::encode(asks.identity.fingerprint()) != member
+        || !pombo_correio_net::relayed::Proof::checks(&asks.proof, &asks.identity, &relay.me.public().fingerprint(), uri.path(), now())
+    {
+        return Err(rejection(Rejection::InvalidSignature));
+    }
+    let family = relay.family_of(&member).ok_or_else(|| rejection(Rejection::NotMember))?;
+    let made = || Pass { pass: pombo_correio_net::relayed::new_token() };
+    Ok(Json(relay.passes.lock().unwrap().entry(family).or_insert_with(made).clone()))
+}
+
+struct Admitted {
+    pass: String,
+    family: String,
+}
+
+impl axum::extract::FromRequestParts<Arc<Relay>> for Admitted {
+    type Rejection = Rejected;
+
+    async fn from_request_parts(parts: &mut axum::http::request::Parts, relay: &Arc<Relay>) -> Result<Self, Rejected> {
+        let Path(collector) = Path::<String>::from_request_parts(parts, relay).await.map_err(|_| rejection(Rejection::InvalidManifest))?;
+        if !relay.member(&collector) {
+            return Err(rejection(Rejection::NotMember));
+        }
+        let shown = parts.headers.get(PASS_HEADER).and_then(|h| h.to_str().ok());
+        let admitted = shown.and_then(|pass| Some(Self { pass: pass.into(), family: relay.admitted(pass, &collector)? }));
+        admitted.ok_or_else(|| rejection(Rejection::InvalidSignature))
+    }
+}
+
 async fn deposit(
     State(relay): State<Arc<Relay>>,
+    Admitted { pass, family }: Admitted,
     ConnectInfo(tls::Caller { network: from, .. }): ConnectInfo<tls::Caller>,
     Path(collector): Path<String>,
     Query(asked): Query<Asked>,
     Json(deposit): Json<Deposit>,
 ) -> Result<Json<Signed<Deposited>>, Rejected> {
     let nonce = nonce_of(&asked)?;
-    if deposit.total().is_none() || hex::decode(&collector).map_or(true, |b| b.len() != 32) {
+    if deposit.total().is_none() {
         return Err(rejection(Rejection::InvalidManifest));
-    }
-    if !relay.member(&collector) {
-        return Err(rejection(Rejection::NotMember));
     }
     let first = same_deposit(&relay.entries.lock().unwrap(), &collector, &deposit);
     if let Some(id) = first {
@@ -395,7 +455,7 @@ async fn deposit(
     let limits = &relay.limits;
     let fits_free = pombo_correio_net::free_space(&relay.dir).is_none_or(|free| free >= deposit.sealed_len.saturating_add(limits.keep_free));
     if deposit.sealed_len > limits.largest_deposit
-        || !relay.has_room(&relay.entries.lock().unwrap(), &collector, from, deposit.sealed_len)
+        || !relay.has_room(&relay.entries.lock().unwrap(), &family, from, &deposit)
         || !fits_free
     {
         return Err(rejection(Rejection::NoSpace));
@@ -419,9 +479,9 @@ async fn deposit(
         let first = same_deposit(&entries, &collector, &deposit);
         let refused = if first.is_some() {
             None
-        } else if !relay.member(&collector) {
-            Some(Rejection::NotMember)
-        } else if !relay.has_room(&entries, &collector, from, deposit.sealed_len) {
+        } else if relay.admitted(&pass, &collector).is_none() {
+            Some(Rejection::InvalidSignature)
+        } else if !relay.has_room(&entries, &family, from, &deposit) {
             Some(Rejection::NoSpace)
         } else {
             let entry = Entry {
@@ -650,6 +710,7 @@ async fn delivered(State(relay): State<Arc<Relay>>, Path(id): Path<String>, Json
         meta.state = if have == end { DepositState::Delivered } else { DepositState::Declined };
         meta.has = have;
         meta.changed = now();
+        meta.deposit.offer.sealed = Vec::new();
         meta.clone()
     };
     ended(&relay, &entry, id, meta).await
@@ -670,6 +731,7 @@ async fn refused(State(relay): State<Arc<Relay>>, Path(id): Path<String>, Json(n
             return Err(rejection(Rejection::InvalidSignature));
         }
         (meta.state, meta.changed) = (DepositState::Refused, now());
+        meta.deposit.offer.sealed = Vec::new();
         meta.clone()
     };
     ended(&relay, &entry, id, meta).await
@@ -731,13 +793,29 @@ async fn waiting(
     }
 }
 
+const ANYONES_BODY: usize = 64 << 10;
+const FAMILIES_PER_ADDRESS: u32 = 8;
+
+macro_rules! at_most {
+    ($most:expr) => {{
+        let open = tls::Open::default();
+        axum::middleware::from_fn(move |ConnectInfo(caller): ConnectInfo<tls::Caller>, request: axum::extract::Request, next: axum::middleware::Next| {
+            let place = tls::Place::take(&open, caller.network, $most);
+            async move {
+                let Some(_place) = place else { return Err(rejection(Rejection::Busy)) };
+                Ok(next.run(request).await)
+            }
+        })
+    }};
+}
+
 pub async fn bind(
     dir: PathBuf,
     address: SocketAddr,
     limits: Limits,
 ) -> anyhow::Result<(SocketAddr, impl std::future::Future<Output = std::io::Result<()>>)> {
     tokio::fs::create_dir_all(dir.join("deposits")).await?;
-    let sweep = limits.sweep;
+    let (sweep, requests_per_address) = (limits.sweep, limits.requests_per_address);
     let (relay, tls) = tokio::task::spawn_blocking(move || -> anyhow::Result<(Relay, tls::Identity)> {
         let (me, _) = pombo_correio_core::identity::Identity::load_or_create_reporting(&dir.join("identity"), "relay")?;
         let tls = tls::load_or_create(&dir.join(tls::FILE))?;
@@ -760,17 +838,20 @@ pub async fn bind(
     let app = Router::new()
         .route(ROUTE_IDENTITY, get(identity))
         .route(pombo_correio_net::relayed::ROUTE_CERTIFICATE, get(certificate))
-        .route(pombo_correio_net::relayed::ROUTE_FAMILY, put(hand_family).layer(DefaultBodyLimit::max(pombo_correio_net::relayed::FAMILY_LIMIT)))
+        .route(pombo_correio_net::relayed::ROUTE_FAMILY, put(hand_family).layer(DefaultBodyLimit::max(pombo_correio_net::relayed::FAMILY_LIMIT)).layer(at_most!(FAMILIES_PER_ADDRESS)))
         .route(pombo_correio_net::relayed::ROUTE_LIMITS, get(limits_of))
         .route(pombo_correio_net::relayed::ROUTE_BEACON, get(beacon))
         .route(ROUTE_KEY, put(publish_key))
         .route(ROUTE_KEY_OF, get(key_of))
+        .route(ROUTE_PASS, post(give_a_pass))
         .route(ROUTE_DEPOSITS, post(deposit).layer(DefaultBodyLimit::max(OFFER_LIMIT)))
         .route(ROUTE_DEPOSIT, get(status).delete(cancel))
         .route(ROUTE_DEPOSIT_CHUNKS, put(put_chunks).get(get_chunks).layer(DefaultBodyLimit::disable()))
         .route(ROUTE_DELIVERED, post(delivered))
         .route(ROUTE_REFUSED, post(refused))
         .route(ROUTE_WAITING, get(waiting))
+        .layer(DefaultBodyLimit::max(ANYONES_BODY))
+        .layer(at_most!(requests_per_address))
         .with_state(relay);
     let listener = tls::Listener::bind(address, tls).await?;
     let bound = listener.address;
