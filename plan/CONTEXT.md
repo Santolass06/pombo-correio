@@ -1,23 +1,16 @@
 # The plan: where to start
 
-**Now:** S7's code is merged on `main` since 2026-12-13: membership and
-administration, the code in English, the post-quantum envelope and signatures
-(S7c, S7d) and quality with proof (S7e), validated on Linux and Android, and in the terminal on a real
-Windows. Still owed: macOS and the window on Windows. The literal
-mutation run over the whole of `core`, `net` and `relay` was done on
-2026-12-24 ([s08-relay.md](sprints/s08-relay.md), Closing). S8 is under way: its plan is
-[s08-relay.md](sprints/s08-relay.md). On 2026-12-18 an outside review was
-folded into the plan: S8 now has four blocks (updates on every platform
-before the family without its admin), S10 comes right after S8, and S8c, S14
-and S15 left the order, each with its condition to reopen
-([roadmap.md](roadmap.md)). Decided the same day: the relay checks a list of
-fingerprints with no names, the link is encrypted with the relay's own pinned
-certificate, and a relay runs at home by default.
-On 2026-12-23, S8.1, S8.2 and S8.4 are written and proven on Linux and, up to
-S8.1, on a real Android tablet. What is left of S8 is listed unticked in its
-file: the store, the loss drill, one update on a real Windows and a real
-Mac (the updates and the notices on the desktop are written and proven on
-Linux), and the validation between real machines.
+**Now:** S9, the browser and the iPhone, taken before S10 by the owner on
+2026-12-24: its detail session comes first
+([s09-browser-and-iphone.md](sprints/s09-browser-and-iphone.md)).
+
+S8 is merged on `main` since 2026-12-24: the relay, updates and notices on
+the desktop, the family without its admin, the settings and the redesign, with
+the CI green on every system and the runs on a real Android tablet. Still owed,
+unticked in [s08-relay.md](sprints/s08-relay.md): one update on a real Windows
+and a real Mac, the Android store account, the loss drill with people (its
+last case is ready from 2026-12-26), the battery night with the relay, and the
+relay on the A10, which is out of order.
 
 | For | Open |
 |---|---|
