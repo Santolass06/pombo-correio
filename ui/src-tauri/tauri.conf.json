@@ -41,7 +41,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY5MTRDNjcwNTZGNzM5MjUKUldRbE9mZFdjTVlVK1h3K1pWSHdjVzdxWDNNZ0RmR0h3OFhxL0FsNlVlSndMeUFGR3llNmlFS0sK",
       "endpoints": [
         "https://github.com/Santolass06/pombo-correio/releases/latest/download/latest.json"
       ],

@@ -110,6 +110,7 @@ def main():
         installed = os.path.join(here, "Pombo-Correio.AppImage")
         shutil.copy(old, installed)
         drive._built = True
+        drive.looks_for_updates = True
         data = tempfile.mkdtemp(prefix="pombo-app.", dir="/var/tmp")
 
         def offer(version, file, signature):

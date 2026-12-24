@@ -15,9 +15,9 @@ fingerprints with no names, the link is encrypted with the relay's own pinned
 certificate, and a relay runs at home by default.
 On 2026-12-23, S8.1, S8.2 and S8.4 are written and proven on Linux and, up to
 S8.1, on a real Android tablet. What is left of S8 is listed unticked in its
-file: the store, the loss drill, the owner's key for the updates (the updates
-and the notices on the desktop are written and proven on Linux), and the
-validation between real machines.
+file: the store, the loss drill, one update on a real Windows and a real
+Mac (the updates and the notices on the desktop are written and proven on
+Linux), and the validation between real machines.
 
 | For | Open |
 |---|---|

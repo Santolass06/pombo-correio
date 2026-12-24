@@ -42,17 +42,18 @@ bearable, but it never matches the release build.
 
 ### Publishing a version, so that apps update themselves
 
-Once, on the owner's machine, make the key that signs the updates. It asks for a
-password; keep the file and the password in two places, as the paper root is:
-without them no installed app can be updated again.
+The key that signs the updates lives on the owner's machine, and its public half
+is in `plugins.updater.pubkey` of `ui/src-tauri/tauri.conf.json` since
+2026-12-24. Keep it in two places, as the paper root is: without it no installed
+app can be updated again. It was made with this, and a new one is only of use
+before the first version is out:
 
 ```sh
 cd ui && npx tauri signer generate -w ~/pombo-updates.key
 ```
 
-Put what it wrote to `~/pombo-updates.key.pub` in `plugins.updater.pubkey` of
-`ui/src-tauri/tauri.conf.json`. While that is empty, the app does not look for
-updates and shows nothing about them.
+With no public half there, an app does not look for updates and shows nothing
+about them.
 
 For each version: raise `version` in `Cargo.toml` and in `tauri.conf.json`, run
 the CI, sign what it built, and run the command that the script prints.

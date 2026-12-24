@@ -94,6 +94,19 @@ def build():
     _built = True
 
 
+looks_for_updates = False
+
+
+def looked_today(data):
+    """The app believes it looked for updates today, so a run neither asks
+    GitHub nor meets the card of a version that came out. `updates.py`, whose
+    list is its own, turns `looks_for_updates` on."""
+    folder = os.path.join(data, "pt.pombo.correio")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    with open(os.path.join(folder, "last-look"), "wb"):
+        pass
+
+
 _rule_set = False
 
 
@@ -148,6 +161,8 @@ class App:
             os.makedirs(folder, exist_ok=True)
         with open(os.path.join(config, "user-dirs.dirs"), "w") as f:
             f.write(f'XDG_DOWNLOAD_DIR="{self.downloads}"\n')
+        if not looks_for_updates:
+            looked_today(self.data)
         address = self._own_bus()
         env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address, XDG_DATA_HOME=self.data, XDG_CONFIG_HOME=config, LANG=self.locale, LC_ALL=self.locale, LANGUAGE="")
         self.log = open(os.path.join(self.data, "driver.log"), "wb")
@@ -919,7 +934,8 @@ def asking_run():
         with App(app.data) as again:
             again.press("Settings")
             again.wait_text("Unblock")
-            check(again.js("return [...document.querySelectorAll('input.switch')].filter(c => c.checked && c.getAttribute('aria-describedby') !== 'notices-body').length") == 1, "the choices survive closing the app")
+            on = again.js("return [...document.querySelectorAll('input.switch')].filter(c => c.checked).map(c => c.getAttribute('aria-describedby'))")
+            check(sorted(on) == ["hidden-body", "look_for_updates-body", "notices-body"], f"the choices survive closing the app: {on}")
         shutil.rmtree(app.data, ignore_errors=True)
     finally:
         for p in sends:

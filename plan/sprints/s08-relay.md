@@ -616,10 +616,15 @@ update first; Android's updates were in S12, after it (moved here on
 
 - [ ] **Updates** on Windows, macOS and Linux: checks by itself, installs by
       itself only if asked, and only what carries our signature. The identity
-      survives. Written and proven on Linux (2026-12-23); missing: the
-      owner's key, and one update on a real Windows and a real Mac.
+      survives. Written and proven on Linux (2026-12-23), and the owner's key
+      is in the app (2026-12-24); missing: one update on a real Windows and a
+      real Mac.
 - [ ] **Android:** through the store with the free Google account first, the
-      verified one later (owner, 2026-12-14).
+      verified one later (owner, 2026-12-14). The free one is the limited
+      distribution account: the owner's personal account may hold it, no ID,
+      up to 50 devices that say yes by a link or a QR code, and the APK is
+      ours to hand out. Google asks for it in four countries now and
+      everywhere in 2027.
 - [x] **Two versions at once:** from the first real install, a device speaks
       its protocol and the one before it, and says plainly when the other
       side is older or newer. Until then a change of protocol means
@@ -670,8 +675,8 @@ arrives: it waits for the transfers. The key is lost: everybody installs by
 hand once, with the identity kept. The new version speaks protocol 8 and the
 others still 7: "Two versions at once" above.
 
-Done on 2026-12-23, all but the owner's key: `plugins.updater.pubkey` is empty,
-and while it is the app does not look, and shows no setting about it. Proven on
+Done on 2026-12-23, and `plugins.updater.pubkey` holds the owner's key since
+2026-12-24: without one the app does not look, and shows no setting about it. Proven on
 Linux with the real app, two versions and a key thrown away
 (`scripts/updates.py`): the card, "Later", the once a day, an update signed by
 somebody else, an old one under a new number, one that does not say its
@@ -855,7 +860,7 @@ stops it ([TakeOver.tla](../tla/README.md)).
 | Platform | Debt | Paid by |
 |---|---|---|
 | macOS | S7 never validated between machines | the end of S8 |
-| Windows | the window, the notices and one update never seen there | the end of S8 |
+| Windows | the notices and one update never seen there (the window opens: the owner, 2026-12-24) | the end of S8 |
 | Android | the battery night with a relay (without one: 2026-12-23) | the end of S8 |
 - [x] The whole mutation run S7 still owed: every one of the 3,428 mutants of
       `core`, `net` and `relay` on `0b82745` (2026-12-24, in 16 parts on two
