@@ -97,7 +97,7 @@ const familyEvents: Record<string, (i: FamilyInputs) => FamilyInputs> = {
 };
 
 test("the family tab shows what the drawing says", () => {
-  const edges = diagram("The Family tab");
+  const edges = diagram("The family page");
   assert.ok(edges.length >= 9);
   for (const [from, to, event] of edges) {
     if (from === "[*]") {

@@ -39,6 +39,8 @@
     type Neighbor,
   } from "./api";
   import { dateOf, familyScreen, planned, sentence, type FamilyStep } from "./family";
+  import { kindOf } from "./device";
+  import Icon from "./Icon.svelte";
   import { said, texts } from "./texts";
 
   let {
@@ -267,7 +269,7 @@
 </script>
 
 {#if view?.problem}
-  <div class="card elev-sm" role="alert" style="margin-bottom: var(--space-4)">
+  <div class="card" role="alert">
     <strong>{t.problem}</strong>
     <div class="card-meta text-muted">{said(view.problem)}</div>
     {#if view.panel}
@@ -279,21 +281,21 @@
 {/if}
 
 {#if error}
-  <div class="card elev-sm row" role="alert" style="margin-bottom: var(--space-4)">
+  <div class="card row" role="alert">
     <span class="grow">{said(error)}</span>
     <button class="btn btn-ghost" onclick={() => (error = "")}>{texts.close}</button>
   </div>
 {/if}
 
 {#if notice}
-  <div class="card elev-sm row" role="alert" style="margin-bottom: var(--space-4)">
+  <div class="card row" role="alert">
     <span class="grow">{said(notice)}</span>
     <button class="btn btn-ghost" onclick={() => (notice = "")}>{texts.close}</button>
   </div>
 {/if}
 
 {#if needsRoot}
-  <div class="card elev-sm" style="margin-bottom: var(--space-4)">
+  <div class="card">
     <div class="card-title">{t.root.title}: {needsRoot.title}</div>
     <div class="row" style="margin: var(--space-3) 0">
       <button class="btn {source === 'paper' ? 'btn-secondary' : 'btn-ghost'}" aria-pressed={source === "paper"} onclick={() => (source = "paper")}>
@@ -330,7 +332,7 @@
 
 {#if view && screen !== "panel" && screen !== "unknown"}
   {#each view.invitations as c (c.fingerprint)}
-    <div class="card elev-sm" style="margin-bottom: var(--space-4)">
+    <div class="card">
       <div class="card-title">{t.invitation.title(c.name)}</div>
       <p class="text-muted">{c.admin === null ? t.invitation.fromMember(c.family, dateOf(c.updated)) : t.invitation.from(c.admin, c.family, dateOf(c.updated))}</p>
       <p class="text-muted">{t.invitation.body}</p>
@@ -345,15 +347,15 @@
     </div>
   {/each}
   {#if screen === "no_family" || screen === "problem"}
-    <div class="card elev-sm empty">
+    <div class="card empty">
       <h2>{t.noFamily.title}</h2>
       <p class="text-muted">{t.noFamily.body}</p>
-      <button class="btn btn-primary" onclick={begin} disabled={busy || !!view.problem}>
+      <button class="btn btn-primary btn-big" onclick={begin} disabled={busy || !!view.problem}>
         {t.noFamily.create}
       </button>
     </div>
   {:else if screen === "root_code"}
-    <div class="card elev-sm">
+    <div class="card">
       <div class="card-title">{t.code.title}</div>
       <p class="text-muted">{t.code.body}</p>
       <ol class="groups">
@@ -368,7 +370,7 @@
       </div>
     </div>
   {:else if screen === "confirm_paper"}
-    <div class="card elev-sm">
+    <div class="card">
       <div class="card-title">{t.confirm.title}</div>
       {#each ask as n, i (n)}
         <label class="card-meta text-muted" for="group-{i}">{t.confirm.group(n)}</label>
@@ -385,7 +387,7 @@
       </div>
     </div>
   {:else}
-    <div class="card elev-sm">
+    <div class="card">
       <div class="card-title">{t.file.title}</div>
       <p class="text-muted">{t.file.body}</p>
       <label class="row"><input type="checkbox" bind:checked={withFile} /> {t.file.want}</label>
@@ -413,7 +415,7 @@
 {:else if view?.panel}
   {@const p = view.panel}
   <div class="list">
-    <div class="card elev-sm">
+    <div class="card">
       <div class="card-title">{t.tab} {p.family}</div>
       {#if p.expired}
         <div class="card-meta" role="alert"><strong>{t.validity.expired}</strong></div>
@@ -450,147 +452,15 @@
       {/if}
     </div>
 
-    <div class="card elev-sm">
-      <div class="card-title">{t.relay.title}</div>
-      <div class="card-meta text-muted">{p.relay ? t.relay.inUse(p.relay.address) : t.relay.none}</div>
-      {#if p.relay}<div class="safety-number">{p.relay.safety_number}</div>{/if}
-      {#if p.i_administer}
-        {#if relayFound}
-          <p class="text-muted">{t.relay.compare(relayFound.address)}</p>
-          <div class="safety-number">{relayFound.number}</div>
-          <div class="row" style="margin-top: var(--space-3)">
-            <span class="grow"></span>
-            <button class="btn btn-ghost" onclick={() => (relayFound = null)}>{t.giveUp}</button>
-            <button class="btn btn-primary" disabled={busy} onclick={useRelay}>{t.relay.equal}</button>
-          </div>
-        {:else}
-          <details class="card-meta" style="margin-top: var(--space-2)">
-            <summary>{t.relay.setUp}</summary>
-            <ol style="padding-left: var(--space-4)">
-              {#each t.relay.steps as step (step)}<li>{step}</li>{/each}
-            </ol>
-            <p>{t.relay.rented}</p>
-          </details>
-          <p class="card-meta text-muted">{t.relay.admit}</p>
-          <code style="overflow-wrap: anywhere">pombo-relay --dir relay --family {p.code_for_relay}</code>
-          <label class="card-meta" for="relay-address" style="display: block; margin-top: var(--space-3)">{t.relay.address}</label>
-          <div class="row" style="margin-top: var(--space-1)">
-            <input id="relay-address" class="input grow" autocomplete="off" spellcheck="false" placeholder={t.relay.example} bind:value={relayAddress} />
-            {#if p.relay}
-              <button class="btn btn-ghost" disabled={busy} onclick={() => act(() => familyRelay(null, ""))}>{t.relay.stop}</button>
-            {/if}
-            <button class="btn btn-secondary" disabled={busy || !relayAddress.trim()} onclick={checkRelay}>{t.relay.check}</button>
-          </div>
-        {/if}
-      {/if}
-    </div>
-
-    <div class="card elev-sm">
-      <div class="card-title">{t.admins}</div>
-      {#each p.admins as a (a.key)}
-        <div class="row" style="margin-top: var(--space-2)">
-          <span class="grow truncate">{a.name} <code class="text-muted">{a.key.slice(0, 8)}</code>
-            {#if a.this_one}<span class="tag tag-outline">{t.thisDevice}</span>{/if}</span>
-          {#if !a.this_one && p.admins.length > 1}
-            {#if p.i_administer}
-              <button class="btn btn-ghost" disabled={busy} aria-label="{t.actions.requestRemoval} {a.name}" onclick={() => act(() => familyRemove(a.key, null))}>
-                {t.actions.requestRemoval}
-              </button>
-            {/if}
-            <button class="btn btn-ghost" disabled={busy} aria-label="{t.actions.removeNow} {a.name}"
-              onclick={() => withRoot(a.name, (r) => familyRemove(a.key, r))}>{t.actions.removeNow}</button>
-          {/if}
-        </div>
-      {/each}
-      {#if p.standby.length > 0}
-        <div class="card-meta text-muted" style="margin-top: var(--space-3)">{t.standby}</div>
-        {#each p.standby as a (a.key)}
-          <div class="row" style="margin-top: var(--space-2)">
-            <span class="grow truncate">{a.name} <code class="text-muted">{a.key.slice(0, 8)}</code></span>
-            <button class="btn btn-ghost" disabled={busy} aria-label="{t.actions.removeNow} {a.name}"
-              onclick={() => withRoot(a.name, (r) => familyRemove(a.key, r))}>{t.actions.removeNow}</button>
-          </div>
-        {/each}
-      {/if}
-      {#if !p.i_administer}
-        <button class="btn btn-secondary" style="margin-top: var(--space-3)" disabled={busy}
-          onclick={() => withRoot(t.actions.appointThis, (r) => familyAppointThis(r))}>{t.actions.appointThis}</button>
-      {/if}
-    </div>
-
-    <div class="card elev-sm">
-      <div class="card-title">{t.leading.title}</div>
-      <div class="card-meta text-muted">
-        {!p.substitute ? t.leading.none : p.substitute.this_one ? t.leading.mine(p.substitute.days) : t.leading.named(p.substitute.name, p.substitute.days)}
-      </div>
-      {#if p.i_administer && p.asks.length > 0}
-        <label class="row" style="margin-top: var(--space-2)">
-          <span class="grow card-meta">{t.leading.days}</span>
-          <input class="input" type="number" min="2" max="30" bind:value={daysToWait} />
-        </label>
-        {#each p.asks as a (a.fingerprint)}
-          <div class="row" style="margin-top: var(--space-2)">
-            <span class="grow">{t.asksToLead(a.name)}</span>
-            <button class="btn btn-secondary" disabled={busy}
-              aria-label="{t.leading.promote}: {a.name}" onclick={() => act(() => familyPromote(a.fingerprint))}>{t.leading.promote}</button>
-            <button class="btn btn-secondary" disabled={busy || !waitIsFine}
-              aria-label="{t.leading.substitute}: {a.name}" onclick={() => act(() => familySubstitute(a.fingerprint, daysToWait))}>{t.leading.substitute}</button>
-          </div>
-        {/each}
-      {/if}
-      <div class="row" style="margin-top: var(--space-2)">
-        <span class="grow"></span>
-        {#if p.i_may_ask}
-          <button class="btn btn-secondary" disabled={busy} aria-describedby="ask-note" onclick={() => act(familyAsk)}>{t.leading.ask}</button>
-        {/if}
-        {#if p.i_may_take_over}
-          <button class="btn btn-secondary" disabled={busy} onclick={() => act(familyTakeOver)}>{t.leading.takeOver}</button>
-        {/if}
-        {#if p.substitute && p.i_administer && !p.substitute.this_one}
-          <button class="btn btn-ghost" disabled={busy} onclick={() => act(() => familySubstitute(null, 7))}>{t.leading.remove}</button>
-          <button class="btn btn-ghost" disabled={busy} onclick={() => act(() => familyHandOver(null))}>{t.leading.handOver}</button>
-        {:else if p.substitute && !p.i_administer}
-          <button class="btn btn-ghost" disabled={busy}
-            onclick={() => withRoot(t.leading.handOverWithRoot, (r) => familyHandOver(r))}>{t.leading.handOverWithRoot}</button>
-        {/if}
-      </div>
-      {#if p.i_may_ask}<div id="ask-note" class="card-meta text-muted">{t.leading.askNote}</div>{/if}
-    </div>
-
-    {#if p.requests.length > 0}
-      <div class="card elev-sm">
-        <div class="card-title">{t.requests}</div>
-        {#if p.requests.some((x) => x.asked === "removal")}<div class="card-meta text-muted">{t.onlyRootRemoves}</div>{/if}
-        {#each p.requests as x (x.id)}
-          <div class="row" style="margin-top: var(--space-2)">
-            <span class="grow">
-              {planned(x, t)}:
-              <span class="text-muted">{x.cancelled ? t.cancelled : x.not_applicable ? t.noLongerApplies : x.hours_left !== null ? t.hoursLeft(x.hours_left) : t.alreadyValid}</span>
-            </span>
-            {#if x.against_me}
-              <button class="btn btn-primary" disabled={busy} onclick={() => act(() => familyCancel(null, null))}>
-                {t.actions.cancel}
-              </button>
-            {:else if x.can_stop}
-              <button class="btn btn-primary" disabled={busy}
-                aria-label="{t.leading.stop}: {planned(x, t)}" onclick={() => act(() => familyStop(x.id))}>{t.leading.stop}</button>
-            {:else if x.asked === "removal" && !x.cancelled && !x.not_applicable}
-              <button class="btn btn-ghost" disabled={busy}
-                aria-label="{t.actions.cancelWithRoot} {x.name}" onclick={() => withRoot(x.name, (r) => familyCancel(x.target_admin, r))}>{t.actions.cancelWithRoot}</button>
-            {/if}
-          </div>
-        {/each}
-      </div>
-    {/if}
-
-    <div class="card elev-sm">
+    <div class="card">
       <div class="card-title">{t.members}</div>
       {#each p.members as m (m.fingerprint)}
         <div class="row" style="margin-top: var(--space-2)">
+          <span class="round"><Icon name={kindOf(m.name)} /></span>
           <span class="grow truncate">{m.name}
-            {#if m.this_one}<span class="tag tag-outline">{t.thisDevice}</span>{/if}
-            {#if m.admin_of}<span class="tag tag-outline">{t.administers(m.admin_of)}</span>{/if}
-            {#if m.suspended}<span class="tag tag-outline">{t.suspended}</span>{/if}</span>
+            {#if m.this_one}<span class="tag">{t.thisDevice}</span>{/if}
+            {#if m.admin_of}<span class="tag">{t.administers(m.admin_of)}</span>{/if}
+            {#if m.suspended}<span class="tag">{t.suspended}</span>{/if}</span>
           {#if m.let_in_by !== null && p.i_administer}
             <button class="btn btn-primary" disabled={busy}
               aria-label="{t.actions.approve} {m.name}" onclick={() => act(() => familyApprove(m.fingerprint))}>{t.actions.approve}</button>
@@ -660,7 +530,7 @@
     </div>
 
     {#if p.i_may_let_in}
-      <div class="card elev-sm">
+      <div class="card">
         <div class="card-title">{t.enroll.title}</div>
         {#if !p.i_administer}<p class="card-meta text-muted">{t.enroll.asMember}</p>{/if}
         {#if enrolling}
@@ -685,7 +555,141 @@
       </div>
     {/if}
 
-    <div class="card elev-sm">
+    <div class="card">
+      <div class="card-title">{t.relay.title}</div>
+      <div class="card-meta text-muted">{p.relay ? t.relay.inUse(p.relay.address) : t.relay.none}</div>
+      {#if p.relay}<div class="safety-number">{p.relay.safety_number}</div>{/if}
+      {#if p.i_administer}
+        {#if relayFound}
+          <p class="text-muted">{t.relay.compare(relayFound.address)}</p>
+          <div class="safety-number">{relayFound.number}</div>
+          <div class="row" style="margin-top: var(--space-3)">
+            <span class="grow"></span>
+            <button class="btn btn-ghost" onclick={() => (relayFound = null)}>{t.giveUp}</button>
+            <button class="btn btn-primary" disabled={busy} onclick={useRelay}>{t.relay.equal}</button>
+          </div>
+        {:else}
+          <details class="card-meta" style="margin-top: var(--space-2)">
+            <summary>{t.relay.setUp}</summary>
+            <ol style="padding-left: var(--space-4)">
+              {#each t.relay.steps as step (step)}<li>{step}</li>{/each}
+            </ol>
+            <p>{t.relay.rented}</p>
+          </details>
+          <p class="card-meta text-muted">{t.relay.admit}</p>
+          <code style="overflow-wrap: anywhere">pombo-relay --dir relay --family {p.code_for_relay}</code>
+          <label class="card-meta" for="relay-address" style="display: block; margin-top: var(--space-3)">{t.relay.address}</label>
+          <div class="row" style="margin-top: var(--space-1)">
+            <input id="relay-address" class="input grow" autocomplete="off" spellcheck="false" placeholder={t.relay.example} bind:value={relayAddress} />
+            {#if p.relay}
+              <button class="btn btn-ghost" disabled={busy} onclick={() => act(() => familyRelay(null, ""))}>{t.relay.stop}</button>
+            {/if}
+            <button class="btn btn-secondary" disabled={busy || !relayAddress.trim()} onclick={checkRelay}>{t.relay.check}</button>
+          </div>
+        {/if}
+      {/if}
+    </div>
+
+    <div class="card">
+      <div class="card-title">{t.admins}</div>
+      {#each p.admins as a (a.key)}
+        <div class="row" style="margin-top: var(--space-2)">
+          <span class="grow truncate">{a.name} <code class="text-muted">{a.key.slice(0, 8)}</code>
+            {#if a.this_one}<span class="tag">{t.thisDevice}</span>{/if}</span>
+          {#if !a.this_one && p.admins.length > 1}
+            {#if p.i_administer}
+              <button class="btn btn-ghost" disabled={busy} aria-label="{t.actions.requestRemoval} {a.name}" onclick={() => act(() => familyRemove(a.key, null))}>
+                {t.actions.requestRemoval}
+              </button>
+            {/if}
+            <button class="btn btn-ghost" disabled={busy} aria-label="{t.actions.removeNow} {a.name}"
+              onclick={() => withRoot(a.name, (r) => familyRemove(a.key, r))}>{t.actions.removeNow}</button>
+          {/if}
+        </div>
+      {/each}
+      {#if p.standby.length > 0}
+        <div class="card-meta text-muted" style="margin-top: var(--space-3)">{t.standby}</div>
+        {#each p.standby as a (a.key)}
+          <div class="row" style="margin-top: var(--space-2)">
+            <span class="grow truncate">{a.name} <code class="text-muted">{a.key.slice(0, 8)}</code></span>
+            <button class="btn btn-ghost" disabled={busy} aria-label="{t.actions.removeNow} {a.name}"
+              onclick={() => withRoot(a.name, (r) => familyRemove(a.key, r))}>{t.actions.removeNow}</button>
+          </div>
+        {/each}
+      {/if}
+      {#if !p.i_administer}
+        <button class="btn btn-secondary" style="margin-top: var(--space-3)" disabled={busy}
+          onclick={() => withRoot(t.actions.appointThis, (r) => familyAppointThis(r))}>{t.actions.appointThis}</button>
+      {/if}
+    </div>
+
+    <div class="card">
+      <div class="card-title">{t.leading.title}</div>
+      <div class="card-meta text-muted">
+        {!p.substitute ? t.leading.none : p.substitute.this_one ? t.leading.mine(p.substitute.days) : t.leading.named(p.substitute.name, p.substitute.days)}
+      </div>
+      {#if p.i_administer && p.asks.length > 0}
+        <label class="row" style="margin-top: var(--space-2)">
+          <span class="grow card-meta">{t.leading.days}</span>
+          <input class="input" type="number" min="2" max="30" bind:value={daysToWait} />
+        </label>
+        {#each p.asks as a (a.fingerprint)}
+          <div class="row" style="margin-top: var(--space-2)">
+            <span class="grow">{t.asksToLead(a.name)}</span>
+            <button class="btn btn-secondary" disabled={busy}
+              aria-label="{t.leading.promote}: {a.name}" onclick={() => act(() => familyPromote(a.fingerprint))}>{t.leading.promote}</button>
+            <button class="btn btn-secondary" disabled={busy || !waitIsFine}
+              aria-label="{t.leading.substitute}: {a.name}" onclick={() => act(() => familySubstitute(a.fingerprint, daysToWait))}>{t.leading.substitute}</button>
+          </div>
+        {/each}
+      {/if}
+      <div class="row" style="margin-top: var(--space-2)">
+        <span class="grow"></span>
+        {#if p.i_may_ask}
+          <button class="btn btn-secondary" disabled={busy} aria-describedby="ask-note" onclick={() => act(familyAsk)}>{t.leading.ask}</button>
+        {/if}
+        {#if p.i_may_take_over}
+          <button class="btn btn-secondary" disabled={busy} onclick={() => act(familyTakeOver)}>{t.leading.takeOver}</button>
+        {/if}
+        {#if p.substitute && p.i_administer && !p.substitute.this_one}
+          <button class="btn btn-ghost" disabled={busy} onclick={() => act(() => familySubstitute(null, 7))}>{t.leading.remove}</button>
+          <button class="btn btn-ghost" disabled={busy} onclick={() => act(() => familyHandOver(null))}>{t.leading.handOver}</button>
+        {:else if p.substitute && !p.i_administer}
+          <button class="btn btn-ghost" disabled={busy}
+            onclick={() => withRoot(t.leading.handOverWithRoot, (r) => familyHandOver(r))}>{t.leading.handOverWithRoot}</button>
+        {/if}
+      </div>
+      {#if p.i_may_ask}<div id="ask-note" class="card-meta text-muted">{t.leading.askNote}</div>{/if}
+    </div>
+
+    {#if p.requests.length > 0}
+      <div class="card">
+        <div class="card-title">{t.requests}</div>
+        {#if p.requests.some((x) => x.asked === "removal")}<div class="card-meta text-muted">{t.onlyRootRemoves}</div>{/if}
+        {#each p.requests as x (x.id)}
+          <div class="row" style="margin-top: var(--space-2)">
+            <span class="grow">
+              {planned(x, t)}:
+              <span class="text-muted">{x.cancelled ? t.cancelled : x.not_applicable ? t.noLongerApplies : x.hours_left !== null ? t.hoursLeft(x.hours_left) : t.alreadyValid}</span>
+            </span>
+            {#if x.against_me}
+              <button class="btn btn-primary" disabled={busy} onclick={() => act(() => familyCancel(null, null))}>
+                {t.actions.cancel}
+              </button>
+            {:else if x.can_stop}
+              <button class="btn btn-primary" disabled={busy}
+                aria-label="{t.leading.stop}: {planned(x, t)}" onclick={() => act(() => familyStop(x.id))}>{t.leading.stop}</button>
+            {:else if x.asked === "removal" && !x.cancelled && !x.not_applicable}
+              <button class="btn btn-ghost" disabled={busy}
+                aria-label="{t.actions.cancelWithRoot} {x.name}" onclick={() => withRoot(x.name, (r) => familyCancel(x.target_admin, r))}>{t.actions.cancelWithRoot}</button>
+            {/if}
+          </div>
+        {/each}
+      </div>
+    {/if}
+
+
+    <div class="card">
       <div class="card-title">{t.logTitle}</div>
       {#if p.log_total > p.log.length}
         <div class="card-meta text-muted">{t.logCut(p.log.length, p.log_total)}</div>

@@ -4,7 +4,6 @@ export const portuguese: Catalogue = {
   openReceived: "Abrir",
   close: "Fechar",
   cancel: "Cancelar",
-  theme: { automatic: "Tema: automático", dark: "Tema: escuro", light: "Tema: claro" },
   identityUnreadable: {
     title: "Não foi possível ler a identidade deste aparelho.",
     body:
@@ -21,12 +20,15 @@ export const portuguese: Catalogue = {
     talkingTo: (name: string) => `A falar com ${name}`,
   },
   transfer: {
-    none: "Nada a acontecer",
+    mail: "Há correio para ti",
+    none: "Nenhum pombo a caminho",
     noneBody: "Aqui aparece o que envias e o que recebes.",
+    first: "Escolher a quem enviar",
     status: {
       running: "A decorrer", waiting: "À espera", kept: "Guardado", done: "Concluído", cancelled: "Cancelado", failed: "Falhou",
     },
-    chunks: (done: number, total: number) => `${done}/${total} blocos`,
+    left: (seconds: number) =>
+      seconds < 60 ? "Falta menos de um minuto" : seconds < 5400 ? `${Math.round(seconds / 60) === 1 ? "Falta" : "Faltam"} cerca de ${Math.round(seconds / 60)} min` : `Faltam cerca de ${Math.round(seconds / 3600)} h`,
     resumed: "Retomado: o que já tinha seguido foi aproveitado",
     renamed: (name: string) => `Este aparelho chamava-se «${name}»`,
     cancelled: "Cancelado: o que já chegou fica guardado",
@@ -38,7 +40,9 @@ export const portuguese: Catalogue = {
     kept: "Guardado no relay: já podes desligar este aparelho",
     throughRelay: "Não responde nesta rede: o ficheiro vai ficar no relay da família",
   },
-  away: "Ausente: o que enviares espera no relay",
+  away: "Fora: fica guardado no relay",
+  near: "Ao alcance",
+  back: "Voltar",
   confirm: {
     title: (name: string) => `Confirmar «${name}»`,
     body:
@@ -56,7 +60,7 @@ export const portuguese: Catalogue = {
     body: "Ainda nada foi recebido.",
     no: "Não",
     yesForAWhile: "Sim, durante dez minutos",
-    yes: "Sim",
+    yes: "Receber",
   },
   update: {
     title: (version: string) => `Saiu o Pombo-Correio ${version}`,
@@ -72,14 +76,18 @@ export const portuguese: Catalogue = {
     mayLead: (name: string) => `«${name}» pode passar a liderar a família`,
     mayLeadBody: "Abre a app para ver. Um administrador pode impedir.",
   },
-  tabs: { family: "Família", network: "Rede", transfers: "Transferências", settings: "Definições" },
+  tabs: { send: "Enviar", files: "Ficheiros", settings: "Definições" },
+  myFamily: { title: "A minha família", body: "Os aparelhos que confiam uns nos outros, e quem os lidera." },
   nearby: {
+    who: "A quem envias?",
+    pick: "Toca num ninho e escolhe o ficheiro.",
+    empty: "O pombal ainda está vazio",
+    setUpFamily: "Tratar da minha família",
+    addDevice: "Juntar um aparelho",
     title: "Nesta rede",
     search: "Procurar",
     searching: "A procurar...",
-    none: "Ainda nenhum aparelho à espera",
     noneBody: "Abre o Pombo-Correio noutro aparelho, na mesma rede. Aparece aqui sozinho.",
-    family: "Enviar para a família",
   },
   mobileData: {
     title: (file: string, size: string) => `Enviar «${file}» (${size}) por dados móveis?`,
@@ -112,6 +120,8 @@ export const portuguese: Catalogue = {
       title: "Idioma",
       system: "O do sistema",
     },
+    theme: { title: "Tema", system: "O do sistema", light: "Claro", dark: "Escuro" },
+    groups: { you: "Tu e a família", receiving: "Receber", app: "Esta app" },
     number: {
       title: "Número de segurança",
       body: "Confirma, por telefone, que estão mesmo a falar contigo.",
@@ -615,3 +625,5 @@ export const sentences: Record<string, string> = {
   "{} of {} bytes were copied": "foram copiados {} de {} bytes",
   "The file arrived whole but could not be put in Downloads: {}. The app keeps it and tries again when it opens.": "O ficheiro chegou inteiro mas não foi possível pô-lo nas Transferências: {}. A app guarda-o e tenta outra vez quando abrir.",
 };
+
+export const deviceWords = { computer: ["portátil", "computador"], phone: ["telemóvel", "telefone"] };

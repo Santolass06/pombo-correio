@@ -23,6 +23,15 @@ pub enum Language {
     Portuguese,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Folder {
     pub place: String,
@@ -36,6 +45,7 @@ pub struct Settings {
     pub set_up: bool,
     pub person: String,
     pub language: Language,
+    pub theme: Theme,
     pub large_text: bool,
     pub simple_mode: bool,
     pub without_asking: BTreeMap<String, String>,
@@ -55,6 +65,7 @@ impl Default for Settings {
             set_up: false,
             person: String::new(),
             language: Language::System,
+            theme: Theme::System,
             large_text: false,
             simple_mode: false,
             without_asking: BTreeMap::new(),

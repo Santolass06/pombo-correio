@@ -929,10 +929,18 @@ stay a plain, quiet list.
   reachable, `scripts/drive.py`, the state charts, the keyboard and the
   screen reader.
 
-- [ ] The three tabs and the new look, in both themes and both languages.
-- [ ] The icon on every system.
-- [ ] The accessibility audit of `setup_run` passes on every screen.
-- [ ] Seen on the tablet, on a phone-sized window and on the computer.
+- [x] The three tabs and the new look, in both themes and both languages. The
+  letters are Fredoka and Nunito, shipped with the app and their licences; the
+  theme is chosen in Settings and is now remembered.
+- [ ] The icon on every system: drawn for all by `scripts/icons.sh`, with a
+  simpler one up to 32 px, and seen on the tablet. Windows and macOS are looked
+  at in the validation.
+- [x] The accessibility audit passes on every screen: 22 of them, among them
+  the family's steps, each question, a file on its way and an unreadable
+  identity (`scripts/drive.py` and `scripts/updates.py`).
+- [x] Seen on the tablet (`scripts/android-relay.sh` all good there), on the
+  computer, and in a phone-sized page with made-up devices, not on a real
+  phone: the A10 is away.
 
 ## Left out
 

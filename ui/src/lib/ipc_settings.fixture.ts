@@ -29,7 +29,8 @@ export const settings: SettingsView = {
   "person": "",
   "set_up": false,
   "shown_as": "laptop",
-  "simple_mode": true
+  "simple_mode": true,
+  "theme": "system"
 };
 
 export const storage: Storage = {

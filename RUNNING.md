@@ -151,11 +151,11 @@ when the list names it); the card (and the terminal) shows that
 administrator's name, the start of the family's root and the date of the
 list's latest action. An administrator that was removed but kept an old copy
 of the list cannot be caught offline: an old date is the hint, and once in,
-if no member recognises the device, the Family tab (and `pombo family
+if no member recognises the device, «My family» in the Settings (and `pombo family
 status`) says so and offers to leave (`pombo family leave`). A device whose
 administrator key is in office cannot leave; it is removed with the root. One
 whose key was removed leaves like any member. The app does the
-same from the Family tab («Enroll a device» on one side, the invitation
+same from Settings → My family («Enroll a device» on one side, the invitation
 card on the other).
 
 After every successful send, the two devices swap their family lists, so
@@ -305,7 +305,7 @@ scripts/test.sh --fuzz 120  # needs cargo-fuzz and Rust nightly
 | real processes, `kill -9`, resuming | `scripts/processes.sh` (or `--remote HOST IP`) |
 | `pombo family`: paper code, confirmation, encrypted file, invitation and list swap between two local processes | `scripts/family.sh` |
 | hidden password, echo restored, Ctrl+C (in a pseudo-terminal) | `python3 -I scripts/terminal.py` |
-| the app's Family tab, including accepting an invitation from `pombo`, driven through WebDriver (Linux desktop; needs `tauri-driver` and `WebKitWebDriver`) | `python3 -I scripts/drive.py` |
+| the app itself, including accepting an invitation from `pombo`, driven through WebDriver (Linux desktop; needs `tauri-driver` and `WebKitWebDriver`) | `python3 -I scripts/drive.py` |
 | the app one step at a time, ending in proof (what is on screen, a screenshot); the features and how to reach them are in [plan/features.md](plan/features.md) | `python3 -I scripts/app.py start`, then `press`, `snapshot`, `screenshot FILE`, `stop` |
 | what a person feels, in numbers (receiver ready, a small file by name and by address, MB/s, resend), compared with the previous run on this machine; `--app` adds the window's startup | `python3 -I scripts/metrics.py` |
 | the TLA+ models in `plan/tla` (every order of the steps of cancelling); needs java and `tla2tools.jar` in `~/.local/share/tla2tools/` | `scripts/tla.sh` |
@@ -335,6 +335,9 @@ scripts/apk.sh               # signed release APK for ARM64
 scripts/apk.sh --test        # test variant, installable alongside the real one
 ~/Android/Sdk/platform-tools/adb install -r PATH.apk   # apk.sh prints the path
 ```
+
+The icon of every system is drawn from `ui/src-tauri/icons/source` by
+`scripts/icons.sh` (needs `rsvg-convert` and `magick`).
 
 Without a signing key the APK cannot be installed. Create one once (`keytool`
 comes with Java: `mise exec java@temurin-17 -- keytool …`):

@@ -20,7 +20,7 @@ real data is never touched, and what arrives goes to a Downloads folder in there
 As a module, for other runs:
 
     with App() as app:
-        app.press("Family")
+        app.open_family()
         app.wait_text("No family yet")
 """
 import base64
@@ -128,7 +128,7 @@ class App:
 
     made = set()
 
-    def __init__(self, data=None, ready="Network", locale="en_US.UTF-8", first_time=False):
+    def __init__(self, data=None, ready="Send", locale="en_US.UTF-8", first_time=False):
         self.data = data or tempfile.mkdtemp(prefix="pombo-app.", dir="/var/tmp")
         self.ready = ready
         self.locale = locale
@@ -282,6 +282,11 @@ class App:
                    if (!b) return false; b.click(); return true;"""
         wait_for(lambda: self.js(click, xpath), seconds, xpath)
 
+    def open_family(self):
+        """The family's page, which is inside the settings."""
+        self.press("Settings")
+        self.press("My family")
+
     def type(self, label, text, exact=False):
         """Types into the field whose label contains `label` (or is it, with
         `exact`: «Group 1» is also contained in «Group 12»).
@@ -411,7 +416,7 @@ def check(ok, text):
 def family_run():
     print("== create the family in the app")
     with App() as app:
-        app.press("Family")
+        app.open_family()
         app.wait_text("No family yet")
         app.audit("no family")
         app.press("Create family")
@@ -475,7 +480,7 @@ def family_run():
     with App(data) as app:
         app.wait_text("Family needs attention")
         check(True, "the warning shows outside the tab")
-        app.press("Family")
+        app.open_family()
         app.wait_text("could not read")
         enabled = app.js("return [...document.querySelectorAll('button')]"
                          ".some(b => b.textContent.includes('Create family') && !b.disabled)")
@@ -574,6 +579,8 @@ def invitation_run():
             app.wait_text("invited this device to the family")
             admin_number = subprocess.run([CLI, "--data", admin, "identity"], capture_output=True,
                                           text=True).stdout.split(": ")[-1].strip()
+            app.open_family()
+            app.audit("an invitation")
             check(admin_number in app.text(), "the card shows the inviter's number")
             check(re.search(r"Family [0-9a-f]{16}, invitation from admin «", app.text()) is not None,
                   "the card shows the family and the admin who signed")
@@ -637,15 +644,15 @@ def substitute_run():
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
                 app.wait_text("wants to send", 20)
-                app.press("Yes")
+                app.press("Receive", exact=True)
                 check(sending.wait(timeout=60) == 0, "the phone sent a file, and the lists were exchanged")
             finally:
                 sending.kill()
                 sending.wait()
             app.press("Settings")
             app.wait_text("asks to be an admin.", 20)
-            check(True, "the app says so outside the Family tab")
-            app.press("Family")
+            check(True, "the app says so outside the family page")
+            app.open_family()
             app.wait_text("There is no substitute")
             app.js("document.querySelector('button[aria-label^=\"Make substitute\"]').click(); return true;")
             app.wait_text("the substitute, with 7 days to wait")
@@ -674,7 +681,7 @@ def suspended_run():
         family_in_cli(mine)
         tablet = joined_cli(mine, "tablet", 53977)
         with App(data) as app:
-            app.press("Family")
+            app.open_family()
             app.wait_text("Any member can suspend a device")
             app.js("document.querySelector('button[aria-label^=\"Suspend \"]').click(); return true;")
             app.wait_text("nothing is sent to it or received from it")
@@ -723,7 +730,8 @@ def broken_identity_run():
     path = os.path.join(folder, "identity")
     with open(path, "wb") as f:
         f.write(broken)
-    with App(data, ready="cannot be read"):
+    with App(data, ready="cannot be read") as app:
+        app.audit("an identity that cannot be read")
         check(True, "the window explains that the identity cannot be read")
     with open(path, "rb") as f:
         check(f.read() == broken, "the broken identity was left as it was")
@@ -781,9 +789,11 @@ def relay_run():
             receiver.terminate()
             receiver.wait(timeout=20)
 
-            app.press("Family")
-            app.wait_text("Away: what you send waits at the relay", 30)
+            app.press("Send")
+            app.wait_text("Away: the relay keeps it", 30)
             check(True, "the admin, which is off, shows as away")
+            app.audit("a device that is away")
+            app.screenshot("away")
             files = []
             for name in ("first.bin", "second.bin"):
                 files.append(os.path.join(admin, name))
@@ -799,7 +809,7 @@ def relay_run():
             check("Waiting" in app.text(), "with the relay off too, the card waits")
 
         with App(data) as app:
-            app.press("Transfers")
+            app.press("Files")
             app.wait_text("Neither the device nor the relay answers", 40)
             check("first.bin" in app.text() and "Kept" in app.text(), "closed and opened again: one still waits, the other is still kept")
             relay.start()
@@ -815,7 +825,7 @@ def relay_run():
         check(True, "the admin came back and collected both, byte for byte")
 
         with App(data) as app:
-            app.press("Transfers")
+            app.press("Files")
             wait_for(lambda: app.text().count("The other device collected it from the relay") == 2, 60, "both cards to say collected")
             check(True, "the app, opened again, says both were collected")
         shutil.rmtree(data, ignore_errors=True)
@@ -891,7 +901,7 @@ def asking_run():
             app.wait_text("wants to send you «second.bin»", 30)
             if app.in_front():
                 check("second.bin" not in app.notified(), "with the window in front, there is no notice")
-            app.press("Yes", exact=True)
+            app.press("Receive", exact=True)
             check(second.wait(timeout=60) == 0 and there("second.bin"), "a yes lets it arrive by itself, byte for byte")
 
             given_up = send("third.bin")
@@ -985,6 +995,7 @@ def choices_run():
             send(small)
             app.wait_text("Nothing was sent yet. Compare")
             check("over mobile data" not in app.text(), "a small file does not ask")
+            app.audit("comparing the number")
             app.press("Do not send")
             app.press("Settings")
             app.switch("Use mobile data without asking")
@@ -1001,7 +1012,7 @@ def choices_run():
             chosen = os.path.join(other, "chosen")
             os.makedirs(chosen)
             app.js("window.__TAURI_INTERNALS__.invoke('choose_folder', { place: arguments[0] });", chosen)
-            app.press("Family")
+            app.press("Files")
             app.press("Settings")
             app.wait_text(f"In {chosen}.")
             number = re.search(r"\d{5}(?: \d{5}){5}", app.text()).group(0)
@@ -1016,9 +1027,9 @@ def choices_run():
             sending = deliver()
             app.wait_text("wants to send you «small.bin» (1.0 kB)", 30)
             app.audit("a file asking")
-            app.press("Yes", exact=True)
+            app.press("Receive", exact=True)
             check(sending.wait(timeout=60) == 0 and os.path.exists(os.path.join(chosen, "small.bin")), "what arrives goes to the chosen folder")
-            app.press("Transfers")
+            app.press("Files")
             app.audit("transfers")
         shutil.rmtree(data, ignore_errors=True)
     finally:
@@ -1043,6 +1054,8 @@ def setup_run():
         def focused():
             return app.js("const e = document.activeElement; return [[...document.querySelectorAll('button:not(:disabled),input,select')].indexOf(e), getComputedStyle(e).outlineStyle, e.matches(':focus-visible')]")
         app.wait_text("This is how it will work")
+        fonts = app.js("return [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replaceAll('\"', '')).sort()")
+        check(fonts == ["Fredoka", "Nunito"], f"the app's own letters are in use: {fonts}")
         app.audit("first time")
         app.screenshot("setup")
         app.type("What is your name?", "Ana")
@@ -1052,14 +1065,21 @@ def setup_run():
         check(now["set_up"] and now["person"] == "Ana", "«use these» keeps the name")
         off = ("simple_mode", "mobile_data", "keep_receiving", "hidden", "without_asking", "folder")
         check(not any(now[k] for k in off), "and turns on nothing sensitive")
-        app.audit("network")
+        app.audit("send")
         app.js("""document.querySelector('main').insertAdjacentHTML('beforeend', '<div id="bad"><button style="min-height:0;height:9px;padding:0"></button>'
                   + '<p style="color:#888;background:#999">grey</p><h4>deep</h4><div style="width:900px;height:1px">wide</div></div>')""")
         found = " ".join(app.js(AUDIT))
         check(all(p in found for p in ("no name", "too small", "contrast", "skipped", "wider")), "the audit itself finds what is wrong")
         app.js("document.getElementById('bad').remove()")
-        app.press("Transfers")
+        app.press("Files")
         app.audit("no transfers")
+        app.js("""for (const payload of [
+                    { kind: 'offer', key: 'k', id: 'i', outgoing: true, from: 'x', safety_number: '1', file: 'holidays.mp4', size: 900000000, previous_name: null, resume: 0, total: 100 },
+                    { kind: 'progress', key: 'k', done: 62, total: 100, bytes: 1, bytes_per_sec: 5000000 }])
+                  window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'pombo', payload });""")
+        app.wait_text("62% · About 1 min left · 5.0 MB/s")
+        app.audit("a file on its way")
+        app.screenshot("flight")
         app.press("Settings")
         app.wait_text("Block a device")
         app.audit("settings")
@@ -1075,14 +1095,21 @@ def setup_run():
         check(walked == list(range(controls)) and not unseen, f"Tab goes through all {controls} controls in order" + (" and shows where it is" if shown else " (the window is not in front: where it is was not looked at)") + (f": {walked} {unseen}" if walked != list(range(controls)) or unseen else ""))
         size = "return parseFloat(getComputedStyle(document.querySelector('.card-title')).fontSize)"
         small = app.js(size)
+        theme = "return document.documentElement.getAttribute('data-theme')"
         app.switch("Large text")
         wait_for(lambda: app.js(size) > small * 1.3, 5, "larger text")
         app.screenshot("large")
+        app.audit("large text")
+        app.choose("Theme", "dark")
+        wait_for(lambda: app.js(theme) == "dark", 5, "the dark theme")
         data = app.data
     with App(data) as app:
         app.press("Settings")
         app.wait_text("Block a device")
         check(app.js(size) > small * 1.3, "large text is remembered, and the first screen does not come back")
+        check(app.js(theme) == "dark", "and so is the theme")
+        app.choose("Theme", "system")
+        wait_for(lambda: app.js(theme) is None, 5, "the system's theme")
     with App(first_time=True) as app:
         app.press("Customise")
         app.wait_text("Block a device")
@@ -1101,9 +1128,9 @@ def language_run():
 
     def word(before, name):
         return re.search(name + r': "([^"]+)"', catalogue[catalogue.index(before):]).group(1)
-    network, settings = word("  tabs:", "network"), word("  tabs:", "settings")
+    send, settings = word("  tabs:", "send"), word("  tabs:", "settings")
     language, blocked = word("    language: {", "title"), word("    blocked: {", "title")
-    with App(ready=network, locale="pt_PT.UTF-8") as app:
+    with App(ready=send, locale="pt_PT.UTF-8") as app:
         app.press(settings)
         app.wait_text(blocked)
         app.screenshot("portuguese")

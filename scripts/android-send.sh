@@ -173,13 +173,10 @@ tap_send() {
 import re, sys, xml.etree.ElementTree as ET
 nodes = list(ET.parse(sys.argv[1]).iter("node"))
 box = lambda n: tuple(map(int, re.findall(r"\d+", n.get("bounds"))))
-address = [box(n) for n in nodes if n.get("text") == sys.argv[2]]
-if address:
-    below = [box(n) for n in nodes
-             if (n.get("text") or n.get("content-desc") or "").startswith("Send file") and box(n)[3] >= address[0][1]]
-    if below:
-        a, b, c, d = min(below, key=lambda x: abs(x[1] - address[0][1]))
-        print((a + c) // 2, (b + d) // 2)
+send = [box(n) for n in nodes if (n.get("content-desc") or n.get("text") or "").startswith("Send file") and sys.argv[2] in (n.get("content-desc") or n.get("text"))]
+if send:
+    a, b, c, d = send[0]
+    print((a + c) // 2, (b + d) // 2)
 ' "$D/ui.xml" "$HERE:$PORT" 2>/dev/null)
     rm -f "$D/ui.xml"
     [ -n "$p" ] && { "$ADB" shell input tap $p; return 0; }
@@ -215,7 +212,7 @@ open_app() {
   dom "document.getElementById('use-these')?.click()" >/dev/null
 }
 wait_destination() {
-  [ "$(dom "(async()=>{ ${BUTTON}'Network').click(); for(let i=0;i<15;i++){ if(document.body.innerText.includes('$HERE:$PORT')) return 'yes'; ${BUTTON}'Search')?.click(); await new Promise(r=>setTimeout(r,2000)) } return 'no' })()")" = yes ]
+  [ "$(dom "(async()=>{ ${BUTTON}'Send').click(); for(let i=0;i<15;i++){ if(document.querySelector('[data-address=\"$HERE:$PORT\"]')) return 'yes'; ${BUTTON}'Search')?.click(); await new Promise(r=>setTimeout(r,2000)) } return 'no' })()")" = yes ]
 }
 app_number() {
   dom "(async()=>{ ${BUTTON}'Settings').click(); for(let i=0;i<20;i++){ const n=document.querySelector('.safety-number')?.innerText.trim(); if(n) return n; await new Promise(r=>setTimeout(r,250)) } return '' })()"
@@ -309,7 +306,7 @@ for f in pombo-auto-photo.jpg pombo-auto-video.mp4; do
   sleep 3
   close_request
   wait_destination || { fail "the app does not see this computer"; continue; }
-  [ "$(dom "(async()=>{ for(let i=0;i<40;i++){ const c=[...document.querySelectorAll('.list .card')].find(c=>c.innerText.includes('$HERE:$PORT')); const b=c?.querySelector('button'); if(b?.textContent.trim()==='Send here'){ ${BUTTON}'Network').click(); b.click(); return 'yes' } await new Promise(r=>setTimeout(r,500)) } return 'no' })()")" = yes ] || { fail "the app did not receive the shared file"; continue; }
+  [ "$(dom "(async()=>{ for(let i=0;i<40;i++){ const b=document.querySelector('[data-address=\"$HERE:$PORT\"]'); if(b?.ariaLabel.startsWith('Send here')){ ${BUTTON}'Send').click(); b.click(); return 'yes' } await new Promise(r=>setTimeout(r,500)) } return 'no' })()")" = yes ] || { fail "the app did not receive the shared file"; continue; }
   verify "$f" "$f through the share sheet"
 done
 

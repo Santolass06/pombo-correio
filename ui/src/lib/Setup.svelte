@@ -37,20 +37,18 @@
   }
 </script>
 
-<section class="card elev-sm" aria-labelledby="setup-title">
-  <h2 id="setup-title">{t.title}</h2>
+<section class="card question" aria-label={t.title}>
   <label class="card-title" for="setup-name">{t.name}</label>
   <p id="setup-name-body" class="text-muted">{t.nameBody}</p>
   <input id="setup-name" class="input" autocomplete="name" maxlength="40" bind:value={name} aria-describedby="setup-name-body" />
-  <h3 class="card-title" style="margin-top: var(--space-3)">{t.summary}</h3>
+  <h2>{t.summary}</h2>
   <ul class="summary">
     {#each summary as line (line)}<li>{line}</li>{/each}
   </ul>
   <p class="text-muted">{t.later}</p>
   {#if error}<p role="alert">{said(error)}</p>{/if}
-  <div class="row">
-    <span class="grow"></span>
+  <div class="choices">
+    <button id="use-these" class="btn btn-primary btn-big" disabled={busy} onclick={() => use(false)}>{t.use}</button>
     <button class="btn btn-secondary" disabled={busy} onclick={() => use(true)}>{t.customise}</button>
-    <button id="use-these" class="btn btn-primary" disabled={busy} onclick={() => use(false)}>{t.use}</button>
   </div>
 </section>

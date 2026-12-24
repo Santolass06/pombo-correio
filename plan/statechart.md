@@ -75,7 +75,7 @@ stateDiagram-v2
   failed --> failed: failed
 ```
 
-## The Family tab
+## The family page
 
 Read by `ui/tests/statechart.test.ts` against `familyScreen` in
 `ui/src/lib/family.ts`, which the component uses to pick its screen; the path

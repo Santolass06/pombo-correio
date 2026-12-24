@@ -78,7 +78,7 @@ dom() {
   ' "$1" "$TOOLS" 2>/dev/null
 }
 shows() { [ "$(dom "document.body.innerText.includes('$1')")" = true ]; }
-press() { [ "$(dom "(() => { const b = [...document.querySelectorAll('button')].find(b => b.innerText.includes('$1') && !b.disabled); b?.click(); return !!b; })()")" = true ]; }
+press() { [ "$(dom "(() => { const b = [...document.querySelectorAll('button')].find(b => (b.innerText + ' ' + b.ariaLabel).includes('$1') && !b.disabled); b?.click(); return !!b; })()")" = true ]; }
 screen() { dom 'document.body.innerText' || echo "no answer from the page; in front: $("${ADB[@]}" shell dumpsys window | grep -m1 -oE 'mCurrentFocus=.*')"; }
 running() { [ -n "$("${ADB[@]}" shell pidof "$PACKAGE" | tr -d '\r')" ]; }
 stopped() { ! running; }
@@ -87,7 +87,7 @@ listening() {
   running || "${ADB[@]}" shell am start -n "$PACKAGE/pt.pombo.correio.MainActivity" >/dev/null
   return 1
 }
-set_up() { [ "$(dom "document.querySelectorAll('nav button').length")" = 4 ] || { press "Use these"; false; }; }
+set_up() { [ "$(dom "document.querySelectorAll('nav button').length")" = 3 ] || { press "Use these"; false; }; }
 start() {
   "${ADB[@]}" forward "tcp:$APP" tcp:53318 >/dev/null
   until_true listening || { echo "the app did not start listening"; exit 2; }
@@ -130,7 +130,7 @@ kill "$pid"; wait "$pid" 2>/dev/null
 echo "== the app sends to a computer that is off"
 "${ADB[@]}" shell "run-as $PACKAGE sh -c 'head -c 3000000 /dev/urandom > from-app.bin'"
 SENT=$("${ADB[@]}" shell "run-as $PACKAGE sha256sum from-app.bin" | cut -d' ' -f1)
-press Family; until_true shows 'Away: what you send waits at the relay' || fail "the computer does not show as away"
+press Send; until_true shows 'Away: the relay keeps it' || fail "the computer does not show as away"
 dom "(async () => { const invoke = window.__TAURI_INTERNALS__.invoke; const all = await invoke('devices');
   await invoke('send_file', { file: '/data/data/$PACKAGE/from-app.bin', destination: all.find(d => d.away) }); return 'sent'; })()" >/dev/null
 until_true shows 'Kept at the relay: this device may be switched off' && pass "kept at the relay, and the card says so" || fail "not kept: $(screen)"
@@ -147,7 +147,7 @@ start
 until_true press "Yes, for ten minutes" && pass "the app opened and asked about what waited" || fail "it did not ask: $(screen)"
 delivered() { [ "$("${ADB[@]}" shell "sha256sum '/sdcard/Download/$NAME' 2>/dev/null" | cut -d' ' -f1)" = "$(sha256sum <"$D/$NAME" | cut -d' ' -f1)" ]; }
 until_true delivered && pass "after the yes it collected it into Downloads, byte for byte" || fail "it did not arrive on the device"
-until_true press Transfers && until_true shows 'The other device collected it from the relay' && pass "the app, closed since it sent, says the computer collected it" || fail "the app does not say it was collected: $(screen)"
+until_true press Files && until_true shows 'The other device collected it from the relay' && pass "the app, closed since it sent, says the computer collected it" || fail "the app does not say it was collected: $(screen)"
 until_true nothing_left && pass "the relay deleted what was collected" || fail "the relay still holds sealed files"
 
 echo "== the app is not on the screen"
@@ -165,7 +165,7 @@ swipe_away() { "${ADB[@]}" shell am stack remove "$("${ADB[@]}" shell am stack l
 until_true stopped
 start
 for f in asked ask lead folder swiped; do head -c 400000 /dev/urandom >"$D/$f-$NAME"; done
-until_true shows Network
+until_true shows Files
 leave
 until_true behind || fail "the app did not leave the screen"
 pombo send "$D/asked-$NAME" "127.0.0.1:$APP" >"$D/send.log" 2>&1 & sending=$!; background+=("$sending")
@@ -232,7 +232,7 @@ until_true setting keep_receiving false || fail "the setting was not accepted"
 swipe_away
 until_true silent && pass "told not to, it stops receiving when swiped away" || fail "it goes on receiving"
 start
-until_true shows Network && pass "and it opens again" || fail "it does not open again: $(screen)"
+until_true shows Files && pass "and it opens again" || fail "it does not open again: $(screen)"
 
 if "${ADB[@]}" get-serialno | grep -q '^emulator-'; then
   on_mobile_data() { "${ADB[@]}" shell "run-as $PACKAGE ls on-mobile-data" >/dev/null 2>&1; }
@@ -256,13 +256,13 @@ ID=$("${ADB[@]}" shell "content query --uri content://media/external/file --proj
   --eu android.intent.extra.STREAM "content://media/external/file/$ID" -n "$PACKAGE/pt.pombo.correio.MainActivity" >/dev/null
 until_true shows "$SHARED" || { fail "the shared file is not on the screen (id «$ID»): $(screen)"; exit 1; }
 until_true press 'Send here' || fail "nowhere to send it: $(screen)"
-press Transfers
+press Files
 until_true shows 'Neither the device nor the relay answers' && pass "it waits while nobody answers" || fail "it does not wait: $(screen)"
 "${ADB[@]}" shell am force-stop "$PACKAGE"
 until_true stopped
 relay_on
 start
-until_true press Transfers
+until_true press Files
 unreadable() { shows "$SHARED" && ! shows Waiting; }
 until_true unreadable && pass "opened again: $(screen | grep -A3 -m1 "$SHARED" | tr '\n' ' ')" || fail "the card does not say what became of it: $(screen)"
 

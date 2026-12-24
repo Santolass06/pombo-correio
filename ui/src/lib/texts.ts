@@ -4,7 +4,6 @@ export const english = {
   openReceived: "Open",
   close: "Close",
   cancel: "Cancel",
-  theme: { automatic: "Theme: automatic", dark: "Theme: dark", light: "Theme: light" },
   identityUnreadable: {
     title: "This device's identity cannot be read.",
     body:
@@ -21,12 +20,15 @@ export const english = {
     talkingTo: (name: string) => `Talking to ${name}`,
   },
   transfer: {
-    none: "Nothing happening",
-    noneBody: "Sends and receptions show up here.",
+    mail: "There is mail for you",
+    none: "No pigeon on its way",
+    noneBody: "What you send and what you receive shows up here.",
+    first: "Choose who to send to",
     status: {
       running: "Running", waiting: "Waiting", kept: "Kept", done: "Done", cancelled: "Cancelled", failed: "Failed",
     },
-    chunks: (done: number, total: number) => `${done}/${total} chunks`,
+    left: (seconds: number) =>
+      seconds < 60 ? "Less than a minute left" : seconds < 5400 ? `About ${Math.round(seconds / 60)} min left` : `About ${Math.round(seconds / 3600)} h left`,
     resumed: "Resumed: the earlier progress was kept",
     renamed: (name: string) => `This device used to be called «${name}»`,
     cancelled: "Cancelled: what already arrived is kept",
@@ -38,7 +40,9 @@ export const english = {
     kept: "Kept at the relay: this device may be switched off",
     throughRelay: "It does not answer on this network: leaving it at the family's relay",
   },
-  away: "Away: what you send waits at the relay",
+  away: "Away: the relay keeps it",
+  near: "Within reach",
+  back: "Back",
   confirm: {
     title: (name: string) => `Confirm «${name}»`,
     body:
@@ -56,7 +60,7 @@ export const english = {
     body: "Nothing was received yet.",
     no: "No",
     yesForAWhile: "Yes, for ten minutes",
-    yes: "Yes",
+    yes: "Receive",
   },
   update: {
     title: (version: string) => `Pombo-Correio ${version} is out`,
@@ -72,14 +76,18 @@ export const english = {
     mayLead: (name: string) => `«${name}» may come to lead the family`,
     mayLeadBody: "Open the app to see it. An admin can stop it.",
   },
-  tabs: { family: "Family", network: "Network", transfers: "Transfers", settings: "Settings" },
+  tabs: { send: "Send", files: "Files", settings: "Settings" },
+  myFamily: { title: "My family", body: "The devices that trust each other, and who leads them." },
   nearby: {
+    who: "Who is it for?",
+    pick: "Press a nest and choose the file.",
+    empty: "The dovecote is still empty",
+    setUpFamily: "Set up my family",
+    addDevice: "Add a device",
     title: "On this network",
     search: "Search",
     searching: "Searching...",
-    none: "No device waiting yet",
     noneBody: "Open Pombo-Correio on another device, on the same network. It shows up here by itself.",
-    family: "Send to the family",
   },
   mobileData: {
     title: (file: string, size: string) => `Send «${file}» (${size}) over mobile data?`,
@@ -112,6 +120,8 @@ export const english = {
       title: "Language",
       system: "The system's",
     },
+    theme: { title: "Theme", system: "The system's", light: "Light", dark: "Dark" },
+    groups: { you: "You and the family", receiving: "Receiving", app: "This app" },
     number: {
       title: "Safety number",
       body: "It confirms, on the phone, that they really are talking to you.",

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   apply,
+  percentage,
+  secondsLeft,
   type TransferEvent,
   type Transfer,
 } from "../src/lib/transfers.ts";
@@ -147,4 +149,12 @@ test("a kept file says it was collected, or why it was not", () => {
   assert.deepEqual([collected.status, collected.detail], ["done", "The other device collected it from the relay"]);
   const lost = run([...kept, finals[3]("a")]).list[0];
   assert.deepEqual([lost.status, lost.detail], ["failed", "dropped"]);
+});
+
+test("the time left comes from what is missing and the speed, and is not invented without one", () => {
+  const moving = { size: 900_000_000, done: 50, total: 100, status: "running", speed: 5_000_000 } as Transfer;
+  assert.equal(secondsLeft(moving), 90);
+  assert.equal(secondsLeft({ ...moving, speed: 0 }), null);
+  assert.equal(secondsLeft({ ...moving, status: "waiting" }), null);
+  assert.equal(percentage({ ...moving, done: 0, total: 0 }), 0);
 });

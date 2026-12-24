@@ -6,6 +6,8 @@ export type { Reception };
 
 export type Me = { name: string; safety_number: string; notices: string[] };
 
+export type Theme = "system" | "light" | "dark";
+
 export type Neighbor = {
   name: string;
   address: string;
@@ -129,6 +131,7 @@ export type SettingsView = {
   person: string;
   shown_as: string;
   language: Language;
+  theme: Theme;
   large_text: boolean;
   simple_mode: boolean;
   hidden: boolean;
@@ -145,6 +148,7 @@ export type Change =
   | { kind: "large_text"; on: boolean }
   | { kind: "person"; name: string }
   | { kind: "language"; language: Language }
+  | { kind: "theme"; theme: Theme }
   | { kind: "simple_mode"; on: boolean }
   | { kind: "hidden"; on: boolean }
   | { kind: "mobile_data"; on: boolean }

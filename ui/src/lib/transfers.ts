@@ -17,6 +17,11 @@ export type Transfer = {
   speed: number;
 };
 
+export const percentage = (t: Transfer) => Math.round((t.done / Math.max(t.total, 1)) * 100);
+
+export const secondsLeft = (t: Transfer) =>
+  t.status === "running" && t.speed > 0 ? (t.size * (1 - t.done / Math.max(t.total, 1))) / t.speed : null;
+
 export type TransferEvent = Exclude<
   Event,
   | { kind: "reception" }

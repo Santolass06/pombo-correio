@@ -39,7 +39,7 @@ is made, and every device enters it again. The files already received stay.
 
 - each case ends without help, and the person can say what changed;
 - in case 4 the notice was seen on the other devices without opening the
-  Family tab;
+  «My family» page, in Settings;
 - in case 3 the person knew the stolen phone may still be an admin for 48 h
   without the root, and that suspended it can do nothing meanwhile.
 

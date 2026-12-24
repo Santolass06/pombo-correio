@@ -6,7 +6,7 @@ use pombo_correio_net::{
     displayable,
     data_dir::DataDir,
     receive::unfinished_files,
-    settings::{Folder, KEEP_RECEIVING, Language, SPOKEN_LANGUAGE, Settings, SettingsFile},
+    settings::{Folder, KEEP_RECEIVING, Language, SPOKEN_LANGUAGE, Settings, SettingsFile, Theme},
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -28,6 +28,7 @@ pub(crate) struct SettingsView {
     person: String,
     shown_as: String,
     language: Language,
+    theme: Theme,
     large_text: bool,
     simple_mode: bool,
     hidden: bool,
@@ -52,6 +53,7 @@ pub(crate) enum Change {
     SetUp,
     Person { name: String },
     Language { language: Language },
+    Theme { theme: Theme },
     LargeText { on: bool },
     SimpleMode { on: bool },
     Hidden { on: bool },
@@ -80,7 +82,7 @@ fn view(settings: &Settings, device: &str, members: &BTreeMap<String, String>, a
             fingerprint,
         })
         .collect();
-    SettingsView { set_up: settings.set_up, person: settings.person.clone(), shown_as: settings.label(device), language: settings.language, large_text: settings.large_text, simple_mode: settings.simple_mode, hidden: settings.hidden, mobile_data: settings.mobile_data, notices: settings.notices, keep_receiving: settings.keep_receiving, look_for_updates: settings.look_for_updates, install_updates: settings.install_updates, folder: settings.folder.as_ref().map(|f| f.name.clone()), people }
+    SettingsView { set_up: settings.set_up, person: settings.person.clone(), shown_as: settings.label(device), language: settings.language, theme: settings.theme, large_text: settings.large_text, simple_mode: settings.simple_mode, hidden: settings.hidden, mobile_data: settings.mobile_data, notices: settings.notices, keep_receiving: settings.keep_receiving, look_for_updates: settings.look_for_updates, install_updates: settings.install_updates, folder: settings.folder.as_ref().map(|f| f.name.clone()), people }
 }
 
 fn mark(list: &mut BTreeMap<String, String>, fingerprint: String, name: Option<String>, on: bool) -> Result<(), String> {
@@ -116,6 +118,10 @@ fn change(file: &SettingsFile, me: &Identity, device: &str, asks: &Asks, before:
             }
             Change::Language { language } => {
                 s.language = language;
+                Ok(())
+            }
+            Change::Theme { theme } => {
+                s.theme = theme;
                 Ok(())
             }
             Change::SimpleMode { on } => {

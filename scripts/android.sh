@@ -156,7 +156,7 @@ echo "== source code, no extension, accents, and «Open»"
 for f in pombo-test.cpp pombo-test-README "pombo-test Zürich Ångström.txt"; do
   create "$f" 60; send "$f"; compare "$f"
 done
-r=$(dom "(()=>{ const b=[...document.querySelectorAll('button')]; b.find(x=>x.textContent.trim().startsWith('Transfers'))?.click(); return new Promise(r=>setTimeout(()=>{ const o=document.querySelector('[aria-label=\"Open pombo-test Zürich Ångström.txt\"]'); o?.click(); r(o?'pressed':'no button') },500)) })()")
+r=$(dom "(()=>{ const b=[...document.querySelectorAll('button')]; b.find(x=>x.textContent.trim().startsWith('Files'))?.click(); return new Promise(r=>setTimeout(()=>{ const o=document.querySelector('[aria-label=\"Open pombo-test Zürich Ångström.txt\"]'); o?.click(); r(o?'pressed':'no button') },500)) })()")
 [ "$r" = pressed ] && pass "the card has «Open»" || fail "«Open»: $r"
 for _ in $(seq 20); do focus | grep -q "$PACKAGE" || break; sleep 0.5; done
 focus | grep -q "$PACKAGE" && fail "nothing opened" || pass "it opened outside the app: $(focus | grep -oE '[a-z.]+/[A-Za-z.]+' | head -1)"
