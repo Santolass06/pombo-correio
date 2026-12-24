@@ -684,13 +684,18 @@ impl List {
             return Err(error("a list of another family"));
         }
         let before = self.ids();
+        let mut merged = self.clone();
         for (id, entry) in &other.entries {
-            keep_one(&mut self.entries, *id, entry.clone());
+            keep_one(&mut merged.entries, *id, entry.clone());
         }
         for (k, key) in &other.keys {
-            self.keys.entry(*k).or_insert_with(|| key.clone());
+            merged.keys.entry(*k).or_insert_with(|| key.clone());
         }
-        self.compact();
+        merged.compact();
+        if merged.entries.len() > MAX_ENTRIES {
+            return Err(error(format!("more than {MAX_ENTRIES} acts")));
+        }
+        *self = merged;
         Ok(self.entries.keys().filter(|id| !before.contains(*id)).count())
     }
 
@@ -2568,6 +2573,39 @@ mod tests {
         assert!(List::import(t.clone(), Rigor::WhatCounts).is_ok(), "exactly the limit is refused");
         t.keys.push(f.ana.public_key().clone());
         assert!(List::import(t, Rigor::WhatCounts).is_err(), "more keys than the limit are read");
+    }
+
+    #[test]
+    fn a_merge_past_the_limit_is_refused_and_one_that_compacts_to_it_is_not() {
+        let mut f = family();
+        f.list.sign(&f.ana, Action::Presence, 1).unwrap();
+        let (_, sample) = f.list.entries.values().find(|(_, e)| e.author == f.ana.public()).unwrap().clone();
+        let signed = f.list.entries.values().next().unwrap().0.clone();
+        let filled = |side: u8, until: usize| {
+            let mut l = f.list.clone();
+            for i in 0u32.. {
+                if l.entries.len() == until {
+                    return l;
+                }
+                let mut id = [side; 32];
+                id[..4].copy_from_slice(&i.to_le_bytes());
+                l.entries.insert(id, (signed.clone(), Admission { action: enroll(side), ..sample.clone() }));
+            }
+            unreachable!()
+        };
+        let shared = f.list.entries.len();
+        let (mut mine, theirs) = (filled(1, 2000), filled(2, MAX_ENTRIES - 2000 + shared));
+        let too_many = filled(2, MAX_ENTRIES - 2000 + shared + 1);
+        let before = mine.clone();
+        assert!(mine.merge(&too_many).unwrap_err().to_string().contains("more than 3000"));
+        assert_eq!(mine, before, "a refused merge changed the list");
+        mine.merge(&theirs).unwrap();
+        assert_eq!(mine.entries.len(), MAX_ENTRIES);
+
+        let mut newer = f.list.clone();
+        newer.sign(&f.ana, Action::Presence, 2).unwrap();
+        mine.merge(&newer).unwrap();
+        assert_eq!(mine.entries.len(), MAX_ENTRIES, "a newer presence takes the older one's place in a full list");
     }
 
     #[test]

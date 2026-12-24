@@ -10,6 +10,10 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 
 | Pitfall | Locked by |
 |---|---|
+| A merge that passes the 3000 acts saves a list no device can read again (S7e-02) | `a_merge_past_the_limit_is_refused_and_one_that_compacts_to_it_is_not` in `core/src/family.rs` |
+| A family list that cannot be read turned a revoked device back into one accepted by hand (S7e-03) | `with_a_family_list_that_cannot_be_read_nobody_passes_not_even_a_device_accepted_before` in `net/src/trusted.rs` |
+| A walk on the keyboard counted as a strong password for the root (S7e-04) | `rejects_obvious_weak_ones` in `core/src/root.rs` |
+| A file already here not found past a deleted number, and received again (S7e-07) | `the_same_content_is_found_past_a_gap_in_the_numbers` in `net/src/receive.rs` |
 | What the app learned as it opened, told before the screen was listening, and lost (S8: a kept file already collected) | `relay_run` in `scripts/drive.py`: the app looks only after the screen says it is ready |
 | An invitation that arrived while the app was still loading, kept but never shown (seen on a slow Android start) | `what_arrived_before_the_screen_was_listening_is_still_pending` in `ui/src-tauri/src/lib.rs` |
 | An answer cut by the network read as a forgery («did not prove its key») | `a_deposit_cut_anywhere_still_arrives_whole` in `relay/tests/collecting.rs` |

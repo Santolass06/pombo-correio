@@ -80,7 +80,7 @@ impl Trusted {
         if self.settings.now().blocks(&who.fingerprint()) {
             return Ok(Admission::Blocked);
         }
-        let membership = self.family.membership(who);
+        let membership = self.family.membership(who)?;
         if membership == Membership::Revoked {
             return Ok(Admission::Revoked);
         }
@@ -187,6 +187,37 @@ mod tests {
         a.accept_number(&tablet.safety_number().replace(' ', ""));
         assert_eq!(a.item(&Identity::generate("Other").public()).unwrap(), Admission::NotYetAccepted);
         assert!(matches!(a.item(&tablet).unwrap(), Admission::Acceptance { .. }));
+    }
+
+    #[test]
+    fn with_a_family_list_that_cannot_be_read_nobody_passes_not_even_a_device_accepted_before() {
+        use pombo_correio_core::family::{Action, FamilyKey, List};
+        let dir = std::env::temp_dir().join(format!("pombo-damaged-family-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (root, admin) = (FamilyKey::generate(), FamilyKey::generate());
+        let stolen = Identity::generate("Stolen").public();
+        let mut list = List::new(root.public_key());
+        list.sign(&root, Action::Appoint { admin: admin.public(), name: "A".into(), device: None }, 1).unwrap();
+        list.sign(&admin, Action::Revoke { fingerprint: stolen.fingerprint(), name: "Stolen".into() }, 2).unwrap();
+        let path = dir.join("family.json");
+        Family::load(path.clone()).follow(list).unwrap();
+        let both = || {
+            let family = Arc::new(Family::load(path.clone()));
+            let trusted = Trusted::load(dir.join("trusted.json")).with_family(family.clone());
+            let destinations = crate::destinations::Destinations::load(dir.join("destinations.json")).with_family(family);
+            (trusted, destinations)
+        };
+        let number = stolen.safety_number();
+        Trusted::load(dir.join("trusted.json")).accept(&stolen).unwrap();
+        crate::destinations::Destinations::load(dir.join("destinations.json")).verify(&stolen, Some(&number)).unwrap();
+        assert_eq!(both().0.item(&stolen).unwrap(), Admission::Revoked);
+
+        std::fs::write(&path, b"junk").unwrap();
+        let (trusted, destinations) = both();
+        assert!(trusted.item(&stolen).unwrap_err().to_string().contains("could not read"));
+        assert!(destinations.verify(&stolen, Some(&number)).unwrap_err().to_string().contains("could not read"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

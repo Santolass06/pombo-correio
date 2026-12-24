@@ -285,6 +285,14 @@ const COMMON: &[&str] = &[
     "palavrapasse", "segredo", "pombo", "correio", "familia",
 ];
 
+const KEYBOARD: [&str; 4] = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm,."];
+
+fn neighbours(a: char, b: char) -> bool {
+    let place = |c: char| KEYBOARD.iter().enumerate().find_map(|(row, keys)| Some((row, keys.find(c)?)));
+    let (Some((row, column)), Some((other_row, other_column))) = (place(a), place(b)) else { return false };
+    row.abs_diff(other_row) <= 1 && column.abs_diff(other_column) <= 1
+}
+
 fn effective(password: &str) -> usize {
     let mut reduced = password.to_lowercase();
     for common in COMMON {
@@ -295,7 +303,9 @@ fn effective(password: &str) -> usize {
         .find(|&n| letters.len().is_multiple_of(n) && letters.chunks(n).all(|c| c == &letters[..n]))
         .map_or(&letters[..], |n| &letters[..n]);
     let in_sequence = |a: char, b: char| (i64::from(u32::from(b)) - i64::from(u32::from(a))).abs() <= 1;
-    let counted = unit.iter().enumerate().filter(|&(i, &c)| i == 0 || !in_sequence(unit[i - 1], c)).count();
+    let steps = |i: usize| i > 0 && i < unit.len() && neighbours(unit[i - 1], unit[i]);
+    let walks = |i: usize| steps(i) && (steps(i - 1) || steps(i + 1));
+    let counted = (0..unit.len()).filter(|&i| i == 0 || !(in_sequence(unit[i - 1], unit[i]) || walks(i))).count();
     let distinct: std::collections::HashSet<char> = unit.iter().copied().collect();
     counted.min(2 * distinct.len())
 }
@@ -536,6 +546,8 @@ mod tests {
         assert_eq!(effective("zqzqzqzq"), 2, "a repetition counted in full");
         assert_eq!(effective("zqzqzqzqx"), 6, "more than twice the distinct letters counted");
         assert_eq!(effective("abcdzq"), 3, "a run counted letter by letter");
+        assert_eq!(effective("1q2wpz"), 3, "a walk on the keyboard counted key by key");
+        assert_eq!(effective("rtpzfv"), 6, "two neighbouring keys are not yet a walk");
     }
 
     #[test]
@@ -555,6 +567,9 @@ mod tests {
             "passwordpassword",
             "Password12345678!",
             "qwertyuiopasdfgh",
+            "1q2w3e4r5t6y7u8i",
+            "1qaz2wsx3edc4rfv",
+            "zxcvbnm,asdfghjkl",
         ] {
             assert!(acceptable(weak).is_err(), "accepted {weak:?}");
         }

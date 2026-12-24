@@ -943,6 +943,67 @@ stay a plain, quiet list.
   computer, and in a phone-sized page with made-up devices, not on a real
   phone: the A10 is away.
 
+## The outside review of S7 (2026-12-24)
+
+Its tests were run against today's code. S7e-05 (file names in the metrics)
+and S7e-06 (a session of another offer) were already fixed; S7e-02, 03, 04 and
+07 are fixed now, each in [pitfalls.md](../pitfalls.md) with its test. A device
+whose family list cannot be read now sends and receives nothing until it is
+repaired or leaves the family: it cannot know who was revoked. A list of which
+only some acts are bad is still followed, as S7 decided.
+
+Two changed the family's rules; the owner approved both proposals on
+2026-12-24.
+
+### Design: the root always gets its way (S7e-01)
+
+A dishonest admin A signs a request to remove B with an old order; after its
+48 hours only A is left, and «the last admin is never removed» then ignores
+the root's removal. B can undo it by cancelling (tried), if B is still there.
+A list A filled to 3000 acts also refuses the root's removal (tried).
+
+- When the root removes A and nobody else would be left, the admins removed
+  **by a request A made** come back, and A goes. Only then: with somebody else
+  left, an exit agreed long ago stays an exit. If A asked for nobody's exit,
+  A is truly the last admin and stays, as before.
+- Whoever the root itself removed never comes back this way.
+- 100 of the 3000 acts are kept for the root: everybody else together has
+  2900. An act that takes an older one's place fits in a full list.
+- Two lists that do not fit together still pass on **the root's acts**; the
+  rest is refused and the list stays as it was.
+
+| What could go wrong | What happens |
+|---|---|
+| A signs the old request after being removed | it matures 48 h later and changes nothing: B comes back in the same reading |
+| A has a second key C appointed, and C asks for B's exit | the root removes A, then C; B comes back when C goes |
+| A splits a full list in two halves over two devices | neither merges, but the root's removal reaches both |
+| Two devices read the same acts in another order | the reading depends only on the acts and on what matured, as before |
+| A device of before this change reads the same list | it still keeps A: every device of the family has to update |
+
+### Design: a changed key replaces the old one (S7e-08)
+
+When a device with a known name shows another key, the card for sending and
+the one for receiving ask, after comparing the number:
+
+- **the same device, reinstalled:** the old key leaves `destinations.json` and
+  `trusted.json` together with the new one entering; from then on the old key
+  is a stranger;
+- **another device with the same name:** both count, as today.
+
+With several devices of that name, each old one is a choice, shown by its
+number. The terminal does it with `--replaces "number"`.
+
+| What could go wrong | What happens |
+|---|---|
+| The other program (app or terminal) has the old key in memory | it reads the file again at every check, and the file wins |
+| The file cannot be read at that moment | what is in memory stays |
+| «The same» was answered by mistake | the old device asks again, like a new one |
+| Power fails between the two files | the old key goes first from both, then the new one enters: at worst the person is asked again |
+| An impostor uses the name | nothing changes without a yes, and the card shows the number to compare first |
+
+- [ ] S7e-01, with the audit's test and one for each row above.
+- [ ] S7e-08, with the audit's test, the app and the terminal.
+
 ## Left out
 
 Several families on a device, with the settings general and per family and

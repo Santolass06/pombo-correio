@@ -738,6 +738,29 @@ def broken_identity_run():
     shutil.rmtree(data, ignore_errors=True)
 
 
+def broken_family_run():
+    """A family list that cannot be read stops every send and reception, since
+    who was revoked is not known: the window says so and leaving is the way out."""
+    print("== a family list that cannot be read: the window says so, and leaving is there")
+    data = tempfile.mkdtemp(prefix="pombo-app.", dir="/var/tmp")
+    folder = os.path.join(data, "pt.pombo.correio")
+    os.makedirs(folder)
+    path = os.path.join(folder, "family.json")
+    with open(path, "wb") as f:
+        f.write(b"junk")
+    with App(data) as app:
+        check(app.wait_text("nothing is sent or received"), "the window says that nothing passes")
+        app.open_family()
+        app.audit("a family list that cannot be read")
+        app.press("Leave the family")
+        app.press("Leave?")
+        check(app.wait_text("Create"), "after leaving, a family can be created")
+        check("nothing is sent or received" not in app.text(), "the warning is gone")
+    kept = [n for n in os.listdir(folder) if n.startswith("family.json.left-")]
+    check(len(kept) == 1, "the damaged list was kept beside")
+    shutil.rmtree(data, ignore_errors=True)
+
+
 def relay_run():
     """The app is a member and the admin, a `pombo`, is off: what the app sends
     waits at the relay. With the relay off too, the card waits by itself, also
@@ -1150,7 +1173,7 @@ def language_run():
         check("no longer waiting" in str(answer), "Rust answers in English, and only the screen translates")
 
 
-RUNS = {"asking": asking_run, "choices": choices_run, "family": family_run, "migration": migration_run, "identity": broken_identity_run,
+RUNS = {"asking": asking_run, "choices": choices_run, "family": family_run, "migration": migration_run, "identity": broken_identity_run, "damaged_family": broken_family_run,
         "invitation": invitation_run, "suspended": suspended_run, "substitute": substitute_run, "relay": relay_run, "language": language_run, "setup": setup_run}
 
 

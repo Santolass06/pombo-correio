@@ -607,11 +607,17 @@ fn same_content(path: &std::path::Path, manifest: &Manifest) -> bool {
             .is_ok_and(|n| n == manifest.expected_chunks())
 }
 
+const MISSING_IN_A_ROW: u32 = 100;
+
 fn already_here(destination: &std::path::Path, manifest: &Manifest) -> Option<std::path::PathBuf> {
     let name = safe_name(&manifest.name);
+    let mut missing = 0;
     (0..10_000)
         .map(|n| destination.join(alternative_name(&name, n)))
-        .take_while(|target| std::fs::symlink_metadata(target).is_ok())
+        .take_while(|target| {
+            missing = if std::fs::symlink_metadata(target).is_ok() { 0 } else { missing + 1 };
+            missing <= MISSING_IN_A_ROW
+        })
         .find(|target| same_content(target, manifest))
 }
 
@@ -2305,5 +2311,21 @@ mod tests {
         assert!(second.first_time([8; 16]));
         assert!(SeenOffers::load(Some(path)).set.contains(&[8; 16]));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_same_content_is_found_past_a_gap_in_the_numbers() {
+        let dir = std::env::temp_dir().join(format!("pombo-gap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let content = vec![7u8; 3000];
+        let manifest = Manifest::from_reader("photo.jpg", content.len() as u64, std::io::Cursor::new(content.clone())).unwrap();
+        for (n, found) in [(MISSING_IN_A_ROW, true), (MISSING_IN_A_ROW + 1, false)] {
+            let there = dir.join(alternative_name("photo.jpg", n));
+            std::fs::write(&there, &content).unwrap();
+            assert_eq!(already_here(&dir, &manifest), found.then(|| there.clone()), "a gap of {n}");
+            std::fs::remove_file(there).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

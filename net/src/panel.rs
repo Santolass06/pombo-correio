@@ -883,7 +883,7 @@ mod tests {
         c.family.sign(&me, Action::Enroll { fingerprint: tablet.fingerprint(), name: "Tablet".into() }).unwrap();
         assert!(c.family.revoke_by_name("Phone", &c.admin()).is_err());
         c.family.revoke_by_name("Tablet", &c.admin()).unwrap();
-        assert_eq!(c.family.membership(&tablet), Membership::Revoked);
+        assert_eq!(c.family.membership(&tablet).unwrap(), Membership::Revoked);
     }
 
     #[test]
@@ -899,7 +899,7 @@ mod tests {
         assert!(c.panel().i_may_suspend && c.panel().i_may_let_in);
         assert_eq!(shown(c.panel()), None);
         c.family.sign(&c.root, c.family.list().unwrap().suspending(None, device, 7, &c.family.matured()).unwrap()).unwrap();
-        assert_eq!(c.family.membership(&tablet.public()), Membership::Suspended);
+        assert_eq!(c.family.membership(&tablet.public()).unwrap(), Membership::Suspended);
         assert_eq!(shown(c.panel()), Some(SuspendedView { by: vec![None], since: 7, can_lift: true }));
         let theirs = c.family.panel(&c.admin(), &laptop.public()).unwrap();
         assert!(!shown(theirs).unwrap().can_lift, "a member may not lift what the root suspended");
@@ -939,7 +939,7 @@ mod tests {
         c.family.sign(&me, Action::Enroll { fingerprint: device, name: "Tablet".into() }).unwrap();
         c.family.sign(&c.root, c.family.list().unwrap().suspending(None, device, 7, &c.family.matured()).unwrap()).unwrap();
         c.family.revoke_by_name("Tablet", &c.admin()).unwrap();
-        assert_eq!(c.family.membership(&tablet.public()), Membership::Revoked);
+        assert_eq!(c.family.membership(&tablet.public()).unwrap(), Membership::Revoked);
     }
 
     #[test]

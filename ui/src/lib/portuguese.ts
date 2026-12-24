@@ -489,7 +489,7 @@ export const sentences: Record<string, string> = {
   "the connection to the destination ended: you can try sending again": "a ligação ao destino terminou: podes tentar enviar outra vez",
   "the destination answered with an acceptance that does not match the file: nothing was sent": "o destino respondeu com uma aceitação que não corresponde ao ficheiro: nada foi enviado",
   "the destination stopped responding: you can try sending again": "o destino deixou de responder: podes tentar enviar outra vez",
-  "could not read {}: the family list and the revocations do not apply": "não foi possível ler {}: a lista da família e as revogações não estão a valer",
+  "could not read {}: nothing is sent or received until it can be read or this device leaves the family": "não foi possível ler {}: nada é enviado nem recebido até se poder ler ou este aparelho sair da família",
   "{} {}: not followed; to start over, move it away": "{} {}: não é seguido; para recomeçar, tira-o dali",
   "has a damaged family pin": "tem estragada a marca que o prende à família",
   "is not a readable list": "não é uma lista legível",

@@ -276,6 +276,10 @@
       <button class="btn btn-secondary" style="margin-top: var(--space-3)" disabled={busy} onclick={repair}>
         {t.repair}
       </button>
+    {:else}
+      <button class="btn {leaving ? 'btn-primary' : 'btn-secondary'}" style="margin-top: var(--space-3)" disabled={busy} onclick={leave}>
+        {leaving ? t.leaveConfirm : t.leave}
+      </button>
     {/if}
   </div>
 {/if}

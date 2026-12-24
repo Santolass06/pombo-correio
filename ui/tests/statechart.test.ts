@@ -82,6 +82,7 @@ const familyStarts: Record<string, FamilyInputs> = {
   password: { view: empty, step: "file" },
   panel: { view: withPanel(false), step: "start" },
   unknown: { view: withPanel(true), step: "start" },
+  problem: { view: { problem: "family.json", panel: null, invitations: [] }, step: "start" },
 };
 
 const familyEvents: Record<string, (i: FamilyInputs) => FamilyInputs> = {

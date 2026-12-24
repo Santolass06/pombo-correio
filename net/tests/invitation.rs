@@ -149,7 +149,7 @@ async fn an_invitation_to_someone_already_in_a_family_leaves_no_trace() {
     );
     assert_eq!(a.family.list(), before);
     assert_eq!(
-        a.family.membership(&who),
+        a.family.membership(&who).unwrap(),
         pombo_correio_core::family::Membership::Outsider
     );
     let closed: SocketAddr = ([127, 0, 0, 1], 1).into();
@@ -219,16 +219,16 @@ async fn with_no_admin_near_a_member_lets_a_device_in_and_the_admin_learns_it_la
     let invitation = new.invitations.lock().unwrap().pop().expect("the invitation did not arrive");
     assert_eq!(invitation.admin, None);
     exchange::accept(&new.family, invitation).unwrap();
-    assert!(matches!(relative.family.membership(&who), Membership::Member { .. }));
+    assert!(matches!(relative.family.membership(&who).unwrap(), Membership::Member { .. }));
 
     let third = Device::new("third").await;
     let error = exchange::invite(&new.me, &new.family, &new.admin(), third.address, &third.me.public()).await.unwrap_err();
     assert!(error.to_string().contains("48 hours"), "{error:#}");
     assert!(third.invitations.lock().unwrap().is_empty());
 
-    assert_eq!(a.family.membership(&who), Membership::Outsider);
+    assert_eq!(a.family.membership(&who).unwrap(), Membership::Outsider);
     exchange::exchange(&new.me, &new.family, &new.admin(), a.address, &a.me.public()).await.unwrap();
-    assert!(matches!(a.family.membership(&who), Membership::Member { .. }), "the admin's device did not learn of the newcomer from itself");
+    assert!(matches!(a.family.membership(&who).unwrap(), Membership::Member { .. }), "the admin's device did not learn of the newcomer from itself");
     a.family.approve(who.fingerprint(), &a.admin()).unwrap();
     exchange::exchange(&new.me, &new.family, &new.admin(), a.address, &a.me.public()).await.unwrap();
     assert_eq!(exchange::invite(&new.me, &new.family, &new.admin(), third.address, &third.me.public()).await.unwrap(), InviteOutcome::Delivered);
@@ -245,9 +245,9 @@ async fn a_lost_202_closes_on_the_next_exchange() {
         .sign(&key, Action::Enroll { fingerprint: n.me.public().fingerprint(), name: "n".into() }, 1)
         .unwrap();
     exchange::accept(&n.family, Invitation { from: a.me.public(), admin: Some("a".into()), list: copy }).unwrap();
-    assert_eq!(a.family.membership(&n.me.public()), Membership::Outsider);
+    assert_eq!(a.family.membership(&n.me.public()).unwrap(), Membership::Outsider);
     exchange::exchange(&n.me, &n.family, &n.admin(), a.address, &a.me.public()).await.unwrap();
-    assert!(matches!(a.family.membership(&n.me.public()), Membership::Member { .. }), "the exchange did not close the lost 202");
+    assert!(matches!(a.family.membership(&n.me.public()).unwrap(), Membership::Member { .. }), "the exchange did not close the lost 202");
     assert!(!n.family.unknown(&n.me.public()));
 }
 
@@ -279,7 +279,7 @@ async fn a_removed_admins_old_copy_warns_and_lets_leave() {
     }
     assert!(n.family.unknown(&n.me.public()));
     assert!(n.family.panel(&n.admin(), &n.me.public()).unwrap().unknown);
-    assert_eq!(a.family.membership(&n.me.public()), Membership::Outsider, "A did not accept N");
+    assert_eq!(a.family.membership(&n.me.public()).unwrap(), Membership::Outsider, "A did not accept N");
     n.family.leave(&n.admin()).unwrap();
     assert!(n.family.list().is_none());
     assert!(!n.dir.join("family.json").exists());

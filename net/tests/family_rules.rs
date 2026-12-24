@@ -140,13 +140,13 @@ async fn a_revoked_admin_device_does_not_enroll_through_the_exchange() {
     let mut copy = a.family.list().unwrap();
     copy.sign(&k, Action::Enroll { fingerprint: x.public().fingerprint(), name: "x".into() }, 10).unwrap();
     assert_eq!(post_exchange(a.address, &x, &copy, &a.me).await, 403);
-    assert_eq!(a.family.membership(&x.public()), Membership::Outsider, "the revoked device's key enrolled X");
+    assert_eq!(a.family.membership(&x.public()).unwrap(), Membership::Outsider, "the revoked device's key enrolled X");
 
     let n = Identity::generate("n");
     let mut copy = a.family.list().unwrap();
     copy.sign(&admin, Action::Enroll { fingerprint: n.public().fingerprint(), name: "n".into() }, 11).unwrap();
     assert_eq!(post_exchange(a.address, &n, &copy, &a.me).await, 200);
-    assert!(matches!(a.family.membership(&n.public()), Membership::Member { .. }));
+    assert!(matches!(a.family.membership(&n.public()).unwrap(), Membership::Member { .. }));
 }
 
 #[cfg(unix)]
@@ -165,7 +165,7 @@ async fn an_enrollment_not_saved_is_not_answered_with_the_list() {
     std::fs::set_permissions(&a.dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     if !writable {
         assert_eq!(status, 500, "answered with the list without saving");
-        assert_eq!(a.family.membership(&n.public()), Membership::Outsider);
+        assert_eq!(a.family.membership(&n.public()).unwrap(), Membership::Outsider);
     }
 }
 

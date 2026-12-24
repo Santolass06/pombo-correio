@@ -75,7 +75,7 @@ impl Destinations {
     }
 
     pub fn verify(&self, who: &PublicIdentity, confirm: Option<&str>) -> Result<()> {
-        match self.family.membership(who) {
+        match self.family.membership(who)? {
             Membership::Revoked => return Err(Revoked { who: who.clone() }.into()),
             Membership::Suspended => return Err(Suspended { who: who.clone() }.into()),
             Membership::Member { .. } => return Ok(()),

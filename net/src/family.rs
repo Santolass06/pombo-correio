@@ -159,7 +159,7 @@ fn read_from_disk(path: &Path) -> State {
 fn interpret(path: &Path, exists: bool, bytes: Option<Vec<u8>>) -> State {
     let parsed: Option<Saved> = bytes.and_then(|b| serde_json::from_slice(&b).ok());
     let mut problem = (exists && parsed.is_none()).then(|| {
-        format!("could not read {}: the family list and the revocations do not apply", path.display())
+        format!("could not read {}: nothing is sent or received until it can be read or this device leaves the family", path.display())
     });
     let not_followed = |why: &str| {
         format!("{} {why}: not followed; to start over, move it away", path.display())
@@ -486,22 +486,27 @@ impl Family {
         Ok(())
     }
 
-    pub fn membership(&self, who: &PublicIdentity) -> Membership {
+    pub fn membership(&self, who: &PublicIdentity) -> Result<Membership> {
         self.membership_at(who, clock())
     }
 
-    fn membership_at(&self, who: &PublicIdentity, system: u64) -> Membership {
+    fn membership_at(&self, who: &PublicIdentity, system: u64) -> Result<Membership> {
         let mut state = self.state();
         let now = state.now(system);
         if now >= state.seen_saved.saturating_add(SAVE_SEEN) && state.list.is_some() {
             let new = state.clone();
             let _ = self.exchange(&mut state, new);
         }
-        let Some(list) = &state.list else { return Membership::Outsider };
-        match list.membership(&who.fingerprint(), &state.matured(now)) {
+        let Some(list) = &state.list else {
+            return match &state.problem {
+                Some(problem) => Err(anyhow::anyhow!("{problem}")),
+                None => Ok(Membership::Outsider),
+            };
+        };
+        Ok(match list.membership(&who.fingerprint(), &state.matured(now)) {
             Membership::Member { .. } if !state.up_to_date(now) => Membership::Outsider,
             p => p,
-        }
+        })
     }
 
     pub fn follow(&self, list: List) -> Result<()> {
@@ -831,7 +836,7 @@ mod tests {
         f.create(founding, &d.join(ADMIN_KEY_FILE)).unwrap();
 
         let reopened = Family::load(d.join(FAMILY_FILE));
-        assert!(matches!(reopened.membership(&me), Membership::Member { .. }));
+        assert!(matches!(reopened.membership(&me).unwrap(), Membership::Member { .. }));
         assert!(reopened.is_root(&root));
         assert!(!reopened.is_root(&FamilyKey::generate().public()));
         let admin = load_admin_key(&d.join(ADMIN_KEY_FILE), &root).unwrap();
@@ -895,14 +900,14 @@ mod tests {
         let path = d.join(FAMILY_FILE);
         let app = Family::load(path.clone());
         app.follow_at(m.list.clone(), T0).unwrap();
-        assert!(matches!(app.membership_at(&m.tablet, T0), Membership::Member { .. }));
+        assert!(matches!(app.membership_at(&m.tablet, T0).unwrap(), Membership::Member { .. }));
         let terminal = Family::load(path.clone());
         terminal
             .sign_at(&m.admin, Action::Revoke { fingerprint: m.tablet.fingerprint(), name: "Tablet".into() }, T0 + 1)
             .unwrap();
-        assert_eq!(app.membership_at(&m.tablet, T0 + 2), Membership::Revoked);
+        assert_eq!(app.membership_at(&m.tablet, T0 + 2).unwrap(), Membership::Revoked);
         app.sign_at(&m.admin, Action::Validity { days: Some(30) }, T0 + 3).unwrap();
-        assert_eq!(Family::load(path.clone()).membership_at(&m.tablet, T0 + 4), Membership::Revoked);
+        assert_eq!(Family::load(path.clone()).membership_at(&m.tablet, T0 + 4).unwrap(), Membership::Revoked);
         let old = Family::load(path.clone());
         app.sign_at(&m.admin, Action::Validity { days: Some(365) }, T0 + 5).unwrap();
         old.sign_at(&m.admin, Action::Presence, T0 + 6).unwrap();
@@ -1057,8 +1062,8 @@ mod tests {
         std::fs::write(&path, before).unwrap();
         let an_hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
         std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_modified(an_hour_ago).unwrap();
-        assert_eq!(app.membership_at(&m.tablet, T0 + 2), Membership::Revoked);
-        assert_eq!(Family::load(path).membership_at(&m.tablet, T0 + 3), Membership::Revoked);
+        assert_eq!(app.membership_at(&m.tablet, T0 + 2).unwrap(), Membership::Revoked);
+        assert_eq!(Family::load(path).membership_at(&m.tablet, T0 + 3).unwrap(), Membership::Revoked);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1150,11 +1155,11 @@ mod tests {
         let f = Family::load(d.join(FAMILY_FILE));
         assert!(admin_of(&f, T0 + wait - 1));
         assert!(!admin_of(&f, T0 + wait));
-        assert_eq!(f.membership_at(&m.tablet, T0 + wait), Membership::Outsider);
+        assert_eq!(f.membership_at(&m.tablet, T0 + wait).unwrap(), Membership::Outsider);
         let request = f.list().unwrap().requests(&Matured::new())[0].id;
         f.sign_at(&m.admin, Action::CancelRemoval { request }, T0 + wait).unwrap();
         assert!(admin_of(&f, T0 + wait + 1));
-        assert!(matches!(f.membership_at(&m.tablet, T0 + wait + 1), Membership::Member { .. }));
+        assert!(matches!(f.membership_at(&m.tablet, T0 + wait + 1).unwrap(), Membership::Member { .. }));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1487,7 +1492,7 @@ mod tests {
         let m = setup();
         let f = Family::none();
         f.follow_at(m.list, T0).unwrap();
-        let member = |t| matches!(f.membership_at(&m.tablet, t), Membership::Member { .. });
+        let member = |t| matches!(f.membership_at(&m.tablet, t).unwrap(), Membership::Member { .. });
 
         f.merge_at(&with_presence(&f, &m.admin, 1), T0 + 89 * DAY).unwrap();
         assert!(member(T0 + 179 * DAY));
@@ -1545,7 +1550,7 @@ mod tests {
         let mut late = l;
         late.sign(&other, Action::Presence, 9).unwrap();
         assert_eq!(g.merge_at(&late, T0 + 85 * DAY).unwrap(), 1);
-        assert!(!matches!(g.membership_at(&m.tablet, T0 + 91 * DAY), Membership::Member { .. }), "renewed without an entry from an admin");
+        assert!(!matches!(g.membership_at(&m.tablet, T0 + 91 * DAY).unwrap(), Membership::Member { .. }), "renewed without an entry from an admin");
     }
 
     #[test]
@@ -1664,7 +1669,7 @@ mod tests {
             .unwrap();
         save_merging(&path, &parsed);
         assert_eq!(
-            Family::load(path).membership_at(&m.tablet, T0 + 2),
+            Family::load(path).membership_at(&m.tablet, T0 + 2).unwrap(),
             Membership::Revoked
         );
         let _ = std::fs::remove_dir_all(&d);
@@ -1719,7 +1724,7 @@ mod tests {
             .unwrap();
         let f = Family::none();
         f.follow_at(m.list, T0).unwrap();
-        assert_eq!(f.membership_at(&m.tablet, T0 + 1000 * DAY), Membership::Revoked);
+        assert_eq!(f.membership_at(&m.tablet, T0 + 1000 * DAY).unwrap(), Membership::Revoked);
     }
 
     #[test]
@@ -1727,9 +1732,9 @@ mod tests {
         let mut m = setup();
         m.list.sign(&m.admin, Action::Validity { days: None }, 0).unwrap();
         let f = Family::none();
-        assert_eq!(f.membership_at(&m.tablet, T0), Membership::Outsider);
+        assert_eq!(f.membership_at(&m.tablet, T0).unwrap(), Membership::Outsider);
         f.follow_at(m.list, T0).unwrap();
-        assert!(matches!(f.membership_at(&m.tablet, T0 + 5000 * DAY), Membership::Member { .. }));
+        assert!(matches!(f.membership_at(&m.tablet, T0 + 5000 * DAY).unwrap(), Membership::Member { .. }));
     }
 
     #[test]
@@ -1744,7 +1749,7 @@ mod tests {
         more.sign(&m.admin, Action::Enroll { fingerprint: [5; 32], name: "x".into() }, 0).unwrap();
         assert_eq!(f.merge(&more).unwrap(), 1);
         assert_eq!(f.merge(&more).unwrap(), 0);
-        assert!(!matches!(f.membership_at(&m.tablet, T0 + 91 * DAY), Membership::Member { .. }));
+        assert!(!matches!(f.membership_at(&m.tablet, T0 + 91 * DAY).unwrap(), Membership::Member { .. }));
     }
 
     #[test]
@@ -1782,11 +1787,11 @@ mod tests {
         let m = setup();
         let f = Family::load(path.clone());
         f.follow_at(m.list, T0).unwrap();
-        assert_eq!(f.membership_at(&m.tablet, T0 + 100 * DAY), Membership::Outsider);
+        assert_eq!(f.membership_at(&m.tablet, T0 + 100 * DAY).unwrap(), Membership::Outsider);
         drop(f);
 
         let f = Family::load(path);
-        assert_eq!(f.membership_at(&m.tablet, T0 + DAY), Membership::Outsider);
+        assert_eq!(f.membership_at(&m.tablet, T0 + DAY).unwrap(), Membership::Outsider);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1987,7 +1992,7 @@ mod tests {
         let h = WithPhone::new("spoke-before");
         let mut changes = h.phones.changes();
         h.phones.suspend(&h.phone, h.laptop.public().fingerprint()).unwrap();
-        assert!(matches!(h.phones.membership(&h.laptop.public()), Membership::Suspended));
+        assert!(matches!(h.phones.membership(&h.laptop.public()).unwrap(), Membership::Suspended));
         assert!(changes.has_changed().unwrap(), "nobody was told that the list changed");
         changes.borrow_and_update();
         let _ = h.phones.follow(h.phones.list().unwrap());

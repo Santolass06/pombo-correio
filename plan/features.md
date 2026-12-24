@@ -88,6 +88,7 @@ Every named proof exists in the file given; `scripts/guards.py` checks it.
 | only a signed refusal counts towards that warning | (under the warning) | `only_a_signed_refusal_marks_the_family_unknown` in `net/tests/family_rules.rs` |
 | a removed admin leaves | Family → Leave | `a_removed_admin_key_can_leave` in `net/tests/family_rules.rs` |
 | an identity from an earlier version is set aside, with what depended on it, and the window says so | open the app after updating | `migration_run` in `scripts/drive.py` |
+| a family list that cannot be read is explained, and the way out is there | open the app with a damaged `family.json` | `broken_family_run` in `scripts/drive.py` |
 | an identity that cannot be read is explained in the window, without touching it | open the app with a damaged identity | `broken_identity_run` in `scripts/drive.py` |
 
 ## Settings

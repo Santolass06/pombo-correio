@@ -93,4 +93,5 @@ stateDiagram-v2
   panel --> unknown: unrecognised
   unknown --> no_family: left
   panel --> problem: unreadable
+  problem --> no_family: left
 ```
