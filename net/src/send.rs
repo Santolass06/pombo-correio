@@ -832,7 +832,7 @@ async fn answer_to(client: &reqwest::Client, base: &str, session: &str) -> Resul
     loop {
         let asking = client
             .get(format!("{base}{}", route_for(crate::protocol::ROUTE_ANSWER, session)))
-            .timeout(HOLD_AN_ANSWER_FOR + Deadlines::default().reply)
+            .timeout(Deadlines::default().reply_to_a_question_held(HOLD_AN_ANSWER_FOR))
             .send()
             .await;
         let reply = asking.map_err(|e| Unreachable { said: friendly(&e) })?;
