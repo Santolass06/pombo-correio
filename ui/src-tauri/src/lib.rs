@@ -398,10 +398,10 @@ fn send_in_turn(app: tauri::AppHandle, queue: Vec<Queued>, destination: Neighbor
                 Err(e) if let Some(reason) = Reason::from(e.as_ref()) => {
                     let state = app.state::<State>();
                     let mut sources = vec![source];
-                    state.outbox.forget(&key);
+                    state.outbox.give_up(&key);
                     for ((key, source), _) in queue {
                         state.sends.lock().unwrap().remove(&key);
-                        state.outbox.forget(&key);
+                        state.outbox.give_up(&key);
                         sources.push(source);
                     }
                     let notice = state.waits.lock().unwrap().keep(&reason, &me.public(), sources, destination);
@@ -738,8 +738,12 @@ async fn open_received(app: tauri::AppHandle, key: String) -> Result<(), String>
 }
 
 #[tauri::command]
-fn cancel(state: tauri::State<'_, State>, key: String) {
-    if let Some(signal_value) = state.sends.lock().unwrap().get(&key) {
+fn cancel(app: tauri::AppHandle, state: tauri::State<'_, State>, key: String) {
+    if state.outbox.give_up_at_rest(&key) {
+        let outbox = state.outbox.clone();
+        send_listener(app, key)(Event::Cancelled { id: String::new() });
+        tauri::async_runtime::spawn(async move { outbox.withdraw_what_was_abandoned(pombo_correio_net::keys::now()).await });
+    } else if let Some(signal_value) = state.sends.lock().unwrap().get(&key) {
         signal_value.cancel();
     } else if let Some(id) = key.strip_prefix(RECEPTION_PREFIX) {
         state.cancellables.cancel_reception(id);

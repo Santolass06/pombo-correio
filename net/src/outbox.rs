@@ -90,10 +90,29 @@ impl Outbox {
         self.change(|s| s.outgoing.insert(key.into(), outgoing));
     }
 
-    pub fn forget(&self, key: &str) {
-        if self.saved.lock().unwrap().outgoing.contains_key(key) {
-            self.change(|s| s.outgoing.remove(key));
+    fn forget(&self, key: &str) -> bool {
+        let known = self.saved.lock().unwrap().outgoing.contains_key(key);
+        known && self.change(|s| s.outgoing.remove(key)).is_some()
+    }
+
+    pub fn give_up(&self, key: &str) {
+        self.give_up_if(key, |_| true);
+    }
+
+    pub fn give_up_at_rest(&self, key: &str) -> bool {
+        self.give_up_if(key, |o| !o.running)
+    }
+
+    fn give_up_if(&self, key: &str, which: impl Fn(&Outgoing) -> bool) -> bool {
+        if !self.saved.lock().unwrap().outgoing.get(key).is_some_and(&which) {
+            return false;
         }
+        self.change(|s| {
+            let given_up = s.outgoing.remove(key);
+            let known = given_up.is_some();
+            s.to_withdraw.extend(given_up.and_then(|o| o.left));
+            known
+        })
     }
 
     pub fn all(&self) -> Vec<(String, Outgoing)> {
@@ -106,7 +125,8 @@ impl Outbox {
             match &e {
                 Event::Deposited { left } => outbox.update(&key, |o| o.left = Some(left.clone())),
                 Event::Kept { .. } => outbox.update(&key, |o| (o.kept, o.running) = (true, false)),
-                Event::Sent { .. } | Event::Cancelled { .. } | Event::Failed { .. } => outbox.forget(&key),
+                Event::Sent { .. } => drop(outbox.forget(&key)),
+                Event::Cancelled { .. } | Event::Failed { .. } => outbox.give_up(&key),
                 _ => {}
             }
             then(e);
@@ -151,8 +171,9 @@ impl Outbox {
                 _ => None,
             };
             if let Some(ended) = ended {
-                self.forget(&key);
-                tell(&key, ended);
+                if self.forget(&key) {
+                    tell(&key, ended);
+                }
             } else if let Some(o) = self.send_again(&key) {
                 tell(&key, Event::Waiting { id: String::new(), file: o.file.clone() });
                 again.push((key, o));
@@ -162,7 +183,7 @@ impl Outbox {
         again
     }
 
-    async fn withdraw_what_was_abandoned(&self, now: u64) {
+    pub async fn withdraw_what_was_abandoned(&self, now: u64) {
         let abandoned = self.saved.lock().unwrap().to_withdraw.clone();
         for left in abandoned {
             if left.forgotten(now) || within(send::withdraw(&left)).await.is_some() {
@@ -203,13 +224,18 @@ mod tests {
             let count = count.clone();
             outbox.follow(key.into(), Arc::new(move |_| *count.lock().unwrap() += 1))(e);
         };
-        tell("sent", Event::Sent { id: id() });
+        for key in ["sent", "failed", "cancelled"] {
+            tell(key, Event::Deposited { left: Left { deposit: key.into(), ..left() } });
+        }
         tell("failed", Event::Failed { id: id(), error: "e".into() });
         tell("cancelled", Event::Cancelled { id: id() });
+        tell("sent", Event::Sent { id: id() });
         tell("kept", Event::Deposited { left: left() });
         tell("kept", Event::Kept { id: id() });
-        assert_eq!(*told.lock().unwrap(), 5, "every event goes on to the screen");
+        assert_eq!(*told.lock().unwrap(), 8, "every event goes on to the screen");
 
+        let to_withdraw: Vec<_> = Outbox::load(path.clone()).saved.lock().unwrap().to_withdraw.iter().map(|l| l.deposit.clone()).collect();
+        assert_eq!(to_withdraw, ["failed", "cancelled"], "what ended badly and is still at the relay has to be withdrawn");
         let again = Outbox::load(path).all();
         let seen: Vec<_> = again.iter().map(|(key, o)| (key.as_str(), o.kept, o.left.is_some(), o.running)).collect();
         assert_eq!(seen, [("kept", true, true, false), ("midway", false, false, false)]);

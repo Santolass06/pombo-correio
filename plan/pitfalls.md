@@ -87,6 +87,9 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 | the metrics, always on, kept every file's name in clear on disk (S8, found by an outside review) | `net/tests/failures.rs`, `the_metrics_on_either_side_never_hold_the_file_name` |
 | the transfer was named on the network by the Merkle root of the file's plain bytes, so whoever held the same file could tell it was sent, and the relay read it in each confirmation (S8, found by an outside review) | `net/tests/failures.rs`, `the_files_root_never_names_the_transfer_on_the_network` |
 | starting a file over with the same signed offer meets the replay rule: the receiver confirms part 0 unread and refuses part 1 forever (S8, found writing parts) | `relay/tests/collecting.rs`, `a_receiver_that_lost_its_partial_file_between_parts_gets_the_file_from_the_start` |
+| one number for the whole family compared two rosters: with equal numbers the first to arrive stayed, and a member could sign a number no other passes (S8, outside review) | `net/src/relayed.rs`, `two_rosters_that_each_know_something_serve_both_in_any_order_until_one_covers_them` and `what_a_member_says_counts_only_against_itself_however_high_its_order` |
+| the relay let whoever knew a deposit's id write to it (S8, outside review) | `relay/tests/relay.rs`, `only_who_made_the_deposit_writes_to_it` |
+| a send that failed forgot the token that withdraws its deposit, which stayed at the relay until the deadline (S8, outside review) | `net/src/outbox.rs`, `what_is_on_its_way_is_there_after_a_restart_until_it_ends` |
 
 ## Still in prose (they need judgment)
 

@@ -1378,14 +1378,14 @@ async fn publish_key(state: &ServerState, http: &reqwest::Client, relay: &str, p
 const HAND_AGAIN: Duration = Duration::from_secs(60 * 60);
 
 struct HandedOver {
-    number: u64,
+    version: crate::relayed::Version,
     again: Option<Instant>,
 }
 
 impl HandedOver {
-    fn by(answer: StatusCode, number: u64, now: Instant) -> Option<Self> {
+    fn by(answer: StatusCode, version: crate::relayed::Version, now: Instant) -> Option<Self> {
         let again = (answer == StatusCode::ACCEPTED).then(|| now + HAND_AGAIN);
-        answer.is_success().then_some(Self { number, again })
+        answer.is_success().then_some(Self { version, again })
     }
 
     fn stands(&self, now: Instant) -> bool {
@@ -1395,9 +1395,9 @@ impl HandedOver {
 
 async fn hand_family(state: &ServerState, http: &reqwest::Client, relay: &str, handed: &mut Option<HandedOver>) {
     let Some(admin_key) = &state.destination.admin_key else { return };
-    let Some((number, family)) = state.family.at_relay(admin_key, handed.as_ref().filter(|h| h.stands(Instant::now())).map(|h| h.number)) else { return };
+    let Some((version, family)) = state.family.at_relay(admin_key, handed.as_ref().filter(|h| h.stands(Instant::now())).map(|h| &h.version)) else { return };
     let Ok(reply) = http.put(format!("{relay}{}", crate::relayed::ROUTE_FAMILY)).json(&family).send().await else { return };
-    match HandedOver::by(reply.status(), number, Instant::now()) {
+    match HandedOver::by(reply.status(), version, Instant::now()) {
         Some(taken) => *handed = Some(taken),
         None => state.metrics.register_it("family_not_handed", serde_json::json!({ "status": reply.status().as_u16() })),
     }
@@ -2103,11 +2103,11 @@ mod tests {
     #[test]
     fn a_family_taken_for_good_is_not_handed_again_and_one_on_hold_is_after_an_hour() {
         let (now, hour) = (Instant::now(), Duration::from_secs(60 * 60));
-        let taken = HandedOver::by(StatusCode::NO_CONTENT, 7, now).unwrap();
-        assert!(taken.number == 7 && taken.stands(now) && taken.stands(now + 2 * hour));
-        let on_hold = HandedOver::by(StatusCode::ACCEPTED, 8, now).unwrap();
-        assert!(on_hold.number == 8 && on_hold.stands(now + Duration::from_secs(3599)) && !on_hold.stands(now + hour));
-        assert!(HandedOver::by(StatusCode::SERVICE_UNAVAILABLE, 9, now).is_none());
+        let taken = HandedOver::by(StatusCode::NO_CONTENT, (7, Default::default()), now).unwrap();
+        assert!(taken.version.0 == 7 && taken.stands(now) && taken.stands(now + 2 * hour));
+        let on_hold = HandedOver::by(StatusCode::ACCEPTED, (8, Default::default()), now).unwrap();
+        assert!(on_hold.version.0 == 8 && on_hold.stands(now + Duration::from_secs(3599)) && !on_hold.stands(now + hour));
+        assert!(HandedOver::by(StatusCode::SERVICE_UNAVAILABLE, (9, Default::default()), now).is_none());
     }
 
     #[test]

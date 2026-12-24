@@ -631,7 +631,7 @@ export const sentences: Record<string, string> = {
   "this file is no longer waiting for an answer": "este ficheiro já não está à espera de resposta",
   "this file is no longer in the list": "este ficheiro já não está na lista",
   "{} of {} bytes were copied": "foram copiados {} de {} bytes",
-  "The file arrived whole but could not be put in Downloads: {}. The app keeps it and tries again when it opens.": "O ficheiro chegou inteiro mas não foi possível pô-lo nas Transferências: {}. A app guarda-o e tenta outra vez quando abrir.",
+  "The file arrived whole but could not be put in its folder: {}. The app keeps it and tries again when it opens.": "O ficheiro chegou inteiro mas não foi possível pô-lo na pasta dele: {}. A app guarda-o e tenta outra vez quando abrir.",
 };
 
 export const deviceWords = { computer: ["portátil", "computador"], phone: ["telemóvel", "telefone"] };

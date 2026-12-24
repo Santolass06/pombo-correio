@@ -270,6 +270,7 @@ fn same_deposit(entries: &HashMap<String, Arc<Entry>>, collector: &str, deposit:
         let same = meta.state == DepositState::Open
             && meta.collector == collector
             && meta.deposit.offer.nonce == deposit.offer.nonce
+            && serde_json::to_vec(&meta.deposit.offer).ok() == serde_json::to_vec(&deposit.offer).ok()
             && meta.deposit.withdraw == deposit.withdraw
             && meta.deposit.sealed_len == deposit.sealed_len
             && meta.deposit.chunk_len == deposit.chunk_len
@@ -480,14 +481,25 @@ struct FromAsked {
     nonce: String,
 }
 
+fn shows_the_token(headers: &axum::http::HeaderMap, entry: &Entry) -> bool {
+    headers
+        .get(pombo_correio_net::relayed::WRITING_HEADER)
+        .and_then(|shown| <[u8; 32]>::try_from(hex::decode(shown.as_bytes()).ok()?).ok())
+        .is_some_and(|token| pombo_correio_net::relayed::Withdrawal { token }.opens(&entry.meta.lock().unwrap().deposit))
+}
+
 async fn put_chunks(
     State(relay): State<Arc<Relay>>,
     Path(id): Path<String>,
     Query(FromAsked { from, nonce }): Query<FromAsked>,
+    headers: axum::http::HeaderMap,
     body: Body,
 ) -> Result<Json<Signed<Status>>, Rejected> {
     let nonce = nonce_of(&Asked { nonce })?;
     let entry = relay.entry(&id).ok_or_else(|| rejection(Rejection::Unknown))?;
+    if !shows_the_token(&headers, &entry) {
+        return Err(rejection(Rejection::InvalidSignature));
+    }
     entry.writers.send_modify(|n| *n = n.wrapping_add(1));
     let mine = *entry.writers.borrow();
     let mut newer = entry.writers.subscribe();

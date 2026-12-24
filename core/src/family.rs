@@ -1037,6 +1037,23 @@ impl List {
         })
     }
 
+    pub fn latest_of_each(&self, matured: &Matured) -> BTreeMap<[u8; 32], u64> {
+        let (admins, members) = (self.admins(matured), self.members(matured));
+        let counting = admins.into_keys().chain(members.into_keys()).chain([self.root]);
+        let mut latest: BTreeMap<[u8; 32], u64> = counting.map(|who| (who, 0)).collect();
+        for (_, e) in self.entries.values().filter(|(_, e)| !matches!(e.action, Action::Presence)) {
+            let device = match &e.action {
+                Action::Standing(s) => self.keys.get(&e.author).and_then(|key| device_behind(key, s)),
+                _ => None,
+            };
+            if let Some(order) = latest.get_mut(&device.unwrap_or(e.author)) {
+                *order = e.order.max(*order);
+            }
+        }
+        latest.extend(self.waits().into_iter().map(|w| (w.id, u64::from(matured.contains(&w.id)))));
+        latest
+    }
+
     pub fn standing_of(&self, author: &Key) -> Option<&Standing> {
         self.entries.values().find_map(|(_, e)| match &e.action {
             Action::Standing(s) if e.author == *author => Some(&**s),

@@ -765,7 +765,7 @@ impl Family {
         Some(Duration::from_secs(end.saturating_sub(now)))
     }
 
-    pub fn at_relay(&self, admin_path: &Path, unless: Option<u64>) -> Option<(u64, crate::relayed::FamilyAtRelay)> {
+    pub fn at_relay(&self, admin_path: &Path, unless: Option<&crate::relayed::Version>) -> Option<(crate::relayed::Version, crate::relayed::FamilyAtRelay)> {
         let list = self.list()?;
         let key = load_admin_key(admin_path, &list.root())?;
         let matured = self.matured();
@@ -773,11 +773,11 @@ impl Family {
         if !leads && !list.requests(&matured).iter().any(|r| r.asked == Asked::TakingOver && r.author == key.public() && !r.cancelled) {
             return None;
         }
-        let number = crate::relayed::roster_number(&list, &matured);
-        if unless == Some(number) {
+        let version = crate::relayed::roster_version(&list, &matured);
+        if unless == Some(&version) {
             return None;
         }
-        Some((number, crate::relayed::FamilyAtRelay::new(&list, &matured, &key, clock())))
+        Some((version, crate::relayed::FamilyAtRelay::new(&list, &matured, &key, clock())))
     }
 
     pub fn relay(&self) -> Option<crate::relayed::RelayAt> {
@@ -1946,9 +1946,9 @@ mod tests {
         assert_eq!(h.laptops().substitute, Some(crate::panel::SubstituteView { name: "Phone".into(), days: 7, this_one: false }));
         assert!(h.phones().i_may_take_over);
         assert!(h.phones.at_relay(&h.at_phone(), None).is_none(), "a substitute that asked for nothing hands a roster");
-        let (number, _) = h.family.at_relay(&h.at_laptop(), None).unwrap();
-        assert!(h.family.at_relay(&h.at_laptop(), Some(number)).is_none(), "the same roster was handed twice");
-        assert!(h.family.at_relay(&h.at_laptop(), Some(number + 1)).is_some());
+        let (version, _) = h.family.at_relay(&h.at_laptop(), None).unwrap();
+        assert!(h.family.at_relay(&h.at_laptop(), Some(&version)).is_none(), "the same roster was handed twice");
+        assert!(h.family.at_relay(&h.at_laptop(), Some(&(version.0 + 1, version.1))).is_some());
         h.phones.take_over(&h.at_phone()).unwrap();
         assert!(h.phones.at_relay(&h.at_phone(), None).is_some());
         assert!(!h.phones().i_may_take_over);

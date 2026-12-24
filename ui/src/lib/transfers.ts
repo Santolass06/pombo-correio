@@ -81,7 +81,7 @@ export function apply(
   const transfers = list.map((t): Transfer => {
     if (t.key !== e.key) return t;
     const arrived = e.kind === "received" || e.kind === "sent";
-    const undone = t.status === "kept" && (e.kind === "waiting" || e.kind === "awaiting_answer" || e.kind === "failed");
+    const undone = t.status === "kept" && ["waiting", "awaiting_answer", "failed", "cancelled"].includes(e.kind);
     if (t.status === "done" || (!open(t) && !arrived && !undone)) return t;
     switch (e.kind) {
       case "progress":

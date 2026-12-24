@@ -63,6 +63,7 @@ Every named proof exists in the file given; `scripts/guards.py` checks it.
 | a file that does not fit is refused before it starts | send to a device without space | `a_file_that_does_not_fit_is_refused_before_any_chunk_and_says_how_much_is_missing` in `net/tests/same_content.rs` |
 | the same file is not duplicated | send twice | `resending_the_same_file_does_not_duplicate_it` in `cli/tests/e2e.rs` |
 | cancel, from either side | Files → Cancel | `cancel_reaches_both_sides_through_the_channel` in `net/tests/cancel.rs` |
+| cancel what already waits at the relay | Files → Cancel on a card that says «Kept» | `what_waits_at_the_relay_is_cancelled_there_too_even_if_the_relay_answers_only_later` in `relay/tests/collecting.rs`; `relay` in `scripts/drive.py` |
 | progress reaches the end of the file | Files | `the_last_progress_covers_the_whole_file` in `net/tests/failures.rs` |
 | a finished card does not go back ([the states](statechart.md)) | Files | `ui/tests/statechart.test.ts` |
 | a lost device is suspended by any member of 48 h, and lifted by whoever did it, an admin or the root | Settings → My family → Members; `pombo family suspend`, `lift`, `members-suspend` | `a_suspended_device_neither_sends_nor_receives_until_it_is_lifted` in `net/tests/family.rs`; `suspended` in `scripts/drive.py` |

@@ -826,6 +826,18 @@ def relay_run():
             app.wait_text("Kept at the relay: this device may be switched off", 40)
             check("first.bin" in app.text(), "the file is kept at the relay, and the card says so")
 
+            unwanted = os.path.join(admin, "unwanted.bin")
+            with open(unwanted, "wb") as f:
+                f.write(os.urandom(700_000))
+            deposits = os.path.join(relay.dir, "deposits")
+            before = len(os.listdir(deposits))
+            send(app, unwanted)
+            wait_for(lambda: app.text().count("Kept at the relay: this device") == 2, 40, "the unwanted file at the relay")
+            wait_for(lambda: app.js("""const b = document.querySelector('[aria-label="Cancel unwanted.bin"]');
+                                       b?.click(); return !!b;"""), 10, "the button that cancels it")
+            wait_for(lambda: len(os.listdir(deposits)) == before, 20, "the relay to let go of it")
+            check("Cancelled" in app.text(), "cancelled while it waits at the relay: the card says so and the relay no longer has it")
+
             relay.stop()
             send(app, files[1])
             app.wait_text("Neither the device nor the relay answers", 40)
@@ -845,6 +857,7 @@ def relay_run():
             there = os.path.join(admin, "received", os.path.basename(path))
             return os.path.exists(there) and open(there, "rb").read() == open(path, "rb").read()
         wait_for(lambda: all(map(arrived, files)), 60, "both files on the admin")
+        check(not os.path.exists(os.path.join(admin, "received", "unwanted.bin")), "what was cancelled never arrives")
         check(True, "the admin came back and collected both, byte for byte")
 
         with App(data) as app:

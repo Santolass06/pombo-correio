@@ -47,11 +47,9 @@ class Copies(private val context: Context) {
     private fun copy(request: JSONObject): JSONObject {
         check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) { "this Android needs the app open" }
         val source = File(request.getString("path"))
-        val chosen = if (request.has("folder")) {
-            try { toChosen(source, Uri.parse(request.getString("folder"))) } catch (_: Exception) { null }
-        } else null
-        val uri = chosen ?: toDownloads(source)
-        return JSONObject().put("uri", uri.toString()).put("name", nameOf(uri) ?: source.name).put("in_folder", chosen != null)
+        val chosen = request.has("folder")
+        val uri = if (chosen) toChosen(source, Uri.parse(request.getString("folder"))) else toDownloads(source)
+        return JSONObject().put("uri", uri.toString()).put("name", nameOf(uri) ?: source.name).put("in_folder", chosen)
     }
 
     private fun toChosen(source: File, parent: Uri): Uri {

@@ -10,7 +10,7 @@ use pombo_correio_core::{
 use pombo_correio_net::{
     protocol::{Acceptance, Offer, Side, route_for, sign_cancellation},
     relayed::{
-        Withdrawal, Delivered, Deposit, DepositState, Deposited, PublishedKey, ROUTE_DELIVERED, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
+        WRITING_HEADER, Withdrawal, Delivered, Deposit, DepositState, Deposited, PublishedKey, ROUTE_DELIVERED, ROUTE_DEPOSIT, ROUTE_DEPOSIT_CHUNKS,
         ROUTE_DEPOSITS, ROUTE_KEY, ROUTE_KEY_OF, ROUTE_WAITING, Signed, Status, Waiting, new_nonce,
     },
 };
@@ -100,7 +100,7 @@ impl Relay {
 
     async fn put(&self, id: &str, from: u32, bytes: Vec<u8>) -> reqwest::Response {
         let url = format!("{}{}?from={from}&nonce={}", self.base, route_for(ROUTE_DEPOSIT_CHUNKS, id), hex::encode(new_nonce()));
-        self.http.put(url).body(bytes).send().await.unwrap()
+        self.http.put(url).header(WRITING_HEADER, hex::encode(WITHDRAW)).body(bytes).send().await.unwrap()
     }
 
     async fn status(&self, id: &str) -> Status {
@@ -345,7 +345,7 @@ async fn a_new_upload_takes_over_from_one_that_went_silent() {
     feed.send(Ok(sealed(250)[..100].to_vec())).await.unwrap();
     let stream = futures_util::stream::unfold(silent, |mut rx| async move { rx.recv().await.map(|piece| (piece, rx)) });
     let url = format!("{}{}?from=0&nonce={}", r.base, route_for(ROUTE_DEPOSIT_CHUNKS, &id), hex::encode(new_nonce()));
-    let stalled = tokio::spawn(r.http.put(url).body(reqwest::Body::wrap_stream(stream)).send());
+    let stalled = tokio::spawn(r.http.put(url).header(WRITING_HEADER, hex::encode(WITHDRAW)).body(reqwest::Body::wrap_stream(stream)).send());
     r.until(&id, |s| s.kept == 1).await;
     let from = r.status(&id).await.kept;
     let again = tokio::time::timeout(PATIENCE, r.put(&id, from, sealed(250)[100..].to_vec())).await.expect("the new upload waited for the silent one");
@@ -482,7 +482,7 @@ async fn a_slow_upload_counts_as_kept_as_time_passes_and_not_only_by_size() {
     feed.send(Ok(sealed(250)[..100].to_vec())).await.unwrap();
     let stream = futures_util::stream::unfold(slow, |mut rx| async move { rx.recv().await.map(|piece| (piece, rx)) });
     let url = format!("{}{}?from=0&nonce={}", r.base, route_for(ROUTE_DEPOSIT_CHUNKS, &id), hex::encode(new_nonce()));
-    let uploading = tokio::spawn(r.http.put(url).body(reqwest::Body::wrap_stream(stream)).send());
+    let uploading = tokio::spawn(r.http.put(url).header(WRITING_HEADER, hex::encode(WITHDRAW)).body(reqwest::Body::wrap_stream(stream)).send());
     r.until(&id, |s| s.kept == 1).await;
     feed.send(Ok(sealed(250)[100..].to_vec())).await.unwrap();
     drop(feed);
@@ -527,6 +527,22 @@ async fn withdrawing_ends_the_collection_at_once_and_not_when_the_wait_runs_out(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn only_who_made_the_deposit_writes_to_it() {
+    let r = relay_in(folder("writing"), quick()).await;
+    let p = people();
+    let id = r.deposited(&p, &deposit_for(&p, 250)).await;
+    let url = format!("{}{}?from=0&nonce={}", r.base, route_for(ROUTE_DEPOSIT_CHUNKS, &id), hex::encode(new_nonce()));
+    let shown = [None, Some(hex::encode([8; 32])), Some(hex::encode(Withdrawal::hash(&WITHDRAW))), Some("no".into())];
+    for token in shown {
+        let put = r.http.put(&url).body(sealed(250));
+        let put = if let Some(token) = &token { put.header(WRITING_HEADER, token) } else { put };
+        assert_eq!(put.send().await.unwrap().status(), 403, "{token:?}");
+    }
+    assert_eq!(r.status(&id).await.kept, 0, "someone who only knows the id wrote to the deposit");
+    assert!(r.put(&id, 0, sealed(250)).await.status().is_success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_same_deposit_asked_again_is_the_same_place_and_any_other_is_a_new_one() {
     let r = relay_in(folder("same-deposit"), quick()).await;
     let p = people();
@@ -534,8 +550,14 @@ async fn the_same_deposit_asked_again_is_the_same_place_and_any_other_is_a_new_o
     let id = r.deposited(&p, &d).await;
     assert_eq!(r.deposited(&p, &d).await, id, "a lost answer made a second deposit");
     let another_offer = Deposit { offer: deposit_for(&p, 250).offer, ..d.clone() };
+    let mut other_metadata = d.clone();
+    other_metadata.offer.sealed = vec![1, 2, 3];
+    let mut other_port = d.clone();
+    other_port.offer.reply_port ^= 1;
     let changed = [
         another_offer,
+        other_metadata,
+        other_port,
         Deposit { withdraw: Withdrawal::hash(&[8; 32]), ..d.clone() },
         Deposit { sealed_len: 240, ..d.clone() },
         Deposit { chunk_len: 50, ..d.clone() },
@@ -546,7 +568,7 @@ async fn the_same_deposit_asked_again_is_the_same_place_and_any_other_is_a_new_o
         ids.push(r.deposited(&p, other).await);
     }
     let different: std::collections::BTreeSet<_> = ids.iter().collect();
-    assert_eq!(different.len(), 6, "two different deposits share a place");
+    assert_eq!(different.len(), 8, "two different deposits share a place");
     assert!(r.delivered(&id, &p.receiver, &d.offer, 3).await.status().is_success());
     assert_ne!(r.deposited(&p, &d).await, id, "what already ended was given again");
 }
@@ -630,7 +652,7 @@ async fn a_trickle_is_written_down_every_quarter_of_the_wait() {
     let (feed, trickle) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(1);
     let stream = futures_util::stream::unfold(trickle, |mut rx| async move { rx.recv().await.map(|piece| (piece, rx)) });
     let url = format!("{}{}?from=0&nonce={}", r.base, route_for(ROUTE_DEPOSIT_CHUNKS, &id), hex::encode(new_nonce()));
-    let uploading = tokio::spawn(r.http.put(url).body(reqwest::Body::wrap_stream(stream)).send());
+    let uploading = tokio::spawn(r.http.put(url).header(WRITING_HEADER, hex::encode(WITHDRAW)).body(reqwest::Body::wrap_stream(stream)).send());
     let start = std::time::Instant::now();
     trickled(&r, &id, &feed).await;
     assert!(start.elapsed() < 4 * hold, "it took {:?}", start.elapsed());

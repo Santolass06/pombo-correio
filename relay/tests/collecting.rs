@@ -146,7 +146,7 @@ async fn a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_
 
     let again: Deposited = http
         .post(format!("{base}{}?nonce={}", route_for(ROUTE_DEPOSITS, &fingerprint), hex::encode(pombo_correio_net::relayed::new_nonce())))
-        .json(&waiting[0].deposit)
+        .json(&pombo_correio_net::relayed::Deposit { withdraw: pombo_correio_net::relayed::Withdrawal::hash(&[4; 32]), ..waiting[0].deposit.clone() })
         .send()
         .await
         .unwrap()
@@ -156,6 +156,7 @@ async fn a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_
         .body;
     let put = http
         .put(format!("{base}{}?from=0&nonce={}", route_for(ROUTE_DEPOSIT_CHUNKS, &again.id), hex::encode(pombo_correio_net::relayed::new_nonce())))
+        .header(pombo_correio_net::relayed::WRITING_HEADER, hex::encode([4; 32]))
         .body(sealed.to_vec())
         .send()
         .await
@@ -708,6 +709,36 @@ async fn a_send_cut_by_closing_the_app_is_sent_again_and_leaves_nothing_behind()
     told.take();
     assert_eq!(told.look(&outbox, now).await.len(), 1, "what the relay never said it kept is sent again when it is gone");
     assert!(matches!(&told.take()[..], [(_, Event::Waiting { .. })]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_waits_at_the_relay_is_cancelled_there_too_even_if_the_relay_answers_only_later() {
+    let dir = folder("cancel-kept");
+    let r = relay(&dir).await;
+    let (sender, receiver) = away_member(&dir, &r).await;
+    let to = receiver.public().fingerprint();
+    let now = pombo_correio_net::keys::now();
+    let (gate, open) = tokio::sync::watch::channel(true);
+    let through = pombo_correio_net::relayed::RelayAt { address: common::gated(r.address, open).await, ..r.at };
+    let source = PathSource(dir.join("a"));
+    std::fs::write(&source.0, b"a").unwrap();
+    let outbox = Arc::new(Outbox::load(dir.join("outbox.json")));
+    outbox.add("k", &source, to, "receiver");
+    assert!(!outbox.give_up_at_rest("k"), "a send still going on is stopped by its own signal");
+    let listener = outbox.follow("k".into(), pombo_correio_net::silence());
+    send::deposit(&sender, &source, &through, &to, listener, no_cancellation(), &|_| Ok(())).await.unwrap();
+    let left = outbox.all()[0].1.left.clone().unwrap();
+
+    gate.send_replace(false);
+    assert!(outbox.give_up_at_rest("k") && outbox.all().is_empty());
+    outbox.withdraw_what_was_abandoned(now).await;
+    assert_eq!(status(r.address, &left.deposit).await.state, DepositState::Open, "the relay was out of reach");
+
+    gate.send_replace(true);
+    let outbox = Outbox::load(dir.join("outbox.json"));
+    let told = Told::new();
+    assert!(told.look(&outbox, now).await.is_empty() && told.take().is_empty());
+    assert_eq!(status(r.address, &left.deposit).await.state, DepositState::Gone, "what was cancelled still waits for the other device");
 }
 
 #[tokio::test(flavor = "multi_thread")]

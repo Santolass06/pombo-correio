@@ -1005,6 +1005,54 @@ number. The terminal does it with `--replaces "number"`.
 - [x] S7e-01, with the audit's test and one for each row above.
 - [x] S7e-08, with the audit's test, the app and the terminal.
 
+## The review of S8 (2026-12-24)
+
+Made on `bbb2060` by another agent, with tests that show each finding; read
+again in the code and all confirmed. F1 and F7 are S7e-01 and S7e-08 above.
+
+### Design of the fixes
+
+- **F2, the relay's roster depends on who hands it first, and one member can
+  freeze it.** One number for the whole family cannot tell "knows more" from
+  "knows something else". The roster now says, author by author, the latest
+  act it knows (`said`): the root, each admin, each member's device, and which
+  requests are in force. A huge order counts only against its own author. Of
+  two rosters:
+  - one that knows everything the other knows takes its place;
+  - if each knows something the other does not, the relay serves the members
+    of both and shuts out the suspended of both, until an admin who has seen
+    both hands a roster that covers them;
+  - a revocation always adds up, as before.
+
+  An author who no longer counts in the newer list does not hold it back.
+- **F3, writing to a deposit with only its id.** Each upload shows the token
+  whose hash the deposit carries, the same that withdraws it. A deposit counts
+  as the same one only if its whole offer is the same.
+- **F5, a chosen folder that fails sends the file to Downloads.** With a folder
+  chosen, a failure is a failure: the file stays in the app, which says so and
+  tries again when it opens.
+- **F6, a failed send forgets the token that withdraws its deposit.** It is
+  kept, and the withdrawal is tried until it works or the deadline passes.
+- **F8, no way to cancel what is kept at the relay.** Files shows Cancel there
+  too; it withdraws the deposit, now or as soon as the relay answers.
+
+| What could go wrong | What happens |
+|---|---|
+| Two admins hand different lists at the same moment | both sets are served, in either order of arrival |
+| An admin behind the times hands a roster after the newest | it adds nothing the newest does not know, so it is ignored |
+| A member signs the highest order there is | only its own entry grows; new members still enter |
+| A relay of before this change, or an app | relay and apps are updated together, before the first release |
+| Cancel is pressed while the other device is collecting | the relay stops serving it; what arrived whole stays there |
+| The folder's permission was taken away | the card says the file is in the app; choosing a folder or Downloads again and opening the app delivers it |
+
+- [x] F2 (2026-12-24, tests)
+- [x] F3, the writing and the sameness (2026-12-24, tests)
+- [ ] F5: written; to be seen on a real Android, with the chosen folder taken away
+- [x] F6 (2026-12-24, tests)
+- [x] F8 (2026-12-24, tests and the real app, run `relay`)
+- [ ] The owner decides: space reserved by a stranger's deposit before a byte
+      arrives (F3), and the space per address that starts over with the relay (F4)
+
 ## Left out
 
 Several families on a device, with the settings general and per family and

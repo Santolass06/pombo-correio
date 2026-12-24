@@ -71,8 +71,10 @@ impl Downloads {
         let ((uri, name), folder) = if app.webview_windows().is_empty() {
             self.copy_by_the_service(id, path, chosen)?
         } else {
-            let there = chosen.and_then(|folder| Some((copy_to_chosen(app, path, &folder).ok()?, Some(folder.name))));
-            there.map_or_else(|| copy_to_downloads(app, path).map(|at| (at, None)), Ok)?
+            match chosen {
+                Some(folder) => (copy_to_chosen(app, path, &folder)?, Some(folder.name)),
+                None => (copy_to_downloads(app, path)?, None),
+            }
         };
         let delivered = Delivered { id: id.into(), uri, name, folder };
         deliveries.retain(|d| d.id != id);
@@ -85,7 +87,7 @@ impl Downloads {
     }
 
     fn copy_by_the_service(&self, id: &str, path: &Path, chosen: Option<Folder>) -> anyhow::Result<((FsUri, String), Option<String>)> {
-        let there = chosen.and_then(|folder| Some((serde_json::from_str::<FsUri>(&folder.place).ok()?, folder.name)));
+        let there = chosen.map(|folder| anyhow::Ok((serde_json::from_str::<FsUri>(&folder.place)?, folder.name))).transpose()?;
         let request = Request { path: path.into(), folder: there.as_ref().map(|(at, _)| at.uri.clone()) };
         let copy = tauri::async_runtime::block_on(self.service.copy(id, &request))?;
         Ok(match there.filter(|_| copy.in_folder) {
@@ -165,7 +167,7 @@ fn id_of(path: &Path) -> anyhow::Result<String> {
 
 fn not_delivered(e: &anyhow::Error) -> ToInterface {
     ToInterface::Alert {
-        text: format!("The file arrived whole but could not be put in Downloads: {e:#}. The app keeps it and tries again when it opens."),
+        text: format!("The file arrived whole but could not be put in its folder: {e:#}. The app keeps it and tries again when it opens."),
     }
 }
 

@@ -471,12 +471,13 @@ pub async fn withdraw(left: &crate::outbox::Left) -> Result<()> {
 }
 
 async fn ask_to_withdraw(client: &reqwest::Client, relay: &str, deposit: &str, token: &[u8; 32]) -> Result<()> {
-    client
+    let reply = client
         .delete(format!("{relay}{}", route_for(crate::relayed::ROUTE_DEPOSIT, deposit)))
         .json(&crate::relayed::Withdrawal { token: *token })
         .timeout(crate::NOTICE_DEADLINE)
         .send()
         .await?;
+    anyhow::ensure!(!reply.status().is_server_error(), "the relay could not withdraw it now");
     Ok(())
 }
 
@@ -788,6 +789,7 @@ impl Leaving<'_> {
                     route_for(crate::relayed::ROUTE_DEPOSIT_CHUNKS, deposited),
                     hex::encode(crate::relayed::new_nonce())
                 ))
+                .header(crate::relayed::WRITING_HEADER, hex::encode(self.withdraw))
                 .body(reqwest::Body::wrap_stream(stream))
                 .send()
                 .await;

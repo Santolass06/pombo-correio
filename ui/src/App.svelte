@@ -609,7 +609,7 @@
                 <div class="card-title truncate">{t.file}</div>
                 {#if t.size > 0}<div class="card-meta text-muted">{readableSize(t.size)}</div>{/if}
               </div>
-              {#if t.status === "running" || t.status === "waiting"}
+              {#if t.status === "running" || t.status === "waiting" || t.status === "kept"}
                 <button class="btn btn-ghost" aria-label="{texts.cancel} {t.file}" onclick={() => cancel(t.key)}>{texts.cancel}</button>
               {/if}
               {#if t.status !== "running"}<span class="tag">{texts.transfer.status[t.status]}</span>{/if}

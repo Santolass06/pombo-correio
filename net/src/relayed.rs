@@ -275,6 +275,38 @@ pub struct Roster {
     pub when: u64,
     pub members: std::collections::BTreeSet<String>,
     pub revoked: std::collections::BTreeSet<String>,
+    #[serde(default)]
+    pub suspended: std::collections::BTreeSet<String>,
+    #[serde(default)]
+    pub said: Said,
+}
+
+impl Roster {
+    fn covers(&self, other: &Self) -> bool {
+        other.said.iter().all(|(who, latest)| self.said.get(who).is_none_or(|mine| mine >= latest))
+    }
+
+    fn lets_in_the_same(&self, other: &Self) -> bool {
+        self.members == other.members && self.suspended == other.suspended
+    }
+
+    fn with(self, other: Self) -> Self {
+        let mut said = self.said;
+        for (device, order) in other.said {
+            let mine = said.entry(device).or_default();
+            *mine = order.max(*mine);
+        }
+        Self {
+            family: self.family,
+            number: self.number.max(other.number),
+            when: self.when.max(other.when),
+            members: self.members.into_iter().chain(other.members).collect(),
+            revoked: self.revoked.into_iter().chain(other.revoked).collect(),
+            suspended: self.suspended.into_iter().chain(other.suspended).collect(),
+            said,
+        }
+    }
+
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -287,18 +319,30 @@ pub struct FamilyAtRelay {
     pub signature: HybridSignature,
 }
 
+pub const WRITING_HEADER: &str = "x-pombo-writing";
+
 pub fn roster_number(list: &pombo_correio_core::family::List, matured: &pombo_correio_core::family::Matured) -> u64 {
     use pombo_correio_core::family::Action;
     let acts: u64 = list
         .log()
         .iter()
         .map(|e| match e.action {
-            Action::Presence => 0,
-            Action::Standing(_) => e.order,
+            Action::Presence | Action::Standing(_) => 0,
             _ => 1,
         })
         .sum();
     acts + matured.len() as u64
+}
+
+pub type Version = (u64, Said);
+pub type Said = std::collections::BTreeMap<String, u64>;
+
+fn said_by_each(list: &pombo_correio_core::family::List, matured: &pombo_correio_core::family::Matured) -> Said {
+    list.latest_of_each(matured).into_iter().map(|(who, latest)| (hex::encode(who), latest)).collect()
+}
+
+pub fn roster_version(list: &pombo_correio_core::family::List, matured: &pombo_correio_core::family::Matured) -> Version {
+    (roster_number(list, matured), said_by_each(list, matured))
 }
 
 impl FamilyAtRelay {
@@ -310,13 +354,14 @@ impl FamilyAtRelay {
     ) -> Self {
         let root = list.root();
         let pombo_correio_core::family::Transport { keys, entries: leadership, .. } = list.leadership();
-        let suspended: std::collections::BTreeSet<_> = list.suspended(matured).into_iter().map(|s| s.suspension.device).collect();
         let roster = Roster {
             family: root,
             number: roster_number(list, matured),
             when,
-            members: list.members(matured).keys().filter(|d| !suspended.contains(*d)).map(hex::encode).collect(),
+            members: list.members(matured).keys().map(hex::encode).collect(),
             revoked: list.revoked(matured).iter().map(hex::encode).collect(),
+            suspended: list.suspended(matured).iter().map(|s| hex::encode(s.suspension.device)).collect(),
+            said: said_by_each(list, matured),
         };
         let roster = serde_json::to_string(&roster).expect("a roster always serializes");
         let signature = admin.sign_message(Domain::RelayRoster, roster.as_bytes());
@@ -340,11 +385,8 @@ impl FamilyAtRelay {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeldFamily {
     acts: pombo_correio_core::family::Transport,
-    #[serde(with = "pombo_correio_core::b64::array")]
-    by: [u8; 32],
-    number: u64,
-    members: std::collections::BTreeSet<String>,
-    revoked: std::collections::BTreeSet<String>,
+    by: std::collections::BTreeSet<String>,
+    roster: Roster,
     #[serde(default)]
     seen: std::collections::BTreeMap<String, u64>,
 }
@@ -378,26 +420,31 @@ impl HeldFamily {
         if on_its_way {
             return held.map(|h| (Self { acts, seen, ..h.clone() }, Handed::NotYetAnAdmin));
         }
+        let admin = hex::encode(handed.admin.hash());
         let Some(held) = held else {
-            let first = Self { acts, by: *handed.admin.hash(), number: roster.number, members: roster.members, revoked: roster.revoked, seen };
+            let first = Self { acts, by: [admin].into(), roster, seen };
             return Some((first, Handed::Taken));
         };
-        let revoked = held.revoked.union(&roster.revoked).cloned().collect();
-        let newer = roster.number > held.number || !admins.contains_key(&held.by);
-        let after = if newer {
-            Self { acts, by: *handed.admin.hash(), number: roster.number, members: roster.members, revoked, seen }
-        } else {
-            Self { acts, revoked, seen, ..held.clone() }
+        let still_admins = admins.keys().map(hex::encode).collect();
+        let (before, by_before) = (held.roster.clone(), held.by.clone());
+        let revoked = before.revoked.union(&roster.revoked).cloned().collect();
+        let (settled, by) = match (roster.covers(&before), before.covers(&roster)) {
+            _ if !held.by.is_subset(&still_admins) => (roster, [admin].into()),
+            (false, true) => (before, by_before),
+            (true, true) if before.lets_in_the_same(&roster) => (before, by_before),
+            (true, _) => (roster, [admin].into()),
+            (false, false) => (before.with(roster), by_before.into_iter().chain([admin]).collect()),
         };
-        Some((after, Handed::Taken))
+        Some((Self { acts, by, roster: Roster { revoked, ..settled }, seen }, Handed::Taken))
     }
 
     pub fn serves(&self, fingerprint: &str) -> bool {
-        self.members.contains(fingerprint) && !self.revoked.contains(fingerprint)
+        let Roster { members, revoked, suspended, .. } = &self.roster;
+        members.contains(fingerprint) && !revoked.contains(fingerprint) && !suspended.contains(fingerprint)
     }
 
     pub fn shut_out(&self, fingerprint: &str) -> bool {
-        self.revoked.contains(fingerprint)
+        self.roster.revoked.contains(fingerprint)
     }
 }
 
@@ -676,6 +723,101 @@ mod tests {
     }
 
     #[test]
+    fn two_rosters_that_each_know_something_serve_both_in_any_order_until_one_covers_them() {
+        use pombo_correio_core::family::Action;
+        let (_, admins, shared) = family_of(2);
+        let [mut one, mut two] = [(); 2].map(|()| shared.clone());
+        one.sign(&admins[0], Action::Enroll { fingerprint: [20; 32], name: "x".into() }, 5).unwrap();
+        two.sign(&admins[1], Action::Enroll { fingerprint: [21; 32], name: "y".into() }, 5).unwrap();
+        let hand = |l: &pombo_correio_core::family::List, by: usize| FamilyAtRelay::new(l, &Default::default(), &admins[by], 5);
+        let settled = |hands: &[&FamilyAtRelay]| hands.iter().fold(None, |held, handed| taken(held.as_ref(), handed)).unwrap();
+        let (old, of_one, of_two) = (hand(&shared, 0), hand(&one, 0), hand(&two, 1));
+        let served = |held: &HeldFamily| [20, 21].map(|n| held.serves(&hex::encode([n; 32])));
+        assert_eq!(served(&settled(&[&of_one, &of_two, &old])), [true, true]);
+        assert_eq!(settled(&[&of_one, &of_two, &old]).roster, settled(&[&of_two, &old, &of_one]).roster);
+
+        let mut both = one.clone();
+        both.merge(&two).unwrap();
+        both.sign(&admins[1], Action::Revoke { fingerprint: [20; 32], name: "x".into() }, 6).unwrap();
+        let newest = hand(&both, 1);
+        for hands in [[&of_one, &of_two, &newest], [&newest, &of_one, &of_two], [&of_two, &newest, &of_one]] {
+            assert_eq!(settled(&hands).roster, serde_json::from_str::<Roster>(&newest.roster).unwrap());
+        }
+
+        let mut busy = shared;
+        for n in 30..40 {
+            busy.sign(&admins[0], Action::Enroll { fingerprint: [n; 32], name: "x".into() }, 5).unwrap();
+        }
+        for hands in [[&of_two, &hand(&busy, 0)], [&hand(&busy, 0), &of_two]] {
+            assert!(settled(&hands).serves(&hex::encode([21; 32])), "many acts of one admin hid the one of another");
+        }
+    }
+
+    #[test]
+    fn an_admin_another_admin_removed_does_not_hold_the_roster_of_who_stayed() {
+        use pombo_correio_core::family::Action;
+        let (_, admins, shared) = family_of(3);
+        let hand = |l: &pombo_correio_core::family::List, by: usize, matured: &pombo_correio_core::family::Matured| FamilyAtRelay::new(l, matured, &admins[by], 5);
+        let mut without = shared.clone();
+        let request = without.sign(&admins[0], Action::RequestRemoval { admin: admins[1].public(), name: "admin 1".into(), keep: Vec::new() }, 5).unwrap().id();
+        let matured = [request].into();
+        let mut left_alone = shared;
+        left_alone.sign(&admins[1], Action::Enroll { fingerprint: [66; 32], name: "x".into() }, 6).unwrap();
+        let theirs = taken(None, &hand(&left_alone, 1, &Default::default())).unwrap();
+        assert!(theirs.serves(&hex::encode([66; 32])));
+        let settled = taken(Some(&theirs), &hand(&without, 0, &matured)).unwrap();
+        assert!(!settled.serves(&hex::encode([66; 32])), "who a removed admin let in stayed");
+        let behind = taken(Some(&settled), &hand(&without, 2, &Default::default())).unwrap();
+        assert_eq!(behind.roster, settled.roster, "an admin that has not seen the removal come into force undid it");
+    }
+
+    fn says(list: &mut pombo_correio_core::family::List, who: &Identity, order: u64, suspends: &[[u8; 32]]) {
+        use pombo_correio_core::family::{Action, Entry, FamilyKey, List, Rigor, Standing, Suspension};
+        let suspends = suspends.iter().map(|d| Suspension { device: *d, mark: [1; 32], when: 1 }).collect();
+        let standing = Standing { encrypting: Some(who.public().encrypting), suspends, lifts: Vec::new(), brings: Vec::new(), asks: None };
+        let action = serde_json::to_value(Action::Standing(Box::new(standing))).unwrap();
+        let body = serde_json::json!({ "family": pombo_correio_core::b64::encode(&list.root()), "order": order, "when": 0, "action": action }).to_string();
+        let key = FamilyKey::of_device(who);
+        let mut acts = list.export();
+        acts.keys.push(key.public_key().clone());
+        acts.entries.push(Entry { signature: key.sign_message(Domain::FamilyEntry, body.as_bytes()), author: key.public(), body });
+        list.merge(&List::import(acts, Rigor::All).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn what_a_member_says_counts_only_against_itself_however_high_its_order() {
+        use pombo_correio_core::family::Action;
+        let (_, admins, mut shared) = family_of(2);
+        let phone = Identity::generate("phone");
+        shared.sign(&admins[0], Action::Enroll { fingerprint: phone.public().fingerprint(), name: "phone".into() }, 4).unwrap();
+        let hand = |l: &pombo_correio_core::family::List, by: usize| FamilyAtRelay::new(l, &Default::default(), &admins[by], 5);
+        let (mut inflated, mut honest) = (shared.clone(), shared.clone());
+        says(&mut inflated, &phone, 1 << 32, &[[7; 32]]);
+        honest.sign(&admins[1], Action::Enroll { fingerprint: [20; 32], name: "new".into() }, 5).unwrap();
+        let [device, new] = [[7; 32], [20; 32]].map(hex::encode);
+        for hands in [[hand(&inflated, 0), hand(&honest, 1)], [hand(&honest, 1), hand(&inflated, 0)]] {
+            let held = hands.iter().fold(None, |held, handed| taken(held.as_ref(), handed)).unwrap();
+            assert!(held.serves(&new), "a member's order kept a new one out");
+            assert!(!held.serves(&device), "a suspension was lost to a roster that had not seen it");
+            assert!(!held.shut_out(&device), "a suspension is not for good");
+        }
+
+        let (mut said, mut lifted) = (shared.clone(), shared.clone());
+        says(&mut said, &phone, 1, &[[7; 32]]);
+        says(&mut lifted, &phone, 2, &[]);
+        assert_ne!(roster_version(&said, &Default::default()), roster_version(&lifted, &Default::default()), "a change nobody hands again");
+        for hands in [[hand(&said, 0), hand(&lifted, 1)], [hand(&lifted, 1), hand(&said, 0)]] {
+            let held = hands.iter().fold(None, |held, handed| taken(held.as_ref(), handed)).unwrap();
+            assert!(held.serves(&device), "a lifted suspension came back");
+        }
+
+        let mut without = said.clone();
+        without.sign(&admins[0], Action::Revoke { fingerprint: phone.public().fingerprint(), name: "phone".into() }, 6).unwrap();
+        let held = [hand(&said, 0), hand(&without, 0)].iter().fold(None, |held, handed| taken(held.as_ref(), handed)).unwrap();
+        assert_eq!(held.roster, serde_json::from_str::<Roster>(&hand(&without, 0).roster).unwrap(), "a device that left holds the roster back");
+    }
+
+    #[test]
     fn the_roster_number_grows_with_every_act_and_not_with_presence() {
         use pombo_correio_core::family::Action;
         let (_, admins, mut list) = family_of(1);
@@ -706,9 +848,11 @@ mod tests {
         assert!(second.serves(&hex::encode([7; 32])), "what it said counted before its time");
         let (_, how) = HeldFamily::after(Some(&second), &hand(&list, &key), 200 + wait - 1).unwrap();
         assert_eq!(how, Handed::NotYetAnAdmin);
-        let (third, how) = HeldFamily::after(Some(&second), &hand(&list, &key), 200 + wait).unwrap();
+        let in_force: Matured = list.waits().into_iter().map(|w| w.id).collect();
+        let (third, how) = HeldFamily::after(Some(&second), &FamilyAtRelay::new(&list, &in_force, &key, 6), 200 + wait).unwrap();
         assert_eq!(how, Handed::Taken);
-        assert_eq!(third.by, key.public());
+        assert!(third.shut_out(&hex::encode([7; 32])), "what the substitute did once it leads was left out");
+        assert_eq!(third.by, [hex::encode(key.public())].into());
         let (reminded, _) = HeldFamily::after(Some(&second), &before_it, 200 + wait / 2).unwrap();
         assert_eq!(reminded.seen, second.seen, "a list from before the substitute stepped in made the relay forget how long it has waited");
         let (_, how) = HeldFamily::after(Some(&reminded), &hand(&list, &key), 200 + wait).unwrap();
@@ -726,14 +870,14 @@ mod tests {
         let hand = |list: &pombo_correio_core::family::List, by: &FamilyKey| FamilyAtRelay::new(list, &Matured::new(), by, 6);
         let first = taken(None, &hand(&late, &admins[0])).unwrap();
         let same = taken(Some(&first), &hand(&late, &admins[1])).unwrap();
-        assert_eq!(same.by, admins[0].public(), "a roster with nothing new took the place of the first");
+        assert_eq!(same.by, [hex::encode(admins[0].public())].into(), "a roster with nothing new took the place of the first");
         let mut behind = early;
         let who = Named { admin: FamilyKey::generate().public(), name: "phone".into(), device: [7; 32] };
         behind.sign(&admins[0], Action::Substitute { who: Some(who), days: 2 }, 5).unwrap();
         behind.sign(&root, Action::Remove { admin: admins[1].public(), name: "x".into(), keep: Vec::new() }, 6).unwrap();
         assert!(taken(Some(&first), &hand(&late, &admins[1])).is_some());
         let after = taken(Some(&first), &hand(&behind, &admins[0])).unwrap();
-        assert_eq!((after.number, after.seen.len()), (first.number, 1));
+        assert_eq!((after.roster.number, after.seen.len()), (first.roster.number, 1));
         assert!(after.serves(&hex::encode([9; 32])), "an older roster took members away");
         assert!(taken(Some(&after), &hand(&late, &admins[1])).is_none(), "the relay forgot that the root removed that admin");
     }

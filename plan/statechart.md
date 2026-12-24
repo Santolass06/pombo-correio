@@ -49,6 +49,7 @@ stateDiagram-v2
   kept --> waiting: waiting
   kept --> waiting: awaiting_answer
   kept --> failed: failed
+  kept --> cancelled: cancelled
   running --> cancelled: cancelled
   running --> failed: failed
   done --> running: offer
