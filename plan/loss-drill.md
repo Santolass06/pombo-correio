@@ -9,6 +9,9 @@ defect of the screen, not of the person.
 the root on paper, one substitute named more than 48 h ago with 2 days to wait.
 Cases 3 and 4 take days: start them together, on a copy of the family each.
 
+The family of case 4 was made on 2026-12-24: its substitute counts from
+2026-12-26, 13:21, and the wait after asking to take over is 2 days.
+
 ## Which path recovers what
 
 | Lost | Still there | Path | Takes | Proven without people by |

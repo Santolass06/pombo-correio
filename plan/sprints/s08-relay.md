@@ -934,7 +934,8 @@ stay a plain, quiet list.
   theme is chosen in Settings and is now remembered.
 - [ ] The icon on every system: drawn for all by `scripts/icons.sh`, with a
   simpler one up to 32 px, and seen on the tablet. Windows and macOS are looked
-  at in the validation.
+  at in the validation. The CI passed on every system with it (2026-12-24),
+  and its installer went over the earlier app on the owner's Windows.
 - [x] The accessibility audit passes on every screen: 22 of them, among them
   the family's steps, each question, a file on its way and an unreadable
   identity (`scripts/drive.py` and `scripts/updates.py`).
