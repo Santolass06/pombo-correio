@@ -656,6 +656,32 @@ mod tests {
         assert!(dir.join("id.prev.other").exists(), "the old previous copy was not kept");
     }
 
+    #[test]
+    fn an_identity_that_cannot_be_read_is_not_taken_for_a_missing_one() {
+        let dir = Temp::new("unreadable");
+        let path = dir.join("id");
+        let too_large = vec![b'x'; usize::try_from(MAX_FILE).unwrap() + 1];
+        std::fs::write(&path, &too_large).unwrap();
+        assert!(matches!(Identity::load(&path), Err(Error::Io(_))));
+        assert!(Identity::load_or_create(&path, "A").is_err());
+        assert!(std::fs::read(&path).unwrap() == too_large, "a new identity took the place of a file that could not be read");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_refused_for_a_link_leaves_the_previous_copy_in_its_place() {
+        let dir = Temp::new("link-with-previous");
+        let path = dir.join("id");
+        let id = Identity::generate("A");
+        id.save(&path).unwrap();
+        id.save(&path).unwrap();
+        let elsewhere = dir.join("elsewhere");
+        std::fs::rename(&path, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        assert!(id.save(&path).is_err());
+        assert!(beside(&path, PREVIOUS).exists(), "a save that was refused moved the previous copy away");
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_fifo_at_the_previous_copy_does_not_block_a_save() {
