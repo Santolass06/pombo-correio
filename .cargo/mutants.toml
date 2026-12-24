@@ -14,7 +14,7 @@
 # - root::effective, letters.len() / 2 with *: a period longer than half the word is the word.
 # - lock_file, the Unsupported guard: only a filesystem without locks refuses one, and no test
 #   machine mounts one.
-# - open_with and save_new, the NotFound guard with false, and set_aside's with true: any other
+# - open_with, the NotFound guard with false, and set_aside's with true: any other
 #   error comes back from the very next call on the same path, for the same cause.
 # - save_new, what follows a failed hard_link: only a filesystem without hard links (FAT, some
 #   Android storage) gets there, and no test machine mounts one.
@@ -71,7 +71,7 @@ exclude_re = [
   "exchange_periodically",
   "replace match guard e.kind\\(\\) != std::io::ErrorKind::Unsupported with (true|false) in lock_file",
   "replace != with == in lock_file",
-  "replace match guard e.kind\\(\\) != std::io::ErrorKind::NotFound with false in (open_with|save_new)",
+  "replace match guard e.kind\\(\\) != std::io::ErrorKind::NotFound with false in open_with",
   "replace match guard e.kind\\(\\) == std::io::ErrorKind::NotFound with true in set_aside",
   "replace match guard e.kind\\(\\) == std::io::ErrorKind::AlreadyExists with (true|false) in save_new",
   "replace match guard e.kind\\(\\) == std::io::ErrorKind::AlreadyExists with true in publish_at",

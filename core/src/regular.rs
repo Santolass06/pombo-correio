@@ -43,14 +43,21 @@ pub fn beside(path: &Path) -> PathBuf {
     new.into()
 }
 
-fn link(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink())
+fn write_afresh(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let _ = std::fs::remove_file(path);
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = open_with(path, &options)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 pub fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if link(path) {
-        return Err(std::io::Error::other("the record is a symbolic link"));
-    }
     if std::fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) {
         return Err(not_regular(path));
     }
@@ -58,21 +65,7 @@ pub fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let new = beside(path);
-    match std::fs::remove_file(&new) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let written = open_with(&new, &options).and_then(|mut f| {
-        f.write_all(bytes)?;
-        f.sync_all()
-    });
+    let written = write_afresh(&new, bytes);
     if let Err(e) = written.and_then(|()| std::fs::rename(&new, path)) {
         let _ = std::fs::remove_file(&new);
         return Err(e);
@@ -87,21 +80,7 @@ pub fn save_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         return Err(already_exists());
     }
     let new = beside(path);
-    match std::fs::remove_file(&new) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let written = open_with(&new, &options).and_then(|mut f| {
-        f.write_all(bytes)?;
-        f.sync_all()
-    });
+    let written = write_afresh(&new, bytes);
     let published = written.and_then(|()| match std::fs::hard_link(&new, path) {
         Ok(()) => std::fs::remove_file(&new),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
@@ -243,6 +222,23 @@ mod tests {
             assert!(write_whole(&d.join(name), b"x").is_err(), "{name} was written");
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_record_is_not_written_while_what_stands_beside_it_cannot_be_cleared() {
+        let d = dir("blocked-beside");
+        let f = d.join("record");
+        write_whole(&f, b"one").unwrap();
+        std::fs::create_dir(beside(&f)).unwrap();
+        assert!(write_whole(&f, b"two").is_err());
+        assert_eq!(read(&f, 10).unwrap(), b"one");
+        std::fs::create_dir(beside(&d.join("other"))).unwrap();
+        assert!(save_new(&d.join("other"), b"two").is_err());
+        assert!(!d.join("other").exists());
+        std::fs::remove_dir(beside(&f)).unwrap();
+        std::fs::write(beside(&f), b"left by a write cut short").unwrap();
+        write_whole(&f, b"two").unwrap();
+        assert_eq!(read(&f, 10).unwrap(), b"two");
     }
 
     #[test]
