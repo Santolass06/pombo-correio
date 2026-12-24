@@ -159,12 +159,11 @@ async fn a_device_that_comes_back_collects_its_file_whole_and_the_relay_forgets_
         .body(sealed.to_vec())
         .send()
         .await
-        .unwrap();
+        .and_then(reqwest::Response::error_for_status);
     let replay = settled(r.address, &again.id).await;
     assert!(
-        put.status().is_success() || replay.state == DepositState::Delivered,
-        "the chunks were refused ({}) and the deposit was not confirmed either",
-        put.status()
+        put.is_ok() || replay.state == DepositState::Delivered,
+        "the chunks were refused ({put:?}) and the deposit was not confirmed either"
     );
     assert_eq!(replay.state, DepositState::Delivered, "the same offer deposited again was not confirmed");
     let received: Vec<_> = std::fs::read_dir(dir.join("receiver/received")).unwrap().flatten().map(|e| e.file_name()).collect();
