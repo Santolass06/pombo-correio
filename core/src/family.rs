@@ -2753,6 +2753,13 @@ mod tests {
     }
 
     #[test]
+    fn an_admin_who_comes_back_keeps_the_name_they_had() {
+        let f = family();
+        let (l, matured) = with_acts(&f, &[(&f.ana, 5, ask_out(&f.rui)), (&f.root, 10, remove(&f.ana))]);
+        assert_eq!(l.admins(&matured), [(f.rui.public(), "R".to_string())].into());
+    }
+
+    #[test]
     fn an_exit_agreed_long_ago_stays_while_somebody_else_is_left_and_the_roots_own_removals_always() {
         let third = FamilyKey::generate();
         let f = family();

@@ -871,6 +871,14 @@ mod tests {
     }
 
     #[test]
+    fn what_a_relay_keeps_of_a_deposit_has_the_form_the_relays_out_there_wrote() {
+        let kept = serde_json::to_value(meta(DepositState::Open, 1, 2)).unwrap();
+        let fields = |of: &serde_json::Value| of.as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(" ");
+        let written = ["changed collector created deposit has state", "chunk_len first offer sealed_len withdraw"];
+        assert_eq!([fields(&kept), fields(&kept["deposit"])], written, "a relay that is updated would lose what it keeps: read the old form too, with a test, and only then change this");
+    }
+
+    #[test]
     fn the_deadline_counts_from_the_deposit_while_it_waits_and_from_its_end_after() {
         let dir = std::env::temp_dir().join(format!("pombo-sweep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

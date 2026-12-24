@@ -776,6 +776,38 @@ mod tests {
     }
 
     #[test]
+    fn what_a_relay_keeps_of_a_family_has_the_form_the_relays_out_there_wrote() {
+        let (_, admins, list) = family_of(1);
+        let held = taken(None, &FamilyAtRelay::new(&list, &Default::default(), &admins[0], 5)).unwrap();
+        let kept = serde_json::to_value(&held).unwrap();
+        let fields = |of: &serde_json::Value| of.as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(" ");
+        let form = [fields(&kept), fields(&kept["acts"]), fields(&kept["acts"]["entries"][0]), fields(&kept["roster"])];
+        let written = ["acts by roster seen", "entries keys root", "author body signature", "family members number revoked said suspended when"];
+        assert_eq!(form, written, "a relay that is updated would not open its own families.json: read the old form too, with a test, and only then change this");
+        assert!(kept["by"].is_array() && kept["roster"]["said"].is_object());
+    }
+
+    #[test]
+    fn the_same_acts_read_after_something_came_into_force_replace_the_roster() {
+        let (_, admins, list) = family_of(2);
+        let first = FamilyAtRelay::new(&list, &Default::default(), &admins[0], 5);
+        let held = taken(None, &first).unwrap();
+        let read_later = |change: fn(&mut Roster)| {
+            let mut later = FamilyAtRelay::new(&list, &Default::default(), &admins[1], 6);
+            let mut roster: Roster = serde_json::from_str(&later.roster).unwrap();
+            change(&mut roster);
+            later.roster = serde_json::to_string(&roster).unwrap();
+            later.signature = admins[1].sign_message(Domain::RelayRoster, later.roster.as_bytes());
+            taken(Some(&held), &later).unwrap()
+        };
+        let (phone, other) = (hex::encode([7; 32]), hex::encode([9; 32]));
+        assert!(held.serves(&phone) && !held.serves(&other));
+        assert!(!read_later(|r| r.suspended = [hex::encode([7; 32])].into()).serves(&phone), "a suspension that came into force did not reach the relay");
+        assert!(read_later(|r| r.members = [hex::encode([9; 32])].into()).serves(&other), "a member that came into force did not reach the relay");
+        assert_eq!(read_later(|_| ()).by, held.by, "the same roster changed hands");
+    }
+
+    #[test]
     fn an_admin_another_admin_removed_does_not_hold_the_roster_of_who_stayed() {
         use pombo_correio_core::family::Action;
         let (_, admins, shared) = family_of(3);

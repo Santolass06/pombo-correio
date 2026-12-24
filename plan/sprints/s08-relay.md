@@ -1092,6 +1092,22 @@ laptop): with the pass, 200 MiB kept in 11 s with the other device off,
 collected in 7 s, deleted after; moved to another port, both devices found it
 by the public list in 1 s (`scripts/relay-remote.sh`).
 
+**From another house** (2026-12-24, the relay on the Raspberry Pi at home
+behind the router's forwarded port, two devices on a laptop on another home's
+internet): 30 MB kept in 5 to 6 s with the other device off, and collected in
+4 s, byte for byte. A device that only knew the address at home found the
+other by the public list in 3 to 4 s, five times in five. A phone's app from
+outside is still to do with this version.
+
+**Mutation on the review's changes** (2026-12-24): 277 mutants, 213 caught at
+first, 4 missed, 60 that do not compile, none out of time. The four have a
+test now and were tried again by hand, each caught.
+
+**Updating a relay** (2026-12-24): the review changed what `families.json`
+holds, and the new relay refused the file of the old one. No relay was
+published with the old form, so it is not read; the form is now held by a test
+in `net/src/relayed.rs` and one in `relay/src/lib.rs`.
+
 ## Left out
 
 Several families on a device, with the settings general and per family and

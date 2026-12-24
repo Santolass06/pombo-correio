@@ -91,6 +91,7 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 | the relay let whoever knew a deposit's id write to it (S8, outside review) | `relay/tests/relay.rs`, `only_who_made_the_deposit_writes_to_it` |
 | the relay read up to 64 MiB of each deposit before checking who left it and kept it in memory, counting only the declared size: a stranger could exhaust it (S8, owner and outside review) | `relay/tests/relay.rs`, `a_stranger_reserves_nothing_and_is_refused_before_a_byte_of_what_it_sends_is_read` and `what_a_family_keeps_in_memory_has_a_limit_and_what_ended_gives_it_back` |
 | a send that failed forgot the token that withdraws its deposit, which stayed at the relay until the deadline (S8, outside review) | `net/src/outbox.rs`, `what_is_on_its_way_is_there_after_a_restart_until_it_ends` |
+| a change in what the relay keeps on disk made the updated relay refuse its own file and not start (S8, seen on the Raspberry Pi) | `net/src/relayed.rs`, `what_a_relay_keeps_of_a_family_has_the_form_the_relays_out_there_wrote`; `relay/src/lib.rs`, `what_a_relay_keeps_of_a_deposit_has_the_form_the_relays_out_there_wrote` |
 
 ## Still in prose (they need judgment)
 
