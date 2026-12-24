@@ -399,6 +399,13 @@ First, what could sink the design, before building on it:
       phone on mobile data with the real programs.
 - [ ] **The idle connection:** its battery cost over a whole night on Android,
       asleep, and whether the notice still arrives.
+      The night of 2026-12-23 on the tablet (Android 17, 9 h 19 off the
+      charger, receiving with the app closed, asleep 99 % of the time)
+      measured the listening alone, since the app had no family and so no
+      relay: the tablet went from 63 % to 59 %, and Android puts 8 mAh of its
+      9230 on the app, about 0.1 %. The service ran the whole night, and in
+      the morning, awake on the cable, the app answered on the network.
+      Missing: the same night with a relay, and a notice sent while it sleeps.
 
 Then, in order:
 
@@ -849,7 +856,7 @@ stops it ([TakeOver.tla](../tla/README.md)).
 |---|---|---|
 | macOS | S7 never validated between machines | the end of S8 |
 | Windows | the window, the notices and one update never seen there | the end of S8 |
-| Android | the battery night with the app on the tablet | the end of S8.1 |
+| Android | the battery night with a relay (without one: 2026-12-23) | the end of S8 |
 - [ ] What S7 still owes: the whole mutation run and real Windows and macOS.
 - [ ] Every proof and model passes, then the CI and the tag.
 - [x] `scripts/clean.sh`: old builds and test leftovers deleted (2026-12-23, 24 GB).
