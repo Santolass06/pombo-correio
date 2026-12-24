@@ -826,9 +826,8 @@ stops it ([TakeOver.tla](../tla/README.md)).
   fuzzing on each of the six targets, all clean. Mutation of the fix: two
   mutants, one that does not compile and one that hangs the tests until their
   time limit.
-- The CI on `71b40d2` is green on Linux (x64 and arm64), Windows and Android.
-  macOS has not run on it: GitHub had no machine to give. The last green there
-  is `dbb243a`.
+- The CI on `71b40d2` is green on every system: Linux (x64 and arm64), Windows,
+  macOS and Android, and builds every installer.
 - [ ] Validated between real machines on Android, Windows, macOS and Linux, one
       line each (rules 10 and 11). The iPhone comes in S9.
       - Windows 11 and Linux over the home Wi-Fi, in the terminal (2026-12-23,
