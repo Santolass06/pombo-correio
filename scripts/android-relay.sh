@@ -158,6 +158,7 @@ noticed() { "${ADB[@]}" shell dumpsys notification --noredact | grep -A60 "pkg=$
 unnoticed() { ! noticed "$1"; }
 answers() { curl -sf -m 2 -o /dev/null "http://127.0.0.1:$APP/v7/identity"; }
 silent() { ! answers; }
+no_window() { ! "${ADB[@]}" shell dumpsys activity activities | grep -q "ActivityRecord.*$PACKAGE/"; }
 whole() { [ "$("${ADB[@]}" shell "sha256sum '/sdcard/Download/$1' 2>/dev/null" | cut -d' ' -f1)" = "$(sha256sum <"$D/$1" | cut -d' ' -f1)" ]; }
 swipe_away() { "${ADB[@]}" shell am stack remove "$("${ADB[@]}" shell am stack list | grep "$PACKAGE/" | grep -oE 'taskId=[0-9]+' | head -n1 | cut -d= -f2)"; }
 "${ADB[@]}" shell am force-stop "$PACKAGE"
@@ -217,9 +218,12 @@ ARRIVED=$(sed -n 's/.*name="arrived">\(.*\)<.*/\1/p' "$ROOT/ui/src-tauri/gen/and
 until_true speaks portuguese || fail "the language was not accepted"
 until_true setting keep_receiving true || fail "the setting was not accepted"
 swipe_away
-pombo send "$D/swiped-$NAME" "127.0.0.1:$APP" >"$D/send.log" 2>&1 && until_true whole "swiped-$NAME" && pass "swiped away, it still receives" || fail "swiped away it does not receive: $(tail -n3 "$D/send.log")"
+until_true no_window || fail "the window is still there"
+pombo send "$D/swiped-$NAME" "127.0.0.1:$APP" >"$D/send.log" 2>&1 && pass "swiped away, it still receives" || fail "swiped away it does not receive: $(tail -n3 "$D/send.log")"
 until_true noticed "$ARRIVED" && pass "and a notice says the file arrived, in the language chosen in the app" || fail "no notice of the file"
+same=$("${ADB[@]}" shell pidof "$PACKAGE")
 back
+until_true whole "swiped-$NAME" && [ "$("${ADB[@]}" shell pidof "$PACKAGE")" = "$same" ] && pass "opened again, without starting anew, it hands the file to Downloads" || fail "the file is not in Downloads"
 one_page() { [ "$(curl -sf "http://127.0.0.1:$TOOLS/json" | python3 -I -c 'import json, sys; print(len(json.load(sys.stdin)))')" = 1 ]; }
 until_true set_up && until_true one_page && pass "opened again, the same app is there, with one page" || { fail "it does not open again: $(screen)"; [ -n "${STOP_THERE:-}" ] && exit 1; }
 until_true speaks english || fail "the language was not accepted"

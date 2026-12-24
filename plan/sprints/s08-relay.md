@@ -385,7 +385,7 @@ deadline.
 
 First, what could sink the design, before building on it:
 
-- [ ] **The DHT** finds the relay from the home and from a mobile network. If
+- [x] **The DHT** finds the relay from the home and from a mobile network. If
       it does not, a domain becomes the default and the owner decides again.
       From the home network (2026-12-14, a throwaway script): a signed record
       of 900 random bytes kept by 12 of 12 nodes, found 3 times in 3 within a
@@ -395,8 +395,13 @@ First, what could sink the design, before building on it:
       A record published once and never renewed, looked for every 15 minutes
       from the home network (2026-12-23): found 18 times in 19, in 0.1 to
       0.4 s, still there after 4 h 30, when the measuring was stopped; the one
-      miss was at 75 minutes. The relay renews every 30 minutes. Missing: a
-      phone on mobile data with the real programs.
+      miss was at 75 minutes. The relay renews every 30 minutes.
+      With the real programs (2026-12-24): the relay on a Raspberry Pi at
+      home, port 53912 forwarded by the router, and the tablet on a phone's
+      mobile data. It learned the way at home, and 66 s after it changed
+      network it had found the relay by the public list. 5 MB each way arrived
+      byte for byte, the one towards home in 11 s, and a file reached the app
+      swiped away, with its notice within 5 s.
 - [ ] **The idle connection:** its battery cost over a whole night on Android,
       asleep, and whether the notice still arrives.
       The night of 2026-12-23 on the tablet (Android 17, 9 h 19 off the
@@ -415,6 +420,14 @@ Then, in order:
       goes on the next start. While it is handed over it takes twice its size. Sending the same file again
       does not duplicate it, unless the one in Downloads changed: proven on
       loopback, still to run on the tablet. Android 8 and 9 ask for a permission: not tried.
+      With the app swiped away there is no window, and Android's plugins do
+      not answer without one: the notice comes, and the file waits inside the
+      app. It used to wait until the app started anew; since 2026-12-24 it
+      goes the moment the app is opened (`scripts/android-relay.sh`, which now
+      waits for the window to be gone before it sends).
+- [ ] **A file received with the app swiped away goes to Downloads at once,**
+      without opening the app: the service has to do the copy itself, since it
+      is what stays alive.
 - [x] **Chunk ranges** (protocol 6): 256 KiB up to 256 MiB, 1 MiB up to
       16 GiB, 4 MiB up to 128 GiB; a manifest with any other size is refused,
       and a file that changes size while it is hashed is refused before the

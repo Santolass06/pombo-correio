@@ -1158,7 +1158,14 @@ fn outlive_the_screen(app: &tauri::AppHandle, event: tauri::RunEvent) {
                 api.prevent_exit();
             }
         }
-        tauri::RunEvent::ActivityRequested { activity_id, .. } => open_again(app, activity_id),
+        tauri::RunEvent::ActivityRequested { activity_id, .. } => {
+            open_again(app, activity_id);
+            if let Ok(data_dir) = app.path().app_data_dir()
+                && app.try_state::<downloads::Downloads>().is_some()
+            {
+                downloads::deliver_what_was_left(app, DataDir::new(&data_dir).received());
+            }
+        }
         _ => {}
     }
 }
