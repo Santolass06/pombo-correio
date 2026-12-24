@@ -817,9 +817,18 @@ stops it ([TakeOver.tla](../tla/README.md)).
   was confirmed while it was still being left at the relay, the relay refused
   the rest, and the sender read that as a failure. It is kept now
   (`a_file_confirmed_before_it_was_whole_at_the_relay_is_not_a_failure`).
-- On that final code (Linux, 2026-12-23): `scripts/test.sh`, every run of
-  `scripts/drive.py`, every Lean proof and TLA+ model, and 30 s of fuzzing on
-  each of the six targets, all clean.
+- The CI builds the installers (run 51463451603, 2026-12-24): both AppImages
+  and the Windows setup. The x64 AppImage was opened on a real Linux: it shows
+  its number, listens, and says nothing about updates while there is no key.
+  The Windows setup and the arm64 AppImage were built, not opened.
+- With that fix, on `71b40d2` (Linux, 2026-12-24): `scripts/test.sh`, with every
+  run of `scripts/drive.py`, every Lean proof and TLA+ model, and 30 s of
+  fuzzing on each of the six targets, all clean. Mutation of the fix: two
+  mutants, one that does not compile and one that hangs the tests until their
+  time limit.
+- The CI on `71b40d2` is green on Linux (x64 and arm64), Windows and Android.
+  macOS has not run on it: GitHub had no machine to give. The last green there
+  is `dbb243a`.
 - [ ] Validated between real machines on Android, Windows, macOS and Linux, one
       line each (rules 10 and 11). The iPhone comes in S9.
       - Windows 11 and Linux over the home Wi-Fi, in the terminal (2026-12-23,
