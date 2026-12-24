@@ -6,7 +6,8 @@ here that never talk to each other: one leaves a file while the other is off,
 and the other collects it. Then the relay moves to another port with nobody
 told, and the devices find it by the public list.
 
-  scripts/relay-remote.sh USER@HOST ADDRESS    # variables: BINARY, RELAY, MIB
+  scripts/relay-remote.sh USER@HOST ADDRESS    # variables: BINARY, RELAY, MIB,
+                                             # P1 and P2 (ports its firewall lets in)
 
 ADDRESS is that computer's address as the devices reach it. SSH only drives
 it; the files go over the network. Its folder in /var/tmp is deleted at the
@@ -14,6 +15,7 @@ end. RELAY is the program for that computer (the ARM64 one by default, made by
 scripts/relay-builds.sh).
 
 Notes:
+  - Every command there runs in bash, whatever shell the user has (fish, on one).
   - The last step publishes that computer's addresses in BitTorrent's public
     list, encrypted for this test's family alone, as the real relay does.
 HELP
@@ -28,7 +30,7 @@ for program in "$BINARY" "$RELAY"; do [ -x "$program" ] || { echo "$program miss
 
 D=$(mktemp -d /var/tmp/pombo-relay-remote.XXXXXX)
 FAMILY='' THERE='' background=() failures=0
-there() { ssh -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=auto -o ControlPath="$D/ssh" -o ControlPersist=60 "$REMOTE" "$@"; }
+there() { ssh -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=auto -o ControlPath="$D/ssh" -o ControlPersist=60 "$REMOTE" "bash -c $(printf %q "$*")"; }
 relay_off() { there "kill \$(cat $THERE/pid) 2>/dev/null; while kill -0 \$(cat $THERE/pid) 2>/dev/null; do sleep 0.1; done"; }
 cleanup() {
   [ ${#background[@]} -gt 0 ] && kill "${background[@]}" 2>/dev/null
@@ -48,7 +50,7 @@ off() { kill "$1"; wait "$1" 2>/dev/null; }
 arrived() { cmp -s "$D/$1" "$FAMILY/a/received/$1"; }
 relay_on() {
   there "cd $THERE && { nohup ./pombo-relay --dir relay --port $1 --family $CODE ${*:2} >log 2>&1 & echo \$! >pid; }"
-  until_true there "grep -q 'Safety number' $THERE/log" || { fail "the relay did not start: $(there "cat $THERE/log")"; exit 1; }
+  until_true there "grep -qs 'Safety number' $THERE/log" || { fail "the relay did not start: $(there "cat $THERE/log")"; exit 1; }
 }
 
 FAMILY=$(KEEP=1 scripts/family.sh | tee "$D/family.log" | grep -m1 '^/var/tmp/pombo-family')
@@ -56,7 +58,7 @@ grep -q '^ALL GOOD' "$D/family.log" && [ -d "$FAMILY/a" ] || { echo "the family 
 rm -rf "$FAMILY/a/received"
 CODE=$(pombo a family status | sed -n 's/.*pombo-relay --family //p')
 NUM_A=$(pombo a identity | sed -n 's/^Safety number: //p')
-PA=$(free_port) PN=$(free_port) P1=53922 P2=53933
+PA=$(free_port) PN=$(free_port) P1=${P1:-53922} P2=${P2:-53933}
 
 echo "== the relay on $(there uname -nm), the devices here"
 THERE=$(there 'mktemp -d /var/tmp/pombo-relay-remote.XXXXXX') || { echo "no SSH to $REMOTE"; exit 2; }

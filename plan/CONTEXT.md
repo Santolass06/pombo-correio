@@ -10,7 +10,7 @@ the CI green on every system and the runs on a real Android tablet. Still owed,
 unticked in [s08-relay.md](sprints/s08-relay.md): one update on a real Windows
 and a real Mac, the Android store account, the loss drill with people (its
 last case is ready from 2026-12-26), the battery night with the relay, and the
-relay on the A10, which is out of order.
+relay on the A10 with a phone from outside (at home it passed on 2026-12-24).
 
 | For | Open |
 |---|---|

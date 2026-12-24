@@ -1087,6 +1087,11 @@ exhaust the relay's memory.
 | Someone not of the family sends with `--relay` | refused: they send when both are on, directly |
 | Many devices behind one address | 128 requests at once is far above a home |
 
+**The A10, at home** (2026-12-24, x86-64, over the Wi-Fi, two devices on the
+laptop): with the pass, 200 MiB kept in 11 s with the other device off,
+collected in 7 s, deleted after; moved to another port, both devices found it
+by the public list in 1 s (`scripts/relay-remote.sh`).
+
 ## Left out
 
 Several families on a device, with the settings general and per family and
