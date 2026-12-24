@@ -697,6 +697,7 @@ mod tests {
         let hand = |list: &pombo_correio_core::family::List, by: &FamilyKey| FamilyAtRelay::new(list, &Matured::new(), by, 6);
         let (first, _) = HeldFamily::after(None, &hand(&list, &admins[0]), 100).unwrap();
         assert!(HeldFamily::after(None, &hand(&list, &key), 100).is_none(), "a relay with no family yet took one from a substitute");
+        let before_it = hand(&list, &admins[0]);
         list.sign(&key, Action::TakeOver { naming }, 7).unwrap();
         list.sign(&key, Action::Revoke { fingerprint: [7; 32], name: "phone".into() }, 8).unwrap();
         let wait = pombo_correio_core::family::TWO_DAYS;
@@ -708,6 +709,10 @@ mod tests {
         let (third, how) = HeldFamily::after(Some(&second), &hand(&list, &key), 200 + wait).unwrap();
         assert_eq!(how, Handed::Taken);
         assert_eq!(third.by, key.public());
+        let (reminded, _) = HeldFamily::after(Some(&second), &before_it, 200 + wait / 2).unwrap();
+        assert_eq!(reminded.seen, second.seen, "a list from before the substitute stepped in made the relay forget how long it has waited");
+        let (_, how) = HeldFamily::after(Some(&reminded), &hand(&list, &key), 200 + wait).unwrap();
+        assert_eq!(how, Handed::Taken);
     }
 
     #[test]
