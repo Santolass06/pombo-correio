@@ -3,10 +3,9 @@
 **Now:** S7's code is merged on `main` since 2026-12-13: membership and
 administration, the code in English, the post-quantum envelope and signatures
 (S7c, S7d) and quality with proof (S7e), validated on Linux and Android, and in the terminal on a real
-Windows. Still owed: macOS, the window on Windows, one CI run on the final
-HEAD, and one literal mutation run over the whole of
-`core` and `net` ([s07e-proof-of-quality.md](sprints/s07e-proof-of-quality.md);
-the audit ran the incremental diff, 57 caught and 0 missed). S8 is under way: its plan is
+Windows. Still owed: macOS and the window on Windows. The literal
+mutation run over the whole of `core`, `net` and `relay` was done on
+2026-12-24 ([s08-relay.md](sprints/s08-relay.md), Closing). S8 is under way: its plan is
 [s08-relay.md](sprints/s08-relay.md). On 2026-12-18 an outside review was
 folded into the plan: S8 now has four blocks (updates on every platform
 before the family without its admin), S10 comes right after S8, and S8c, S14
@@ -15,7 +14,7 @@ and S15 left the order, each with its condition to reopen
 fingerprints with no names, the link is encrypted with the relay's own pinned
 certificate, and a relay runs at home by default.
 On 2026-12-23, S8.1, S8.2 and S8.4 are written and proven on Linux and, up to
-S8.1, on the Android emulator. What is left of S8 is listed unticked in its
+S8.1, on a real Android tablet. What is left of S8 is listed unticked in its
 file: the store, the loss drill, the owner's key for the updates (the updates
 and the notices on the desktop are written and proven on Linux), and the
 validation between real machines.

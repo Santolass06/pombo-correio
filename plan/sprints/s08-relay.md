@@ -857,7 +857,15 @@ stops it ([TakeOver.tla](../tla/README.md)).
 | macOS | S7 never validated between machines | the end of S8 |
 | Windows | the window, the notices and one update never seen there | the end of S8 |
 | Android | the battery night with a relay (without one: 2026-12-23) | the end of S8 |
-- [ ] What S7 still owes: the whole mutation run and real Windows and macOS.
+- [x] The whole mutation run S7 still owed: every one of the 3,428 mutants of
+      `core`, `net` and `relay` on `0b82745` (2026-12-24, in 16 parts on two
+      machines): 2,514 caught, 593 that do not compile, 315 stopped at the
+      time limit and 6 missed. Each of the 315 had a test that failed or a
+      named one left waiting. No missed one was a bug: four rules got the
+      test they lacked (a substitute's wait at the relay, the time to wait for
+      a person's answer, an unreadable identity, a refused save) and two
+      checks the next call repeats were removed.
+- [ ] What S7 still owes: real Windows and macOS.
 - [ ] Every proof and model passes, then the CI and the tag.
 - [x] `scripts/clean.sh`: old builds and test leftovers deleted (2026-12-23, 24 GB).
 
