@@ -221,11 +221,12 @@ swipe_away
 until_true no_window || fail "the window is still there"
 pombo send "$D/swiped-$NAME" "127.0.0.1:$APP" >"$D/send.log" 2>&1 && pass "swiped away, it still receives" || fail "swiped away it does not receive: $(tail -n3 "$D/send.log")"
 until_true noticed "$ARRIVED" && pass "and a notice says the file arrived, in the language chosen in the app" || fail "no notice of the file"
-same=$("${ADB[@]}" shell pidof "$PACKAGE")
+until_true whole "swiped-$NAME" && no_window && pass "and the file is in Downloads without opening the app" || fail "the file is not in Downloads"
+pombo send "$D/swiped-$NAME" "127.0.0.1:$APP" >"$D/send.log" 2>&1 || fail "it does not receive the same file again: $(tail -n3 "$D/send.log")"
 back
-until_true whole "swiped-$NAME" && [ "$("${ADB[@]}" shell pidof "$PACKAGE")" = "$same" ] && pass "opened again, without starting anew, it hands the file to Downloads" || fail "the file is not in Downloads"
 one_page() { [ "$(curl -sf "http://127.0.0.1:$TOOLS/json" | python3 -I -c 'import json, sys; print(len(json.load(sys.stdin)))')" = 1 ]; }
 until_true set_up && until_true one_page && pass "opened again, the same app is there, with one page" || { fail "it does not open again: $(screen)"; [ -n "${STOP_THERE:-}" ] && exit 1; }
+[ "$("${ADB[@]}" shell ls /sdcard/Download | grep -c "swiped-${NAME%.*}")" = 1 ] && pass "and the same file sent again is not there twice" || fail "the same file is in Downloads twice"
 until_true speaks english || fail "the language was not accepted"
 until_true setting keep_receiving false || fail "the setting was not accepted"
 swipe_away

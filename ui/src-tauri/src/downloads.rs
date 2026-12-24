@@ -2,11 +2,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use pombo_correio_core::{chunk::Manifest, regular};
-use pombo_correio_net::receive::Moved;
+use pombo_correio_net::{receive::Moved, settings::Folder};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_android_fs::{AndroidFsExt, FsUri, PublicGeneralPurposeDir};
 
+use crate::service_copies::{Request, ServiceCopies};
 use crate::{CHANNEL, RECEPTION_PREFIX, ToInterface};
 
 const DELIVERIES_REMEMBERED: usize = 1000;
@@ -25,18 +26,24 @@ impl Delivered {
     fn shown(&self) -> PathBuf {
         Path::new(self.folder.as_deref().unwrap_or("Downloads")).join(&self.name)
     }
+
+    fn in_shared_downloads(&self) -> Option<PathBuf> {
+        let storage = std::env::var_os("EXTERNAL_STORAGE").filter(|_| self.folder.is_none())?;
+        Some(Path::new(&storage).join("Download").join(&self.name))
+    }
 }
 
 #[derive(Clone)]
 pub(crate) struct Downloads {
     record: PathBuf,
     latest_last: Arc<Mutex<Vec<Delivered>>>,
+    service: ServiceCopies,
 }
 
 impl Downloads {
-    pub(crate) fn load(record: PathBuf) -> Self {
+    pub(crate) fn load(record: PathBuf, service: ServiceCopies) -> Self {
         let saved = regular::read_text(&record, RECORD_LIMIT).ok().and_then(|t| serde_json::from_str(&t).ok());
-        Self { record, latest_last: Arc::new(Mutex::new(saved.unwrap_or_default())) }
+        Self { record, latest_last: Arc::new(Mutex::new(saved.unwrap_or_default())), service }
     }
 
     fn known(&self, id: &str) -> Option<Delivered> {
@@ -45,7 +52,11 @@ impl Downloads {
 
     pub(crate) fn find(&self, app: &AppHandle, id: &str) -> Option<Moved> {
         let delivered = self.known(id)?;
-        let file = app.android_fs().open_file_readable(&delivered.uri).ok()?;
+        let file = if app.webview_windows().is_empty() {
+            regular::open(&delivered.in_shared_downloads()?).ok()?
+        } else {
+            app.android_fs().open_file_readable(&delivered.uri).ok()?
+        };
         Some(Moved { path: delivered.shown(), file })
     }
 
@@ -57,8 +68,12 @@ impl Downloads {
             return Ok(earlier.clone());
         }
         let chosen = app.state::<crate::State>().settings.now().folder;
-        let there = chosen.and_then(|folder| Some((copy_to_chosen(app, path, &folder).ok()?, Some(folder.name))));
-        let ((uri, name), folder) = there.map_or_else(|| copy_to_downloads(app, path).map(|at| (at, None)), Ok)?;
+        let ((uri, name), folder) = if app.webview_windows().is_empty() {
+            self.copy_by_the_service(id, path, chosen)?
+        } else {
+            let there = chosen.and_then(|folder| Some((copy_to_chosen(app, path, &folder).ok()?, Some(folder.name))));
+            there.map_or_else(|| copy_to_downloads(app, path).map(|at| (at, None)), Ok)?
+        };
         let delivered = Delivered { id: id.into(), uri, name, folder };
         deliveries.retain(|d| d.id != id);
         deliveries.push(delivered.clone());
@@ -69,6 +84,16 @@ impl Downloads {
         Ok(delivered)
     }
 
+    fn copy_by_the_service(&self, id: &str, path: &Path, chosen: Option<Folder>) -> anyhow::Result<((FsUri, String), Option<String>)> {
+        let there = chosen.and_then(|folder| Some((serde_json::from_str::<FsUri>(&folder.place).ok()?, folder.name)));
+        let request = Request { path: path.into(), folder: there.as_ref().map(|(at, _)| at.uri.clone()) };
+        let copy = tauri::async_runtime::block_on(self.service.copy(id, &request))?;
+        Ok(match there.filter(|_| copy.in_folder) {
+            Some((at, name)) => ((FsUri { uri: copy.uri, ..at }, copy.name), Some(name)),
+            None => ((FsUri::from_uri(copy.uri), copy.name), None),
+        })
+    }
+
     pub(crate) fn open(&self, app: &AppHandle, key: &str) -> Result<(), String> {
         let delivered = key.strip_prefix(RECEPTION_PREFIX).and_then(|id| self.known(id));
         let uri = delivered.ok_or("this file is no longer in the list")?.uri;
@@ -76,7 +101,7 @@ impl Downloads {
     }
 }
 
-fn copy_to_chosen(app: &AppHandle, path: &Path, folder: &pombo_correio_net::settings::Folder) -> anyhow::Result<(FsUri, String)> {
+fn copy_to_chosen(app: &AppHandle, path: &Path, folder: &Folder) -> anyhow::Result<(FsUri, String)> {
     let folder: FsUri = serde_json::from_str(&folder.place)?;
     let uri = app.android_fs().create_new_file(&folder, path.file_name().unwrap_or_default(), None)?;
     fill(app, path, uri, false)

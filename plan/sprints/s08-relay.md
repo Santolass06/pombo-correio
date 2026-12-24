@@ -425,9 +425,26 @@ Then, in order:
       app. It used to wait until the app started anew; since 2026-12-24 it
       goes the moment the app is opened (`scripts/android-relay.sh`, which now
       waits for the window to be gone before it sends).
-- [ ] **A file received with the app swiped away goes to Downloads at once,**
+- [x] **A file received with the app swiped away goes to Downloads at once,**
       without opening the app: the service has to do the copy itself, since it
-      is what stays alive.
+      is what stays alive. Design (2026-12-24): with no window, the app leaves
+      a request in `copies/`, as it already does with the notices, and the
+      service copies through its own context and leaves the answer beside it.
+      Whoever deletes the request owns it, so a file is never copied by both:
+      a request nobody took in 30 s is withdrawn and the file waits for the
+      app to be opened; one that was taken is waited for, however large the
+      file. The deliveries stay under one lock, so opening the app during the
+      copy waits for it. If the copy fails, the unfinished entry is removed
+      and the file waits as before. If the process dies during it, Android
+      drops the unfinished entry later and the next start delivers the file.
+      Only from Android 11, where an entry can be hidden until it is whole;
+      older ones wait for the app to be opened.
+      Proven on the tablet (Android 17, 2026-12-24, over the cable): with no
+      window, a picture kept its date from 2020 and is in the gallery's index,
+      1.2 GB were in Downloads 45 s after the send began, and the same file
+      sent again is not there twice. Left out: with a folder chosen by the
+      person and no window, the copy goes there but was not tried on a device,
+      and a file sent again is kept twice.
 - [x] **Chunk ranges** (protocol 6): 256 KiB up to 256 MiB, 1 MiB up to
       16 GiB, 4 MiB up to 128 GiB; a manifest with any other size is refused,
       and a file that changes size while it is hashed is refused before the

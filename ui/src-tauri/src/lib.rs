@@ -7,6 +7,8 @@ use std::sync::Arc;
 mod downloads;
 mod family;
 mod notices;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod service_copies;
 #[cfg(desktop)]
 mod updates;
 mod settings;
@@ -969,7 +971,7 @@ pub fn run() {
                 (reception.clone(), app.handle().clone(), requests.clone(), invitations.clone());
             #[cfg(target_os = "android")]
             {
-                app.manage(downloads::Downloads::load(dirs.delivered()));
+                app.manage(downloads::Downloads::load(dirs.delivered(), service_copies::ServiceCopies::beside(&data_dir)));
             }
             let (noticed, choices) = (notices::Notices::beside(&data_dir), settings.clone());
             let listener: pombo_correio_net::Listener = Arc::new(move |e| {
