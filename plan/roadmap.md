@@ -22,7 +22,7 @@ those of the `s7-relay` branch, do **not** match these.
 | S12 | Family: simplicity, diagnostics, the safety number tried with people | S12 | S9 |
 | S13 | Remote help: find the phone, the device's state, then commands | S14 (K1, K2, K6) | S7, S8 |
 | S8b | Several families on one device, flat first; settings per family and the admin's rules | new | S8; a real case for nesting |
-| S16 | Final look: visuals and animations | new | every earlier one that gets done |
+| S16 | Final look: animations and finishing touches (the redesign moved to S8 on 2026-12-24) | new | every earlier one that gets done |
 | A | A native iPhone app, whenever it can be done: no number, no place in the order | new | S9 and a Mac |
 
 **Reordered on 2026-12-18** after an outside review: S10 comes right after S8,

@@ -904,6 +904,36 @@ stops it ([TakeOver.tla](../tla/README.md)).
 - [ ] Every proof and model passes, then the CI and the tag.
 - [x] `scripts/clean.sh`: old builds and test leftovers deleted (2026-12-23, 24 GB).
 
+## The redesign (owner, 2026-12-24)
+
+Brought forward from S16, which keeps only the finishing touches. It comes
+before the validation, so that people try the app as it will look. Chosen from
+three mock-ups by the owner and three other people: **the dovecote**. Each
+device is a nest, and a pigeon carries the letter; the settings and the family
+stay a plain, quiet list.
+
+- **Three tabs, not four:** Send (the family's devices first, then strangers
+  on this network), Files (what is asked, on its way and done) and Settings,
+  where the family is managed. A computer shows them at the side.
+- **One main button per screen**, large and in the one warm colour. Every
+  icon has its name beside it, and every target is at least 44 px.
+- **An empty screen teaches the next step**, instead of saying there is
+  nothing.
+- **Light and dark** are the same scene by day and by night. Text keeps a
+  contrast of 4.5:1 in both, large text still works, and with «reduce motion»
+  the pigeon does not move.
+- **Our own icon:** the one in use is still the logo Tauri ships with.
+- A picture is not shown before it is accepted: the app does not send a
+  preview, and the card must not suggest one.
+- What has to keep working: every feature of [features.md](../features.md)
+  reachable, `scripts/drive.py`, the state charts, the keyboard and the
+  screen reader.
+
+- [ ] The three tabs and the new look, in both themes and both languages.
+- [ ] The icon on every system.
+- [ ] The accessibility audit of `setup_run` passes on every screen.
+- [ ] Seen on the tablet, on a phone-sized window and on the computer.
+
 ## Left out
 
 Several families on a device, with the settings general and per family and
