@@ -445,7 +445,7 @@ mod tests {
         let exact = carried(exported.clone() + &" ".repeat(limit - exported.len()));
         assert!(read_list(&exact, Some(mine.root())).is_some(), "a list of exactly the limit was refused");
         let mut t = mine.export();
-        let one = t.entries[0].clone();
+        let one = t.entries.iter().find(|e| e.author == mine.root()).unwrap().clone();
         t.entries = vec![one; pombo_correio_core::family::MAX_ENTRIES];
         let full = carried(serde_json::to_string(&t).unwrap());
         assert!(read_list(&full, Some(mine.root())).is_some(), "exactly the limit of entries was refused");

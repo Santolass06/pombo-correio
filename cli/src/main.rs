@@ -7,13 +7,13 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use pombo_correio_core::identity::PublicIdentity;
+use pombo_correio_core::identity::{Identity, PublicIdentity};
 use pombo_correio_net::{
     Event, Metrics, Listener, digits, discovery, send, readable, displayable, device_name, exchange,
     trusted::Trusted,
     data_dir::DataDir,
     family::Family,
-    destinations::{Destinations, ToConfirm},
+    destinations::{Destinations, ToConfirm, forget_device, older_numbers},
     send::{Outcome, NotYetAccepted},
     receive, no_cancellation,
 };
@@ -55,6 +55,8 @@ enum Command {
         destination: String,
         #[arg(long = "confirm", value_name = "NUMBER", help = "The destination's safety number, after comparing it with the one the other device shows. Only needed the first time")]
         confirm: Option<String>,
+        #[arg(long = "replaces", value_name = "NUMBER", requires = "confirm", help = "The destination is a device already known here, reinstalled: its old safety number stops counting, to send and to receive")]
+        replaces: Option<String>,
         #[arg(long = "relay", value_name = "ADDRESS", help = "When the destination does not answer, leaves the file at the family's relay, like `192.168.1.5:53912`. Only for a device already confirmed here")]
         relay: Option<std::net::SocketAddr>,
         #[arg(long = "relay-confirm", value_name = "NUMBER", help = "The relay's safety number, after comparing it with the one `pombo-relay` shows. Only needed the first time")]
@@ -232,10 +234,10 @@ fn join_by_invitation(base: Listener, join: Option<String>, family: Arc<Family>)
     })
 }
 
-fn explain_confirmation(p: &ToConfirm, tried: bool) {
+fn explain_confirmation(p: &ToConfirm, tried: bool, older: &[String]) {
     let name = displayable(&p.who.label);
     let number = p.who.safety_number();
-    if p.changed {
+    if !older.is_empty() {
         println!("WARNING: \"{name}\" was already confirmed, but with another key.");
         println!("  Either the app was reinstalled on that device, or another device is pretending to be it.");
     } else if tried {
@@ -246,6 +248,9 @@ fn explain_confirmation(p: &ToConfirm, tried: bool) {
     println!("  Compare this number with the one the destination shows (pombo identity, or Settings in the app):");
     println!("    {number}");
     println!("  If it is the same, repeat with: --confirm \"{number}\"");
+    for old in older {
+        println!("  and if this is the device that had the number {old}, reinstalled, also: --replaces \"{old}\"");
+    }
 }
 
 fn resolve_reporting(destination: &str, me: &str, family: &pombo_correio_net::family::Family) -> Result<(std::net::SocketAddr, Option<String>)> {
@@ -291,6 +296,91 @@ fn load_family(data_dir: &std::path::Path) -> Family {
         eprintln!("Warning: {problem}.");
     }
     family
+}
+
+struct Sending {
+    file: std::path::PathBuf,
+    destination: String,
+    confirm: Option<String>,
+    replaces: Option<String>,
+    relay: Option<std::net::SocketAddr>,
+    relay_confirm: Option<String>,
+}
+
+type OffTheStack = std::pin::Pin<Box<dyn Future<Output = Result<()>>>>;
+
+fn sending(me: Identity, data_dir: std::path::PathBuf, listener: Listener, asked: Sending) -> OffTheStack {
+    let Sending { file, destination, confirm, replaces, relay, relay_confirm } = asked;
+    Box::pin(async move {
+        let dirs = DataDir::new(&data_dir);
+        let family = Arc::new(load_family(&data_dir));
+        let relay = match relay {
+            Some(relay) => Some(pinned_relay(&dirs, relay, relay_confirm.as_deref()).await?),
+            None => family.relay(),
+        };
+        let fp = discovery::short_fingerprint(&me.public());
+        let address = match resolve_reporting(&destination, &fp, &family) {
+            Ok((address, _)) => Some(address),
+            Err(e) if relay.is_some() => {
+                println!("{}", readable(&format!("{e:#}")));
+                None
+            }
+            Err(e) => return Err(e),
+        };
+        println!("Preparing {}...", file.display());
+        let metrics = Metrics::in_dir(&data_dir);
+        let destinations = Destinations::load(dirs.destinations()).with_family(family.clone());
+        let trusted = Trusted::load(dirs.trusted());
+        if let Some(old) = &replaces
+            && !forget_device(&destinations, &trusted, old)?
+        {
+            anyhow::bail!("no device confirmed or accepted here has the number {}", displayable(old));
+        }
+        let seen: std::sync::Mutex<Option<PublicIdentity>> = Default::default();
+        let gatekeeper = |who: &PublicIdentity| {
+            *seen.lock().unwrap() = Some(who.clone());
+            destinations.verify(who, confirm.as_deref())
+        };
+        let relay = match relay.map(|relay| known(&destination, &destinations).map(|to| (relay, to))) {
+            Some(Err(e)) if address.is_none() => return Err(e),
+            at_the_relay => at_the_relay.and_then(Result::ok),
+        };
+        let route = send::Route { address, relay };
+        let source = pombo_correio_net::PathSource(file);
+        let outgoing = send::send_or_leave(&me, &source, route, listener, no_cancellation(), &metrics, 0, &gatekeeper).await;
+        if let Err(e) = &outgoing
+            && let Some(p) = e.downcast_ref::<ToConfirm>()
+        {
+            explain_confirmation(p, confirm.is_some(), &older_numbers(&destinations, &trusted, &p.who.label, &p.who.safety_number()));
+            std::process::exit(3);
+        }
+        if let Err(e) = &outgoing
+            && let Some(p) = e.downcast_ref::<NotYetAccepted>()
+        {
+            println!("{p}. Nothing was sent.");
+            println!("  The other side shows the request with this device's number:");
+            println!("    {}", me.public().safety_number());
+            println!("  Once they accept it, send again.");
+            std::process::exit(4);
+        }
+        let outcome = outgoing?;
+        match outcome {
+            Outcome::Sent => {
+                let who = seen.lock().unwrap().clone();
+                if let (Some(who), Some(address)) = (who, address) {
+                    match exchange::exchange(&me, &family, &dirs.admin_key(), address, &who).await {
+                        Ok(0) => {}
+                        Ok(n) => println!("Family list: {n} new acts."),
+                        Err(e) => eprintln!("The family list exchange failed: {}", readable(&format!("{e:#}"))),
+                    }
+                }
+                Ok(())
+            }
+            Outcome::Kept => Ok(()),
+            Outcome::Failed => std::process::exit(1),
+            Outcome::Cancelled => std::process::exit(2),
+        }
+    })
 }
 
 #[tokio::main]
@@ -342,68 +432,8 @@ async fn main() -> Result<()> {
             .await
         }
 
-        Command::Send { file, destination, confirm, relay, relay_confirm } => {
-            let family = Arc::new(load_family(&data_dir));
-            let relay = match relay {
-                Some(relay) => Some(pinned_relay(&dirs, relay, relay_confirm.as_deref()).await?),
-                None => family.relay(),
-            };
-            let fp = discovery::short_fingerprint(&me.public());
-            let address = match resolve_reporting(&destination, &fp, &family) {
-                Ok((address, _)) => Some(address),
-                Err(e) if relay.is_some() => {
-                    println!("{}", readable(&format!("{e:#}")));
-                    None
-                }
-                Err(e) => return Err(e),
-            };
-            println!("Preparing {}...", file.display());
-            let metrics = Metrics::in_dir(&data_dir);
-            let destinations = Destinations::load(dirs.destinations()).with_family(family.clone());
-            let seen: std::sync::Mutex<Option<PublicIdentity>> = Default::default();
-            let gatekeeper = |who: &PublicIdentity| {
-                *seen.lock().unwrap() = Some(who.clone());
-                destinations.verify(who, confirm.as_deref())
-            };
-            let relay = match relay.map(|relay| known(&destination, &destinations).map(|to| (relay, to))) {
-                Some(Err(e)) if address.is_none() => return Err(e),
-                at_the_relay => at_the_relay.and_then(Result::ok),
-            };
-            let route = send::Route { address, relay };
-            let source = pombo_correio_net::PathSource(file);
-            let outgoing = send::send_or_leave(&me, &source, route, listener, no_cancellation(), &metrics, 0, &gatekeeper).await;
-            if let Err(e) = &outgoing
-                && let Some(p) = e.downcast_ref::<ToConfirm>()
-            {
-                explain_confirmation(p, confirm.is_some());
-                std::process::exit(3);
-            }
-            if let Err(e) = &outgoing
-                && let Some(p) = e.downcast_ref::<NotYetAccepted>()
-            {
-                println!("{p}. Nothing was sent.");
-                println!("  The other side shows the request with this device's number:");
-                println!("    {}", me.public().safety_number());
-                println!("  Once they accept it, send again.");
-                std::process::exit(4);
-            }
-            let outcome = outgoing?;
-            match outcome {
-                Outcome::Sent => {
-                    let who = seen.lock().unwrap().clone();
-                    if let (Some(who), Some(address)) = (who, address) {
-                        match exchange::exchange(&me, &family, &dirs.admin_key(), address, &who).await {
-                            Ok(0) => {}
-                            Ok(n) => println!("Family list: {n} new acts."),
-                            Err(e) => eprintln!("The family list exchange failed: {}", readable(&format!("{e:#}"))),
-                        }
-                    }
-                    Ok(())
-                }
-                Outcome::Kept => Ok(()),
-                Outcome::Failed => std::process::exit(1),
-                Outcome::Cancelled => std::process::exit(2),
-            }
+        Command::Send { file, destination, confirm, replaces, relay, relay_confirm } => {
+            sending(me, data_dir, listener, Sending { file, destination, confirm, replaces, relay, relay_confirm }).await
         }
 
         Command::Devices => {

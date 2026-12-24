@@ -977,6 +977,83 @@ def asking_run():
         shutil.rmtree(other, ignore_errors=True)
 
 
+def replaced_run():
+    """A device that was reinstalled shows another key under the same name: the
+    window asks if it is the same one, and then the old key stops counting, to
+    receive from and to send to."""
+    print("== a reinstalled device takes the place of its old key")
+    if not os.path.exists(CLI) or not free(APP_PORT):
+        print(f"  ({CLI} missing or port {APP_PORT} taken: run skipped)")
+        return
+    folder = tempfile.mkdtemp(prefix="pombo-other.", dir="/var/tmp")
+    path = os.path.join(folder, "note.bin")
+    with open(path, "wb") as f:
+        f.write(os.urandom(300_000))
+    going = []
+
+    def pombo(who, *args):
+        p = subprocess.Popen([CLI, "--data", os.path.join(folder, who), *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        going.append(p)
+        return p
+
+    def send(who, *more):
+        return pombo(who, "send", path, f"127.0.0.1:{APP_PORT}", *more).wait(timeout=60)
+
+    def receiving(who, number):
+        p = pombo(who, "receive", "--port", "0", "--accept", number)
+        for line in p.stdout:
+            if "port " in line:
+                return line.rsplit("port ", 1)[1].strip()
+        raise AssertionError(f"{who} did not start to receive")
+
+    try:
+        with App() as app:
+            app.press("Settings")
+            number = wait_for(lambda: re.search(r"\d{5}(?: \d{5}){5}", app.text()), 10, "the app's number").group(0)
+            wait_for(lambda: listening(APP_PORT), 20, "the app's receiver")
+            check(send("old", "--confirm", number) == 4, "a stranger is refused")
+            app.wait_text("Accept this device?")
+            check("reinstalled" not in app.text(), "with no older device of that name, nothing is said of one")
+            app.press("Accept", exact=True)
+            check(send("new", "--confirm", number) == 4, "another key with the same name is refused too")
+            app.wait_text("They match: it is another device with that name")
+            app.audit("a device that changed key")
+            app.screenshot("replaced")
+            app.press("They match: it is the same device, reinstalled")
+            app.wait_text("Accepted")
+            check(send("old") == 4, "the old key is a stranger again")
+            app.wait_text("Accept this device?")
+            app.press("Not now")
+
+            def to(port):
+                app.js("""window.__TAURI_INTERNALS__.invoke('send_file', { file: arguments[0],
+                          destination: { name: 'other', address: '127.0.0.1:' + arguments[1], fingerprint: null, member: null, away: false } });""", path, port)
+
+            def arrived(who):
+                there = os.path.join(folder, who, "received", "note.bin")
+                return os.path.exists(there) and open(there, "rb").read() == open(path, "rb").read()
+
+            old_port, new_port = receiving("old", number), receiving("new", number)
+            app.press("Send", exact=True)
+            to(new_port)
+            app.wait_text("Compare this number")
+            app.press("They match: send")
+            wait_for(lambda: arrived("new"), 30, "the file at the first")
+            to(old_port)
+            app.press("They match: it is the same device, reinstalled", 20)
+            wait_for(lambda: arrived("old"), 30, "the file at the one that took its place")
+            to(new_port)
+            app.wait_text("They match: it is another device with that name", 20)
+            check(True, "a destination whose place was taken is asked about again")
+            app.press("Do not send")
+        shutil.rmtree(app.data, ignore_errors=True)
+    finally:
+        for p in going:
+            if p.poll() is None:
+                p.kill()
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def choices_run():
     """Large files on mobile data (a file in the data folder says so, as the
     phone does), the folder for what arrives, and the space the app takes."""
@@ -1173,7 +1250,7 @@ def language_run():
         check("no longer waiting" in str(answer), "Rust answers in English, and only the screen translates")
 
 
-RUNS = {"asking": asking_run, "choices": choices_run, "family": family_run, "migration": migration_run, "identity": broken_identity_run, "damaged_family": broken_family_run,
+RUNS = {"asking": asking_run, "choices": choices_run, "family": family_run, "migration": migration_run, "identity": broken_identity_run, "damaged_family": broken_family_run, "replaced": replaced_run,
         "invitation": invitation_run, "suspended": suspended_run, "substitute": substitute_run, "relay": relay_run, "language": language_run, "setup": setup_run}
 
 

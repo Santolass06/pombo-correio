@@ -678,7 +678,7 @@ mod tests {
         let home = Home::new("large");
         let key = home.family.my_key(&home.admin()).unwrap();
         let mut l = home.family.list().unwrap();
-        let revocations = u32::try_from(pombo_correio_core::family::MAX_ENTRIES - l.len() - 1).unwrap();
+        let revocations = u32::try_from(pombo_correio_core::family::MAX_WITHOUT_THE_ROOT - l.len()).unwrap();
         for i in 0..revocations {
             let mut fingerprint = [0u8; 32];
             fingerprint[..4].copy_from_slice(&i.to_be_bytes());
@@ -693,7 +693,7 @@ mod tests {
         assert_eq!(p.revoked.len(), MAX_MEMBERS);
         assert_eq!(p.revoked_total, revocations as usize);
         assert_eq!(p.log.len(), LOG_LINES);
-        assert_eq!(p.log_total, pombo_correio_core::family::MAX_ENTRIES);
+        assert_eq!(p.log_total, l.len());
         assert_eq!(p.log[0].when, MAX_WHEN);
     }
 

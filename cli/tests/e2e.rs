@@ -153,6 +153,27 @@ fn unconfirmed_destination_receives_nothing_and_the_exit_code_says_why() {
 }
 
 #[test]
+fn a_reinstalled_destination_takes_the_place_of_its_old_key_when_told_so() {
+    let (sender, old, new) = (Temp::new("replaces-sender"), Temp::new("replaces-old"), Temp::new("replaces-new"));
+    let file = sender.join("note.txt");
+    std::fs::write(&file, b"note").unwrap();
+    let (_old_guard, old_port) = start_receiver(&old.0, &[&sender.0]);
+    let (_new_guard, new_port) = start_receiver(&new.0, &[&sender.0]);
+    delivered(&send(&sender.0, &file, old_port, &old.0));
+
+    let output = send_with(&sender.0, &file, new_port, &[]);
+    assert_eq!(output.status.code(), Some(3));
+    let said = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(said.contains(&format!("--replaces \"{}\"", number_of(&old.0))), "did not say how to replace the old one: {said}");
+
+    let (confirm, unknown) = (number_of(&new.0), number_of(&sender.0));
+    assert!(!send_with(&sender.0, &file, new_port, &["--confirm", &confirm, "--replaces", &unknown]).status.success());
+    delivered(&send_with(&sender.0, &file, new_port, &["--confirm", &confirm, "--replaces", &number_of(&old.0)]));
+    delivered(&send_with(&sender.0, &file, new_port, &[]));
+    assert_eq!(send_with(&sender.0, &file, old_port, &[]).status.code(), Some(3), "the old key is still a confirmed destination");
+}
+
+#[test]
 fn file_crosses_the_network_byte_for_byte() {
     let sender = Temp::new("sender");
     let receiver = Temp::new("receiver");

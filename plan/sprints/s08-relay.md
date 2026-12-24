@@ -963,7 +963,8 @@ the root's removal. B can undo it by cancelling (tried), if B is still there.
 A list A filled to 3000 acts also refuses the root's removal (tried).
 
 - When the root removes A and nobody else would be left, the admins removed
-  **by a request A made** come back, and A goes. Only then: with somebody else
+  **by a request A made**, or made by anybody the root already removed, come
+  back, and A goes. Only then: with somebody else
   left, an exit agreed long ago stays an exit. If A asked for nobody's exit,
   A is truly the last admin and stays, as before.
 - Whoever the root itself removed never comes back this way.
@@ -975,7 +976,7 @@ A list A filled to 3000 acts also refuses the root's removal (tried).
 | What could go wrong | What happens |
 |---|---|
 | A signs the old request after being removed | it matures 48 h later and changes nothing: B comes back in the same reading |
-| A has a second key C appointed, and C asks for B's exit | the root removes A, then C; B comes back when C goes |
+| A has a second key C appointed, and either of them asks for B's exit | the root removes A, then C; B comes back when C goes |
 | A splits a full list in two halves over two devices | neither merges, but the root's removal reaches both |
 | Two devices read the same acts in another order | the reading depends only on the acts and on what matured, as before |
 | A device of before this change reads the same list | it still keeps A: every device of the family has to update |
@@ -1001,8 +1002,8 @@ number. The terminal does it with `--replaces "number"`.
 | Power fails between the two files | the old key goes first from both, then the new one enters: at worst the person is asked again |
 | An impostor uses the name | nothing changes without a yes, and the card shows the number to compare first |
 
-- [ ] S7e-01, with the audit's test and one for each row above.
-- [ ] S7e-08, with the audit's test, the app and the terminal.
+- [x] S7e-01, with the audit's test and one for each row above.
+- [x] S7e-08, with the audit's test, the app and the terminal.
 
 ## Left out
 

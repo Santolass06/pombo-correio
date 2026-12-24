@@ -72,6 +72,14 @@ impl Trusted {
         before
     }
 
+    pub(crate) fn others_called(&self, name: &str, number: &str) -> Vec<String> {
+        crate::disk::others_called(self.path.as_deref(), &mut self.map.lock().unwrap(), name, number)
+    }
+
+    pub fn forget(&self, number: &str) -> Result<bool> {
+        crate::disk::forget(self.path.as_deref(), &mut self.map.lock().unwrap(), number)
+    }
+
     pub fn accept_number(&self, number: &str) {
         self.numbers.lock().unwrap().push(digits(number));
     }
@@ -89,7 +97,7 @@ impl Trusted {
         }
         let key = fingerprint(who);
         let mut map = self.map.lock().unwrap();
-        if let (false, Some(path)) = (map.contains_key(&key), &self.path) {
+        if let Some(path) = &self.path {
             crate::disk::refresh(path, &mut map);
         }
         if let Some(name) = map.get(&key) {

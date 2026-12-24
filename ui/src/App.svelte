@@ -5,6 +5,8 @@
     onEvent,
     cancel,
     acceptDevice,
+    forgetDevice,
+    olderNumbers,
     answerAsk,
     giveUpSend,
     rejectDevice,
@@ -67,6 +69,7 @@
   let inFamily = $state(false);
   let notice = $state("");
   let alert = $state("");
+  let older = $state<Record<string, string[]>>({});
   let toConfirm = $state<Extract<Event, { kind: "to_confirm" }>[]>([]);
   let waiting = $state<Extract<Event, { kind: "awaiting_acceptance" }>[]>([]);
   let requests = $state<Extract<Event, { kind: "request" }>[]>([]);
@@ -191,13 +194,16 @@
     if (e.kind === "to_confirm" || e.kind === "awaiting_acceptance") {
       toConfirm = toConfirm.filter((p) => p.key !== e.key);
       waiting = waiting.filter((p) => p.key !== e.key);
-      if (e.kind === "to_confirm") toConfirm = [...toConfirm, e];
-      else waiting = [...waiting, e];
+      if (e.kind === "to_confirm") {
+        toConfirm = [...toConfirm, e];
+        void lookForOlder(e.name, e.safety_number);
+      } else waiting = [...waiting, e];
       return;
     }
 
     if (e.kind === "request") {
       requests = [...requests.filter((p) => p.fingerprint !== e.fingerprint), e];
+      void lookForOlder(e.name, e.safety_number);
       return;
     }
 
@@ -258,11 +264,21 @@
     }
   }
 
-  async function decide(key: string, equal: boolean) {
+  async function lookForOlder(name: string, number: string) {
+    try {
+      older[number] = await olderNumbers(name, number);
+    } catch (error) {
+      older[number] = [];
+      notice = String(error);
+    }
+  }
+
+  async function decide(key: string, equal: boolean, replaces?: string) {
     const p = toConfirm.find((x) => x.key === key);
     toConfirm = toConfirm.filter((x) => x.key !== key);
     if (!p) return;
     try {
+      if (replaces) await forgetDevice(replaces);
       if (equal) await resumeSend(key, p.safety_number);
       else await giveUpSend(key);
     } catch (error) {
@@ -281,8 +297,9 @@
     }
   }
 
-  async function answer(fingerprint: string, accepts: boolean) {
+  async function answer(fingerprint: string, accepts: boolean, replaces?: string) {
     try {
+      if (replaces) await forgetDevice(replaces);
       if (accepts) {
         await acceptDevice(fingerprint);
         notice = texts.request.accepted;
@@ -450,13 +467,26 @@
     </div>
   {/each}
 
+  {#snippet matches(number: string, plain: string, go: (replaces?: string) => void)}
+    {@const old = older[number]}
+    {#each old ?? [] as o (o)}
+      <button class="btn btn-primary btn-big" onclick={() => go(o)}>{(old?.length ?? 0) > 1 ? texts.replaced.sameOf(o) : texts.replaced.same}</button>
+    {/each}
+    {#if old?.length}
+      <button class="btn btn-secondary" onclick={() => go()}>{texts.replaced.another}</button>
+      <p class="text-muted" style="flex: 1 1 100%; margin: 0">{texts.replaced.old}</p>
+    {:else if old}
+      <button class="btn btn-primary btn-big" onclick={() => go()}>{plain}</button>
+    {/if}
+  {/snippet}
+
   {#each requests as p (p.fingerprint)}
     <div class="card question" role="alert">
       <h2>{texts.request.title(p.name, p.file, readableSize(p.size))}</h2>
       <p class="text-muted">{texts.request.body}</p>
       <div class="safety-number">{p.safety_number}</div>
       <div class="choices">
-        <button class="btn btn-primary btn-big" onclick={() => answer(p.fingerprint, true)}>{texts.request.yes}</button>
+        {@render matches(p.safety_number, texts.request.yes, (replaces) => answer(p.fingerprint, true, replaces))}
         <button class="btn btn-secondary" onclick={() => answer(p.fingerprint, false)}>{texts.request.no}</button>
       </div>
     </div>
@@ -464,11 +494,11 @@
 
   {#each toConfirm as p (p.key)}
     <div class="card question" role="alert">
-      <h2>{p.changed ? texts.confirm.changedTitle(p.name) : texts.confirm.title(p.name)}</h2>
-      <p class="text-muted">{p.changed ? texts.confirm.changedBody : texts.confirm.body}</p>
+      <h2>{p.changed || older[p.safety_number]?.length ? texts.confirm.changedTitle(p.name) : texts.confirm.title(p.name)}</h2>
+      <p class="text-muted">{p.changed || older[p.safety_number]?.length ? texts.confirm.changedBody : texts.confirm.body}</p>
       <div class="safety-number">{p.safety_number}</div>
       <div class="choices">
-        <button class="btn btn-primary btn-big" onclick={() => decide(p.key, true)}>{texts.confirm.yes}</button>
+        {@render matches(p.safety_number, texts.confirm.yes, (replaces) => decide(p.key, true, replaces))}
         <button class="btn btn-secondary" onclick={() => decide(p.key, false)}>{texts.confirm.no}</button>
       </div>
     </div>

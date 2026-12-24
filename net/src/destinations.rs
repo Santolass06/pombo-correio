@@ -55,6 +55,19 @@ impl std::error::Error for Suspended {}
 
 use crate::digits;
 
+pub fn older_numbers(destinations: &Destinations, trusted: &crate::trusted::Trusted, name: &str, number: &str) -> Vec<String> {
+    let mut older = crate::disk::others_called(destinations.path.as_deref(), &mut destinations.map.lock().unwrap(), name, number);
+    older.extend(trusted.others_called(name, number));
+    older.sort_unstable();
+    older.dedup();
+    older
+}
+
+pub fn forget_device(destinations: &Destinations, trusted: &crate::trusted::Trusted, number: &str) -> Result<bool> {
+    let accepted = trusted.forget(number)?;
+    Ok(destinations.forget(number)? || accepted)
+}
+
 pub struct Destinations {
     path: Option<PathBuf>,
     map: Mutex<crate::disk::Log>,
@@ -83,7 +96,7 @@ impl Destinations {
         }
         let key = hex::encode(who.fingerprint());
         let mut map = self.map.lock().unwrap();
-        if let (false, Some(path)) = (map.contains_key(&key), &self.path) {
+        if let Some(path) = &self.path {
             crate::disk::refresh(path, &mut map);
         }
         if map.contains_key(&key) {
@@ -95,6 +108,10 @@ impl Destinations {
             return Err(ToConfirm { who: who.clone(), changed }.into());
         }
         crate::disk::append(self.path.as_deref(), &mut map, key, who.label.clone())
+    }
+
+    pub fn forget(&self, number: &str) -> Result<bool> {
+        crate::disk::forget(self.path.as_deref(), &mut self.map.lock().unwrap(), number)
     }
 
     pub fn named(&self, name: &str) -> Vec<[u8; 32]> {
@@ -219,6 +236,46 @@ mod tests {
         let impostor = Identity::generate("PC").public();
         assert!(to_confirm(d.verify(&impostor, None)).changed);
         d.verify(&old, None).unwrap();
+    }
+
+    #[test]
+    fn the_same_device_reinstalled_takes_the_place_of_its_old_key_everywhere_even_where_it_was_open() {
+        use crate::trusted::{Admission, Trusted};
+        let dir = std::env::temp_dir().join(format!("pombo-replaced-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let open = || (Destinations::load(dir.join("destinations.json")), Trusted::load(dir.join("trusted.json")));
+        let ((app, app_trusts), (terminal, terminal_trusts)) = (open(), open());
+        let [old, new, twin, other] = ["PC", "PC", "PC", "Tablet"].map(|name| Identity::generate(name).public());
+        for who in [&old, &twin, &other] {
+            app.verify(who, Some(&who.safety_number())).unwrap();
+        }
+        app_trusts.accept(&old).unwrap();
+        terminal.verify(&old, None).unwrap();
+        assert!(matches!(terminal_trusts.item(&old).unwrap(), Admission::Acceptance { .. }));
+
+        let mut both = vec![old.safety_number(), twin.safety_number()];
+        both.sort_unstable();
+        assert_eq!(older_numbers(&app, &app_trusts, "PC", &new.safety_number()), both);
+        assert_eq!(older_numbers(&app, &app_trusts, "PC", &old.safety_number()), [twin.safety_number()]);
+        assert_eq!(older_numbers(&Destinations::in_memory(), &app_trusts, "PC", &new.safety_number()), [old.safety_number()]);
+
+        let (just_opened, just_opened_trusts) = open();
+        assert_eq!(older_numbers(&just_opened, &just_opened_trusts, "PC", &new.safety_number()), both);
+        let (just_opened, just_opened_trusts) = open();
+        assert!(forget_device(&just_opened, &just_opened_trusts, &digits(&old.safety_number())).unwrap());
+        app.verify(&new, Some(&new.safety_number())).unwrap();
+        for (destinations, trusted) in [(&app, &app_trusts), (&terminal, &terminal_trusts)] {
+            assert!(to_confirm(destinations.verify(&old, None)).changed);
+            assert_eq!(trusted.item(&old).unwrap(), Admission::NotYetAccepted);
+            for who in [&new, &twin, &other] {
+                destinations.verify(who, None).unwrap();
+            }
+        }
+        assert!(!forget_device(&app, &app_trusts, &old.safety_number()).unwrap());
+        app_trusts.accept(&old).unwrap();
+        assert!(forget_device(&app, &app_trusts, &old.safety_number()).unwrap(), "one only accepted here was not said to be forgotten");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

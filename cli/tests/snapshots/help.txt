@@ -41,6 +41,7 @@ Arguments:
 Options:
       --confirm <NUMBER>        The destination's safety number, after comparing it with the one the other device shows. Only needed the first time
       --data <DATA>             Folder with the identity and the received files
+      --replaces <NUMBER>       The destination is a device already known here, reinstalled: its old safety number stops counting, to send and to receive
       --relay <ADDRESS>         When the destination does not answer, leaves the file at the family's relay, like `192.168.1.5:53912`. Only for a device already confirmed here
       --relay-confirm <NUMBER>  The relay's safety number, after comparing it with the one `pombo-relay` shows. Only needed the first time
   -h, --help                    Print help

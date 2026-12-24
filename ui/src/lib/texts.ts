@@ -55,6 +55,12 @@ export const english = {
     no: "Do not send",
     yes: "They match: send",
   },
+  replaced: {
+    same: "They match: it is the same device, reinstalled",
+    sameOf: (number: string) => `They match: it is the one that had the number ${number}, reinstalled`,
+    another: "They match: it is another device with that name",
+    old: "If it was reinstalled, its old number stops counting here.",
+  },
   asked: {
     title: (name: string, file: string, size: string) => `«${name}» wants to send you «${file}» (${size})`,
     body: "Nothing was received yet.",

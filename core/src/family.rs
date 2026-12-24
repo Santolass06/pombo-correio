@@ -15,6 +15,8 @@ pub type EntryId = [u8; 32];
 pub type Matured = BTreeSet<EntryId>;
 pub const MAX_ADMINS: usize = 3;
 pub const MAX_ENTRIES: usize = 3000;
+pub const KEPT_FOR_THE_ROOT: usize = 100;
+pub const MAX_WITHOUT_THE_ROOT: usize = MAX_ENTRIES - KEPT_FOR_THE_ROOT;
 
 pub const VALIDITIES: [u32; 3] = [30, 90, 365];
 pub const DEFAULT_VALIDITY: u32 = 90;
@@ -449,7 +451,24 @@ pub struct Wait {
     pub seconds: u64,
 }
 
+struct AskedOut {
+    by: Key,
+    admin: Key,
+    name: String,
+}
+
+fn coming_back(asked_out: &[AskedOut], removing: &Key, forever: &BTreeSet<Key>) -> Vec<(Key, String)> {
+    let back: BTreeMap<Key, String> = asked_out
+        .iter()
+        .filter(|a| a.by == *removing || forever.contains(&a.by))
+        .filter(|a| a.admin != *removing && !forever.contains(&a.admin))
+        .map(|a| (a.admin, a.name.clone()))
+        .collect();
+    back.into_iter().collect()
+}
+
 struct View {
+    the_root_may_remove_the_last: bool,
     substitute: Option<Substitute>,
     cancelled: BTreeSet<EntryId>,
     admins: Vec<(Key, String)>,
@@ -597,6 +616,9 @@ impl List {
             return Err(error(format!("more than {MAX_ENTRIES} acts")));
         }
         let root = *t.root.hash();
+        if t.entries.iter().filter(|e| e.author != root).count() > MAX_WITHOUT_THE_ROOT {
+            return Err(error(format!("more than {MAX_WITHOUT_THE_ROOT} acts besides the root's")));
+        }
         let mut keys: BTreeMap<Key, HybridPublic> = t.keys.into_iter().map(|k| (*k.hash(), k)).collect();
         keys.insert(root, t.root.clone());
         let mut read = Vec::with_capacity(t.entries.len());
@@ -684,19 +706,38 @@ impl List {
             return Err(error("a list of another family"));
         }
         let before = self.ids();
-        let mut merged = self.clone();
-        for (id, entry) in &other.entries {
-            keep_one(&mut merged.entries, *id, entry.clone());
+        let news = |l: &Self| l.entries.keys().filter(|id| !before.contains(*id)).count();
+        let whole = self.joined(other, |_| true);
+        if whole.fits() {
+            let n = news(&whole);
+            *self = whole;
+            return Ok(n);
+        }
+        let with_the_roots = self.joined(other, |author| *author == self.root);
+        match news(&with_the_roots) {
+            n if n > 0 && with_the_roots.fits() => {
+                *self = with_the_roots;
+                Ok(n)
+            }
+            _ => Err(error("the two lists together have too many acts")),
+        }
+    }
+
+    fn joined(&self, other: &List, of: impl Fn(&Key) -> bool) -> Self {
+        let mut joined = self.clone();
+        for (id, entry) in other.entries.iter().filter(|(_, (_, e))| of(&e.author)) {
+            keep_one(&mut joined.entries, *id, entry.clone());
         }
         for (k, key) in &other.keys {
-            merged.keys.entry(*k).or_insert_with(|| key.clone());
+            joined.keys.entry(*k).or_insert_with(|| key.clone());
         }
-        merged.compact();
-        if merged.entries.len() > MAX_ENTRIES {
-            return Err(error(format!("more than {MAX_ENTRIES} acts")));
-        }
-        *self = merged;
-        Ok(self.entries.keys().filter(|id| !before.contains(*id)).count())
+        joined.compact();
+        joined
+    }
+
+    fn fits(&self) -> bool {
+        self.entries.len() <= MAX_ENTRIES
+            && self.entries.values().filter(|(_, e)| e.author != self.root).count() <= MAX_WITHOUT_THE_ROOT
     }
 
     pub fn sign(&mut self, key: &FamilyKey, mut action: Action, when: u64) -> Result<Entry> {
@@ -710,9 +751,6 @@ impl List {
             .max()
             .unwrap_or(0)
             .saturating_add(1);
-        if self.entries.len() >= MAX_ENTRIES {
-            return Err(error(format!("the list already has {MAX_ENTRIES} acts")));
-        }
         let body = serde_json::to_string(&Body { family: self.root, order, when, action })
             .map_err(|e| error(e.to_string()))?;
         let signature = key.sign_message(Domain::FamilyEntry, body.as_bytes());
@@ -726,9 +764,14 @@ impl List {
         if !may(&self.root, &self.appointed(), &item) && !may_stand(&self.root, &keys, &self.devices_known(), &item) {
             return Err(error("an act by someone who could not make it"));
         }
-        self.keys = keys;
+        let keys_before = std::mem::replace(&mut self.keys, keys);
         self.entries.insert(entry.id(), (entry.clone(), item));
         self.compact();
+        if !self.fits() {
+            self.entries.remove(&entry.id());
+            self.keys = keys_before;
+            return Err(error("the list has no room for another act"));
+        }
         Ok(entry)
     }
 
@@ -805,6 +848,7 @@ impl List {
         let mut removed: BTreeMap<Key, BTreeSet<EntryId>> = BTreeMap::new();
         let mut forever: BTreeSet<Key> = BTreeSet::new();
         let mut revoke_them: BTreeSet<Key> = BTreeSet::new();
+        let mut asked_out: Vec<AskedOut> = Vec::new();
         let in_office =
             |active_ones: &[(Key, String)], k: &Key| active_ones.iter().take(MAX_ADMINS).any(|(a, _)| a == k);
         for (id, e) in self.in_order() {
@@ -847,7 +891,11 @@ impl List {
                 }
                 Action::Remove { admin, keep, .. } if e.author == self.root => {
                     if active(&active_ones, admin) && active_ones.len() == 1 {
-                        continue;
+                        let back = coming_back(&asked_out, admin, &forever);
+                        if back.is_empty() {
+                            continue;
+                        }
+                        active_ones.extend(back);
                     }
                     active_ones.retain(|(a, _)| a != admin);
                     forever.insert(*admin);
@@ -863,6 +911,8 @@ impl List {
                         && in_office(&active_ones, admin)
                         && active_ones.len() > 1 =>
                 {
+                    let name = active_ones.iter().find(|(a, _)| a == admin).map_or_else(String::new, |(_, name)| name.clone());
+                    asked_out.push(AskedOut { by: e.author, admin: *admin, name });
                     active_ones.retain(|(a, _)| a != admin);
                     removed
                         .entry(*admin)
@@ -875,7 +925,12 @@ impl List {
         }
         let standby = active_ones.split_off(active_ones.len().min(MAX_ADMINS));
         removed.retain(|k, _| !active_ones.iter().any(|(a, _)| a == k));
+        let the_root_may_remove_the_last = match &active_ones[..] {
+            [(last, _)] => !coming_back(&asked_out, last, &forever).is_empty(),
+            _ => false,
+        };
         View {
+            the_root_may_remove_the_last,
             substitute,
             cancelled: cancellations,
             admins: active_ones,
@@ -1355,7 +1410,7 @@ impl List {
             Action::Remove { admin, .. } | Action::RequestRemoval { admin, .. } => {
                 if !active(admin) {
                     Some("not an admin")
-                } else if last {
+                } else if last && !(root && view.the_root_may_remove_the_last) {
                     Some("this is the last admin: appoint another first")
                 } else if matches!(action, Action::RequestRemoval { .. })
                     && self.requests(matured).iter().any(|p| p.asked == Asked::Removal && p.admin == *admin && !p.cancelled && !matured.contains(&p.id))
@@ -2263,20 +2318,11 @@ mod tests {
             .id();
         assert_eq!(admins(&l, &matured(&[a, b])).len(), 1);
         assert_eq!(admins(&l, &matured(&[b])), [f.rui.public()]);
-        let only_ana = matured(&[a]);
-        let remove_ana = Action::Remove {
-            admin: f.ana.public(),
-            name: "A".into(),
-            keep: vec![],
-        };
-        assert!(
-            l.why_not(&f.root.public(), &remove_ana, &only_ana)
-                .is_some()
-        );
-        let mut t = l.export();
-        push_hand_made(&mut t, &f.root, f.root.public(), 99, remove_ana);
-        let l = List::import(t, Rigor::All).unwrap();
-        assert_eq!(admins(&l, &only_ana), [f.ana.public()]);
+        assert_eq!(admins(&l, &matured(&[a])), [f.ana.public()]);
+
+        let (l, _) = with_acts(&f, &[(&f.root, 5, remove(&f.rui)), (&f.root, 99, remove(&f.ana))]);
+        assert_eq!(admins(&l, &NOTHING), [f.ana.public()]);
+        assert!(l.why_not(&f.root.public(), &remove(&f.ana), &NOTHING).is_some());
     }
 
     #[test]
@@ -2564,48 +2610,141 @@ mod tests {
         let mut f = family();
         f.list.sign(&f.ana, enroll(1), 1).unwrap();
         let mut t = f.list.export();
-        let one = t.entries[0].clone();
-        t.entries = vec![one; MAX_ENTRIES + 1];
+        let by_ana = t.entries.iter().find(|e| e.author == f.ana.public()).unwrap().clone();
+        let by_the_root = t.entries.iter().find(|e| e.author == f.root.public()).unwrap().clone();
+        t.entries = vec![by_ana; MAX_WITHOUT_THE_ROOT];
+        t.entries.resize(MAX_ENTRIES + 1, by_the_root);
         let refused = List::import(t.clone(), Rigor::WhatCounts).unwrap_err().to_string();
         assert!(refused.contains("more than 3000"), "{refused}");
         t.entries.pop();
+        let mut crowded = t.clone();
+        crowded.entries[MAX_WITHOUT_THE_ROOT] = crowded.entries[0].clone();
+        assert!(List::import(crowded, Rigor::WhatCounts).is_err(), "the others took the room kept for the root");
         t.keys = vec![f.ana.public_key().clone(); MAX_ENTRIES];
         assert!(List::import(t.clone(), Rigor::WhatCounts).is_ok(), "exactly the limit is refused");
         t.keys.push(f.ana.public_key().clone());
         assert!(List::import(t, Rigor::WhatCounts).is_err(), "more keys than the limit are read");
     }
 
+    fn filled(f: &Family, side: u8, until: usize) -> List {
+        let mut l = f.list.clone();
+        let signed = l.sign(&f.ana, enroll(side), 1).unwrap();
+        let sample = l.entries[&signed.id()].1.clone();
+        for i in 0..until.saturating_sub(l.entries.len()) {
+            let mut id = [side; 32];
+            id[..8].copy_from_slice(&(i as u64).to_le_bytes());
+            l.entries.insert(id, (signed.clone(), sample.clone()));
+        }
+        l
+    }
+
     #[test]
     fn a_merge_past_the_limit_is_refused_and_one_that_compacts_to_it_is_not() {
         let mut f = family();
         f.list.sign(&f.ana, Action::Presence, 1).unwrap();
-        let (_, sample) = f.list.entries.values().find(|(_, e)| e.author == f.ana.public()).unwrap().clone();
-        let signed = f.list.entries.values().next().unwrap().0.clone();
-        let filled = |side: u8, until: usize| {
-            let mut l = f.list.clone();
-            for i in 0u32.. {
-                if l.entries.len() == until {
-                    return l;
-                }
-                let mut id = [side; 32];
-                id[..4].copy_from_slice(&i.to_le_bytes());
-                l.entries.insert(id, (signed.clone(), Admission { action: enroll(side), ..sample.clone() }));
-            }
-            unreachable!()
-        };
         let shared = f.list.entries.len();
-        let (mut mine, theirs) = (filled(1, 2000), filled(2, MAX_ENTRIES - 2000 + shared));
-        let too_many = filled(2, MAX_ENTRIES - 2000 + shared + 1);
+        let of_the_root = f.list.entries.values().filter(|(_, e)| e.author == f.root.public()).count();
+        let full = MAX_WITHOUT_THE_ROOT + of_the_root;
+        let mut mine = filled(&f, 1, 2000);
         let before = mine.clone();
-        assert!(mine.merge(&too_many).unwrap_err().to_string().contains("more than 3000"));
+        assert!(mine.merge(&filled(&f, 2, full - 2000 + shared + 1)).unwrap_err().to_string().contains("too many acts"));
         assert_eq!(mine, before, "a refused merge changed the list");
-        mine.merge(&theirs).unwrap();
-        assert_eq!(mine.entries.len(), MAX_ENTRIES);
+        mine.merge(&filled(&f, 2, full - 2000 + shared)).unwrap();
+        assert_eq!(mine.entries.len(), full);
 
-        let mut newer = f.list.clone();
-        newer.sign(&f.ana, Action::Presence, 2).unwrap();
-        mine.merge(&newer).unwrap();
-        assert_eq!(mine.entries.len(), MAX_ENTRIES, "a newer presence takes the older one's place in a full list");
+        let before = mine.clone();
+        assert!(mine.sign(&f.rui, enroll(9), 2).unwrap_err().to_string().contains("no room"));
+        assert_eq!(mine, before, "a refused act changed the list");
+        mine.sign(&f.ana, Action::Presence, 2).unwrap();
+        assert_eq!(mine.entries.len(), full, "a newer presence takes the older one's place in a full list");
+    }
+
+    fn remove(admin: &FamilyKey) -> Action {
+        Action::Remove { admin: admin.public(), name: "x".into(), keep: vec![] }
+    }
+
+    fn ask_out(admin: &FamilyKey) -> Action {
+        Action::RequestRemoval { admin: admin.public(), name: "x".into(), keep: vec![] }
+    }
+
+    #[test]
+    fn a_full_list_still_takes_the_roots_removal_and_passes_it_on_to_another_full_one() {
+        let f = family();
+        let full = MAX_WITHOUT_THE_ROOT + f.list.entries.len();
+        let (mut one, mut other) = (filled(&f, 1, full), filled(&f, 2, full));
+        assert!(one.merge(&other).is_err());
+        one.sign(&f.root, remove(&f.ana), 2).unwrap();
+        assert_eq!(other.merge(&one).unwrap(), 1, "only the root's act crosses");
+        for l in [&one, &other] {
+            assert_eq!(admins(l, &NOTHING), [f.rui.public()]);
+        }
+        let mut crowded = one.clone();
+        let (signed, sample) = one.entries.values().find(|(_, e)| e.author == f.root.public()).unwrap().clone();
+        for i in one.entries.len()..MAX_ENTRIES {
+            let mut id = [3; 32];
+            id[..8].copy_from_slice(&(i as u64).to_le_bytes());
+            crowded.entries.insert(id, (signed.clone(), sample.clone()));
+        }
+        assert!(crowded.fits());
+        assert!(crowded.sign(&f.root, remove(&f.rui), 3).is_err(), "the root went past the limit too");
+    }
+
+    fn with_acts(f: &Family, acts: &[(&FamilyKey, u64, Action)]) -> (List, Matured) {
+        let mut t = f.list.export();
+        let mut matured = Matured::new();
+        for (by, order, action) in acts {
+            let entry = hand_made_entry(by, f.root.public(), *order, action.clone());
+            matured.insert(entry.id());
+            if by.public() != f.root.public() {
+                t.keys.push(by.public_key().clone());
+            }
+            t.entries.push(entry);
+        }
+        (List::import(t, Rigor::All).unwrap(), matured)
+    }
+
+    #[test]
+    fn an_admin_who_asked_the_others_out_with_an_old_order_does_not_survive_the_root() {
+        let f = family();
+        let (l, matured) = with_acts(&f, &[(&f.ana, 5, ask_out(&f.rui)), (&f.root, 10, remove(&f.ana))]);
+        assert_eq!(admins(&l, &NOTHING), [f.rui.public()]);
+        assert_eq!(admins(&l, &matured), [f.rui.public()], "the request matured and undid the root's removal");
+        assert!(l.why_not(&f.root.public(), &remove(&f.rui), &matured).is_some(), "the last admin, who asked nobody out, may be removed");
+    }
+
+    #[test]
+    fn the_root_is_offered_the_removal_of_a_last_admin_who_asked_the_others_out() {
+        let f = family();
+        let (l, matured) = with_acts(&f, &[(&f.ana, 5, ask_out(&f.rui))]);
+        assert_eq!(admins(&l, &matured), [f.ana.public()]);
+        assert!(l.why_not(&f.root.public(), &remove(&f.ana), &matured).is_none());
+        assert!(l.why_not(&f.ana.public(), &ask_out(&f.ana), &matured).is_some());
+    }
+
+    #[test]
+    fn a_second_key_of_the_dishonest_admin_does_not_survive_the_root_either() {
+        let second = FamilyKey::generate();
+        let f = family();
+        let appoint = Action::Appoint { admin: second.public(), name: "S".into(), device: None };
+        for by in [&f.ana, &second] {
+            let (l, matured) = with_acts(
+                &f,
+                &[(&f.root, 4, appoint.clone()), (by, 5, ask_out(&f.rui)), (&f.root, 10, remove(&f.ana)), (&f.root, 11, remove(&second))],
+            );
+            assert_eq!(admins(&l, &matured), [f.rui.public()]);
+        }
+    }
+
+    #[test]
+    fn an_exit_agreed_long_ago_stays_while_somebody_else_is_left_and_the_roots_own_removals_always() {
+        let third = FamilyKey::generate();
+        let f = family();
+        let appoint = Action::Appoint { admin: third.public(), name: "T".into(), device: None };
+        let (l, matured) =
+            with_acts(&f, &[(&f.root, 4, appoint.clone()), (&f.ana, 5, ask_out(&f.rui)), (&f.root, 10, remove(&f.ana))]);
+        assert_eq!(admins(&l, &matured), [third.public()], "an agreed exit was undone with an admin left");
+        let (l, matured) = with_acts(&f, &[(&f.root, 4, appoint), (&f.ana, 5, ask_out(&f.rui)), (&f.root, 6, remove(&third)), (&f.root, 7, remove(&f.rui)), (&f.root, 10, remove(&f.ana))]);
+        assert_eq!(admins(&l, &matured), [f.ana.public()], "one the root removed came back");
     }
 
     #[test]

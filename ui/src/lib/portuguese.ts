@@ -55,6 +55,12 @@ export const portuguese: Catalogue = {
     no: "Não enviar",
     yes: "São iguais: enviar",
   },
+  replaced: {
+    same: "São iguais: é o mesmo aparelho, reinstalado",
+    sameOf: (number: string) => `São iguais: é o que tinha o número ${number}, reinstalado`,
+    another: "São iguais: é outro aparelho com esse nome",
+    old: "Se foi reinstalado, o número antigo deixa de valer aqui.",
+  },
   asked: {
     title: (name: string, file: string, size: string) => `«${name}» quer enviar-te «${file}» (${size})`,
     body: "Ainda nada foi recebido.",
@@ -543,7 +549,9 @@ export const sentences: Record<string, string> = {
   "an act by an author whose key is not in the list": "um ato de um autor cuja chave não está na lista",
   "an act by someone who could not make it": "um ato de quem não o podia fazer",
   "a list of another family": "uma lista de outra família",
-  "the list already has {} acts": "a lista já tem {} atos",
+  "more than {} acts besides the root's": "mais de {} atos além dos da raiz",
+  "the two lists together have too many acts": "as duas listas juntas têm atos a mais",
+  "the list has no room for another act": "a lista não tem espaço para mais um ato",
   "the signer is not an admin of this family": "quem assina não é administrador desta família",
   "already an admin": "já é administrador",
   "that key was removed for good; use another": "essa chave foi removida para sempre; usa outra",

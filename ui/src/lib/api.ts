@@ -113,6 +113,10 @@ export const screenReady = () => invoke<void>("screen_ready");
 export const acceptDevice = (fingerprint: string) =>
   invoke<void>("accept_device", { fingerprint });
 
+export const olderNumbers = (name: string, number: string) =>
+  invoke<string[]>("older_numbers", { name, number });
+export const forgetDevice = (number: string) => invoke<void>("forget_device", { number });
+
 export const rejectDevice = (fingerprint: string) =>
   invoke<void>("reject_device", { fingerprint });
 

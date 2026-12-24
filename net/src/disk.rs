@@ -57,14 +57,44 @@ fn free_space_on_windows(folder: &Path) -> Option<u64> {
 
 pub(crate) type Log = std::collections::HashMap<String, String>;
 
+fn read_if_whole(path: &Path) -> Option<Log> {
+    read(path).and_then(|b| serde_json::from_slice(&b).ok())
+}
+
 pub(crate) fn read_record_map(path: &Path) -> Log {
-    read(path).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    read_if_whole(path).unwrap_or_default()
 }
 
 pub(crate) fn refresh(path: &Path, log: &mut Log) {
-    for (key, name) in read_record_map(path) {
-        log.entry(key).or_insert(name);
+    if let Some(saved) = read_if_whole(path) {
+        *log = saved;
     }
+}
+
+fn number_of(key: &str) -> Option<String> {
+    let fingerprint = <[u8; 32]>::try_from(hex::decode(key).ok()?).ok()?;
+    Some(pombo_correio_core::identity::safety_number_of(&fingerprint))
+}
+
+pub(crate) fn others_called(path: Option<&Path>, log: &mut Log, name: &str, number: &str) -> Vec<String> {
+    if let Some(path) = path {
+        refresh(path, log);
+    }
+    log.iter()
+        .filter(|(_, label)| crate::displayable(label) == crate::displayable(name))
+        .filter_map(|(key, _)| number_of(key))
+        .filter(|n| crate::digits(n) != crate::digits(number))
+        .collect()
+}
+
+pub(crate) fn forget(path: Option<&Path>, log: &mut Log, number: &str) -> anyhow::Result<bool> {
+    let mut forgotten = false;
+    change(path, log, |new| {
+        let had = new.len();
+        new.retain(|key, _| number_of(key).is_none_or(|n| crate::digits(&n) != crate::digits(number)));
+        forgotten = new.len() < had;
+    })?;
+    Ok(forgotten)
 }
 
 pub(crate) fn append(
@@ -73,12 +103,16 @@ pub(crate) fn append(
     key: String,
     name: String,
 ) -> anyhow::Result<()> {
+    change(path, log, |new| drop(new.insert(key, name)))
+}
+
+fn change(path: Option<&Path>, log: &mut Log, make: impl FnOnce(&mut Log)) -> anyhow::Result<()> {
     use anyhow::Context;
     if let Some(path) = path {
         refresh(path, log);
     }
     let mut new = log.clone();
-    new.insert(key, name);
+    make(&mut new);
     if let Some(path) = path {
         write_whole(path, &serde_json::to_vec_pretty(&new)?)
             .with_context(|| format!("could not save {}", path.display()))?;

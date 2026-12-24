@@ -89,6 +89,7 @@ Every named proof exists in the file given; `scripts/guards.py` checks it.
 | a removed admin leaves | Family → Leave | `a_removed_admin_key_can_leave` in `net/tests/family_rules.rs` |
 | an identity from an earlier version is set aside, with what depended on it, and the window says so | open the app after updating | `migration_run` in `scripts/drive.py` |
 | a family list that cannot be read is explained, and the way out is there | open the app with a damaged `family.json` | `broken_family_run` in `scripts/drive.py` |
+| a reinstalled device takes the place of its old key, or stays beside it as another | the card when a known name shows another number; `pombo send --replaces` | `replaced_run` in `scripts/drive.py`, `a_reinstalled_destination_takes_the_place_of_its_old_key_when_told_so` in `cli/tests/e2e.rs` |
 | an identity that cannot be read is explained in the window, without touching it | open the app with a damaged identity | `broken_identity_run` in `scripts/drive.py` |
 
 ## Settings

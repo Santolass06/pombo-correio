@@ -48,7 +48,7 @@ not wrong, it only lacks the evidence named.
 | Two trust layers: local acceptance, and a family list signed by admins | the acceptance and family-rule tests (`net/tests/acceptance.rs`, `net/tests/family_rules.rs`) | test |
 | The list merge keeps the smaller signature and the newest presence per author | commutative, associative, idempotent, compaction free to run first, no act but a presence ever lost: proved for every list in [proofs/](../proofs/README.md), tied to the code by `the_merge_agrees_with_the_lean_model` | proof |
 | No election when the admin is gone: a substitute named beforehand (owner, 2026-12-14) | every order of the lists, the days and a stolen admin device walked by the model `TakeOver` in [tla/](tla/README.md); `the_substitute_takes_over_after_the_chosen_days_and_an_admin_stops_it` | owner; proof (bounded model); test |
-| At most 3000 acts per list | a full list verified in 893 ms on the A10, 213 ms on the laptop (`core/examples/full_list.rs`) | measured |
+| At most 3000 acts per list, 100 of them kept for the root | a full list verified in 893 ms on the A10, 213 ms on the laptop (`core/examples/full_list.rs`) | measured |
 | A keyed seal on the stored list, so a good copy is not re-verified | the seal tests (a flipped byte caught, a foreign seal re-verifies everything) | test |
 | The admin key keeps its previous generation beside it | the admin-key tests | test |
 | Cancellation and acceptance races | the TLA+ model in [tla/](tla/README.md), checked by TLC in `scripts/test.sh` | proof (bounded model) |

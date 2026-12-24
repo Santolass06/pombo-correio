@@ -538,6 +538,16 @@ fn accept_request(requests: &Requests, trusted: &Trusted, fingerprint: &str) -> 
 }
 
 #[tauri::command]
+fn older_numbers(state: tauri::State<'_, State>, name: String, number: String) -> Vec<String> {
+    pombo_correio_net::destinations::older_numbers(&state.destinations, &state.trusted, &name, &number)
+}
+
+#[tauri::command]
+fn forget_device(state: tauri::State<'_, State>, number: String) -> Result<(), String> {
+    pombo_correio_net::destinations::forget_device(&state.destinations, &state.trusted, &number).map(drop).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
 fn reject_device(state: tauri::State<'_, State>, fingerprint: String) {
     state.requests.lock().unwrap().remove(&fingerprint);
 }
@@ -1088,6 +1098,8 @@ pub fn run() {
             screen_ready,
             give_up_send,
             accept_device,
+            older_numbers,
+            forget_device,
             reject_device,
             notices::show_notice,
             #[cfg(desktop)]

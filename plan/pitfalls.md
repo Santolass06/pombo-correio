@@ -10,6 +10,8 @@ Whoever repeats one of these sees `scripts/test.sh`, the CI or the run fail.
 
 | Pitfall | Locked by |
 |---|---|
+| An admin the root removes stays, by having asked the others out with an old order, or by filling the list (S7e-01) | `an_admin_who_asked_the_others_out_with_an_old_order_does_not_survive_the_root` and `a_full_list_still_takes_the_roots_removal_and_passes_it_on_to_another_full_one` in `core/src/family.rs` |
+| The old key of a reinstalled device still accepted (S7e-08) | `the_same_device_reinstalled_takes_the_place_of_its_old_key_everywhere_even_where_it_was_open` in `net/src/destinations.rs` |
 | A merge that passes the 3000 acts saves a list no device can read again (S7e-02) | `a_merge_past_the_limit_is_refused_and_one_that_compacts_to_it_is_not` in `core/src/family.rs` |
 | A family list that cannot be read turned a revoked device back into one accepted by hand (S7e-03) | `with_a_family_list_that_cannot_be_read_nobody_passes_not_even_a_device_accepted_before` in `net/src/trusted.rs` |
 | A walk on the keyboard counted as a strong password for the root (S7e-04) | `rejects_obvious_weak_ones` in `core/src/root.rs` |
