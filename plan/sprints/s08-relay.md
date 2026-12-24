@@ -391,8 +391,12 @@ First, what could sink the design, before building on it:
       of 900 random bytes kept by 12 of 12 nodes, found 3 times in 3 within a
       minute, in about 14 s each. From a phone's mobile data: the
       record published at home found 2 times in 2, and a new one kept by 12 of
-      12 and found. The relay and the devices do it by themselves since 2026-12-22, proven from the home network. Missing: a phone on mobile data with the real programs, how long a record lasts without renewal, and a
-      quicker lookup.
+      12 and found. The relay and the devices do it by themselves since 2026-12-22, proven from the home network.
+      A record published once and never renewed, looked for every 15 minutes
+      from the home network (2026-12-23): found 18 times in 19, in 0.1 to
+      0.4 s, still there after 4 h 30, when the measuring was stopped; the one
+      miss was at 75 minutes. The relay renews every 30 minutes. Missing: a
+      phone on mobile data with the real programs.
 - [ ] **The idle connection:** its battery cost over a whole night on Android,
       asleep, and whether the notice still arrives.
 
