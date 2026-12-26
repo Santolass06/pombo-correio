@@ -100,16 +100,14 @@ No code before the decisions below are taken by the owner.
 **Decided by the owner (third round, 2026-12-26):** an iPhone too old for
 WebTransport (before iOS 26.4) is a guest only. It opens links, receives and
 sends in Safari when the family has the ordinary certificate; it does not join
-the family and gets no notices.
+the family and gets no notices. The short code of the invitation waits for S12;
+the relay may use the libraries `wtransport` and `instant-acme`.
 
 **To decide**
 
-- [ ] The short code for the invitation from a distance: in this sprint, or
-      only the link and the QR (see «Invitation» below).
-- [ ] The libraries `wtransport` and `instant-acme` in the relay.
 - [ ] What the web app on the iPhone promises, after trying it on one.
 
-## Design (proposed 2026-12-26, before the code)
+## Design (2026-12-26, before the code)
 
 **Three steps**, each usable and tried before the next: S9.1 a guest receives,
 S9.2 a guest sends and a device is invited from a distance, S9.3 the web app on
@@ -195,8 +193,8 @@ opens them, which serve only the guests' routes.
 A link or a QR, single use, at most 3 hours, opened in the app of the new
 device. It carries a random 32-byte secret, so nobody can guess it and no PAKE
 is needed. Whoever invites still compares the safety number, by voice, before
-signing: the link alone never lets a device in. **Proposed:** the short code
-waits for S12, since it is the only piece that needs CPace, and a person who can
+signing: the link alone never lets a device in. The short code waits for
+[S12](s12-family-updates.md), since it is the only piece that needs CPace, and a person who can
 receive a message can receive a link.
 
 ### The page
