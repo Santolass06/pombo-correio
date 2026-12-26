@@ -250,12 +250,16 @@ or Portuguese, by the browser's language.
       the claim opens nothing
       (`the_claim_opens_nothing_and_another_pin_gives_another_claim_and_another_key`).
       Mutation still to run.
+- [x] What the relay keeps for a guest (`relay/src/guests.rs`, 2026-12-26):
+      left by a member with the family's pass and inside its space, given to
+      whoever shows the claim, deleted on the confirmation, at the day, at the
+      tenth wrong claim or after three times the size
+      (`a_link_never_gives_more_than_ten_wrong_tries_three_times_the_size_and_a_day`
+      and `relay/tests/guests.rs`, on loopback). No door serves it yet.
 - [ ] The door by hash, its rotation tested with a clock moved by the test.
 - [ ] The door with the ordinary certificate, tested against a local authority.
 - [ ] Links: made, listed, cancelled in the app and in `pombo`; QR.
 - [ ] The page, driven in Chrome and Firefox by a test; on the 7 Plus by hand.
-- [ ] One download and the ten tries: a property test over any order of claims,
-      cuts and confirmations.
 
 **S9.2, a guest sends, and the invitation**
 

@@ -4,10 +4,7 @@ use std::{
     collections::HashMap,
     net::{IpAddr, SocketAddr},
     path::PathBuf,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -18,9 +15,10 @@ use axum::{
     http::StatusCode,
     routing::{get, post, put},
 };
-use futures_util::StreamExt;
 
 pub mod announce;
+pub mod guests;
+mod kept;
 pub mod tls;
 use pombo_correio_core::regular::write_whole;
 use pombo_correio_net::{
@@ -33,10 +31,9 @@ use pombo_correio_net::{
     },
 };
 use serde::{Deserialize, Serialize};
-use tokio::{
-    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
-    sync::watch,
-};
+use tokio::sync::watch;
+
+use kept::{Kept, Pace};
 
 #[derive(Debug, Clone)]
 pub struct Limits {
@@ -101,7 +98,6 @@ pub fn admit_family(dir: &std::path::Path, root: [u8; 32]) -> anyhow::Result<boo
     write_whole(&dir.join(FAMILIES), &serde_json::to_vec(&families)?)?;
     Ok(true)
 }
-const READ_AT_ONCE: u64 = 1 << 20;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Meta {
@@ -117,22 +113,14 @@ struct Meta {
 struct Entry {
     from: Option<IpAddr>,
     meta: Mutex<Meta>,
-    synced: watch::Sender<u64>,
-    writing: tokio::sync::Mutex<()>,
-    writers: watch::Sender<u64>,
-    open: AtomicBool,
+    file: Arc<Kept>,
 }
 
 impl Entry {
     fn status(&self) -> Status {
         let meta = self.meta.lock().unwrap();
-        let kept = meta.deposit.whole_chunks_in(*self.synced.borrow());
+        let kept = self.file.whole(meta.deposit.shape());
         Status { state: meta.state, kept, total: meta.deposit.total().unwrap_or(0), has: meta.has }
-    }
-
-    fn close(&self) {
-        self.open.store(false, Ordering::SeqCst);
-        self.synced.send_modify(|_| {});
     }
 }
 
@@ -143,6 +131,7 @@ struct Relay {
     dir: PathBuf,
     limits: Limits,
     entries: Mutex<HashMap<String, Arc<Entry>>>,
+    guests: Mutex<guests::Guests>,
     keys: Mutex<HashMap<String, PublishedKey>>,
     families: Mutex<Families>,
     passes: Mutex<HashMap<String, Pass>>,
@@ -166,36 +155,36 @@ impl Relay {
     fn forget(&self, id: &str) {
         let entry = self.entry(id);
         if let Some(entry) = &entry {
-            entry.close();
+            entry.file.close();
         }
         let _ = std::fs::remove_dir_all(self.deposit_dir(id));
         self.entries.lock().unwrap().remove(id);
     }
 
-    fn has_room(&self, entries: &HashMap<String, Arc<Entry>>, family: &str, from: IpAddr, deposit: &Deposit) -> bool {
-        let sealed_len = deposit.sealed_len;
+    fn pace(&self) -> Pace {
+        Pace { hold: self.limits.hold, sync_every: self.limits.sync_every }
+    }
+
+    fn has_room(&self, entries: &HashMap<String, Arc<Entry>>, family: &str, from: IpAddr, sealed_len: u64, describes: u64) -> bool {
         let charged = |len: u64| len.max(self.limits.least_charged);
-        let open = |counts: &dyn Fn(&Entry, &Meta) -> bool| -> u64 {
-            entries
-                .values()
-                .filter_map(|e| {
-                    let meta = e.meta.lock().unwrap();
-                    (meta.state == DepositState::Open && counts(e, &meta)).then(|| charged(meta.deposit.sealed_len))
-                })
-                .fold(charged(sealed_len), u64::saturating_add)
+        let guests: Vec<Arc<guests::Waiting>> = self.guests.lock().unwrap().values().cloned().collect();
+        let open = |counts: &dyn Fn(Option<IpAddr>, &str) -> bool| -> u64 {
+            let deposits = entries.values().filter_map(|e| {
+                let meta = e.meta.lock().unwrap();
+                (meta.state == DepositState::Open && counts(e.from, &meta.collector)).then(|| charged(meta.deposit.sealed_len))
+            });
+            let links = guests.iter().filter_map(|g| g.charges().filter(|(member, _)| counts(g.from, member)).map(|(_, len)| charged(len)));
+            deposits.chain(links).fold(charged(sealed_len), u64::saturating_add)
         };
-        if open(&|e, _| e.from == Some(from)) > self.limits.per_address {
+        if open(&|address, _| address == Some(from)) > self.limits.per_address {
             return false;
         }
         let families = self.families.lock().unwrap();
         let Some(Some(family)) = families.get(family) else { return false };
-        let described: u64 = entries
-            .values()
-            .map(|e| e.meta.lock().unwrap())
-            .filter(|meta| family.serves(&meta.collector))
-            .map(|meta| described(&meta.deposit))
-            .fold(described(deposit), u64::saturating_add);
-        described <= self.limits.described && open(&|_, meta| family.serves(&meta.collector)) <= self.limits.per_family
+        let deposits = entries.values().map(|e| e.meta.lock().unwrap()).filter(|meta| family.serves(&meta.collector)).map(|meta| described(&meta.deposit));
+        let links = guests.iter().map(|g| g.described()).filter(|(member, _)| family.serves(member)).map(|(_, len)| len);
+        let held = deposits.chain(links).fold(describes, u64::saturating_add);
+        held <= self.limits.described && open(&|_, member| family.serves(member)) <= self.limits.per_family
     }
 
     fn family_of(&self, fingerprint: &str) -> Option<String> {
@@ -220,6 +209,7 @@ impl Relay {
                 self.forget(&id);
             }
         }
+        self.forget_guests_of(shut_out);
         let left = {
             let mut keys = self.keys.lock().unwrap();
             let before = keys.len();
@@ -253,10 +243,11 @@ impl Relay {
             let open = meta.state == DepositState::Open;
             entries.insert(
                 id,
-                Arc::new(Entry { from: None, meta: Mutex::new(meta), synced: watch::Sender::new(on_disk), writing: Default::default(), writers: watch::Sender::new(0), open: AtomicBool::new(open) }),
+                Arc::new(Entry { from: None, meta: Mutex::new(meta), file: Kept::new(on_disk, open) }),
             );
         }
-        Ok(Self { me, certificate, beacon, dir, limits, entries: Mutex::new(entries), keys: Mutex::new(keys), families: Mutex::new(families), passes: Default::default(), saving: Default::default(), arrivals: watch::Sender::new(0) })
+        let guests = Mutex::new(guests::load(&dir));
+        Ok(Self { me, certificate, beacon, dir, limits, entries: Mutex::new(entries), guests, keys: Mutex::new(keys), families: Mutex::new(families), passes: Default::default(), saving: Default::default(), arrivals: watch::Sender::new(0) })
     }
 
     fn member(&self, fingerprint: &str) -> bool {
@@ -281,6 +272,7 @@ impl Relay {
         for id in past {
             self.forget(&id);
         }
+        self.sweep_guests(at);
     }
 }
 
@@ -455,7 +447,7 @@ async fn deposit(
     let limits = &relay.limits;
     let fits_free = pombo_correio_net::free_space(&relay.dir).is_none_or(|free| free >= deposit.sealed_len.saturating_add(limits.keep_free));
     if deposit.sealed_len > limits.largest_deposit
-        || !relay.has_room(&relay.entries.lock().unwrap(), &family, from, &deposit)
+        || !relay.has_room(&relay.entries.lock().unwrap(), &family, from, deposit.sealed_len, described(&deposit))
         || !fits_free
     {
         return Err(rejection(Rejection::NoSpace));
@@ -481,16 +473,13 @@ async fn deposit(
             None
         } else if relay.admitted(&pass, &collector).is_none() {
             Some(Rejection::InvalidSignature)
-        } else if !relay.has_room(&entries, &family, from, &deposit) {
+        } else if !relay.has_room(&entries, &family, from, deposit.sealed_len, described(&deposit)) {
             Some(Rejection::NoSpace)
         } else {
             let entry = Entry {
                 from: Some(from),
                 meta: Mutex::new(meta),
-                synced: watch::Sender::new(0),
-                writing: Default::default(),
-                writers: watch::Sender::new(0),
-                open: AtomicBool::new(true),
+                file: Kept::new(0, true),
             };
             entries.insert(id.clone(), Arc::new(entry));
             None
@@ -560,75 +549,9 @@ async fn put_chunks(
     if !shows_the_token(&headers, &entry) {
         return Err(rejection(Rejection::InvalidSignature));
     }
-    entry.writers.send_modify(|n| *n = n.wrapping_add(1));
-    let mine = *entry.writers.borrow();
-    let mut newer = entry.writers.subscribe();
-    let _turn = entry.writing.lock().await;
-    if *entry.writers.borrow() != mine {
-        return Err(rejection(Rejection::Busy));
-    }
-    let deposit = {
-        let meta = entry.meta.lock().unwrap();
-        if meta.state != DepositState::Open {
-            return Err(rejection(Rejection::Unknown));
-        }
-        meta.deposit.clone()
-    };
-    if from != deposit.whole_chunks_in(*entry.synced.borrow()) {
-        return Err(rejection(Rejection::OutOfOrder));
-    }
-    let start = deposit.offset_of(from);
-    let path = relay.deposit_dir(&id).join(SEALED);
-    let saved = |_: std::io::Error| rejection(Rejection::NotSaved);
-    let mut file = tokio::fs::OpenOptions::new().write(true).open(&path).await.map_err(saved)?;
-    file.set_len(start).await.map_err(saved)?;
-    file.seek(std::io::SeekFrom::Start(start)).await.map_err(saved)?;
-    entry.synced.send_replace(start);
-
-    let mut at = start;
-    let mut since_sync = 0u64;
-    let mut last_sync = std::time::Instant::now();
-    let mut body = body.into_data_stream();
-    let mut ended = None;
-    newer.borrow_and_update();
-    loop {
-        let piece = tokio::select! {
-            piece = body.next() => piece,
-            _ = newer.changed() => {
-                ended = Some(Rejection::Dropped);
-                break;
-            }
-        };
-        let Some(piece) = piece else { break };
-        let Ok(piece) = piece else {
-            ended = Some(Rejection::Dropped);
-            break;
-        };
-        let len = piece.len() as u64;
-        if at.saturating_add(len) > deposit.sealed_len {
-            ended = Some(Rejection::Mismatch);
-            break;
-        }
-        file.write_all(&piece).await.map_err(saved)?;
-        at += len;
-        since_sync += len;
-        if since_sync >= relay.limits.sync_every || last_sync.elapsed() >= relay.limits.hold / 4 {
-            file.sync_data().await.map_err(saved)?;
-            entry.synced.send_replace(at);
-            since_sync = 0;
-            last_sync = std::time::Instant::now();
-        }
-        if !entry.open.load(Ordering::SeqCst) {
-            ended = Some(Rejection::Cancelled);
-            break;
-        }
-    }
-    file.sync_data().await.map_err(saved)?;
-    entry.synced.send_replace(at);
-    match ended {
-        Some(code) => Err(rejection(code)),
-        None => Ok(Json(Signed::sign(&relay.me, &nonce, entry.status()))),
-    }
+    let shape = entry.meta.lock().unwrap().deposit.shape();
+    entry.file.append(&relay.deposit_dir(&id).join(SEALED), shape, from, relay.pace(), body).await?;
+    Ok(Json(Signed::sign(&relay.me, &nonce, entry.status())))
 }
 
 fn proven(relay: &Relay, headers: &axum::http::HeaderMap, uri: &axum::http::Uri, collector: &str) -> Result<(), Rejected> {
@@ -652,44 +575,15 @@ async fn get_chunks(
     uri: axum::http::Uri,
 ) -> Result<Body, Rejected> {
     let entry = relay.entry(&id).ok_or_else(|| rejection(Rejection::Unknown))?;
-    let (deposit, collector) = {
+    let (shape, collector) = {
         let meta = entry.meta.lock().unwrap();
         if meta.state != DepositState::Open {
             return Err(rejection(Rejection::Unknown));
         }
-        (meta.deposit.clone(), meta.collector.clone())
+        (meta.deposit.shape(), meta.collector.clone())
     };
     proven(&relay, &headers, &uri, &collector)?;
-    if deposit.total().is_none_or(|total| from > total) {
-        return Err(rejection(Rejection::OutOfOrder));
-    }
-    let path = relay.deposit_dir(&id).join(SEALED);
-    let mut file = tokio::fs::File::open(&path).await.map_err(|_| rejection(Rejection::Unknown))?;
-    let mut at = deposit.offset_of(from);
-    file.seek(std::io::SeekFrom::Start(at)).await.map_err(|_| rejection(Rejection::Internal))?;
-    let hold = relay.limits.hold;
-    let mut synced = entry.synced.subscribe();
-    let stream = async_stream::try_stream! {
-        loop {
-            let ready = deposit.offset_of(deposit.whole_chunks_in(*synced.borrow_and_update()));
-            if at < ready {
-                let want = (ready - at).min(READ_AT_ONCE);
-                let mut buf = vec![0u8; usize::try_from(want).expect("at most a mebibyte")];
-                file.read_exact(&mut buf).await?;
-                at += want;
-                yield bytes::Bytes::from(buf);
-                continue;
-            }
-            if at >= deposit.sealed_len || !entry.open.load(Ordering::SeqCst) {
-                break;
-            }
-            match tokio::time::timeout(hold, synced.changed()).await {
-                Ok(Ok(())) => {}
-                _ => break,
-            }
-        }
-    };
-    Ok(Body::from_stream(stream.map(|r: std::io::Result<bytes::Bytes>| r)))
+    entry.file.clone().read(&relay.deposit_dir(&id).join(SEALED), shape, from, relay.limits.hold, |_| true).await
 }
 
 async fn delivered(State(relay): State<Arc<Relay>>, Path(id): Path<String>, Json(done): Json<Delivered>) -> Result<StatusCode, Rejected> {
@@ -738,7 +632,7 @@ async fn refused(State(relay): State<Arc<Relay>>, Path(id): Path<String>, Json(n
 }
 
 async fn ended(relay: &Arc<Relay>, entry: &Entry, id: String, meta: Meta) -> Result<StatusCode, Rejected> {
-    entry.close();
+    entry.file.close();
     let (saving, dir) = (relay.clone(), relay.deposit_dir(&id));
     tokio::task::spawn_blocking(move || {
         let _ = std::fs::remove_file(dir.join(SEALED));
@@ -814,6 +708,15 @@ pub async fn bind(
     address: SocketAddr,
     limits: Limits,
 ) -> anyhow::Result<(SocketAddr, impl std::future::Future<Output = std::io::Result<()>>)> {
+    let (bound, _, serving) = open(dir, address, limits).await?;
+    Ok((bound, serving))
+}
+
+pub async fn open(
+    dir: PathBuf,
+    address: SocketAddr,
+    limits: Limits,
+) -> anyhow::Result<(SocketAddr, Router, impl std::future::Future<Output = std::io::Result<()>>)> {
     tokio::fs::create_dir_all(dir.join("deposits")).await?;
     let (sweep, requests_per_address) = (limits.sweep, limits.requests_per_address);
     let (relay, tls) = tokio::task::spawn_blocking(move || -> anyhow::Result<(Relay, tls::Identity)> {
@@ -835,6 +738,7 @@ pub async fn bind(
             let _ = tokio::task::spawn_blocking(move || relay.sweep(now())).await;
         }
     });
+    let for_guests = guests::router(relay.clone());
     let app = Router::new()
         .route(ROUTE_IDENTITY, get(identity))
         .route(pombo_correio_net::relayed::ROUTE_CERTIFICATE, get(certificate))
@@ -850,12 +754,15 @@ pub async fn bind(
         .route(ROUTE_DELIVERED, post(delivered))
         .route(ROUTE_REFUSED, post(refused))
         .route(ROUTE_WAITING, get(waiting))
+        .route(pombo_correio_net::relayed::ROUTE_GUESTS, post(guests::leave).layer(DefaultBodyLimit::max(guests::largest_to_leave())))
+        .route(pombo_correio_net::relayed::ROUTE_GUEST, get(guests::status).delete(guests::cancel))
+        .route(pombo_correio_net::relayed::ROUTE_GUEST_CHUNKS, put(guests::put_chunks).layer(DefaultBodyLimit::disable()))
         .layer(DefaultBodyLimit::max(ANYONES_BODY))
         .layer(at_most!(requests_per_address))
         .with_state(relay);
     let listener = tls::Listener::bind(address, tls).await?;
     let bound = listener.address;
-    Ok((bound, async move { axum::serve(listener, app.into_make_service_with_connect_info::<tls::Caller>()).await }))
+    Ok((bound, for_guests, async move { axum::serve(listener, app.into_make_service_with_connect_info::<tls::Caller>()).await }))
 }
 
 #[cfg(test)]

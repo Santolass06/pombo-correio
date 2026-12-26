@@ -3763,6 +3763,7 @@ dependencies = [
  "mainline",
  "pombo-correio-core",
  "pombo-correio-net",
+ "proptest",
  "rcgen",
  "reqwest",
  "rustls",

@@ -19,6 +19,9 @@ pub const ROUTE_DEPOSIT_CHUNKS: &str = "/r1/deposit/{id}/chunks";
 pub const ROUTE_DELIVERED: &str = "/r1/deposit/{id}/delivered";
 pub const ROUTE_REFUSED: &str = "/r1/deposit/{id}/refused";
 pub const ROUTE_WAITING: &str = "/r1/waiting/{id}";
+pub const ROUTE_GUESTS: &str = "/r1/guests/{id}";
+pub const ROUTE_GUEST: &str = "/r1/guest/{id}";
+pub const ROUTE_GUEST_CHUNKS: &str = "/r1/guest/{id}/chunks";
 pub const ROUTE_BEACON: &str = "/r1/beacon/{id}";
 pub const ROUTE_LIMITS: &str = "/r1/limits";
 pub const ROUTE_CERTIFICATE: &str = "/r1/certificate";
@@ -87,6 +90,30 @@ pub struct Deposit {
 }
 
 impl Deposit {
+    pub fn shape(&self) -> Shape {
+        Shape { sealed_len: self.sealed_len, chunk_len: self.chunk_len }
+    }
+
+    pub fn total(&self) -> Option<u32> {
+        self.shape().total()
+    }
+
+    pub fn offset_of(&self, chunk: u32) -> u64 {
+        self.shape().offset_of(chunk)
+    }
+
+    pub fn whole_chunks_in(&self, bytes: u64) -> u32 {
+        self.shape().whole_chunks_in(bytes)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shape {
+    pub sealed_len: u64,
+    pub chunk_len: u64,
+}
+
+impl Shape {
     pub fn total(&self) -> Option<u32> {
         if self.chunk_len == 0 {
             return None;
@@ -239,8 +266,44 @@ impl Withdrawal {
     }
 
     pub fn opens(&self, deposit: &Deposit) -> bool {
-        blake3::Hash::from_bytes(Self::hash(&self.token)) == blake3::Hash::from_bytes(deposit.withdraw)
+        self.matches(&deposit.withdraw)
     }
+
+    pub fn matches(&self, hash: &[u8; 32]) -> bool {
+        blake3::Hash::from_bytes(Self::hash(&self.token)) == blake3::Hash::from_bytes(*hash)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForAGuest {
+    #[serde(with = "pombo_correio_core::b64::array")]
+    pub number: [u8; 16],
+    #[serde(with = "pombo_correio_core::b64::array")]
+    pub claim: [u8; 32],
+    #[serde(with = "pombo_correio_core::b64::array")]
+    pub withdraw: [u8; 32],
+    #[serde(with = "pombo_correio_core::b64::vec")]
+    pub manifest: Vec<u8>,
+    pub shape: Shape,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GuestState {
+    Open,
+    Collected,
+    Expired,
+    TooManyTries,
+    ServedTooMuch,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GuestStatus {
+    pub state: GuestState,
+    pub kept: u32,
+    pub total: u32,
+    pub opened: Option<u64>,
+    pub changed: u64,
 }
 
 pub fn new_token() -> [u8; 32] {
