@@ -119,6 +119,19 @@ ordinary certificate; 2 GB written to the page's private storage and handed to
 the downloads, on the 7 Plus and on a computer. If the last one fails, 2 GB
 comes down to what was measured.
 
+Tried on 2026-12-26 with `wtransport` 0.7.2, headless Chrome 159 and Firefox
+162 on a Windows desktop, server and browser on the same machine (loopback):
+
+| | Chrome | Firefox |
+|---|---|---|
+| connects with the right hash, and with two hashes of which one is right | yes | yes |
+| refuses a wrong hash, no hash, and a certificate of 15 days | yes | yes |
+| 256 MiB over WebTransport | 173 MiB/s | 156 MiB/s |
+| 2 GiB written to the page's private storage | 1828 MiB/s | 1684 MiB/s |
+
+The disk's figure includes the system's cache. Not tried yet: between machines,
+any iPhone, the ordinary certificate, and handing the 2 GB to the downloads.
+
 ### The two doors of the relay
 
 The devices' door does not change: it takes only X25519MLKEM768 and the pinned
