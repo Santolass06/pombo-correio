@@ -13,6 +13,7 @@ async fn main() -> anyhow::Result<()> {
     let mut families = Vec::new();
     let mut public = None;
     let mut announced = true;
+    let mut guests = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--dir" => dir = args.next().map(PathBuf::from),
@@ -20,12 +21,13 @@ async fn main() -> anyhow::Result<()> {
             "--listen" => listen = args.next().and_then(|ip| ip.parse().ok()).ok_or_else(|| anyhow::anyhow!("--listen needs an address, like 192.168.1.5"))?,
             "--public" => public = Some(args.next().and_then(|a| a.parse().ok()).ok_or_else(|| anyhow::anyhow!("--public needs an address and a port, like 203.0.113.9:53912"))?),
             "--not-announced" => announced = false,
+            "--guests" => guests = true,
             "--family" => {
                 let root = args.next().and_then(|r| hex::decode(r.trim()).ok()).and_then(|r| <[u8; 32]>::try_from(r).ok());
                 families.push(root.ok_or_else(|| anyhow::anyhow!("--family needs the family's code: 64 hexadecimal digits, shown on an admin's device"))?);
             }
             "--help" | "-h" => {
-                println!("pombo-relay --dir <folder> [--port {port}] [--listen <address>] [--family <code>]... [--public <address:port>] [--not-announced]\nKeeps sealed deposits for devices that are away. Listens on every network of this computer, or only on the address --listen gives.\n--family admits a family by the code an admin's device shows; it is remembered.\nSo that the family finds it away from home, it leaves its addresses, encrypted for the members, in BitTorrent's public list; the router still has to let the port in. --public says the address and port the router shows outside, if they are others. --not-announced, or a --listen of this computer alone, keeps it out of the list.");
+                println!("pombo-relay --dir <folder> [--port {port}] [--listen <address>] [--family <code>]... [--public <address:port>] [--not-announced] [--guests]\nKeeps sealed deposits for devices that are away. Listens on every network of this computer, or only on the address --listen gives.\n--family admits a family by the code an admin's device shows; it is remembered.\nSo that the family finds it away from home, it leaves its addresses, encrypted for the members, in BitTorrent's public list; the router still has to let the port in. --public says the address and port the router shows outside, if they are others. --not-announced, or a --listen of this computer alone, keeps it out of the list.\n--guests lets people outside the family receive a file by a link a member makes: it opens the same port on UDP, which the router has to let in too.");
                 return Ok(());
             }
             other => anyhow::bail!("unknown argument {other}: see --help"),
@@ -37,8 +39,13 @@ async fn main() -> anyhow::Result<()> {
             println!("family {} admitted: an admin's device hands over its members the next time it reaches the relay", &hex::encode(root)[..16]);
         }
     }
-    let (bound, serving) = pombo_relay::bind(dir.clone(), (listen, port).into(), pombo_relay::Limits::default()).await?;
+    let (bound, for_guests, serving) = pombo_relay::open(dir.clone(), (listen, port).into(), pombo_relay::Limits::default()).await?;
     println!("relay listening on {bound}");
+    if guests {
+        let (door, by_hash) = pombo_relay::by_hash::open(&dir, bound, for_guests).await?;
+        println!("  Guests: open on {} (UDP)", door.address);
+        tokio::spawn(by_hash);
+    }
     if let Ok((me, _)) = pombo_correio_core::identity::Identity::load_or_create_reporting(&dir.join("identity"), "relay") {
         println!("  Safety number: {}", me.public().safety_number());
     }

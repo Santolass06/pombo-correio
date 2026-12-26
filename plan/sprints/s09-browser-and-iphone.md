@@ -139,9 +139,10 @@ certificate. Guests get doors of their own, closed until the relay's owner
 opens them, which serve only the guests' routes.
 
 - **By hash:** WebTransport over QUIC, UDP on the port the relay already uses.
-  An ECDSA P-256 certificate of 14 days. The next one is made on day 11 and
-  takes over on day 12 and a half; a link made in between carries both hashes,
-  so a link of 24 hours never outlives its certificate.
+  An ECDSA P-256 certificate of 14 days, starting a day back for a clock that
+  lags. The next one is made after 10 days and takes over after 12; a link made
+  in between carries both hashes, so a link of 24 hours never outlives its
+  certificate, even if the relay looks at it only once in 20 hours.
 - **By an ordinary certificate:** HTTPS on another port, which the router shows
   as 443. The relay gets it from Let's Encrypt with the TLS-ALPN-01 proof, for
   the domain or for the home's address, and renews it at half its life. It
@@ -255,8 +256,14 @@ or Portuguese, by the browser's language.
       whoever shows the claim, deleted on the confirmation, at the day, at the
       tenth wrong claim or after three times the size
       (`a_link_never_gives_more_than_ten_wrong_tries_three_times_the_size_and_a_day`
-      and `relay/tests/guests.rs`, on loopback). No door serves it yet.
-- [ ] The door by hash, its rotation tested with a clock moved by the test.
+      and `relay/tests/guests.rs`, on loopback).
+- [x] The door by hash (`relay/src/by_hash.rs`, 2026-12-26), closed unless the
+      relay runs with `--guests`. Its rotation
+      (`a_link_made_at_any_moment_still_names_the_certificate_shown_until_it_ends`)
+      and a collection by a WebTransport client that checks the hash
+      (`a_guest_collects_by_the_hash_of_the_certificate_and_by_no_other`), on
+      loopback. Still to do: a member's device learning the hashes from the
+      relay, a browser collecting through it, and between machines.
 - [ ] The door with the ordinary certificate, tested against a local authority.
 - [ ] Links: made, listed, cancelled in the app and in `pombo`; QR.
 - [ ] The page, driven in Chrome and Firefox by a test; on the 7 Plus by hand.

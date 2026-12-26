@@ -17,6 +17,7 @@ use axum::{
 };
 
 pub mod announce;
+pub mod by_hash;
 pub mod guests;
 mod kept;
 pub mod tls;

@@ -22,6 +22,7 @@ const TOKEN: [u8; 32] = [9; 32];
 struct Relay {
     base: String,
     guests: String,
+    door: pombo_relay::by_hash::Door,
     me: PublicIdentity,
     http: reqwest::Client,
     outside: reqwest::Client,
@@ -53,16 +54,18 @@ async fn relay(name: &str, limits: Limits) -> Relay {
 }
 
 async fn started(dir: PathBuf, limits: Limits, family: common::Family, member: Identity) -> Relay {
-    let (bound, guests, serving) = pombo_relay::open(dir, ([127, 0, 0, 1], 0).into(), limits).await.unwrap();
+    let (bound, guests, serving) = pombo_relay::open(dir.clone(), ([127, 0, 0, 1], 0).into(), limits).await.unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = listener.local_addr().unwrap();
+    let (door, by_hash) = pombo_relay::by_hash::open(&dir, ([127, 0, 0, 1], 0).into(), guests.clone()).await.unwrap();
     let tasks = vec![
+        tokio::spawn(by_hash),
         tokio::spawn(async move { serving.await.unwrap() }),
         tokio::spawn(async move { axum::serve(listener, guests).await.unwrap() }),
     ];
     let pombo_correio_net::relay_link::Link { client: http, base, identity: me } = common::link(bound).await;
     family.admit(&http, &base, &[&member]).await;
-    Relay { base, guests: format!("http://{at}"), me, http, outside: reqwest::Client::new(), family, member, tasks }
+    Relay { base, guests: format!("http://{at}"), door, me, http, outside: reqwest::Client::new(), family, member, tasks }
 }
 
 struct File {
@@ -274,4 +277,55 @@ async fn what_is_not_a_guests_file_is_refused() {
     assert_eq!(code(r.leave_by(&r.member, &f.left).await).await.0, Rejection::InvalidManifest);
     let url = format!("{}/g1/{}/open", r.guests, f.number());
     assert_eq!(code(r.outside.post(url).header(CLAIM_HEADER, "x").send().await.unwrap()).await.0, Rejection::Unknown);
+}
+
+fn a_page(hash: [u8; 32]) -> wtransport::Endpoint<wtransport::endpoint::endpoint_side::Client> {
+    let config = wtransport::ClientConfig::builder().with_bind_address(([127, 0, 0, 1], 0).into()).with_server_certificate_hashes([wtransport::tls::Sha256Digest::new(hash)]).build();
+    wtransport::Endpoint::client(config).unwrap()
+}
+
+async fn said(connection: &wtransport::Connection, request: &str) -> (u16, Vec<u8>) {
+    let (mut send, mut recv) = connection.open_bi().await.unwrap().await.unwrap();
+    send.write_all(request.as_bytes()).await.unwrap();
+    send.finish().await.unwrap();
+    let (mut all, mut piece) = (Vec::new(), vec![0; 1 << 16]);
+    while let Some(n) = recv.read(&mut piece).await.unwrap() {
+        all.extend_from_slice(&piece[..n]);
+    }
+    let body = all.split_off(2);
+    (u16::from_be_bytes(all.try_into().unwrap()), body)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_collects_by_the_hash_of_the_certificate_and_by_no_other() {
+    let r = relay("by-hash", quick()).await;
+    let f = file(10, 3_000_000, None);
+    r.kept(&f).await;
+    let hash = r.door.hashes.borrow()[0];
+    let url = format!("https://{}/", r.door.address);
+    assert!(a_page([7; 32]).connect(&url).await.is_err());
+    let connection = a_page(hash).connect(&url).await.unwrap();
+    let ask = |what: &str, claim: [u8; 32]| format!("{what} {}", encode(&claim)).replace("NUMBER", &f.number());
+    let (code, no) = said(&connection, &ask("POST /g1/NUMBER/open", [1; 32])).await;
+    assert_eq!((code, serde_json::from_slice::<serde_json::Value>(&no).unwrap()["triesLeft"].as_u64()), (403, Some(9)));
+    let (code, opened) = said(&connection, &ask("POST /g1/NUMBER/open", f.claim())).await;
+    let opened: serde_json::Value = serde_json::from_slice(&opened).unwrap();
+    assert_eq!((code, opened["sealedLen"].as_u64()), (200, Some(f.left.shape.sealed_len)));
+    let (code, bytes) = said(&connection, &ask("GET /g1/NUMBER/chunks?from=1", f.claim())).await;
+    assert!(code == 200 && bytes == f.sealed[1..].concat());
+    for bad in ["", "GET /g1", &"x".repeat(2000)] {
+        assert_eq!(said(&connection, bad).await.0, 400);
+    }
+    assert_eq!(said(&connection, &ask("GET /r1/identity", f.claim())).await.0, 404);
+    assert_eq!(said(&connection, &ask("POST /g1/NUMBER/done", f.claim())).await.0, 204);
+    assert_eq!(r.status(&f).await.unwrap().state, GuestState::Collected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_shows_the_same_certificate() {
+    let dir = folder("same-certificate");
+    std::fs::create_dir_all(&dir).unwrap();
+    let hashes = async || pombo_relay::by_hash::open(&dir, ([127, 0, 0, 1], 0).into(), axum::Router::new()).await.unwrap().0.hashes.borrow().clone();
+    let first = hashes().await;
+    assert_eq!((first.len(), hashes().await), (1, first));
 }

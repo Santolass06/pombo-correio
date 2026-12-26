@@ -21,6 +21,9 @@ tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "fs", "io
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["aws_lc_rs"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+time = { version = "0.3", default-features = false }
+tower-service = "0.3.3"
+wtransport = { version = "0.7.2", default-features = false, features = ["aws-lc-rs", "self-signed"] }
 
 [dev-dependencies]
 proptest = "1.12.0"
