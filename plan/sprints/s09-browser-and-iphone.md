@@ -239,8 +239,17 @@ or Portuguese, by the browser's language.
 **S9.1, a guest receives**
 
 - [ ] The tries above, each written here with the browser and the version.
-- [ ] `core` for wasm32, with the differential test: native seals, the browser
-      opens, and the reverse.
+- [x] `core` for wasm32 (`web/`, 2026-12-26): `scripts/web.sh` builds it with
+      SIMD and without, about 200 kB each, and `web/core.test.mjs` opens in both
+      what the native code sealed, byte for byte, and refuses what was touched
+      (in Node on the laptop; not yet inside a browser). The reverse comes with
+      S9.2, where the browser seals.
+- [x] The link and what comes out of it (`core/src/guest.rs`): a cut or changed
+      link is told apart from a later version
+      (`a_link_reads_back_the_same_and_a_cut_or_changed_one_is_incomplete`), and
+      the claim opens nothing
+      (`the_claim_opens_nothing_and_another_pin_gives_another_claim_and_another_key`).
+      Mutation still to run.
 - [ ] The door by hash, its rotation tested with a clock moved by the test.
 - [ ] The door with the ordinary certificate, tested against a local authority.
 - [ ] Links: made, listed, cancelled in the app and in `pombo`; QR.

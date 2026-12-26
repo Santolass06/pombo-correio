@@ -7,6 +7,7 @@ pub mod chunk;
 pub mod crypto;
 pub mod error;
 pub mod family;
+pub mod guest;
 pub mod hybrid;
 pub mod identity;
 pub mod keyring;

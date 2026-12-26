@@ -40,8 +40,8 @@ if [ "${1:-}" = --mutation ]; then
     diff=(--in-diff target/branch.diff)
   fi
   cargo mutants "${diff[@]}" \
-    -p pombo-correio-core -p pombo-correio-net -p pombo-relay \
-    --test-package pombo-correio-core,pombo-correio-net,pombo-relay,pombo-correio \
+    -p pombo-correio-core -p pombo-correio-net -p pombo-relay -p pombo-web \
+    --test-package pombo-correio-core,pombo-correio-net,pombo-relay,pombo-web,pombo-correio \
     --jobs "${JOBS:-4}" --timeout 120 -o target/mutation &
   wait $!
   exit
@@ -79,6 +79,9 @@ cargo audit --version >/dev/null 2>&1 && cargo deny --version >/dev/null 2>&1 \
   || { echo "missing: cargo install --locked cargo-audit cargo-deny"; exit 1; }
 cargo audit --deny yanked
 cargo deny check
+
+step "browser: the guests' page against what the native code sealed"
+scripts/web.sh
 
 step "guards: the pitfalls already paid for (plan/pitfalls.md)"
 python3 -I scripts/guards.py --self-test

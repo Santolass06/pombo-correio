@@ -15,7 +15,7 @@ import sys
 import subprocess
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RUST = ["core", "net", "relay", "cli", "ui/src-tauri/src"]
+RUST = ["core", "net", "relay", "cli", "web", "ui/src-tauri/src"]
 TESTS = ["core/tests", "net/tests", "relay/tests", "cli/tests"]
 SKIP = {"target", "node_modules", "generated", "build", "fuzz", ".git"}
 
@@ -205,6 +205,7 @@ LAYERS = {
     "net": ["pombo-correio-app", "pombo_app_lib", "tauri", "pombo-relay", "pombo_relay"],
     "relay": ["pombo-correio-app", "pombo_app_lib", "tauri"],
     "cli": ["pombo-correio-app", "pombo_app_lib", "tauri"],
+    "web": ["pombo-correio-net", "pombo_correio_net", "pombo-relay", "pombo_relay", "pombo-correio-app", "pombo_app_lib", "tauri", "tokio"],
     "ui/src": ["src-tauri"],
 }
 
@@ -358,8 +359,8 @@ def commit_messages():
 
 KOTLIN = "ui/src-tauri/gen/android/app/src/main/java"
 ANDROID = "ui/src-tauri/gen/android/app"
-EVERYWHERE = ["core", "net", "relay", "cli", "ui/src", "ui/tests", "ui/src-tauri", "scripts", "plan", "design", ".github"]
-EVERY_TEXT = (".lean", ".rs", ".ts", ".svelte", ".py", ".sh", ".ps1", ".md", ".kt", ".kts", ".toml", ".json", ".yml", ".html", ".tla", ".cfg", ".xml", ".css")
+EVERYWHERE = ["core", "net", "relay", "cli", "web", "ui/src", "ui/tests", "ui/src-tauri", "scripts", "plan", "design", ".github"]
+EVERY_TEXT = (".lean", ".rs", ".ts", ".js", ".mjs", ".svelte", ".py", ".sh", ".ps1", ".md", ".kt", ".kts", ".toml", ".json", ".yml", ".html", ".tla", ".cfg", ".xml", ".css")
 
 GUARDS = [
     (bytes_over_ipc, ["ui/src-tauri/src"], (".rs",)),
@@ -373,8 +374,9 @@ GUARDS = [
     (freed_ports_in_tests, TESTS, (".rs",)),
     (hurried_sends_in_tests, TESTS, (".rs",)),
     (comments, ["ui/src", "ui/tests"], (".ts", ".svelte")),
+    (comments, ["web"], (".js", ".mjs", ".html")),
     (timers_outside_their_zone, ["ui/src"], (".ts", ".svelte")),
-    (crossed_layers, ["core", "net", "relay", "cli"], (".rs", "Cargo.toml")),
+    (crossed_layers, ["core", "net", "relay", "cli", "web"], (".rs", "Cargo.toml")),
     (relay_in_clear, ["net/src", "cli/src", "ui/src-tauri/src"], (".rs",)),
     (crossed_layers, ["ui/src"], (".ts", ".svelte")),
     (portuguese, EVERYWHERE, EVERY_TEXT),
