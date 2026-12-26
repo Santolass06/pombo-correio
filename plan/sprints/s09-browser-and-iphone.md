@@ -41,14 +41,35 @@ No code before the decisions below are taken by the owner.
 - **A browser refuses our relay as it is.** The relay shows its own pinned
   certificate, and a page can only talk to a server whose certificate the
   browser trusts, or whose hash the page names. This decides the whole sprint.
-- **`core` builds for wasm32** once `getrandom` gets its `wasm_js` feature:
-  tried in a scratch copy on 2026-12-24. Whether it runs, how fast and how
-  large it is, was not measured.
+- **`core` runs in a browser, and fast enough** (2026-12-26, a throwaway page,
+  headless Chrome 159 and Firefox 162 on a Windows desktop, 1 MiB pieces, middle
+  of three runs). It opened an envelope and a piece sealed by the native code,
+  and in Node it refused the same piece with one bit changed. The module has
+  438 kB with SIMD (419 kB without, about 170 kB of it compressed). Not measured
+  on a phone, nor with the network or the disk in the way.
+
+  | With SIMD | Chrome | Firefox |
+  |---|---|---|
+  | sealing | 486 MiB/s | 339 MiB/s |
+  | opening | 445 MiB/s | 301 MiB/s |
+  | hashing | 823 MiB/s | 696 MiB/s |
+  | envelopes sealed and opened | 2958 a second | 2894 a second |
+
 - **Naming the hash** is `serverCertificateHashes` of WebTransport: Chrome
   100, Firefox 125 and Safari 26.4, by
   [MDN's data](https://github.com/mdn/browser-compat-data/blob/main/api/WebTransport.json).
   An [open report](https://github.com/hyperium/h3/issues/347) says Safari does
   not manage it with a pinned certificate, so a real iPhone decides.
+  WebKit marks it [done](https://bugs.webkit.org/show_bug.cgi?id=300057).
+- **Such a certificate lasts two weeks at most**
+  ([reported from the specification](https://community.letsencrypt.org/t/two-week-lasting-certificates-to-comply-with-webtransport-requirements/209345))
+  and its key is
+  [ECDSA P-256](https://developer.mozilla.org/en-US/docs/Web/API/WebTransport/WebTransport).
+  So the relay needs a second certificate that it renews, a link by hash cannot
+  outlive it, and the web app on the iPhone must learn the next hash in time.
+- **Chrome is putting WebTransport behind its local network prompt**
+  ([announcement](https://groups.google.com/a/chromium.org/g/blink-dev/c/OuQArRDHoBg)):
+  a guest inside the same home may be asked for permission.
 - **A certificate for an IP address** exists at Let's Encrypt
   [since January 2026](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability.html),
   for six days, and proving the address needs
