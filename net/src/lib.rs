@@ -13,6 +13,7 @@ pub mod send;
 pub mod outbox;
 pub mod beacon;
 pub mod family;
+pub mod guests;
 pub mod panel;
 pub mod exchange;
 pub mod metrics;

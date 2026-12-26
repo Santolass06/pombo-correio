@@ -19,6 +19,7 @@ pub const ROUTE_DEPOSIT_CHUNKS: &str = "/r1/deposit/{id}/chunks";
 pub const ROUTE_DELIVERED: &str = "/r1/deposit/{id}/delivered";
 pub const ROUTE_REFUSED: &str = "/r1/deposit/{id}/refused";
 pub const ROUTE_WAITING: &str = "/r1/waiting/{id}";
+pub const ROUTE_DOOR: &str = "/r1/door/{id}";
 pub const ROUTE_GUESTS: &str = "/r1/guests/{id}";
 pub const ROUTE_GUEST: &str = "/r1/guest/{id}";
 pub const ROUTE_GUEST_CHUNKS: &str = "/r1/guest/{id}/chunks";
@@ -285,6 +286,15 @@ pub struct ForAGuest {
     #[serde(with = "pombo_correio_core::b64::vec")]
     pub manifest: Vec<u8>,
     pub shape: Shape,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hash(#[serde(with = "pombo_correio_core::b64::array")] pub [u8; 32]);
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuestDoor {
+    pub addresses: Vec<std::net::SocketAddr>,
+    pub hashes: Vec<Hash>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

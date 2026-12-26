@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests read back the files they wrote themselves"))]
 mod family;
+mod link;
 mod progress;
 
 use std::sync::Arc;
@@ -61,6 +62,11 @@ enum Command {
         relay: Option<std::net::SocketAddr>,
         #[arg(long = "relay-confirm", value_name = "NUMBER", help = "The relay's safety number, after comparing it with the one `pombo-relay` shows. Only needed the first time")]
         relay_confirm: Option<String>,
+    },
+    #[command(name = "link", about = "Links with which a person outside the family receives a file in a browser")]
+    Link {
+        #[command(subcommand)]
+        action: link::LinkAction,
     },
     #[command(name = "devices", about = "Lists the devices waiting on the local network")]
     Devices,
@@ -434,6 +440,11 @@ async fn main() -> Result<()> {
 
         Command::Send { file, destination, confirm, replaces, relay, relay_confirm } => {
             sending(me, data_dir, listener, Sending { file, destination, confirm, replaces, relay, relay_confirm }).await
+        }
+
+        Command::Link { action } => {
+            let family = load_family(&data_dir);
+            Box::pin(link::run(action, &me, &dirs, &family, listener)).await
         }
 
         Command::Devices => {

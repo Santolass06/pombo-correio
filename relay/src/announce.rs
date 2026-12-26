@@ -91,9 +91,27 @@ pub fn news() -> impl FnMut(&anyhow::Result<Vec<SocketAddr>>) -> Option<String> 
     }
 }
 
+pub fn from_outside(addresses: &[SocketAddr]) -> Vec<SocketAddr> {
+    let shared = |ip: std::net::Ipv4Addr| ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]);
+    let public = |ip: IpAddr| match ip {
+        IpAddr::V4(ip) => !(ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() || shared(ip)),
+        IpAddr::V6(ip) => !(ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local() || ip.is_unspecified()),
+    };
+    addresses.iter().copied().filter(|a| public(a.ip())).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_names_only_addresses_reached_from_outside_the_home() {
+        let of = |all: &[&str]| from_outside(&all.iter().map(|a| a.parse().unwrap()).collect::<Vec<_>>()).iter().map(ToString::to_string).collect::<Vec<_>>();
+        let inside = ["10.0.0.5:1", "192.168.1.5:1", "172.16.0.1:1", "127.0.0.1:1", "169.254.1.1:1", "0.0.0.0:1", "100.64.0.1:1", "100.127.9.9:1", "[::1]:1", "[fd00::1]:1", "[fe80::1]:1", "[::]:1"];
+        assert!(of(&inside).is_empty());
+        let outside = ["203.0.113.9:53912", "100.63.0.1:1", "100.128.0.1:1", "101.64.0.1:1", "[2001:db8::7]:1"];
+        assert_eq!(of(&outside), outside);
+    }
 
     #[test]
     fn the_address_given_by_hand_wins_over_the_one_seen_from_outside() {

@@ -390,3 +390,52 @@ fn a_file_for_a_device_that_is_off_waits_at_the_relay_and_arrives_when_it_comes_
         .unwrap();
     assert!(!output.status.success(), "a device that never confirmed the receiver left a file at the relay");
 }
+
+#[test]
+fn a_link_is_made_listed_and_cancelled_in_the_terminal() {
+    let maker = Temp::new("link-maker");
+    let relay_dir = Temp::new("link-relay");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let limits = pombo_relay::Limits { keep_free: 0, ..pombo_relay::Limits::default() };
+    let dirs = pombo_correio_net::data_dir::DataDir::new(&maker.0);
+    let (me, _) = dirs.open("maker").unwrap();
+    let family = pombo_correio_net::family::Family::load(dirs.family());
+    family.create(pombo_correio_net::family::Founding::new(&me.public()).unwrap(), &dirs.admin_key()).unwrap();
+    let pombo = |args: &[&str]| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_pombo")).args(["--data", maker.0.to_str().unwrap(), "link"]).args(args).output().unwrap();
+        (output.status.success(), String::from_utf8_lossy(&output.stdout).into_owned(), String::from_utf8_lossy(&output.stderr).into_owned())
+    };
+    let file = maker.join("holidays.mp4");
+    std::fs::write(&file, vec![5; 700_000]).unwrap();
+    let make = ["make", file.to_str().unwrap(), "--pin"];
+    let (done, _, why) = pombo(&make);
+    assert!(!done && why.contains("pombo family relay"), "{why}");
+
+    let place = relay_dir.join("relay");
+    pombo_relay::admit_family(&place, family.list().unwrap().root()).unwrap();
+    let (address, guests, serving) = runtime.block_on(pombo_relay::open(place, ([127, 0, 0, 1], 0).into(), limits)).unwrap();
+    runtime.spawn(serving);
+    let found = runtime.block_on(pombo_correio_net::relay_link::who_is_at(&address.to_string())).unwrap();
+    family.use_relay(Some(&found), &dirs.admin_key()).unwrap();
+    let admins = start_with(std::process::Command::new(env!("CARGO_BIN_EXE_pombo")), &maker.0, &[], &[]);
+    common::eventually("the admin's device to hand the family over", || !pombo(&make).2.contains("does not know"));
+    drop(admins);
+    let (done, _, why) = pombo(&make);
+    assert!(!done && why.contains("--guests"), "{why}");
+    let (door, by_hash) = runtime.block_on(guests.by_hash(([127, 0, 0, 1], 0).into())).unwrap();
+    runtime.spawn(by_hash);
+    guests.reached_at(vec![door.address]);
+
+    let (done, said, why) = pombo(&make);
+    assert!(done, "{said}{why}");
+    let link = said.lines().find(|l| l.starts_with(pombo_correio_net::guests::PAGE)).unwrap();
+    let pin = said.lines().find_map(|l| l.strip_prefix("PIN: ")).unwrap();
+    assert!(pombo_correio_core::guest::Pin::parse(pin).is_some(), "{said}");
+    let (_, listed, _) = pombo(&["list"]);
+    assert!(listed.contains(link) && listed.contains("holidays.mp4") && listed.contains("not opened yet") && !listed.contains(pin), "{listed}");
+    let number = listed.split_whitespace().next().unwrap();
+    let (done, _, why) = pombo(&["cancel", number]);
+    assert!(done, "{why}");
+    assert!(pombo(&["list"]).1.starts_with("No link"));
+    assert!(!pombo(&["cancel", number]).0);
+}

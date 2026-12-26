@@ -42,9 +42,14 @@ async fn main() -> anyhow::Result<()> {
     let (bound, for_guests, serving) = pombo_relay::open(dir.clone(), (listen, port).into(), pombo_relay::Limits::default()).await?;
     println!("relay listening on {bound}");
     if guests {
-        let (door, by_hash) = pombo_relay::by_hash::open(&dir, bound, for_guests).await?;
-        println!("  Guests: open on {} (UDP)", door.address);
-        tokio::spawn(by_hash);
+        for_guests.reached_at(public.into_iter().collect());
+        match for_guests.by_hash((bound.ip(), port).into()).await {
+            Ok((door, by_hash)) => {
+                println!("  Guests: open on {} (UDP)", door.address);
+                tokio::spawn(by_hash);
+            }
+            Err(e) => println!("  Guests: closed, the family is served all the same: {e:#}"),
+        }
     }
     if let Ok((me, _)) = pombo_correio_core::identity::Identity::load_or_create_reporting(&dir.join("identity"), "relay") {
         println!("  Safety number: {}", me.public().safety_number());
@@ -58,6 +63,9 @@ async fn main() -> anyhow::Result<()> {
         let announcement = Announcement { port: bound.port(), public, list: None };
         let mut news = announce::news();
         tokio::spawn(announcement.keep_published(announce::load_or_create(&dir)?, move |published| {
+            if let (None, Ok(addresses)) = (public, published) {
+                for_guests.reached_at(announce::from_outside(addresses));
+            }
             if let Some(line) = news(published) {
                 println!("  {line}");
             }

@@ -16,7 +16,7 @@ use pombo_correio_net::{
     keys::now,
     protocol::Rejection,
     receive::{Rejected, rejection},
-    relayed::{Asked, Deposited, ForAGuest, GuestState, GuestStatus, Shape, Signed, WRITING_HEADER, Withdrawal},
+    relayed::{Asked, Deposited, ForAGuest, GuestDoor, GuestState, GuestStatus, Hash, Shape, Signed, WRITING_HEADER, Withdrawal},
 };
 use serde::{Deserialize, Serialize};
 
@@ -24,7 +24,7 @@ use crate::{Admitted, From, FromAsked, META, Relay, SEALED, kept::Kept, nonce_of
 
 pub const WRONG_CLAIMS: u8 = 10;
 pub const SERVED_TIMES: u64 = 3;
-pub const LASTS: u64 = 24 * 60 * 60;
+pub const LASTS: u64 = pombo_correio_net::guests::LASTS;
 pub const CLAIM_HEADER: &str = "pombo-claim";
 const LARGEST_MANIFEST: usize = 512 << 10;
 
@@ -417,11 +417,52 @@ async fn done(State(relay): State<Arc<Relay>>, Path(number): Path<String>, heade
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Default)]
+pub(crate) struct Doors {
+    outside: Vec<std::net::SocketAddr>,
+    hashes: Option<tokio::sync::watch::Receiver<Vec<[u8; 32]>>>,
+}
+
+pub struct ForGuests {
+    pub router: Router,
+    relay: Arc<Relay>,
+}
+
+impl ForGuests {
+    pub(crate) fn of(relay: Arc<Relay>) -> Self {
+        Self { router: router(relay.clone()), relay }
+    }
+
+    pub async fn by_hash(&self, address: std::net::SocketAddr) -> anyhow::Result<(crate::by_hash::Door, impl Future<Output = ()> + use<>)> {
+        let (door, serving) = crate::by_hash::open(&self.relay.dir, address, self.router.clone()).await?;
+        self.relay.doors.lock().unwrap().hashes = Some(door.hashes.clone());
+        Ok((door, serving))
+    }
+
+    pub fn reached_at(&self, outside: Vec<std::net::SocketAddr>) {
+        self.relay.doors.lock().unwrap().outside = outside;
+    }
+}
+
+pub(crate) async fn door(
+    State(relay): State<Arc<Relay>>,
+    _member: Admitted,
+    Query(asked): Query<Asked>,
+) -> Result<Json<Signed<GuestDoor>>, Rejected> {
+    let nonce = nonce_of(&asked)?;
+    let door = {
+        let doors = relay.doors.lock().unwrap();
+        let hashes = doors.hashes.iter().flat_map(|h| h.borrow().clone()).map(Hash).collect();
+        GuestDoor { addresses: doors.outside.clone(), hashes }
+    };
+    Ok(Json(Signed::sign(&relay.me, &nonce, door)))
+}
+
 pub(crate) const fn largest_to_leave() -> usize {
     LARGEST_MANIFEST
 }
 
-pub(crate) fn router(relay: Arc<Relay>) -> Router {
+fn router(relay: Arc<Relay>) -> Router {
     Router::new()
         .route("/g1/{number}/open", post(open))
         .route("/g1/{number}/chunks", get(get_chunks))

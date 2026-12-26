@@ -25,6 +25,19 @@ impl Pin {
         let digits: [u8; PIN_DIGITS] = digits.try_into().ok()?;
         digits.iter().all(u8::is_ascii_digit).then(|| Self(Zeroizing::new(digits)))
     }
+
+    pub fn generate() -> Self {
+        let mut rest = u64::from_le_bytes(crate::crypto::random_bytes());
+        Self(Zeroizing::new(std::array::from_fn(|_| {
+            let digit = b"0123456789"[(rest % 10) as usize];
+            rest /= 10;
+            digit
+        })))
+    }
+
+    pub fn shown(&self) -> Zeroizing<String> {
+        Zeroizing::new(self.0.iter().copied().map(char::from).collect())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -241,6 +254,13 @@ mod tests {
 
     use super::*;
     use crate::{chunk::hash_chunk, crypto::seal_chunk};
+
+    #[test]
+    fn a_made_pin_reads_back_as_it_is_shown_and_they_are_not_all_the_same() {
+        let made: Vec<Pin> = (0..20).map(|_| Pin::generate()).collect();
+        assert!(made.iter().all(|pin| Pin::parse(&pin.shown()).as_ref() == Some(pin)));
+        assert!(made.iter().any(|pin| *pin != made[0]));
+    }
 
     fn by_hash(addresses: usize, hashes: usize) -> ByHash {
         let one: SocketAddr = "192.0.2.7:53912".parse().unwrap();

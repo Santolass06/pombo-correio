@@ -133,6 +133,7 @@ struct Relay {
     limits: Limits,
     entries: Mutex<HashMap<String, Arc<Entry>>>,
     guests: Mutex<guests::Guests>,
+    doors: Mutex<guests::Doors>,
     keys: Mutex<HashMap<String, PublishedKey>>,
     families: Mutex<Families>,
     passes: Mutex<HashMap<String, Pass>>,
@@ -248,7 +249,7 @@ impl Relay {
             );
         }
         let guests = Mutex::new(guests::load(&dir));
-        Ok(Self { me, certificate, beacon, dir, limits, entries: Mutex::new(entries), guests, keys: Mutex::new(keys), families: Mutex::new(families), passes: Default::default(), saving: Default::default(), arrivals: watch::Sender::new(0) })
+        Ok(Self { me, certificate, beacon, dir, limits, entries: Mutex::new(entries), guests, doors: Default::default(), keys: Mutex::new(keys), families: Mutex::new(families), passes: Default::default(), saving: Default::default(), arrivals: watch::Sender::new(0) })
     }
 
     fn member(&self, fingerprint: &str) -> bool {
@@ -717,7 +718,7 @@ pub async fn open(
     dir: PathBuf,
     address: SocketAddr,
     limits: Limits,
-) -> anyhow::Result<(SocketAddr, Router, impl std::future::Future<Output = std::io::Result<()>>)> {
+) -> anyhow::Result<(SocketAddr, guests::ForGuests, impl std::future::Future<Output = std::io::Result<()>>)> {
     tokio::fs::create_dir_all(dir.join("deposits")).await?;
     let (sweep, requests_per_address) = (limits.sweep, limits.requests_per_address);
     let (relay, tls) = tokio::task::spawn_blocking(move || -> anyhow::Result<(Relay, tls::Identity)> {
@@ -739,7 +740,7 @@ pub async fn open(
             let _ = tokio::task::spawn_blocking(move || relay.sweep(now())).await;
         }
     });
-    let for_guests = guests::router(relay.clone());
+    let for_guests = guests::ForGuests::of(relay.clone());
     let app = Router::new()
         .route(ROUTE_IDENTITY, get(identity))
         .route(pombo_correio_net::relayed::ROUTE_CERTIFICATE, get(certificate))
@@ -755,6 +756,7 @@ pub async fn open(
         .route(ROUTE_DELIVERED, post(delivered))
         .route(ROUTE_REFUSED, post(refused))
         .route(ROUTE_WAITING, get(waiting))
+        .route(pombo_correio_net::relayed::ROUTE_DOOR, get(guests::door))
         .route(pombo_correio_net::relayed::ROUTE_GUESTS, post(guests::leave).layer(DefaultBodyLimit::max(guests::largest_to_leave())))
         .route(pombo_correio_net::relayed::ROUTE_GUEST, get(guests::status).delete(guests::cancel))
         .route(pombo_correio_net::relayed::ROUTE_GUEST_CHUNKS, put(guests::put_chunks).layer(DefaultBodyLimit::disable()))

@@ -27,7 +27,7 @@ pub(crate) fn friendly(e: &reqwest::Error) -> String {
     }
 }
 
-async fn rejection_of(reply: reqwest::Response) -> (Option<Rejection>, String) {
+pub(crate) async fn rejection_of(reply: reqwest::Response) -> (Option<Rejection>, String) {
     read_rejection(&String::from_utf8_lossy(&crate::body_within(reply, crate::ANSWER_LIMIT).await.unwrap_or_default()))
 }
 
@@ -233,7 +233,7 @@ impl<R: std::io::Read> std::io::Read for CancellableReader<R> {
 
 #[derive(Debug, Clone)]
 pub struct Unreachable {
-    said: String,
+    pub(crate) said: String,
 }
 
 impl std::fmt::Display for Unreachable {
@@ -334,7 +334,7 @@ impl std::fmt::Display for NotYetAccepted {
 
 impl std::error::Error for NotYetAccepted {}
 
-struct Pulse {
+pub(crate) struct Pulse {
     last: Instant,
     all_left: bool,
 }
@@ -368,7 +368,7 @@ async fn no_progress(
     }
 }
 
-async fn describe(source: &dyn crate::Source, cancel: &Cancel) -> Result<Option<Manifest>> {
+pub(crate) async fn describe(source: &dyn crate::Source, cancel: &Cancel) -> Result<Option<Manifest>> {
     let name = source.name();
     let opened = source.open().context("could not open the file to send")?;
     let metadata = opened.metadata().context("could not read the file's size")?;
@@ -384,15 +384,15 @@ async fn describe(source: &dyn crate::Source, cancel: &Cancel) -> Result<Option<
     Ok(Some(summary?.with_modified(modified)))
 }
 
-struct Sealing {
-    file: tokio::fs::File,
-    manifest: Manifest,
-    key: Arc<TransferKey>,
-    from: u32,
-    until: u32,
+pub(crate) struct Sealing {
+    pub file: tokio::fs::File,
+    pub manifest: Manifest,
+    pub key: Arc<TransferKey>,
+    pub from: u32,
+    pub until: u32,
 }
 
-fn sealed_chunks(
+pub(crate) fn sealed_chunks(
     sealing: Sealing,
     cancel: Cancel,
     listener: Listener,
@@ -492,17 +492,17 @@ async fn relay_status(client: &reqwest::Client, relay: &str, signer: &PublicIden
     signed.open(signer, &nonce).ok_or_else(|| anyhow::anyhow!(texts::RELAY_NOT_PROVEN))
 }
 
-enum Attempt {
+pub(crate) enum Attempt {
     Again(anyhow::Error),
     Stop(anyhow::Error),
 }
 
-async fn pause_before_trying_again(attempt: u32) {
+pub(crate) async fn pause_before_trying_again(attempt: u32) {
     let at = tokio::time::Instant::now() + Duration::from_millis(250 << attempt.min(LONGEST_PAUSE));
     tokio::time::sleep_until(at).await;
 }
 
-fn refused_by_the_relay(code: Option<Rejection>, text: String) -> String {
+pub(crate) fn refused_by_the_relay(code: Option<Rejection>, text: String) -> String {
     match code {
         Some(Rejection::NotMember) => texts::RELAY_DOES_NOT_KNOW_THE_FAMILY.into(),
         Some(Rejection::NoSpace) => texts::RELAY_WITHOUT_ROOM.into(),
@@ -510,7 +510,7 @@ fn refused_by_the_relay(code: Option<Rejection>, text: String) -> String {
     }
 }
 
-async fn pass_at_the_relay(me: &Identity, client: &reqwest::Client, relay: &str, signer: &PublicIdentity) -> std::result::Result<String, Attempt> {
+pub(crate) async fn pass_at_the_relay(me: &Identity, client: &reqwest::Client, relay: &str, signer: &PublicIdentity) -> std::result::Result<String, Attempt> {
     let path = route_for(crate::relayed::ROUTE_PASS, &hex::encode(me.public().fingerprint()));
     let proof = crate::relayed::Proof::header(me, &signer.fingerprint(), &path, crate::keys::now());
     let asks = crate::relayed::AsksForAPass { identity: me.public(), proof };

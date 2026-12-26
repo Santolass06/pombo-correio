@@ -6,6 +6,7 @@ Usage: pombo [OPTIONS] <COMMAND>
 Commands:
   receive   Waits for files
   send      Sends a file to another device
+  link      Links with which a person outside the family receives a file in a browser
   devices   Lists the devices waiting on the local network
   identity  Shows this device's identity
   family    The family: create it, use the root, see its status
@@ -45,6 +46,55 @@ Options:
       --relay <ADDRESS>         When the destination does not answer, leaves the file at the family's relay, like `192.168.1.5:53912`. Only for a device already confirmed here
       --relay-confirm <NUMBER>  The relay's safety number, after comparing it with the one `pombo-relay` shows. Only needed the first time
   -h, --help                    Print help
+
+==== pombo link
+Links with which a person outside the family receives a file in a browser
+
+Usage: pombo link [OPTIONS] <COMMAND>
+
+Commands:
+  make    Leaves the file at the family's relay and shows the link: one download, within 24 hours, up to 2 GB
+  list    The links made on this device and what became of each
+  cancel  Ends a link and deletes its file from the relay
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --data <DATA>  Folder with the identity and the received files
+  -h, --help         Print help
+
+==== pombo link make
+Leaves the file at the family's relay and shows the link: one download, within 24 hours, up to 2 GB
+
+Usage: pombo link make [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>  
+
+Options:
+      --data <DATA>  Folder with the identity and the received files
+      --pin          Also asks the guest for a PIN, shown here: tell it by another way than the link
+  -h, --help         Print help
+
+==== pombo link list
+The links made on this device and what became of each
+
+Usage: pombo link list [OPTIONS]
+
+Options:
+      --data <DATA>  Folder with the identity and the received files
+  -h, --help         Print help
+
+==== pombo link cancel
+Ends a link and deletes its file from the relay
+
+Usage: pombo link cancel [OPTIONS] <NUMBER>
+
+Arguments:
+  <NUMBER>  The number `pombo link list` shows
+
+Options:
+      --data <DATA>  Folder with the identity and the received files
+  -h, --help         Print help
 
 ==== pombo devices
 Lists the devices waiting on the local network

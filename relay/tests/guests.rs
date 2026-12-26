@@ -10,8 +10,11 @@ use pombo_correio_core::{
     identity::{Identity, PublicIdentity},
 };
 use pombo_correio_net::{
+    Cancel, Event, Listener, PathSource,
+    guests::{Links, Made, PAGE, make},
+    no_cancellation,
     protocol::{Rejection, route_for},
-    relayed::{Deposited, ForAGuest, GuestState, GuestStatus, PASS_HEADER, ROUTE_GUEST, ROUTE_GUEST_CHUNKS, ROUTE_GUESTS, Shape, Signed, WRITING_HEADER, Withdrawal, new_nonce},
+    relayed::{Deposited, ForAGuest, GuestState, GuestStatus, PASS_HEADER, ROUTE_GUEST, ROUTE_GUEST_CHUNKS, ROUTE_GUESTS, RelayAt, Shape, Signed, WRITING_HEADER, Withdrawal, new_nonce},
 };
 use pombo_relay::{Limits, guests::CLAIM_HEADER};
 
@@ -23,6 +26,8 @@ struct Relay {
     base: String,
     guests: String,
     door: pombo_relay::by_hash::Door,
+    reached: pombo_relay::guests::ForGuests,
+    at: std::net::SocketAddr,
     me: PublicIdentity,
     http: reqwest::Client,
     outside: reqwest::Client,
@@ -54,18 +59,19 @@ async fn relay(name: &str, limits: Limits) -> Relay {
 }
 
 async fn started(dir: PathBuf, limits: Limits, family: common::Family, member: Identity) -> Relay {
-    let (bound, guests, serving) = pombo_relay::open(dir.clone(), ([127, 0, 0, 1], 0).into(), limits).await.unwrap();
+    let (bound, guests, serving) = pombo_relay::open(dir, ([127, 0, 0, 1], 0).into(), limits).await.unwrap();
+    let (router, reached) = (guests.router.clone(), guests);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = listener.local_addr().unwrap();
-    let (door, by_hash) = pombo_relay::by_hash::open(&dir, ([127, 0, 0, 1], 0).into(), guests.clone()).await.unwrap();
+    let (door, by_hash) = reached.by_hash(([127, 0, 0, 1], 0).into()).await.unwrap();
     let tasks = vec![
         tokio::spawn(by_hash),
         tokio::spawn(async move { serving.await.unwrap() }),
-        tokio::spawn(async move { axum::serve(listener, guests).await.unwrap() }),
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() }),
     ];
     let pombo_correio_net::relay_link::Link { client: http, base, identity: me } = common::link(bound).await;
     family.admit(&http, &base, &[&member]).await;
-    Relay { base, guests: format!("http://{at}"), door, me, http, outside: reqwest::Client::new(), family, member, tasks }
+    Relay { base, guests: format!("http://{at}"), door, reached, at: bound, me, http, outside: reqwest::Client::new(), family, member, tasks }
 }
 
 struct File {
@@ -328,4 +334,91 @@ async fn a_restart_shows_the_same_certificate() {
     let hashes = async || pombo_relay::by_hash::open(&dir, ([127, 0, 0, 1], 0).into(), axum::Router::new()).await.unwrap().0.hashes.borrow().clone();
     let first = hashes().await;
     assert_eq!((first.len(), hashes().await), (1, first));
+}
+
+impl Relay {
+    async fn makes(&self, links: &Links, file: &std::path::Path, pin: Option<&Pin>, cancel: Cancel, listener: Listener) -> anyhow::Result<Option<Made>> {
+        let relay = RelayAt { address: self.at, fingerprint: self.me.fingerprint() };
+        make(&self.member, &PathSource(file.to_owned()), &relay, pin, links, listener, cancel).await
+    }
+}
+
+fn a_file_of(name: &str, data: &[u8]) -> (PathBuf, PathBuf) {
+    let dir = folder(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("holiday.bin");
+    std::fs::write(&path, data).unwrap();
+    (path, dir.join("guests.json"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_makes_a_link_and_whoever_has_only_the_link_and_the_pin_collects_the_file() {
+    let r = relay("made", quick()).await;
+    let data: Vec<u8> = (0..500_000u32).flat_map(u32::to_le_bytes).collect();
+    let (path, kept) = a_file_of("made-links", &data);
+    let links = Links::load(kept.clone());
+    let pin = Pin::parse("482913").unwrap();
+    let quiet: Listener = std::sync::Arc::new(|_| {});
+    let unseen = r.makes(&links, &path, Some(&pin), no_cancellation(), quiet.clone()).await.unwrap_err();
+    assert_eq!(unseen.to_string(), pombo_correio_net::texts::RELAY_NOT_SEEN_FROM_OUTSIDE);
+    assert!(links.all().is_empty());
+
+    r.reached.reached_at(vec![r.door.address]);
+    let made = r.makes(&links, &path, Some(&pin), no_cancellation(), quiet).await.unwrap().unwrap();
+    assert_eq!((made.file.as_str(), made.size, made.has_pin, made.state), ("holiday.bin", 2_000_000, true, GuestState::Open));
+    let given = Links::load(kept).all()[0].link().unwrap();
+    let link = Link::decode(given.strip_prefix(PAGE).unwrap().strip_prefix('#').unwrap()).unwrap();
+    let doors = link.by_hash.clone().unwrap();
+    assert_eq!((doors.addresses, link.has_pin), (vec![r.door.address], true));
+
+    let connection = a_page(doors.hashes[0]).connect(format!("https://{}/", r.door.address)).await.unwrap();
+    let claim = encode(link.claim(Some(&pin)).as_slice());
+    let ask = |method: &str, what: &str| format!("{method} /g1/{}/{what} {claim}", hex::encode(link.deposit));
+    let (code, opened) = said(&connection, &ask("POST", "open")).await;
+    assert_eq!(code, 200);
+    let opened: serde_json::Value = serde_json::from_slice(&opened).unwrap();
+    let sealed = pombo_correio_core::b64::decode(opened["manifest"].as_str().unwrap()).unwrap();
+    let collecting = Collecting::open(link.file_key(Some(&pin)), &sealed).unwrap();
+    assert_eq!(collecting.manifest().name, "holiday.bin");
+    let (_, bytes) = said(&connection, &ask("GET", "chunks?from=0")).await;
+    let pieces = bytes.chunks(usize::try_from(opened["chunkLen"].as_u64().unwrap()).unwrap());
+    let whole: Vec<u8> = (0u32..).zip(pieces).flat_map(|(i, sealed)| collecting.chunk(i, sealed).unwrap()).collect();
+    assert!(whole == data);
+    assert_eq!(said(&connection, &ask("POST", "done")).await.0, 204);
+
+    let after = links.look(pombo_correio_net::keys::now()).await;
+    assert_eq!((after[0].state, after[0].link(), after[0].opened.is_some()), (GuestState::Collected, None, true));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_link_opens_nothing_and_one_given_up_midway_leaves_nothing_behind() {
+    let r = relay("cancelled", quick()).await;
+    r.reached.reached_at(vec![r.door.address]);
+    let (path, kept) = a_file_of("cancelled-links", &vec![7; 700_000]);
+    let links = Links::load(kept);
+    let quiet: Listener = std::sync::Arc::new(|_| {});
+    let made = r.makes(&links, &path, None, no_cancellation(), quiet).await.unwrap().unwrap();
+    let given = made.link().unwrap();
+    links.cancel(&made.number).await.unwrap();
+    assert!(links.all().is_empty());
+    let link = Link::decode(given.split_once('#').unwrap().1).unwrap();
+    let url = format!("{}/g1/{}/open", r.guests, made.number);
+    let reply = r.outside.post(url).header(CLAIM_HEADER, encode(link.claim(None).as_slice())).send().await.unwrap();
+    assert_eq!(code(reply).await.0, Rejection::Unknown);
+
+    let cancel = no_cancellation();
+    let midway = cancel.clone();
+    let numbers: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let seen = numbers.clone();
+    let listener: Listener = std::sync::Arc::new(move |e| {
+        if let Event::Offer { id, .. } = e {
+            seen.lock().unwrap().push(id);
+            midway.cancel();
+        }
+    });
+    assert!(r.makes(&links, &path, None, cancel, listener).await.unwrap().is_none());
+    assert!(links.all().is_empty());
+    let number = numbers.lock().unwrap()[0].clone();
+    let at_the_relay = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("guests-cancelled-{}/guests", std::process::id()));
+    assert!(at_the_relay.exists() && !at_the_relay.join(number).join("sealed").exists());
 }
