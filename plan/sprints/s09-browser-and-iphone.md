@@ -86,12 +86,32 @@ No code before the decisions below are taken by the owner.
   are trusted.
 - **A guest's link to receive a file:** one complete download, 24 hours, 2 GB,
   an optional PIN sent through another channel.
-- **iPhones:** an older one is at hand now; a more recent one later.
+- **iPhones:** a 7 Plus is at hand now; a more recent one later (an 11 or a
+  mini, to be confirmed).
+
+**Decided by the owner (second round, 2026-12-26)**
+
+- **The ordinary certificate is for a domain or for the home's address**,
+  whichever the family has: the app has to fit different kinds of people. The
+  relay asks for it and renews it by itself. The settings say that the name or
+  the address becomes public in the lists of certificates.
+- **A link through which a guest sends to a member:** one delivery, 24 hours,
+  2 GB, and nothing reaches the downloads before the member accepts.
+
+**What each iPhone can prove** (from the sources, not tried on either)
+
+- The 7 Plus stops at [iOS 15](https://discussions.apple.com/thread/255711921):
+  no WebTransport, so only the ordinary certificate; no
+  [SIMD in WebAssembly nor notifications](https://webkit.org/blog/13966/webkit-features-in-safari-16-4/),
+  which came with 16.4, so it needs the module without SIMD. Files can go to
+  the [page's private storage](https://webkit.org/blog/12257/the-file-system-access-api-with-origin-private-file-system/)
+  from 15.2, though not in a private window.
+- An iPhone 11 or later runs
+  [iOS 26 and 27](https://engadget.com/2189977/ios-27-can-run-on-phones-as-old-as-the-iphone-11),
+  so once updated it can try the certificate's hash, the notifications and the
+  installed web app.
 
 **To decide**
 
-- [ ] The ordinary certificate: for a domain, for the home's address, or
-      either; who gets and renews it. Certificates from a public authority are
-      listed in public, with the name or address they are for.
-- [ ] Limits of a link through which a guest sends to a member.
+- [ ] What an iPhone too old for WebTransport and notifications is promised.
 - [ ] What the web app on the iPhone promises, after trying it on one.
