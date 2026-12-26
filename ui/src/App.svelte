@@ -44,6 +44,7 @@
   import Pigeon from "./lib/Pigeon.svelte";
   import { kindOf } from "./lib/device";
   import Family from "./lib/Family.svelte";
+  import Guests from "./lib/Guests.svelte";
   import Settings from "./lib/Settings.svelte";
   import Setup from "./lib/Setup.svelte";
   import { news } from "./lib/family";
@@ -67,6 +68,7 @@
   let familyNews = $state<string[]>([]);
   let familyPanel = $state<ReturnType<typeof Family> | undefined>();
   let inFamily = $state(false);
+  let hasRelay = $state(false);
   let notice = $state("");
   let alert = $state("");
   let older = $state<Record<string, string[]>>({});
@@ -131,6 +133,7 @@
 
   function heed(family: FamilyView) {
     inFamily = !!family.panel;
+    hasRelay = !!family.panel?.relay;
     familyProblem = family.problem;
     familyNews = news(family, texts.family);
   }
@@ -580,6 +583,7 @@
     {:else if neighbors.length > 0}
       <p class="text-muted">{texts.nearby.noneBody}</p>
     {/if}
+    {#if inFamily}<Guests {hasRelay} onFamily={() => (tab = "family")} />{/if}
     {#if !inFamily}
       <button class="btn btn-primary btn-big" onclick={() => (tab = "family")}>{texts.nearby.setUpFamily}</button>
     {/if}

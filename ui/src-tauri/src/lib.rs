@@ -6,6 +6,7 @@ use std::sync::Arc;
 #[cfg(target_os = "android")]
 mod downloads;
 mod family;
+mod guests;
 mod notices;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod service_copies;
@@ -43,6 +44,8 @@ struct State {
     destinations: Arc<Destinations>,
     waits: std::sync::Mutex<Waits>,
     outbox: Arc<Outbox>,
+    links: pombo_correio_net::guests::Links,
+    making: std::sync::Mutex<Option<Cancel>>,
     screen_is_listening: tokio::sync::Notify,
     trusted: Arc<Trusted>,
     requests: Requests,
@@ -288,6 +291,14 @@ fn location_alert(no_permission: bool, names: &[String]) -> Option<String> {
     })
 }
 
+#[cfg(target_os = "android")]
+fn warn_of_the_location(app: &tauri::AppHandle, names: &[String]) {
+    let no_permission = app.path().app_data_dir().is_ok_and(|d| d.join("no-media-location").exists());
+    if let Some(text) = location_alert(no_permission, names) {
+        let _ = app.emit(CHANNEL, ToInterface::Alert { text });
+    }
+}
+
 fn size_of(source: &dyn pombo_correio_net::Source) -> u64 {
     source.open().and_then(|f| f.metadata()).map_or(0, |m| m.len())
 }
@@ -325,16 +336,7 @@ fn dispatch(
     let app = app.clone();
 
     #[cfg(target_os = "android")]
-    {
-        let no_permission = app
-            .path()
-            .app_data_dir()
-            .is_ok_and(|d| d.join("no-media-location").exists());
-        let names: Vec<String> = sources.iter().map(|f| f.name()).collect();
-        if let Some(text) = location_alert(no_permission, &names) {
-            let _ = app.emit(CHANNEL, ToInterface::Alert { text });
-        }
-    }
+    warn_of_the_location(&app, &sources.iter().map(|f| f.name()).collect::<Vec<_>>());
 
     let to = at_the_relay(&app, &destination).map(|(_, to)| to);
     let queue: Vec<Queued> = sources.into_iter().map(|source| (send_key(), source)).collect();
@@ -604,36 +606,37 @@ async fn send_android(app: tauri::AppHandle, destination: Neighbor) -> Result<()
     }
     #[cfg(target_os = "android")]
     {
-        use tauri_plugin_android_fs::AndroidFsExt;
-
         reachable(&app, &destination).await?;
-
-        let app_sel = app.clone();
-        let choice = tokio::task::spawn_blocking(move || {
-            let afs = app_sel.android_fs();
-            let uri = afs
-                .picker()
-                .pick_file(None, &[], false)
-                .map_err(|e| e.to_string())?;
-            match uri {
-                Some(uri) => {
-                    let name = afs.get_name(&uri).unwrap_or_else(|_| "file".into());
-                    let _ = afs.picker().persist_uri_permission(&uri);
-                    Ok::<_, String>(Some((uri, name)))
-                }
-                None => Ok(None),
-            }
-        })
-        .await
-        .map_err(|e| e.to_string())??;
-
-        let Some((uri, name)) = choice else {
-            return Ok(());
-        };
-
-        dispatch_or_ask(&app, vec![Box::new(AndroidSource { app: app.clone(), uri, name })], destination);
+        let Some(picked) = pick_on_android(&app).await? else { return Ok(()) };
+        dispatch_or_ask(&app, vec![Box::new(picked)], destination);
         Ok(())
     }
+}
+
+#[cfg(target_os = "android")]
+async fn pick_on_android(app: &tauri::AppHandle) -> Result<Option<AndroidSource>, String> {
+    use tauri_plugin_android_fs::AndroidFsExt;
+
+    let app_sel = app.clone();
+    let choice = tokio::task::spawn_blocking(move || {
+        let afs = app_sel.android_fs();
+        let uri = afs
+            .picker()
+            .pick_file(None, &[], false)
+            .map_err(|e| e.to_string())?;
+        match uri {
+            Some(uri) => {
+                let name = afs.get_name(&uri).unwrap_or_else(|_| "file".into());
+                let _ = afs.picker().persist_uri_permission(&uri);
+                Ok::<_, String>(Some((uri, name)))
+            }
+            None => Ok(None),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    Ok(choice.map(|(uri, name)| AndroidSource { app: app.clone(), uri, name }))
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -1067,6 +1070,8 @@ pub fn run() {
                 destinations: Arc::new(Destinations::load(dirs.destinations()).with_family(family)),
                 waits: Default::default(),
                 outbox: Arc::new(Outbox::load(dirs.outbox())),
+                links: pombo_correio_net::guests::Links::load(dirs.guests()),
+                making: Default::default(),
                 screen_is_listening: Default::default(),
                 trusted,
                 requests,
@@ -1118,6 +1123,10 @@ pub fn run() {
             settings::choose_folder,
             settings::storage,
             settings::clear_unfinished,
+            guests::guest_links,
+            guests::guest_make,
+            guests::guest_stop,
+            guests::guest_cancel,
             family::family_view,
             family::family_repair,
             family::family_begin,

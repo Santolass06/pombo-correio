@@ -262,10 +262,17 @@ or Portuguese, by the browser's language.
       (`a_link_made_at_any_moment_still_names_the_certificate_shown_until_it_ends`)
       and a collection by a WebTransport client that checks the hash
       (`a_guest_collects_by_the_hash_of_the_certificate_and_by_no_other`), on
-      loopback. Still to do: a member's device learning the hashes from the
-      relay, a browser collecting through it, and between machines.
+      loopback. A member's device learns the hashes and the addresses seen from
+      outside through `/r1/door/{id}`, with its pass. Still to do: a browser
+      collecting through it, and between machines.
 - [ ] The door with the ordinary certificate, tested against a local authority.
 - [ ] Links: made, listed, cancelled in the app and in `pombo`; QR.
+      Done in `net/src/guests.rs`
+      (`a_member_makes_a_link_and_whoever_has_only_the_link_and_the_pin_collects_the_file`)
+      and in `pombo link` (`a_link_is_made_listed_and_cancelled_in_the_terminal`),
+      on loopback. Written in the app, on the Send tab (`Guests.svelte`), but not
+      yet seen on screen: `guests` in `scripts/drive.py` was never run. The QR
+      is missing. Only one link is made at a time.
 - [ ] The page, driven in Chrome and Firefox by a test; on the 7 Plus by hand.
 
 **S9.2, a guest sends, and the invitation**

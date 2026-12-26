@@ -1,5 +1,5 @@
 import type { Language } from "./texts";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Reception } from "./reception";
 export type { Reception };
@@ -332,6 +332,26 @@ export const familyMembersSuspend = (on: boolean) =>
 export const familyLeave = () => invoke<FamilyView>("family_leave");
 export const familyValidity = (days: number | null) =>
   invoke<FamilyView>("family_validity", { days });
+
+export type GuestState = "open" | "collected" | "expired" | "too_many_tries" | "served_too_much";
+export type GuestLink = {
+  number: string;
+  file: string;
+  size: number;
+  has_pin: boolean;
+  whole: boolean;
+  state: GuestState;
+  link: string | null;
+  seconds_left: number;
+  opened: boolean;
+};
+export type Fresh = { number: string; pin: string | null };
+
+export const guestLinks = (ask: boolean) => invoke<GuestLink[]>("guest_links", { ask });
+export const guestMake = (file: string | null, withPin: boolean, onProgress: (percent: number) => void) =>
+  invoke<Fresh | null>("guest_make", { file, withPin, progress: new Channel<number>(onProgress) });
+export const guestStop = () => invoke<void>("guest_stop");
+export const guestCancel = (number: string) => invoke<GuestLink[]>("guest_cancel", { number });
 
 export const familyRelayWho = (address: string) => invoke<Who>("family_relay_who", { address });
 

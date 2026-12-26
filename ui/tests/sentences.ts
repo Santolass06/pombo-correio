@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 const SPOKEN = [
   "net/src/texts.rs",
   "net/src/family.rs",
+  "net/src/guests.rs",
   "net/src/settings.rs",
   "net/src/data_dir.rs",
   "core/src/root.rs",
@@ -10,6 +11,7 @@ const SPOKEN = [
   "core/src/chunk.rs",
   "ui/src-tauri/src/lib.rs",
   "ui/src-tauri/src/family.rs",
+  "ui/src-tauri/src/guests.rs",
   "ui/src-tauri/src/settings.rs",
   "ui/src-tauri/src/downloads.rs",
   "ui/src-tauri/src/updates.rs",

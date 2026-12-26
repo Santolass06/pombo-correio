@@ -50,7 +50,7 @@ test("an error is translated with its context and what it names, and what is unk
 });
 
 test("the components hold no text of their own", () => {
-  for (const file of ["App.svelte", "lib/Family.svelte", "lib/Settings.svelte"]) {
+  for (const file of ["App.svelte", "lib/Family.svelte", "lib/Guests.svelte", "lib/Settings.svelte"]) {
     const markup = readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8")
       .replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, "")
       .replace(/=>/g, "");

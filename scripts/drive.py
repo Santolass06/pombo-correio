@@ -4,7 +4,7 @@ text, types into fields, reads what is on screen. Proves the interface loaded
 and does what it says, not just that the process started.
 
     python3 -I scripts/drive.py            # every run
-    python3 -I scripts/drive.py relay      # only that one: asking, choices, family, migration, identity, invitation, relay, language, setup
+    python3 -I scripts/drive.py relay      # only that one: asking, choices, family, migration, identity, invitation, relay, guests, language, setup
 
 With POMBO_IN_FRONT=1 (Hyprland) the window takes the keyboard: only then are
 the focus frame, the screenshots and "no notice while in front" looked at.
@@ -492,8 +492,8 @@ class Relay:
     """A real `pombo-relay` on a free port. `stop` and `start` again keep the
     port and the folder, like a relay whose computer restarted."""
 
-    def __init__(self, folder, code):
-        self.dir, self.code, self.port = folder, code, None
+    def __init__(self, folder, code, guests=False):
+        self.dir, self.code, self.port, self.guests = folder, code, None, guests
 
     def __enter__(self):
         self.start()
@@ -508,7 +508,8 @@ class Relay:
             s.bind(("127.0.0.1", self.port or 0))
             self.port = s.getsockname()[1]
         self.address = f"127.0.0.1:{self.port}"
-        self.process = subprocess.Popen([RELAY, "--dir", self.dir, "--port", str(self.port), "--listen", "127.0.0.1", "--not-announced", "--family", self.code],
+        self.process = subprocess.Popen([RELAY, "--dir", self.dir, "--port", str(self.port), "--listen", "127.0.0.1", "--not-announced", "--family", self.code,
+                                         *(["--guests", "--public", self.address] if self.guests else [])],
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         for line in self.process.stdout:
             if "Safety number: " in line:
@@ -865,6 +866,75 @@ def relay_run():
             wait_for(lambda: app.text().count("The other device collected it from the relay") == 2, 60, "both cards to say collected")
             check(True, "the app, opened again, says both were collected")
         shutil.rmtree(data, ignore_errors=True)
+    finally:
+        held.close()
+        if receiver:
+            receiver.terminate()
+        shutil.rmtree(admin, ignore_errors=True)
+
+
+def guests_run():
+    """A link for somebody without the app: made, shown with its PIN, and
+    cancelled. The file goes in by the command, since the window that picks it
+    belongs to the system."""
+    print("== a link for somebody without the app")
+    if not (os.path.exists(CLI) and os.path.exists(RELAY)):
+        print(f"  ({CLI} or {RELAY} missing: run skipped)")
+        return
+    if not free(APP_PORT):
+        print(f"  (port {APP_PORT} is taken by another app: run skipped)")
+        return
+    admin = tempfile.mkdtemp(prefix="pombo-guests.", dir="/var/tmp")
+
+    def pombo(*args):
+        return subprocess.run([CLI, "--data", admin, *args], capture_output=True, text=True, timeout=60).stdout
+
+    held = contextlib.ExitStack()
+    receiver = None
+    try:
+        family_in_cli(admin)
+        code = re.search(r"--family ([0-9a-f]{64})", pombo("family", "status")).group(1)
+        relay = held.enter_context(Relay(os.path.join(admin, "relay"), code, guests=True))
+        pombo("family", "relay", relay.address, "--confirm", relay.number)
+        with App() as app:
+            app.press("Settings")
+            number = wait_for(lambda: re.search(r"\d{5}(?: \d{5}){5}", app.text()), 10, "the app's number").group(0)
+            wait_for(lambda: listening(APP_PORT), 20, "the app's receiver")
+            pombo("family", "enroll", f"127.0.0.1:{APP_PORT}", "--confirm", number)
+            app.wait_text("invited this device to the family")
+            app.press("It matches: join")
+            app.wait_text("Admins", 20)
+            receiver = subprocess.Popen([CLI, "--data", admin, "receive", "--port", "0"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            app.press("Send")
+            app.wait_text("Make a link", 40)
+            app.audit("the card that makes a link")
+            app.screenshot("guests")
+
+            path = os.path.join(admin, "holiday.bin")
+            with open(path, "wb") as f:
+                f.write(os.urandom(700_000))
+            make = """const i = window.__TAURI_INTERNALS__; const [file, done] = [arguments[0], 'made'];
+                      window[done] = null;
+                      i.invoke('guest_make', { file, withPin: true, progress: '__CHANNEL__:' + i.transformCallback(() => {}) })
+                        .then(m => window[done] = m, e => window[done] = { error: String(e) });"""
+
+            def made():
+                app.js(make, path)
+                said = wait_for(lambda: app.js("return window.made;"), 30, "an answer about the link")
+                return said if "pin" in said else None
+            fresh = wait_for(made, 60, "the relay to know the family")
+            check(re.fullmatch(r"\d{6}", fresh["pin"]), "the link comes with a PIN of six digits")
+            app.press("Settings")
+            app.press("Send")
+            app.wait_text("holiday.bin", 20)
+            link = app.js("return document.querySelector('input[readonly]').value;")
+            check(link.startswith("https://") and "#" in link, "the link is on screen")
+            check("Not opened yet" in app.text() and "Ends in 24 h" in app.text(), "it says it was not opened, and when it ends")
+            app.audit("a link that waits")
+            app.screenshot("guest-link")
+            app.js("""document.querySelector('[aria-label="Cancel holiday.bin"]').click();""")
+            wait_for(lambda: "holiday.bin" not in app.text(), 20, "the cancelled link to leave the list")
+            check(True, "cancelled, it leaves the list")
     finally:
         held.close()
         if receiver:
@@ -1264,7 +1334,7 @@ def language_run():
 
 
 RUNS = {"asking": asking_run, "choices": choices_run, "family": family_run, "migration": migration_run, "identity": broken_identity_run, "damaged_family": broken_family_run, "replaced": replaced_run,
-        "invitation": invitation_run, "suspended": suspended_run, "substitute": substitute_run, "relay": relay_run, "language": language_run, "setup": setup_run}
+        "invitation": invitation_run, "suspended": suspended_run, "substitute": substitute_run, "relay": relay_run, "guests": guests_run, "language": language_run, "setup": setup_run}
 
 
 def finish(runs):
