@@ -75,10 +75,23 @@ No code before the decisions below are taken by the owner.
   for six days, and proving the address needs
   [port 80 or 443](https://letsencrypt.org/docs/challenge-types/).
 
+**Decided by the owner (first round, 2026-12-26)**
+
+- **Both ways to reach the relay, in this sprint**, since no later sprint has a
+  place for the second: first WebTransport with the certificate's hash in the
+  link, then an ordinary certificate. Safari before 26.4 has no WebTransport,
+  so the second way has to speak plain HTTPS to serve an older iPhone.
+- **GitHub Pages serves the page.** GitHub sees who opens it, never the key nor
+  the file; whoever controls the page can change it, so the account and GitHub
+  are trusted.
+- **A guest's link to receive a file:** one complete download, 24 hours, 2 GB,
+  an optional PIN sent through another channel.
+- **iPhones:** an older one is at hand now; a more recent one later.
+
 **To decide**
 
-- [ ] How a browser reaches the relay: (a) WebTransport with the hash in the
-      link, no domain; (b) an ordinary certificate, for a domain or an IP.
-- [ ] Who serves the page, since whoever does can change it and see the keys.
+- [ ] The ordinary certificate: for a domain, for the home's address, or
+      either; who gets and renews it. Certificates from a public authority are
+      listed in public, with the name or address they are for.
+- [ ] Limits of a link through which a guest sends to a member.
 - [ ] What the web app on the iPhone promises, after trying it on one.
-- [ ] Limits of a guest's link: deadline, downloads, size, PIN.
