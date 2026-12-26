@@ -9,20 +9,6 @@ outside review): the web app on a real iPhone, sending and receiving through
 the relay, with what it cannot do written down as the promise (no local
 network server, no discovery, nothing in the background, no share sheet).
 
-- [ ] `core` for wasm32.
-- [ ] **Send to a guest:** `https://domain/d/<id>#<key>`.
-- [ ] **Receive from a guest:** a link of yours with your public key; the
-      browser encrypts for you before sending.
-- [ ] QR for both directions.
-- [ ] **Invitation to the family from a distance** by link or short code
-      (TeamViewer style): single use, lasts **at most 3 h**, and whoever
-      invites confirms the number of the device joining before signing. A short
-      code is never an encryption key (it would be forced offline); it only
-      works through a PAKE (CPace), with one guess per attempt and a limit of
-      attempts at the relay.
-- [ ] The web app on the iPhone: installing, notifications, sending through
-      the Files app (it avoids the HEIC→JPEG conversion).
-
 **Privacy:** the key goes after the `#`, which the browser does not send to
 the server. Only through the relay, never on the local network; only members
 create links (Firefox Send closed in 2020 because of abuse of unauthenticated
@@ -111,7 +97,157 @@ No code before the decisions below are taken by the owner.
   so once updated it can try the certificate's hash, the notifications and the
   installed web app.
 
+**Decided by the owner (third round, 2026-12-26):** an iPhone too old for
+WebTransport (before iOS 26.4) is a guest only. It opens links, receives and
+sends in Safari when the family has the ordinary certificate; it does not join
+the family and gets no notices.
+
 **To decide**
 
-- [ ] What an iPhone too old for WebTransport and notifications is promised.
+- [ ] The short code for the invitation from a distance: in this sprint, or
+      only the link and the QR (see «Invitation» below).
+- [ ] The libraries `wtransport` and `instant-acme` in the relay.
 - [ ] What the web app on the iPhone promises, after trying it on one.
+
+## Design (proposed 2026-12-26, before the code)
+
+**Three steps**, each usable and tried before the next: S9.1 a guest receives,
+S9.2 a guest sends and a device is invited from a distance, S9.3 the web app on
+a recent iPhone.
+
+**What to try first, because it can change the design.** Real browsers
+connecting to `wtransport` by the hash; Safari on iOS 15 fetching from the
+ordinary certificate; 2 GB written to the page's private storage and handed to
+the downloads, on the 7 Plus and on a computer. If the last one fails, 2 GB
+comes down to what was measured.
+
+### The two doors of the relay
+
+The devices' door does not change: it takes only X25519MLKEM768 and the pinned
+certificate. Guests get doors of their own, closed until the relay's owner
+opens them, which serve only the guests' routes.
+
+- **By hash:** WebTransport over QUIC, UDP on the port the relay already uses.
+  An ECDSA P-256 certificate of 14 days. The next one is made on day 11 and
+  takes over on day 12 and a half; a link made in between carries both hashes,
+  so a link of 24 hours never outlives its certificate.
+- **By an ordinary certificate:** HTTPS on another port, which the router shows
+  as 443. The relay gets it from Let's Encrypt with the TLS-ALPN-01 proof, for
+  the domain or for the home's address, and renews it at half its life. It
+  answers only the page's own origin (CORS).
+- One set of handlers behind both, so the rules cannot differ. The page tries
+  the hash first when the browser has WebTransport, then the certificate.
+- The settings show each door as open, closed, or the reason it does not work,
+  after a check from outside. A relay nobody reaches from outside makes no
+  links: the app says so when the link is asked for, not to the guest.
+
+### A guest receives
+
+- **The link** is `https://<page>/#<everything>`: version, the relay's addresses,
+  the hashes, the deposit's number and a random 32-byte key. All of it is after
+  the `#`, so GitHub learns that the page was opened and nothing else. It fits
+  a QR.
+- The file key and the *claim* both come from the link's key and the PIN, each
+  with its own label. The relay keeps only the claim's hash: with the number
+  alone nobody reads a byte, and the relay cannot try PINs, not having the key.
+- The member's device seals the manifest and the chunks as today, with no
+  recipient, and deposits them with the family's pass, inside the family's
+  space. The relay learns size, times and addresses, not the file's name.
+- The page shows name and size, then collects. Each chunk is opened and checked
+  in a worker and written to the page's private storage; after the root checks,
+  it is handed to the downloads and the page confirms. The relay deletes on the
+  confirmation.
+- **«One download»** is one confirmed. A guest who never confirms is cut off
+  after the relay has served three times the size, or at the deadline.
+- **The PIN:** ten wrong claims and the link dies.
+
+| What goes wrong | The guest sees | The member sees |
+|---|---|---|
+| the connection dies midway | it goes on from the last chunk while the page is open; a closed page starts over | «not collected yet» |
+| it dies after the file is whole, before the confirmation | the file is saved | «not confirmed»; the relay deletes it at the deadline |
+| already used, cancelled or past the 24 h | one message, the same for the three | collected, cancelled or expired |
+| the home's address changed, or the relay is off | «cannot reach the sender's home: ask for a new link» | the link marked as broken once the relay knows its new address |
+| no private storage (a private window) | works up to a size that fits in memory, else «open it in a normal window» | nothing |
+| the wrong PIN | how many tries are left | the link died, after ten |
+| somebody else opened the link first | «already used» | collected, with the time: the warning that it leaked |
+
+### A guest sends
+
+- The member's device makes a key pair for that link alone and hands the relay
+  a *ticket*: the public key, the hash of a secret, 2 GB, 24 hours, one
+  delivery, the member it is for.
+- The link carries the ticket's number, the secret and the hash of the public
+  key. The page takes the key from the relay and refuses one that does not
+  match, so the relay cannot put its own in the middle.
+- The page seals in the browser and deposits; space is counted when the
+  delivery starts, not when the link is made.
+- The member sees «from the link you made for …», the name and the size, and
+  always has to accept, even where files from the family enter by themselves.
+  A guest proves only that they hold the link, never who they are, and the card
+  says so. Refused or expired, the relay deletes it.
+- The link's private key is deleted once the file is received or refused, or
+  a day after the deadline: a delivery made in the last minute still opens.
+- If the connection dies midway, the page asks how many chunks are kept and
+  goes on; a closed page loses the file it was reading and starts over.
+
+### Invitation from a distance
+
+A link or a QR, single use, at most 3 hours, opened in the app of the new
+device. It carries a random 32-byte secret, so nobody can guess it and no PAKE
+is needed. Whoever invites still compares the safety number, by voice, before
+signing: the link alone never lets a device in. **Proposed:** the short code
+waits for S12, since it is the only piece that needs CPace, and a person who can
+receive a message can receive a link.
+
+### The page
+
+A folder of its own, `web/`, with no package from npm: one page, one worker and
+the core as WebAssembly, in two builds, with SIMD and without (iOS before
+16.4). A strict content policy, no script from elsewhere, no statistics.
+Published only by CI from `main`, with the hash of each file in the release, so
+a changed page can be noticed by whoever compares; a guest will not. In English
+or Portuguese, by the browser's language.
+
+### Pre-mortem
+
+- *The link leaks through the messaging app.* One download and the time shown
+  to the member; the PIN for what matters.
+- *A preview robot opens the link.* It gets the page without what follows the
+  `#`; a robot that runs the page collects nothing until the button is pressed.
+- *The page is changed by whoever takes over the GitHub account.* It reads what
+  passes through it from then on. Devices of the family do not use the page.
+- *The relay is found by scanners once 443 is open.* The guests' doors have no
+  list, no name and no answer without a number of 128 bits, and the limits per
+  address of the devices' door.
+- *Let's Encrypt is down or the port closes.* The certificate for an address
+  lasts six days: the member is told at the first failed renewal, and links by
+  hash go on working.
+
+## Pieces
+
+**S9.1, a guest receives**
+
+- [ ] The tries above, each written here with the browser and the version.
+- [ ] `core` for wasm32, with the differential test: native seals, the browser
+      opens, and the reverse.
+- [ ] The door by hash, its rotation tested with a clock moved by the test.
+- [ ] The door with the ordinary certificate, tested against a local authority.
+- [ ] Links: made, listed, cancelled in the app and in `pombo`; QR.
+- [ ] The page, driven in Chrome and Firefox by a test; on the 7 Plus by hand.
+- [ ] One download and the ten tries: a property test over any order of claims,
+      cuts and confirmations.
+
+**S9.2, a guest sends, and the invitation**
+
+- [ ] The ticket, the page that sends, the card that always asks.
+- [ ] The invitation by link and QR.
+
+**S9.3, the iPhone**
+
+- [ ] The web app on a recent iPhone: installing, notifications, sending
+      through the Files app (it avoids the HEIC to JPEG conversion).
+
+## Closing
+
+- [ ] Every check passes, then the CI and the tag.
+- [ ] `scripts/clean.sh`: old builds and test leftovers deleted.
